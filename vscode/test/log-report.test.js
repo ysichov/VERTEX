@@ -613,10 +613,24 @@ test("Bash result links open only the associated recorded output", async () => {
     assert.match(opened[0].content, /hello\nworld\n\nstderr:\nwarning/);
     await receive({ action: "openBashOutput", key, toolId: "large" }); assert.equal(opened[1].file, outputFile);
     await receive({ action: "openBashOutput", key, toolId: "partial" }); assert.match(opened[2].content, /partial/);
+    await receive({ action: "openToolResult", key, toolId: "short" }); assert.match(opened[3].content, /hello/);
+    await receive({ action: "openToolResult", key, toolId: "missing" });
     await receive({ action: "openBashOutput", key, toolId: "unsafe" });
     await receive({ action: "openBashOutput", key, toolId: "missing" });
-    assert.equal(opened.length, 3); assert.equal(errors.length, 2);
+    assert.equal(opened.length, 4); assert.equal(errors.length, 3);
   } finally { dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("recorded tool results offer an editor link", () => {
+  const page = fs.readFileSync(path.join(__dirname, "../../org.vertex.abap.ui/resources/log-report.html"), "utf8");
+  const el = (tag, cls = "", text = "") => ({ tag, cls, text, children: [], appendChild(child) { this.children.push(child); } });
+  const messages = [], context = { el, window: { vertexCanOpenToolResult: true }, vscode: { postMessage: m => messages.push(m) }, fields: () => true, objectLinks() {} };
+  vm.createContext(context);
+  vm.runInContext(page.slice(page.indexOf("  function appendToolEntry("), page.indexOf("  // The rows of a conversation")), context);
+  const target = el("div"), p = { key: "p:1", details: [{ type: "tool", name: "sap_bsp_read", tool_id: "a" }] };
+  context.appendToolEntry(target, { type: "tool result", tool_id: "a", text: "saved result" }, p);
+  target.children.find(child => child.tag === "button").onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(messages[0])), { action: "openToolResult", key: "p:1", toolId: "a" });
 });
 
 test("Bash result card offers the output link only for a recorded Bash result", () => {

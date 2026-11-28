@@ -241,7 +241,10 @@ test('The same Jev packet chooses mode and all needed tools; direct mode does no
  t.mock.method(require('../ai-accounting'),'begin',()=>({callbacks:{},decision(){},selection:r=>logged=r,finish(){},fail(){}}));
  t.mock.method(require('../jev'),'evaluate',async(_p,_k,_m,state,questions)=>{calls++;assert.ok(questions.execution_mode);assert.ok(questions.tool_4);assert.ok(state.tools[0].schema_characters);return {model:'jev-latest',usage:{input_tokens:10},answers:{execution_mode:{type:'choice',choice:'direct'},allow_write:{type:'choice',choice:'no'},allow_execution:{type:'choice',choice:'no'},...Object.fromEntries(tools.map((t,i)=>['tool_'+i,{type:'choice',choice:'include'}]))}};});
  const result=await router.select({},'Use the five needed capabilities',{},tools,{decideMode:true,connection:{provider:'typesafe-api',model:'jev-latest',key:'test'}});assert.equal(calls,1);assert.equal(result.executionMode,'direct');assert.equal(result.tools.length,5);assert.equal(logged.execution_mode,'direct');
- const schemas=[],session=router.createSession({vscode:{},task:'whole task',context:{},tools,schemas,options:{managed:true},choose:async()=>result});await session.start('whole task',{id:1,direct:true});assert.equal(schemas.length,5);assert.equal(session.guard().limit,32);
+ const schemas=[],session=router.createSession({vscode:{},task:'whole task',context:{},tools,schemas,options:{managed:true},choose:async()=>result});await session.start('whole task',{id:1,direct:true});assert.equal(schemas.length,5);assert.equal(session.guard().limit,Infinity);
+ for(let call=0;call<40;call++)await session.run(tools[0].name,{call},async()=> "read");
+ assert.equal(session.guard().calls,40);
+ assert.equal(session.guard().reason,null);
 });
 test('Uncertain staged mode defaults to direct; invalid mode does not execute',async t=>{
  const tools=[{name:'read'}];let choice='staged';

@@ -1,3 +1,11 @@
+## VSIX 0.9.126
+
+The VS Code extension version is 0.9.126. The VSIX is built after the version changes are approved.
+
+## Show the orchestrator stop in Session Logs
+
+The session log and Flow show one stop event with its reason, including when opening older logs. Direct execution can make more than 32 tool calls.
+
 ## Keep chat controls visible in light themes
 
 The chat input, selectors and System context control use theme borders.
@@ -4732,3 +4740,7 @@ Flow now has a Context view beside Steps. It shows which earlier conversation me
 ## VSIX 0.9.111
 
 The VS Code extension version is 0.9.111. The VSIX is built after the version changes are approved.
+## Open recorded tool results
+
+Logs and Flow offer a link to open a saved tool result in the editor, including MCP results.
+

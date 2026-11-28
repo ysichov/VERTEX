@@ -972,6 +972,16 @@ function parseSession(text, file) {
       continue;
     }
     // The report travels whole as well as prettified: the page reads Jev's answers as a table from it.
+    if(record.type==="vertex_orchestration" && record.report?.kind==="stage_guard"){
+      const {reason,calls}=record.report;
+      const text=prettyJson(record.report);
+      if(current && !current.details.some(detail=>detail.type.startsWith("Orchestrator stopped") && detail.text===text)){
+        const type=reason?.startsWith("Stage action limit reached") && Number.isSafeInteger(calls)
+          ? "Orchestrator stopped at the "+calls+"-call limit" : "Orchestrator stopped";
+        current.details.push({type,text,stopReason:reason});
+      }
+      continue;
+    }
     if(record.type==="vertex_orchestration"){if(current)current.details.push({type:record.report?.kind==="plan"?"Orchestrator JSON plan":record.report?.kind==="execution_mode"?"Orchestrator mode":record.report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(record.report)});continue;}
     if(record.type==="vertex_tool_selection"){if(current)current.details.push({type:"Orchestrator tool selection",text:prettyJson(record.report)});continue;}
     if(record.type==="vertex_task_recovery" || record.type==="vertex_task_verification" && record.report?.recovery){if(current)current.details.push({type:"Recovery: "+(record.report?.recovery||"state"),text:[record.report?.attempt?"Attempt "+record.report.attempt:"",record.report?.status?"Last verdict: "+record.report.status:"",record.report?.error||""].filter(Boolean).join("\n"),failed:record.report?.recovery==="error"});continue;}

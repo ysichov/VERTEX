@@ -1116,6 +1116,14 @@ function markdown(text, target) {
           target.appendChild(link);
         }
         var text = d.type === "tool" ? d.text.slice(d.text.indexOf("\n") + 1) : d.text;
+        if (window.vertexCanOpenToolResult && d.type === "tool result" && d.tool_id &&
+            (p.details || []).some(function (call) { return call.type === "tool" && call.tool_id === d.tool_id; })) {
+          var openResult = el("button", "recording-link", "Open recorded tool result");
+          openResult.type = "button";
+          openResult.title = "Open the saved result in an editor; logging may mask or omit content";
+          openResult.onclick = function () { vscode.postMessage({ action: "openToolResult", key: p.key, toolId: d.tool_id }); };
+          target.appendChild(openResult);
+        }
         if (window.vertexCanOpenBashOutput && d.type === "tool result" && d.tool_id &&
             (p.details || []).some(function (call) { return call.type === "tool" && call.name === "Bash" && call.tool_id === d.tool_id; })) {
           var result;
@@ -1620,7 +1628,7 @@ function markdown(text, target) {
     var states = flowView.states || (flowView.states = Object.create(null));
     var state = states[sessions[index].id] || (states[sessions[index].id] = {});
     if (topicSync && typeof topicSync.value === "string") state.topicFilter = topicSync.value;
-    flowDispose = window.vertexLogFlow.mount(root, sessions[index], { details: showFlowDetail, state: state, promptKey: topicSync?.promptKey, followRight: topicSync?.followRight === true,
+    flowDispose = window.vertexLogFlow.mount(root, sessions[index], { details: showFlowDetail, openScreenshot: function (file) { vscode.postMessage({action:"openScreenshot",file:file}); }, state: state, promptKey: topicSync?.promptKey, followRight: topicSync?.followRight === true,
       onTopicChange: function (topic) { if (topicSync && topicSync.onChange) topicSync.onChange(topic); } });
   }
   var lastReport = null, lastRenderedRecords = [], pendingConversationOpen = null, listState = { query: "", hiddenKinds: {}, context: null, contextObject: null, placeInitialized: false, topic: "all", showSkills: false };

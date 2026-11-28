@@ -798,7 +798,13 @@ function codexCommand(options, dir) {
     ? "Codex's read-only sandbox applies to its direct filesystem access. VERTEX project edits run through the host's MCP tools and follow VERTEX review rules. For requested changes, use the available VERTEX MCP tools (" + editTools.join(", ") + ") after reading the relevant files. If the tool rejects a change, report the actual tool error."
     : "";
   args.push("-");
-  return { args: args, input: options.instructions + "\n\n" + (folderAccess ? folderAccess + "\n\n" : "") + options.prompt, answerFile: answerFile };
+  const input = options.instructions + "\n\n" + (folderAccess ? folderAccess + "\n\n" : "") + options.prompt;
+  const maxInputChars = 1048576;
+  if (input.length > maxInputChars) {
+    throw new Error("Codex input exceeds " + maxInputChars + " characters (" + input.length
+      + "). Reduce the current request or close large source and review views, then retry.");
+  }
+  return { args, input, answerFile };
 }
 
 function readClaude(result) {
@@ -881,7 +887,10 @@ function codexUsage(result,configuredModel) {
 function readCodex(result, answerFile, configuredModel) {
   const parsed=codexUsage(result,configuredModel),model=parsed.model;
   if (result.code !== 0) {
-    throw named(new Error("Codex: " + (parsed.error||codexError(result.stderr))), model);
+    const error = parsed.error || codexError(result.stderr);
+    const hint = /workspace routing discovery failed/i.test(error)
+      ? " Check your internet connection and try again." : "";
+    throw named(new Error("Codex: " + error + hint), model);
   }
   let text = "";
   try { text = fs.readFileSync(answerFile, "utf8"); } catch (e) { text = ""; }

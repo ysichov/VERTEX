@@ -185,11 +185,11 @@
         : detail?.type === "answer" ? "Response" : detail?.type || "Recorded step";
       const preview = event.kind === "request"
         ? event.apiRequest ? "Serialized request body · complete Read results omitted from saved details" : String(prompt.text || "").replace(/\s+/g, " ").slice(0, 180)
-        : detail?.type === "answer"
+        : detail?.stopReason || (detail?.type === "answer"
           ? (prompt.operation === "Screenshot recognition" ? recognitionText(detail.text) : String(detail.text || "")).replace(/\s+/g, " ").slice(0, 180)
           : detail?.type === "thinking"
             ? String(detail.text || "").split(/\r?\n/).map(line => line.replace(/^\s*(?:#{1,6}\s+|[-*]\s+|\d+[.)]\s+)/, "").replace(/\*\*/g, "").trim()).filter(Boolean).join(" ").slice(0, 600)
-            : "";
+            : "");
       let operationPreview = "", operationDiff = null;
       if (event.kind === "tool" && detail) {
         const result = detail.tool_id ? resultOf(detail) : null;
@@ -280,9 +280,43 @@
     }).filter(Boolean);
     const routing = details.findLast(d => d.routing?.contextReduction)?.routing;
     const reduction = routing?.contextReduction || prompt.contextReduction;
+    const requestDetail = details.find(d => d.type === "Model request and context" && typeof d.historySource === "string");
+    let contextComposition = prompt.contextSize?.contextComposition || null;
+    if (!contextComposition && requestDetail) {
+      const source = requestDetail.historySource;
+      const marker = source.indexOf("Previous conversation (historical context,");
+      const start = marker < 0 ? -1 : source.indexOf("[",marker);
+      const escapedHistory = start < 0 ? null : source.slice(start).match(/^\[\\n[\s\S]*?\\n\](?=\\n\\n|\r?\n|$)/);
+      let end = -1, depth = 0, quoted = false, escaped = false;
+      for (let i=start; i>=0 && i<source.length; i++) {
+        const ch=source[i];
+        if (quoted) { if (escaped) escaped=false; else if (ch==="\\") escaped=true; else if (ch==='"') quoted=false; }
+        else if (ch==='"') quoted=true;
+        else if (ch==="[" || ch==="{") depth++;
+        else if (ch==="]" || ch==="}") { if (--depth===0) {end=i+1;break;} }
+      }
+      let historyText = start>=0 && end>start ? source.slice(start,end) : "";
+      if (escapedHistory) { historyText=JSON.parse('"'+escapedHistory[0]+'"'); end=start+escapedHistory[0].length; }
+      try {
+        if (marker >= 0 && !historyText) throw new Error("History unavailable");
+        const history = historyText ? JSON.parse(historyText) : [];
+        const bytes = value => new TextEncoder().encode(value).length;
+        const messages = history.map(({tool_history, ...message})=>message);
+        const calls = history.flatMap(message=>Array.isArray(message.tool_history)?message.tool_history:[]);
+        const toolBytes = calls.reduce((sum,call)=>sum+bytes(JSON.stringify(call.result ?? "")),0);
+        const messageBytes = bytes(JSON.stringify(messages)) + bytes(String(prompt.text || ""));
+        const instructions = details.find(d=>d.type==="VERTEX instructions")?.text || "";
+        let remainder = historyText ? source.slice(0,marker) + source.slice(end) : source;
+        if (prompt.text && prompt.text !== "[not logged]") remainder = remainder.replace(String(prompt.text), "");
+        const systemBytes = bytes(instructions) + bytes(remainder);
+        const files = calls.map(call=>({name:call?.arguments?.object_name || call?.arguments?.file_path || call?.tool || "Tool result",bytes:bytes(JSON.stringify(call.result ?? ""))})).filter(file=>file.bytes>0);
+        contextComposition = {systemBytes, messageBytes, toolBytes, files, sanitized:true};
+      } catch { /* Unparseable historical requests have no reliable breakdown. */ }
+    }
     return {
       timing: timeBreakdown(prompt),
-      screenshots: (prompt.screenshots || []).map((shot, index) => ({ title: "Screenshot " + (index + 1), preview: String(shot.description || "Image attachment").replace(/\s+/g, " ").slice(0, 110) })),
+      contextComposition,
+      screenshots: (prompt.screenshots || []).map((shot, index) => ({ title: "Screenshot " + (index + 1), preview: String(shot.description || "Image attachment").replace(/\s+/g, " ").slice(0, 110), ...(typeof shot.file === "string" && shot.file ? {file:shot.file} : {}) })),
       contextReduction: reduction ? { skill: routing?.skill || null, estimatedSavedTokens: reduction.estimatedSavedTokens, estimatedTopicSavedTokens: reduction.estimatedTopicSavedTokens,
         estimatedDuplicateSavedTokens: reduction.estimatedDuplicateSavedTokens, beforeCharacters: reduction.beforeCharacters,
         topicAfterCharacters: reduction.topicAfterCharacters, afterCharacters: reduction.afterCharacters, skillCharacters: reduction.skillCharacters,
@@ -412,6 +446,7 @@
           ? "Matched " + (event.skillName || "project skill") + " · previous messages excluded"
           : "No match" + (event.skillName ? " · " + event.skillName : "") + (Number.isFinite(event.skillProbability) ? " · " + Math.round(event.skillProbability*100) + "%" : "")
         : event.kind === "model" || event.kind === "user_interjection" ? event.label
+        : event.title.startsWith("Orchestrator stopped") ? event.preview
         : event.usagePreview?.length || event.title === "Response" && event.preview ? "" : "Recorded event"});
     });
     children.forEach((child,index)=>items.push({kind:/Jev/i.test(child.operation||"")?"jev":"vertex",title:child.operation === "Topic routing with Jev" ? "Choose topic · Jev" : child.operation === "Skill match with Jev" ? "Skill search" : child.operation||"Technical step",
@@ -621,7 +656,7 @@
       release(); world.replaceChildren(); nodes.length = 0;
       visiblePrompts=prompts.map((group,index)=>({group,index})).filter(({group})=>selectedTopic==="all"||group.prompt.topic?.id===selectedTopic);
       if(view==="step"&&visiblePrompts.length&&!visiblePrompts.some(item=>item.index===selectedPrompt))selectedPrompt=visiblePrompts[0].index;
-      const shownEntries = view === "step" ? visiblePrompts.filter(item=>item.index===selectedPrompt) : visiblePrompts.slice(page * pageSize, (page + 1) * pageSize);
+      const shownEntries = view === "step" ? visiblePrompts.filter(item=>item.index===selectedPrompt) : view === "context" ? visiblePrompts : visiblePrompts.slice(page * pageSize, (page + 1) * pageSize);
       const shown = shownEntries.map(item=>item.group);
       const blocks = shown.map((group, index) => {
         const prompt = group.prompt;
@@ -892,6 +927,7 @@
                 : view === "steps" && (node.kind === "screenshot" || node.preview && (node.kind === "request" || node.kind === "user" || node.kind === "user_interjection" || node.title === "Response")) ? 92 : 72;
       const height = view === "step" ? Math.max(340, stepBottom + 30) : Math.max(672, ...blocks.map(items => (view==="context"?242:88) + items.reduce((sum, node, row) => sum + nodeHeight(node) + 24 + (view === "steps" && node.kind === "tool" && items[row - 1]?.kind !== "note" && (items[row - 1]?.kind !== "tool" || items[row - 1]?.noteEventIndex !== node.noteEventIndex) ? 32 : 0), 0)));
       const surface = color("--vscode-editorWidget-background"), border = color("--vscode-panel-border");
+      const contextMaximum = Math.max(1,...visiblePrompts.map(({group})=>{const c=group.prompt.flow?.contextComposition;return c ? c.systemBytes+c.messageBytes+c.toolBytes : 0;}));
       shown.forEach((group, index) => {
         const prompt = group.prompt;
         const actualUsage = groupUsage(group);
@@ -911,6 +947,42 @@
         const title = make("strong"); title.style.color = topicAccent; title.title = String(prompt.text || prompt.operation || "Question not logged");
         title.append(make("span", "flow-prompt-index", request + ":"), make("span", "flow-prompt-question", " " + question)); heading.appendChild(title);
         lane.appendChild(heading);
+        if (view === "context") {
+          const composition = prompt.flow?.contextComposition;
+          const kb = value => (value / 1024).toLocaleString(undefined,{maximumFractionDigits:1}) + " KB";
+          if (!composition) {
+            const missing = make("div", "flow-node", "Context breakdown unavailable in this log");
+            Object.assign(missing.style,{top:"58px",left:"10px"}); lane.appendChild(missing);
+          } else {
+            const chartTop=70, chartHeight=height-120;
+            let top=chartTop;
+            for (const [label, amount, variable] of [["System Context",composition.systemBytes,colors.vertex],["Questions and answers",composition.messageBytes,colors.answer],["Tool results",composition.toolBytes,colors.tool]]) {
+              if (!amount) continue;
+              const partHeight=chartHeight*amount/contextMaximum;
+              const segment=make("div","flow-context-segment");
+              Object.assign(segment.style,{position:"absolute",left:"10px",top:top+"px",width:"240px",height:partHeight+"px",boxSizing:"border-box",overflow:"hidden",border:"1px solid "+color(variable),background:color(variable),opacity:"0.8",color:"var(--vscode-editor-background)",padding:partHeight>=25?"4px":"0"});
+              segment.title=label+" · "+kb(amount)+" · saved request, source may be sanitized";
+              if(label === "Tool results" && composition.files?.length) {
+                let offset=0;
+                for(const file of [...composition.files].sort((a,b)=>b.bytes-a.bytes)) {
+                  const fileHeight=partHeight*file.bytes/amount;
+                  const tile=make("div","flow-context-file");
+                  Object.assign(tile.style,{position:"absolute",left:"0",right:"0",top:offset+"px",height:fileHeight+"px",boxSizing:"border-box",border:"1px solid var(--vscode-panel-border)",overflow:"hidden"});
+                  tile.title=file.name+" · "+kb(file.bytes)+" · "+(100*file.bytes/amount).toFixed(1)+"% of tool results";
+                  if(fileHeight>=32) tile.textContent=file.name+" · "+kb(file.bytes)+" · "+(100*file.bytes/amount).toFixed(1)+"%";
+                  segment.appendChild(tile);offset+=fileHeight;
+                }
+              } else if(partHeight>=25) segment.textContent=label+" · "+kb(amount);
+              lane.appendChild(segment); top+=partHeight;
+            }
+            const scale=make("span","flow-context-scale",kb(contextMaximum));
+            Object.assign(scale.style,{position:"absolute",top:"44px",right:"10px"});lane.appendChild(scale);
+            const zero=make("span","flow-context-scale","0 KB");
+            Object.assign(zero.style,{position:"absolute",top:(chartTop+chartHeight+4)+"px",right:"10px"});lane.appendChild(zero);
+          }
+          world.appendChild(lane);
+          return;
+        }
         if (view === "step") stepRuns.forEach((run, column) => {
           if (run.vertexRound !== 0) return;
           const left = 10 + column * stepWidth, accent = color(colors.vertex);
@@ -1138,7 +1210,11 @@
           }
           const detailNode = roundRun?.editRounds && row === roundRun.rows[0]
             ? { ...node, title: "Edit group", detailIndices: roundRun.editDetailIndices, model: undefined, editRounds: roundRun.editRounds } : node;
-          button.onclick = () => choose(target, detailNode, button); (thinkingGroup && (node.kind === "tool" || node.kind === "note") ? thinkingGroup : lane).appendChild(button); nodes.push({ node, button });
+          if (node.kind === "screenshot" && node.screenshot?.file && options.openScreenshot) {
+            button.title = "Open screenshot · " + (node.screenshot.preview || node.title);
+            button.onclick = () => options.openScreenshot(node.screenshot.file);
+          } else button.onclick = () => choose(target, detailNode, button);
+          (thinkingGroup && (node.kind === "tool" || node.kind === "note") ? thinkingGroup : lane).appendChild(button); nodes.push({ node, button });
         });
         world.appendChild(lane);
         if (index) plane(x - 20, 38, 20, 2, border, 1);
@@ -1168,7 +1244,7 @@
         followedWidth = contentWidth;
         followedItemCount = itemCount;
       }
-      previous.hidden = next.hidden = view === "step" || visiblePrompts.length <= pageSize;
+      previous.hidden = next.hidden = view === "step" || view === "context" || visiblePrompts.length <= pageSize;
       previous.disabled = page === 0; next.disabled = (page + 1) * pageSize >= visiblePrompts.length;
       range.textContent = !visiblePrompts.length ? "No requests" : view === "step" ? "Prompt " + (selectedPrompt + 1) + " · " + visiblePrompts.length + " shown" : (page * pageSize + 1) + "–" + Math.min((page + 1) * pageSize, visiblePrompts.length) + " / " + visiblePrompts.length + (selectedTopic === "all" ? " requests · scroll horizontally" : " requests · filtered by topic · scroll horizontally");
       schedule();
@@ -1197,7 +1273,7 @@
       stats.hidden = view !== "context";
       previous.hidden = next.hidden = view === "step" || visiblePrompts.length <= pageSize;
       stepSelect.hidden = view !== "step" || visiblePrompts.length < 2;
-      hint.textContent = view === "context" ? "Each column compares Jev's selected context with the full history for that request. Included blocks are above excluded blocks; colors identify topics. Tokens are estimated from characters / 4. Ctrl + wheel zooms at the pointer." : view === "step" ? "Choose a prompt, then follow its recorded user action, model steps, tool calls and response from left to right. Select a card to inspect its recorded details." : "Top → bottom: recorded stages. Left → right: prompts. Click a block to open its recorded details. Ctrl + wheel zooms at the pointer."; layout(); }
+      hint.textContent = view === "context" ? "Each column uses the same KB scale and shows system context, questions and answers, then tool results. Sizes come from the saved request and can be smaller when source content was sanitized. Ctrl + wheel zooms at the pointer." : view === "step" ? "Choose a prompt, then follow its recorded user action, model steps, tool calls and response from left to right. Select a card to inspect its recorded details." : "Top → bottom: recorded stages. Left → right: prompts. Click a block to open its recorded details. Ctrl + wheel zooms at the pointer."; layout(); }
     stepButton.onclick = () => setView("step"); stepsButton.onclick = () => setView("steps"); contextButton.onclick = () => setView("context");
     topicFilter.onchange = () => { selectedTopic=topicFilter.value;visiblePrompts=fillFilters();page=0;if(dialog.open)dialog.close();inspector.replaceChildren();viewport.scrollLeft=0;stepSelect.hidden=view!=="step"||visiblePrompts.length<2;options?.onTopicChange?.(selectedTopic);layout(); };
     stepSelect.onchange = () => { selectedPrompt = Math.max(0, Math.min(prompts.length - 1, Number(stepSelect.value) || 0)); viewport.scrollLeft = 0; if(dialog.open)dialog.close(); inspector.replaceChildren(); layout(); };

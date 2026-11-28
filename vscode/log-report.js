@@ -225,6 +225,16 @@ function parseSession(text, file, listOnly = false) {
       continue;
     }
     // The report travels whole as well as prettified: the page reads Jev's answers as a table from it.
+    if(record.type==="vertex_orchestration" && record.report?.kind==="stage_guard"){
+      const {reason,calls}=record.report;
+      const text=prettyJson(record.report);
+      if(current && !current.details.some(detail=>detail.type.startsWith("Orchestrator stopped") && detail.text===text)){
+        const type=reason?.startsWith("Stage action limit reached") && Number.isSafeInteger(calls)
+          ? "Orchestrator stopped at the "+calls+"-call limit" : "Orchestrator stopped";
+        current.details.push({type,text,stopReason:reason});
+      }
+      continue;
+    }
     if(record.type==="vertex_orchestration"){if(current)current.details.push({type:record.report?.kind==="plan"?"Orchestrator JSON plan":record.report?.kind==="execution_mode"?"Orchestrator mode":record.report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(record.report)});continue;}
     if(record.type==="vertex_tool_selection"){if(current)current.details.push({type:"Orchestrator tool selection",text:prettyJson(record.report)});continue;}
     if(record.type==="vertex_task_recovery" || record.type==="vertex_task_verification" && record.report?.recovery){if(current)current.details.push({type:"Recovery: "+(record.report?.recovery||"state"),text:[record.report?.attempt?"Attempt "+record.report.attempt:"",record.report?.status?"Last verdict: "+record.report.status:"",record.report?.error||""].filter(Boolean).join("\n"),failed:record.report?.recovery==="error"});continue;}
@@ -242,6 +252,7 @@ function parseSession(text, file, listOnly = false) {
       if (current && !current.contextSize && Number.isSafeInteger(size?.characters) && size.characters >= 0
         && Number.isSafeInteger(size?.estimatedTokens) && size.estimatedTokens >= 0 && size.method === "characters/4") {
         current.contextSize = { characters: size.characters, estimatedTokens: size.estimatedTokens, method: size.method,
+          ...(size.contextComposition ? { contextComposition: size.contextComposition } : {}),
           ...(Number.isSafeInteger(size.bytes) && size.bytes >= 0 ? { bytes: size.bytes } : {}) };
       }
       if (current && Array.isArray(size?.ruleFiles) && size.ruleFiles.length) {
@@ -272,7 +283,7 @@ function parseSession(text, file, listOnly = false) {
     if (record.type === "vertex_request") {
       if (current && record.request) {
         current.details.push({ type: "VERTEX instructions", text: String(record.request.instructions || "") });
-        current.details.push({ type: "Model request and context", text: prettyRequest(record.request.prompt) });
+        current.details.push({ type: "Model request and context", text: prettyRequest(record.request.prompt), historySource: record.request.prompt });
         current.details.push({ type: "Available tools", text: prettyJson(record.request.tools || []) });
         current.details.push({ type: "Answer schema", text: prettyJson(record.request.schema || null) });
         for (const snapshot of record.vertex_snapshots || []) current.details.push({ type: "snapshot", snapshot });
@@ -567,6 +578,23 @@ function conversationList(report, place) {
   }).sort((a, b) => (b.time || 0) - (a.time || 0));
 }
 
+function savedSourceCalls(prompt) {
+  const text = prompt.details.find(detail => typeof detail.historySource === "string")?.historySource;
+  if (!text) return [];
+  const start = text.indexOf("Previous conversation (historical context,");
+  if (start < 0) return [];
+  const block = text.slice(start).replace(/^[^\r\n]*?(?:\\n|\r?\n)(?=\[)/, "");
+  const plain = block.match(/^\[(?:\r?\n[\s\S]*?\r?\n\]|\])/);
+  const escaped = block.match(/^\[\\n[\s\S]*?\\n\](?=\\n\\n|\r?\n|$)/);
+  if (!plain && !escaped) return [];
+  try {
+    const json = plain ? plain[0] : JSON.parse('"' + escaped[0] + '"');
+    return JSON.parse(json).flatMap(message => Array.isArray(message?.tool_history) ? message.tool_history : [])
+      .filter(call => !call?.is_error && ["read_sap_object", "read_sap_method"].includes(call?.tool)
+        && typeof call.arguments?.object_name === "string" && call.result != null);
+  } catch { return []; }
+}
+
 function conversationTurns(report, sessionId, point) {
   const session = report.sessions.find(item => item.id === sessionId);
   if (!session) throw new Error("That session is no longer in the log folder.");
@@ -595,7 +623,8 @@ function conversationTurns(report, sessionId, point) {
   if (!prompts.length || prompts.every(prompt => notLogged(prompt.text))) {
     throw new Error("This conversation was logged without its questions; turn on vertex.ai.log.questions for conversations to come.");
   }
-  const turns = prompts.map(prompt => {
+  const sourceIndex = prompts.findLastIndex(prompt => savedSourceCalls(prompt).length);
+  const turns = prompts.map((prompt, index) => {
     const answers = prompt.details.filter(detail => detail.type === "answer").map(detail => detail.text);
     const answer = !prompt.failed && answers.length ? answers[answers.length - 1] : "";
     const images = [], missing = [];
@@ -615,7 +644,7 @@ function conversationTurns(report, sessionId, point) {
       } catch (_) { missing.push(shot); }
     }
     return { ...(prompt.topic?{topic:prompt.topic}:{}), question: prompt.text, answer: notLogged(answer) ? "" : answer, provider: prompt.provider, model: prompt.model, time: prompt.time, logId: prompt.logId, conversation:session.conversation, key: prompt.key,
-      ...(prompt.failed ? { failed: true } : {}), ...(images.length ? { images } : {}), ...(missing.length ? { missingScreenshots: missing.length } : {}) };
+      ...(index === sourceIndex ? { restoredSourceCalls: savedSourceCalls(prompt) } : {}), ...(prompt.failed ? { failed: true } : {}), ...(images.length ? { images } : {}), ...(missing.length ? { missingScreenshots: missing.length } : {}) };
   });
   if (turns.every(turn => !turn.answer) && !prompts.some(prompt => prompt.failed)) {
     throw new Error("This conversation was logged without its answers; turn on vertex.ai.log.answers for conversations to come.");
@@ -737,7 +766,7 @@ function open(vscode, options = {}, context) {
   const pageHtml = () => { const nonce = crypto.randomBytes(16).toString("hex"); return fs.readFileSync(path.join(__dirname, "resources", "log-report.html"), "utf8").replaceAll("{{NONCE}}", nonce)
     .replace("</head>", () => '<script nonce="' + nonce + '">' + fs.readFileSync(path.join(__dirname, "resources", "three.min.js"), "utf8").replace(/<\/script/gi, "<\\/script") + '</script><script nonce="' + nonce + '">' + fs.readFileSync(path.join(__dirname, "log-flow.js"), "utf8").replace(/<\/script/gi, "<\\/script") + '</script></head>')
     .replace("</head>", () => "<style>" + require("./vertex-logo").fill(fs.readFileSync(path.join(__dirname, "resources", "vertex-controls.css"), "utf8")) + "</style></head>")
-    .replace("</head>", () => '<script nonce="' + nonce + '">' + require("./usage-report").browserEngine() + 'window.vertexCanContinue = true;window.vertexCanOpenBashOutput = true;window.vertexCanReadVersions = ' + Boolean(options.readVersion) + ';window.vertexCanTagTopics = ' + require("./review-jev").enabled(vscode) + ';</script></head>')
+    .replace("</head>", () => '<script nonce="' + nonce + '">' + require("./usage-report").browserEngine() + 'window.vertexCanContinue = true;window.vertexCanOpenBashOutput = true;window.vertexCanOpenToolResult = true;window.vertexCanReadVersions = ' + Boolean(options.readVersion) + ';window.vertexCanTagTopics = ' + require("./review-jev").enabled(vscode) + ';</script></head>')
     // VERTEX's one button style, as Eclipse's Session Logs and the other views get it; after the page's own rules, so it wins.
     .replace("</head>", () => "<style>" + require("./vertex-logo").fill(fs.readFileSync(path.join(__dirname, "resources", "vertex-controls.css"), "utf8")) + "</style></head>"); };
   panel.webview.html = pageHtml();
@@ -898,6 +927,17 @@ function open(vscode, options = {}, context) {
           throw new Error("That screenshot is not in the log folder.");
         }
         await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(file), { viewColumn: vscode.ViewColumn.Beside });
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openToolResult") {
+      try {
+        const prompt = promptIndex.get(String(message.key || ""));
+        const toolId = String(message.toolId || "");
+        const call = prompt?.details.find(detail => detail.type === "tool" && detail.tool_id === toolId);
+        const result = call && prompt.details.find(detail => detail.type === "tool result" && detail.tool_id === toolId);
+        if (!toolId || !result || typeof result.text !== "string") throw new Error("This tool result is not available in the session log.");
+        const document = await vscode.workspace.openTextDocument({ language: "plaintext", content: result.text });
+        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
       } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
     }
     if (message?.action === "openBashOutput") {

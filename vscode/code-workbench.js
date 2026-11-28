@@ -1243,12 +1243,16 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     try { await entry.document.save(); }
     finally { entry.acknowledged = undefined; }
   }
-  async function snapshot(source, title) {
-    const uri = vscode.Uri.parse("vertex-source:/" + (++sequence) + "/" + encodeURIComponent(title) + ".abap");
+  async function snapshot(source, title, language = "abap") {
+    const uri = vscode.Uri.parse("vertex-source:/" + (++sequence) + "/" + encodeURIComponent(title) + (language === "json" ? ".json" : ".abap"));
     texts.set(uri.toString(), source);
     const document = await vscode.workspace.openTextDocument(uri);
-    return vscode.languages.setTextDocumentLanguage(document, "abap");
+    return vscode.languages.setTextDocumentLanguage(document, language);
   }
+  context.subscriptions.push(vscode.commands.registerCommand("vertex.openContextSnapshot", async (content, title, language) => {
+    const document = await snapshot(content, title, language);
+    return vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true, preview: true });
+  }));
   async function sourceDocument(repo, args) {
     const data = await repo.api.execute("read_sap_object", args);
     let entry = [...opened.values()].find(e => e.repo === repo && e.data.object_url === data.object_url

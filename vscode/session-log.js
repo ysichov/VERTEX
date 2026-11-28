@@ -164,6 +164,22 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
         + JSON.stringify(tools || []).length + JSON.stringify(schema || null).length;
       const bytes = Buffer.byteLength(String(instructions || "")) + Buffer.byteLength(String(prompt || ""))
         + Buffer.byteLength(JSON.stringify(tools || [])) + Buffer.byteLength(JSON.stringify(schema || null));
+      let contextComposition;
+      try {
+        const input=String(prompt || ""), marker=input.indexOf("Previous conversation (historical context,");
+        const start=marker<0?-1:input.indexOf("\n[",marker)+1;
+        if (start>0) {
+          let depth=0, quoted=false, escaped=false, end=start;
+          for(;end<input.length;end++){const c=input[end];if(quoted){if(escaped)escaped=false;else if(c==="\\")escaped=true;else if(c==='"')quoted=false;}else if(c==='"')quoted=true;else if(c==='['||c==='{')depth++;else if((c===']'||c==='}')&&--depth===0){end++;break;}}
+          const history=JSON.parse(input.slice(start,end));
+          const calls=history.flatMap(message=>Array.isArray(message.tool_history)?message.tool_history:[]);
+          const files=calls.map(call=>({name:call?.arguments?.object_name||call?.arguments?.file_path||call?.tool||"Tool result",bytes:Buffer.byteLength(JSON.stringify(call.result ?? ""))}));
+          const requestAt=input.lastIndexOf("\n\nRequest:\n");
+          const messageBytes=Buffer.byteLength(JSON.stringify(history.map(({tool_history,...message})=>message))) + (requestAt>=end ? Buffer.byteLength(input.slice(requestAt+11)) : 0);
+          const toolBytes=files.reduce((sum,file)=>sum+file.bytes,0);
+          contextComposition={systemBytes:Math.max(0,bytes-messageBytes-toolBytes),messageBytes,toolBytes,files};
+        }
+      } catch (_) { /* Keep the total when the history cannot be parsed. */ }
       // Read only named, JSON-encoded source blocks from this particular protected prompt.
       // Their text is never stored here; duplicate appearances are separate overlapping entries.
       const sourceFiles = [];
@@ -185,7 +201,7 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
             sourceFiles.push({ path: name, kind, bytes: Buffer.byteLength(JSON.stringify(value[field])), complete: kind !== "fragment" && value.truncated !== true });
         } catch (_) { /* The protected block is not valid JSON. */ }
       }
-      const contextSize = { characters, bytes, estimatedTokens: Math.ceil(characters / 4), method: "characters/4", scope: "prepared_request",
+      const contextSize = { characters, bytes, estimatedTokens: Math.ceil(characters / 4), method: "characters/4", scope: "prepared_request", ...(contextComposition ? {contextComposition} : {}),
         ...(ruleFiles.length ? { ruleFiles } : {}), ...(sourceFiles.length ? { sourceFiles } : {}) };
       if (!on.request) { write({ type: "vertex_context_size", contextSize }); return; }
       ({ instructions, prompt, tools, schema } = protection.protect({ instructions, prompt, tools, schema }));

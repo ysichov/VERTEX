@@ -380,6 +380,16 @@ test("live Step groups preparation before the model request arrives and keeps it
   }
 });
 
+test("saved screenshot card opens the image through the host", () => {
+  const host=flowHost(), file="C:/logs/session/screenshot-1.png";
+  const prompt={key:"chat",operation:"Chat",text:"Explain",time:1,screenshots:[{file,description:"Visible screen"}]};
+  prompt.flow=flow.summary(prompt);
+  let opened;
+  const dispose=flow.mount(host.root,{prompts:[prompt]},{state:{view:"step"},openScreenshot:value=>{opened=value;}});
+  const card=host.elements.find(node=>node.className?.includes("screenshot flow-step-node"));
+  assert.ok(card);card.onclick();assert.equal(opened,file);dispose();
+});
+
 test("Round 0 totals recorded preparation costs only, including zero and estimated costs", () => {
   const prompt = { key: "chat", turnId: "turn", operation: "Chat", text: "Fix", time: 0,
     usage: { cost: 20 }, events: [{ kind: "request", time: 4 }, { kind: "model", time: 5 }] };

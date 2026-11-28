@@ -1,3 +1,11 @@
+## Prepare VSIX 0.9.126
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
+## Record the orchestrator guard once
+
+Concurrent tool attempts can reach the same guard before cancellation takes effect. The first attempt records the stop and signals cancellation. Both log readers collapse identical guard records in historical turns, and Flow shows the recorded reason. Direct execution no longer caps tool calls at 32. The provider round ceiling and failure guard still apply.
+
 ## Move Jev to a dedicated webview
 
 Reuse the sidebar history renderer in the Jev editor tab. Route saved inputs from Session Logs and review to the tab and keep draft state while the tab is open.
@@ -8005,3 +8013,7 @@ ASK Jev's review panel now parses tagged string state to display requirements an
 ## 2026-11-24 — Keep unrelated source lines out of inline diffs
 
 Review hunks, recorded Edit details and Flow previews previously paired changed lines by position, which made fully replaced lines look like inline edits. They now render a pair only when the lines share at least two non-whitespace characters at the beginning or end; otherwise each line stays a separate removal or insertion. The review summary counts those as removed/added. JavaScript syntax and diff checks pass; tests and packaging were not run.
+## Open recorded tool results
+
+Reused the existing log detail link in Logs and Flow to open the paired saved tool result in a VS Code text editor. The host resolves the prompt and tool ID from the log; it does not trust result content from the webview. Results retain the logging redaction and truncation already applied.
+
