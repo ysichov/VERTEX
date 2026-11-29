@@ -516,8 +516,8 @@ function mountChat(){
 let latestEditorCursor=null;
 function sdeCodeCursor(value){
  latestEditorCursor=value;
- if(initial&&initial.boundObject&&current.action==="scheme"&&value.name&&String(value.name).toUpperCase()!==String(current.name).toUpperCase()&&!value.scrollOnly){
-  current=VertexObjects.normalize({name:value.name,type:value.type||"CLAS",action:"scheme"});pendingPart="";selectedPart=null;fields();run();return;
+ if(initial&&initial.boundObject&&["scheme","flow"].includes(current.action)&&value.name&&String(value.name).toUpperCase()!==String(current.name).toUpperCase()&&!value.scrollOnly){
+  current=VertexObjects.normalize({name:value.name,type:value.type||"CLAS",action:current.action});pendingPart="";selectedPart=null;fields();run();return;
  }
  if(result&&result.contentWindow&&typeof result.contentWindow.sdeCodeCursor==='function')result.contentWindow.sdeCodeCursor(value);
 }

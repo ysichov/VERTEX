@@ -147,6 +147,40 @@ test("a program's local class names its parts and opens a method without a line 
   assert.deepEqual(tree[0].children[0].open, { name: "ZPROG", type: "PROG", method: "RUN", localClass: "LCL_A" });
 });
 
+test("local class events appear within their class, while interface methods have a readable heading", () => {
+  const tree = navigator.packageTree({ nodes: [
+    { OBJECT_TYPE: "PROG/PL", OBJECT_NAME: "LCL_DIALOG" },
+    { OBJECT_TYPE: "PROG/PLE", OBJECT_NAME: "SAVED" },
+    { OBJECT_TYPE: "PROG/PLY", OBJECT_NAME: "TY_VALUE" },
+    { OBJECT_TYPE: "PROG/PNM", OBJECT_NAME: "GET_PARTS" }
+  ] }, { name: "ZPROG", type: "PROG" });
+  assert.deepEqual(tree.map(group => group.label), ["Local Classes"]);
+  const parts = navigator.classTree({ components: [
+    { "adtcore:name": "SAVED", "adtcore:type": "PROG/PLE", links: [] }
+  ] }, "ZPROG", "PROG", "", "LCL_DIALOG");
+  assert.equal(parts[0].label, "Events");
+  assert.equal(parts[0].children[0].label, "SAVED");
+});
+
+test("local interfaces and their flat members have labels and links to declarations", () => {
+  const types = ["PROG/PN", "PROG/PNA", "PROG/PNY", "PROG/PNM"];
+  const names = ["LIF_A", "C_VERSION", "TY_VALUE", "GET_PARTS"];
+  const tree = navigator.packageTree({ nodes: types.map((type, i) => ({ OBJECT_TYPE: type, OBJECT_NAME: names[i] })) }, { name: "ZPROG", type: "PROG" });
+  assert.deepEqual(tree.map(g => g.label), ["Local Interfaces"]);
+  assert.equal(tree[0].children[0].open.localInterface, "LIF_A");
+  assert.equal(tree[0].children[0].expand.node, "LIF_A");
+  const parts = navigator.classTree({ components: types.slice(1).map((type, i) => ({ "adtcore:type": type, "adtcore:name": names[i + 1] })) }, "ZPROG", "PROG", "", "", "LIF_A");
+  assert.deepEqual(parts.map(g => g.label), ["Types", "Attributes", "Methods"]);
+  assert.equal(parts[0].children[0].open.localInterface, "LIF_A");
+  assert.equal(parts[0].children[0].open.interfaceMemberType, "PROG/PNY");
+  const lines = ["INTERFACE lif_a DEFERRED.", "INTERFACE lif_a.", "  CONSTANTS c_version TYPE string.", "  TYPES:", "    BEGIN OF ty_value,", "      field TYPE i,", "    END OF ty_value.", "  METHODS get_parts.", "ENDINTERFACE."];
+  assert.equal(navigator.interfacePosition(lines, "LIF_A"), 1);
+  assert.equal(navigator.interfacePosition(lines, "C_VERSION", "PROG/PNA"), 2);
+  assert.equal(navigator.interfacePosition(lines, "TY_VALUE", "PROG/PNY"), 4);
+  assert.equal(navigator.interfacePosition(lines, "GET_PARTS", "PROG/PNM"), 7);
+  assert.equal(navigator.interfacePosition([...lines, "INTERFACE lif_b.", "  TYPES ty_value TYPE i.", "ENDINTERFACE."], "TY_VALUE", "PROG/PNY", "LIF_A"), 4);
+});
+
 test("a local class opens at its DEFINITION, its attributes and types at their declaration there", () => {
   const tree = navigator.packageTree({ nodes: [{ OBJECT_TYPE: "PROG/PL", OBJECT_NAME: "LCL_A" }] }, { name: "ZPROG", type: "PROG" });
   assert.deepEqual(tree[0].children[0].open, { name: "ZPROG", type: "PROG", localClass: "LCL_A" });

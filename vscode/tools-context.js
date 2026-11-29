@@ -2,6 +2,9 @@
 const localAnalysis = require('./local-analysis');
 const actions=[['navigator','Object Navigator'],['uml','UML diagram'],['metrics','Metrics'],['scheme','Logic diagram'],['calls','Calls diagram'],['diff','Diff']];
 function register(vscode,context,sapCode,showTools){
+ // Register host-specific actions before validating a context-menu request, even
+ // when no Tools window has been opened in this extension session yet.
+ require('./tools-window');
  context.subscriptions.push(vscode.commands.registerCommand('vertex.tools.localPackage',async selected=>{
   try{
    const uri=selected?.resourceUri||selected?.uri||selected;

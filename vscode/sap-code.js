@@ -559,8 +559,9 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
         const wanted = name(node, "local class"), object = await resolve({ object_name: source.name, object_type: objectType });
         const find = list => { for (const c of list || []) { if (String(c["adtcore:name"]).toUpperCase() === wanted && !/\/O?M$/.test(c["adtcore:type"])) return c; const inner = find(c.components); if (inner) return inner; } return null; };
         const local = find((await client.classComponents(object.object_url)).components);
-        if (!local) throw new Error("SAP's outline of " + source.name + " has no local class " + wanted + ".");
-        return navigator.classTree(local, source.name, objectType, "", wanted);
+        if (!local) throw new Error("SAP's outline of " + source.name + " has no local class or interface " + wanted + ".");
+        const isInterface = /^(?:PROG\/PN|INTF\/)/.test(String(local["adtcore:type"] || ""));
+        return navigator.classTree(local, source.name, objectType, "", isInterface ? "" : wanted, isInterface ? wanted : "");
       }
       const data = await client.nodeContents(sourceParent, source.name);
       // The Tools window's Parts: one request to SAP instead of parsing the whole source here.

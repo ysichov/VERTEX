@@ -9,7 +9,9 @@ const OPENS = { "CLAS/OC": "CLAS", "INTF/OI": "INTF", "PROG/P": "PROG", "PROG/I"
 const PARTS = { "CLAS/OT": "Types", "CLAS/OA": "Attributes", "CLAS/OM": "Methods", "CLAS/OE": "Events",
   "CLAS/OF": "Friends of", "INTF/IT": "Types",
   // A program's local class, as its outline names its parts.
-  "PROG/PLM": "Methods", "PROG/PLA": "Attributes", "PROG/PLY": "Types", "PROG/PLE": "Events", "INTF/IA": "Attributes", "INTF/IO": "Methods", "INTF/IE": "Events" };
+  "PROG/PLM": "Methods", "PROG/PLA": "Attributes", "PROG/PLY": "Types", "PROG/PLE": "Events",
+  "PROG/PNM": "Methods", "PROG/PNA": "Attributes", "PROG/PNY": "Types", "PROG/PNE": "Events",
+  "INTF/IA": "Attributes", "INTF/IO": "Methods", "INTF/IE": "Events" };
 // SE80's names of the object types: ADT's node structure may leave a type's label empty.
 const TYPE_LABELS = { "CLAS/OC": "Classes", "INTF/OI": "Interfaces", "PROG/P": "Programs", "PROG/I": "Includes",
   "FUGR/F": "Function Groups", "FUGR/FF": "Function Modules", "FUGR/I": "Includes", "TABL/DT": "Database Tables",
@@ -18,10 +20,12 @@ const TYPE_LABELS = { "CLAS/OC": "Classes", "INTF/OI": "Interfaces", "PROG/P": "
   "MSAG/N": "Message Classes", "TRAN/T": "Transactions",
   // A program's parts, as SE80 names them; read off a live tree (ZABAPGIT).
   "PROG/PD": "Fields", "PROG/PE": "Events", "PROG/PU": "Subroutines", "PROG/PS": "Screens", "PROG/PC": "GUI Statuses",
-  "PROG/PT": "Tables", "PROG/PL": "Local Classes", "PROG/PLM": "Methods", "PROG/PLA": "Attributes" };
+  "PROG/PT": "Tables", "PROG/PL": "Local Classes", "PROG/PLM": "Methods", "PROG/PLA": "Attributes",
+  "PROG/PN": "Local Interfaces", "PROG/PNM": "Local Interface Methods",
+  "PROG/PNA": "Local Interface Attributes", "PROG/PNY": "Local Interface Types" };
 // A local class's methods and attributes: the node structure lists them for the whole program at once, flat; a class
 // unfolded reads its own from the program's object structure instead.
-const LOCAL_PARTS = ["PROG/PLM", "PROG/PLA"];
+const LOCAL_PARTS = ["PROG/PLM", "PROG/PLA", "PROG/PLE", "PROG/PLY", "PROG/PNM", "PROG/PNA", "PROG/PNY", "PROG/PNE"];
 const PART_ORDER = ["Inherited from", "Types", "Attributes", "Methods", "Events", "Friends of"];
 // The class itself, which ADT lists among its components: the root of the tree already stands for it.
 const SELF = "CLAS/OCX";
@@ -44,6 +48,8 @@ function packageTree(data, source) {
     : program && ["PROG/PU", "PROG/PLM"].includes(n.OBJECT_TYPE) ? { name: program, type: programType, method: n.OBJECT_NAME } : null;
   const entry = n => ({ label: n.OBJECT_NAME, description: n.DESCRIPTION || "",
     ...(opens(n) ? { open: opens(n) } : {}),
+    ...(program && n.OBJECT_TYPE === "PROG/PN" ? { open: { name: program, type: programType, localInterface: n.OBJECT_NAME },
+      expand: { name: program, type: programType, node: n.OBJECT_NAME } } : {}),
     ...(["CLAS/OC", "INTF/OI"].includes(n.OBJECT_TYPE) ? { expand: { name: n.OBJECT_NAME, type: OPENS[n.OBJECT_TYPE] } } : {}),
     ...(n.OBJECT_TYPE === "FUGR/F" ? { expand: { name: n.OBJECT_NAME, type: "FUGR" } } : {}),
     ...(program && n.OBJECT_TYPE === "PROG/PL" ? { expand: { name: program, type: programType, node: n.OBJECT_NAME },
@@ -79,8 +85,40 @@ function position(component) {
   return { line: Number(match[2]), include: include ? decodeURIComponent(include[1]).toUpperCase() : "" };
 }
 
+// The node structure lists interface members without their owning interface.
+// Locate declarations only inside interface blocks, excluding forward declarations.
+function interfacePosition(lines, name, memberType, owner) {
+  const target = String(name).toUpperCase();
+  let inside = false, kind = "";
+  const matches = [];
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i].replace(/".*$/, "");
+    if (/^\s*\*/.test(text)) continue;
+    const start = /^\s*INTERFACE\s+([^\s.]+)(.*)/i.exec(text);
+    if (start) {
+      inside = !/\b(?:DEFERRED|LOAD)\b/i.test(start[2]) && (!owner || start[1].toUpperCase() === String(owner).toUpperCase());
+      kind = "";
+      if (inside && !memberType && start[1].toUpperCase() === target) matches.push(i);
+      continue;
+    }
+    if (/^\s*ENDINTERFACE\b/i.test(text)) { inside = false; kind = ""; continue; }
+    if (!inside || !memberType) continue;
+    const decl = /^\s*(CLASS-METHODS|METHODS|CLASS-DATA|DATA|CONSTANTS|TYPES|CLASS-EVENTS|EVENTS)\b/i.exec(text);
+    if (decl) kind = decl[1].toUpperCase();
+    const accepted = memberType === "PROG/PNM" ? /^(?:CLASS-)?METHODS$/ : memberType === "PROG/PNA" ? /^(?:CLASS-)?DATA$|^CONSTANTS$/ : memberType === "PROG/PNE" ? /^(?:CLASS-)?EVENTS$/ : /^TYPES$/;
+    if (accepted.test(kind)) {
+      const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const declaration = new RegExp("^\\s*(?:(?:CLASS-METHODS|METHODS|CLASS-DATA|DATA|CONSTANTS|TYPES|CLASS-EVENTS|EVENTS)\\s*:\\s*|(?:CLASS-METHODS|METHODS|CLASS-DATA|DATA|CONSTANTS|TYPES|CLASS-EVENTS|EVENTS)\\s+)?(?:BEGIN\\s+OF\\s+)?" + escaped + "(?![\\w/$~-])", "i");
+      if (declaration.test(text)) matches.push(i);
+    }
+    if (/\.\s*$/.test(text)) kind = "";
+  }
+  if (matches.length !== 1) throw new Error(matches.length ? "Multiple interface declarations named " + target + "." : "No interface declaration named " + target + ".");
+  return matches[0];
+}
+
 /* A class or interface: its superclass, then its components grouped as SE80 groups them, each opening at its line. */
-function classTree(root, objectName, objectType, superClass, localClass) {
+function classTree(root, objectName, objectType, superClass, localClass, localInterface) {
   const node = component => {
     const at = position(component), line = at && at.line;
     const children = classGroups(component.components || []);
@@ -90,6 +128,8 @@ function classTree(root, objectName, objectType, superClass, localClass) {
     const member = String(component["adtcore:name"]).toUpperCase();
     return { label: component["adtcore:name"], visibility: component.visibility || "",
       ...(line ? { open: at.include ? { name: at.include, type: "INCL", line } : { name: objectName, type: objectType, line } }
+        : localInterface ? { open: { name: objectName, type: objectType, localInterface, interfaceMember: member,
+          interfaceMemberType: ({ Types: "PROG/PNY", Attributes: "PROG/PNA", Methods: "PROG/PNM" })[PARTS[component["adtcore:type"]]] || "PROG/PNE" } }
         : method ? { open: { name: objectName, type: objectType, method: member, localClass } }
         : localClass ? { open: { name: objectName, type: objectType, member, localClass } } : {}),
       ...(children.length ? { children } : {}) };
@@ -179,4 +219,4 @@ function localTree(parts) {
   return tree;
 }
 
-module.exports = { packageTree, programUnits, classTree, requestTree, localTree, position, OPENS };
+module.exports = { packageTree, programUnits, classTree, requestTree, localTree, position, interfacePosition, OPENS };

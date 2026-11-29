@@ -378,6 +378,10 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       const match = /^\s*(?:METHOD|FORM|FUNCTION)\s+([^\s.]+)/i.exec(text);
       return match && match[1].toUpperCase() === routine;
     }) : -1;
+    if (args.localInterface || args.interfaceMember) {
+      row = require('./object-navigator').interfacePosition(lines, args.interfaceMember || args.localInterface, args.interfaceMemberType,
+        args.interfaceMember ? args.localInterface : undefined);
+    }
     if (owner && routine && row < 0) throw new Error('No METHOD ' + routine + ' in CLASS ' + owner + ' IMPLEMENTATION of ' + args.name + '.');
     // The class itself, or a member of it: in its DEFINITION - the CLASS line, or the first line there naming the
     // member. Its methods go to its IMPLEMENTATION, above.

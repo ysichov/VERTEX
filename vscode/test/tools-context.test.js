@@ -10,6 +10,14 @@ test('Tools context commands use selected object/URI before the active editor',a
  assert.deepEqual(opened.pop(),{name:'ZSELECTED',type:'CLAS',action:'scheme',boundObject:true});assert.equal(documents.length,1);
  await commands['vertex.tools.diff']();assert.equal(opened.pop().name,'ZWRONG');assert.equal(errors.length,0);
 });
+test('Object Navigator opens from a program context before any Tools window is opened',async()=>{
+ const commands={},opened=[],errors=[];
+ const vscode={commands:{registerCommand:(name,fn)=>{commands[name]=fn;return {};}},window:{showErrorMessage:s=>errors.push(s)}};
+ require('../tools-context').register(vscode,{subscriptions:[]},{},value=>opened.push(value));
+ await commands['vertex.tools.navigator']({object_name:'Z_AVE_STANDALONE',object_type:'PROG'});
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(opened,[{name:'Z_AVE_STANDALONE',type:'PROG',action:'navigator',boundObject:true}]);
+});
 test('Tools submenu contains Object Navigator and the five functions in each object context',()=>{
  const pkg=require('../package.json'),menus=pkg.contributes.menus;
  for(const place of ['editor/context','explorer/context','webview/context'])assert.ok(menus[place].some(m=>m.submenu==='vertex.tools.context'));
