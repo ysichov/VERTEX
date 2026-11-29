@@ -13,22 +13,24 @@ function isVertexRepository(root) {
     }));
 }
 
-function discover(root) {
-  if (!root) return [];
+function discoverBundled(folder) {
+  if (!folder) return [];
   let dirs;
-  try { dirs = fs.readdirSync(path.join(root, ".agents", "skills"), { withFileTypes: true }); }
+  try { dirs = fs.readdirSync(folder, { withFileTypes: true }); }
   catch (_) { return []; }
   return dirs.filter(entry => entry.isDirectory()).map(entry => {
-    const file = path.join(root, ".agents", "skills", entry.name, "SKILL.md");
+    const file = path.join(folder, entry.name, "SKILL.md");
     try {
       const head = fs.readFileSync(file, "utf8").slice(0, 4096);
       const metadata = /^---\r?\n([\s\S]*?)\r?\n---/.exec(head)?.[1] || "";
       const name = /^name:\s*(.+)$/m.exec(metadata)?.[1]?.trim();
       const description = /^description:\s*(.+)$/m.exec(metadata)?.[1]?.trim();
-      return name && description ? { name, description, file } : null;
+      const requiredTools = (/^required_tools:\s*(.+)$/m.exec(metadata)?.[1] || "").split(",").map(value => value.trim()).filter(Boolean);
+      return name && description ? { name, description, file, requiredTools } : null;
     } catch (_) { return null; }
   }).filter(Boolean);
 }
+function discover(root) { return root ? discoverBundled(path.join(root, ".agents", "skills")) : []; }
 
 function load(skill, root) {
   const body = fs.readFileSync(skill.file, "utf8");
@@ -73,8 +75,7 @@ function versionDecision(question, skill, topic) {
 }
 
 async function match(vscode, question, root, options = {}) {
-  if (!await isVertexRepository(root)) return { matched: false, status: "unavailable" };
-  const skills = discover(root);
+  const skills = options.skills || (await isVertexRepository(root) ? discover(root) : []);
   if (!skills.length) return { matched: false, status: "unavailable" };
   let audit;
   try {
@@ -120,11 +121,11 @@ async function match(vscode, question, root, options = {}) {
       audit.finish({ ...versionResult, usage });
     } else audit.finish(result);
     return { matched: true, status: "matched", probability: winner.probability, candidate: winner.skill.name,
-      versionChoice, skill: load(winner.skill, root), usage };
+      versionChoice, skill: load(winner.skill, root || path.dirname(winner.skill.file)), usage };
   } catch (error) {
     audit?.fail(error);
     return { matched: false, status: "fallback", reason: error.message };
   }
 }
 
-module.exports = { discover, load, decision, match, isVertexRepository };
+module.exports = { discover, discoverBundled, load, decision, match, isVertexRepository };

@@ -253,7 +253,7 @@
       const usagePreview = providerUsage(detail);
       const measuredResult = event.kind === "tool" && detail ? resultOf(detail) : null;
       const metrics = [];
-      if (Number.isSafeInteger(measuredResult?.resultBytes)) metrics.push("C: +" + measuredResult.resultBytes.toLocaleString() + " B");
+      if (Number.isSafeInteger(measuredResult?.resultBytes)) metrics.push("C: +" + (measuredResult.resultBytes / 1024).toFixed(1) + " KiB");
       if (Number.isSafeInteger(measuredResult?.changeCounts?.added) && Number.isSafeInteger(measuredResult?.changeCounts?.removed)) {
         const change = measuredResult.changeCounts;
         metrics.push("Code: +" + change.added.toLocaleString() + " / −" + change.removed.toLocaleString() + " chars"
@@ -424,7 +424,7 @@
     const measured = resultDetails.filter(detail => Number.isSafeInteger(detail.changeCounts?.added) && Number.isSafeInteger(detail.changeCounts?.removed));
     const byteResults = resultDetails.filter(detail => Number.isSafeInteger(detail.resultBytes));
     const totals = [];
-    if (byteResults.length) totals.push("Local results: " + byteResults.reduce((n, d) => n + d.resultBytes, 0).toLocaleString() + " B (recorded)");
+    if (byteResults.length) totals.push("Tool results: " + byteResults.reduce((n, d) => n + d.resultBytes, 0).toLocaleString() + " B (recorded)");
     if (measured.length) {
       const bytesMeasured = measured.filter(d => Number.isSafeInteger(d.changeCounts.addedBytes) && Number.isSafeInteger(d.changeCounts.removedBytes));
       totals.push("Code: +" + measured.reduce((n, d) => n + d.changeCounts.added, 0).toLocaleString()
@@ -877,14 +877,14 @@
         // List reports deliberately omit details; numeric measurements travel on the tool node.
         const result = node => node.resultBytes !== undefined || node.changeCounts ? node
           : details.find(detail => detail.type === "tool result" && detail.tool_id && detail.tool_id === node.toolId);
-        const reads = tools.filter(node => node.title === "Read"), edits = tools.filter(node => node.title === "Edit" || node.title === "Write");
+        const reads = tools, edits = tools.filter(node => node.title === "Edit" || node.title === "Write");
         const parts = [], costs = run.costs || [], known = costs.filter(Boolean);
         if (known.length) parts.push((known.some(cost => cost.estimated) ? "Cost ≈ $" : "Cost $")
           + known.reduce((sum, cost) => sum + cost.value, 0).toLocaleString("en-US", { maximumFractionDigits: 8, useGrouping: false })
           + (known.length < costs.length ? " (partial)" : ""));
         if (reads.length) {
           const measured = reads.map(result).filter(item => Number.isSafeInteger(item?.resultBytes) && item.resultBytes >= 0);
-          parts.push(measured.length ? "Read C: " + measured.reduce((sum, item) => sum + item.resultBytes, 0).toLocaleString() + " B (" + measured.length + "/" + reads.length + ")" : "Read C unavailable");
+          if (measured.length) parts.push("Results: " + (measured.reduce((sum, item) => sum + item.resultBytes, 0) / 1024).toFixed(1) + " KiB (" + measured.length + "/" + reads.length + ")");
         }
         if (edits.length) {
           const measured = edits.map(result).filter(item => Number.isSafeInteger(item?.changeCounts?.added) && Number.isSafeInteger(item?.changeCounts?.removed));

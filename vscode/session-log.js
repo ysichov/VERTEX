@@ -314,6 +314,10 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
        or wrote is not logged - only where and how much - as for SAP tools; a command and its output are. */
     step(step) {
       if (!step || !step.id) { return; }
+      if (step.kind === "result" && !Number.isSafeInteger(step.resultBytes)) {
+        const value = typeof step.content === "string" ? step.content : JSON.stringify(step.content ?? "");
+        step = { ...step, resultBytes: Buffer.byteLength(value, "utf8") };
+      }
       step = protection.protect(step);
       // What Claude says or thinks between its steps is model text, kept with the answers option.
       if (step.kind === "note") {
@@ -356,11 +360,13 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
     },
     toolResult(toolId, result) {
       if ((!on.tools && !on.toolResults) || !toolId) { return; }
+      const resultBytes = Buffer.byteLength(text(result), "utf8");
       result = protection.protect(result);
       const objects = [];
       try { sanitize(JSON.parse(text(result)), objects); } catch (_) { /* a text result */ }
       write({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolId,
         is_error: !!(result && result.isError), content: on.toolResults ? resultContent(result, objects) : summarize(result), vertex_objects: objects,
+        vertex_result_bytes: resultBytes, vertex_result_scope: "tool_result_before_provider_encoding",
         ...(result?.vertex_recording ? { vertex_recording: result.vertex_recording } : {}) }] } });
     }
   };

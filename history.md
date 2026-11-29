@@ -1,3 +1,7 @@
+## VSIX 0.9.127
+
+The VS Code extension version is 0.9.127. The VSIX is built after the version changes are approved.
+
 ## VSIX 0.9.126
 
 The VS Code extension version is 0.9.126. The VSIX is built after the version changes are approved.

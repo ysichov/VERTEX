@@ -24,7 +24,7 @@ const schemas = require("./schemas/sap-code-tools.json").concat([{
   annotations: { readOnlyHint: true, destructiveHint: false },
   inputSchema: { type: "object", additionalProperties: false, required: ["app", "path"], properties: {
     app: { type: "string" }, path: { type: "string" }, start: { type: "integer", minimum: 0 },
-    limit: { type: "integer", minimum: 1, maximum: 60000 }
+    limit: { type: "integer", minimum: 1, maximum: 60000, description: "Maximum characters per page; default 30000. Continue using nextStart." }
   } }
 }, {
   name: "sap_bsp_find_text",

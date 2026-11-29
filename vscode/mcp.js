@@ -42,7 +42,7 @@ const BUDGET = 60000;
 const TOOLS = [
   ...[
     { name: "sap_bsp_list", description: "List files and folders in a UI5/BSP application on the connected SAP system.", required: ["app"], properties: { app: { type: "string" }, path: { type: "string" } } },
-    { name: "sap_bsp_read", description: "Read a BSP text resource such as manifest.json, i18n/i18n.properties, a view or controller. Use nextStart for long files.", required: ["app", "path"], properties: { app: { type: "string" }, path: { type: "string" }, start: { type: "integer" }, limit: { type: "integer" } } },
+    { name: "sap_bsp_read", description: "Read a BSP text resource such as manifest.json, i18n/i18n.properties, a view or controller. Use nextStart for long files.", required: ["app", "path"], properties: { app: { type: "string" }, path: { type: "string" }, start: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 60000, description: "Maximum characters per page; default 30000. Continue using nextStart." } } },
     { name: "sap_bsp_find_text", description: "Find a label or i18n key in BSP text files; returns paths and line numbers.", required: ["app", "query"], properties: { app: { type: "string" }, query: { type: "string" }, path: { type: "string" }, maxFiles: { type: "integer" } } }
   ].map(tool => ({ name: tool.name, description: tool.description,
     annotations: { readOnlyHint: true, destructiveHint: false },

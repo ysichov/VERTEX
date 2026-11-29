@@ -251,7 +251,7 @@ function parseSession(text, file, listOnly = false) {
       const size = record.contextSize;
       if (current && !current.contextSize && Number.isSafeInteger(size?.characters) && size.characters >= 0
         && Number.isSafeInteger(size?.estimatedTokens) && size.estimatedTokens >= 0 && size.method === "characters/4") {
-        current.contextSize = { characters: size.characters, estimatedTokens: size.estimatedTokens, method: size.method,
+        current.contextSize = { characters: size.characters, bytes: size.bytes, estimatedTokens: size.estimatedTokens, method: size.method,
           ...(size.contextComposition ? { contextComposition: size.contextComposition } : {}),
           ...(Number.isSafeInteger(size.bytes) && size.bytes >= 0 ? { bytes: size.bytes } : {}) };
       }

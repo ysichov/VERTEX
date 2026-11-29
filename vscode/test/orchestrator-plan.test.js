@@ -1,6 +1,14 @@
 "use strict";
 const test=require('node:test'),assert=require('node:assert/strict'),router=require('../orchestrator-plan');
 const tools=[{name:'read',description:'Read source',inputSchema:{type:'object'}},{name:'write',description:'Change source',inputSchema:{type:'object'}}];
+test('skill required tools bypass Jev decisions while other tools remain selectable',()=>{
+ const list=[{name:'sap_bsp_read'},{name:'SAPRead'},{name:'extra'}],requiredTools=['sap_bsp_read','SAPRead'];
+ const request=router.input('Find CDS',{},list,{requiredTools,permissions:{write:false,execute:false}});
+ assert.deepEqual(request.state.baseline_tools,requiredTools);
+ assert.deepEqual(request.state.tools.map(t=>t.name),['extra']);
+ assert.deepEqual(Object.keys(request.questions),['tool_2']);
+ assert.deepEqual(router.apply(list,{tool_2:{type:'choice',choice:'exclude'}},{requiredTools}).map(t=>t.name),requiredTools);
+});
 test('One decision packet contains the task and one question for every tool; all selections are validated',()=>{
  const request=router.input('Explain source',{history:[]},tools);
  assert.equal(request.state.task,'Explain source');assert.equal(request.state.tools.length,2);

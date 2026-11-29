@@ -103,11 +103,15 @@ function requestJson(id, apiKey, route, body, maxBytes = 64000, timeoutMs, signa
       const deadline = setTimeout(() => req.destroy(new Error(provider.label + " API timed out.")), timeoutMs);
       req.on("close", () => clearTimeout(deadline));
     }
-    req.on("error", error => reject(provider.local && error.code === "ECONNREFUSED"
+    req.on("error", error => {
+      if (!provider.local && ["ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"].includes(error.code))
+        error.message = (error.message ? error.message + " — " : "") + "Check internet connection";
+      reject(provider.local && error.code === "ECONNREFUSED"
       ? Object.assign(new Error(require("./local-servers").installed(id)
         ? provider.label + " is installed, but its server does not answer at " + base + ". Start its local server and load a model."
         : provider.label + " is not installed on this computer (or its server does not answer at " + base + "). Download it from "
-          + require("./local-servers").SITES[id] + "."), { code: error.code }) : error));
+          + require("./local-servers").SITES[id] + "."), { code: error.code }) : error);
+    });
     req.setTimeout(timeoutMs || (provider.local ? 600000 : payload ? 180000 : 60000), () => req.destroy(new Error(provider.label + " API timed out.")));
     req.end(payload || undefined);
   });

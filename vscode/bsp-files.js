@@ -27,8 +27,9 @@ async function read(api, args) {
   const { app, path } = clean(args.app, args.path);
   if (!path || !TEXT_FILE.test(path)) throw new Error("Name a text resource such as i18n/i18n.properties or manifest.json.");
   const start = args.start === undefined ? 0 : args.start;
-  const limit = args.limit === undefined ? 30000 : args.limit;
-  if (!Number.isInteger(start) || start < 0 || !Number.isInteger(limit) || limit < 1 || limit > 60000) throw new Error("start must be nonnegative and limit 1..60000.");
+  const requestedLimit = args.limit === undefined ? 30000 : args.limit;
+  if (!Number.isInteger(start) || start < 0 || !Number.isInteger(requestedLimit) || requestedLimit < 1) throw new Error("start must be nonnegative and limit must be a positive integer.");
+  const limit = Math.min(requestedLimit, 60000);
   const content = await api.ui5Resource(app, path);
   return { app, path, start, content: content.slice(start, start + limit), totalLength: content.length,
     nextStart: start + limit < content.length ? start + limit : null };

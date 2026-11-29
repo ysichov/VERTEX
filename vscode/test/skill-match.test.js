@@ -9,6 +9,18 @@ const skill = require("../skill-match");
 
 const root = path.resolve(__dirname, "../..");
 const audit = { decision() {}, finish() {}, fail() {}, callbacks: {} };
+test("bundled SAP skill is selectable without a project", async () => {
+  const skills = skill.discoverBundled(path.resolve(__dirname, "../skills"));
+  const result = await skill.match(null, "Найди CDS для UI5 приложений", null, {
+    skills, connection: { provider: "typesafe-api", key: "test", model: "jev-latest" }, begin: () => audit,
+    evaluate: async (_provider, _key, _model, state) => {
+      assert.equal(state.skills[0].name, "trace-ui5-cds");
+      return { answers: { match_0: { noul: 0.95 } }, usage: {} };
+    }
+  });
+  assert.equal(result.skill.name, "trace-ui5-cds");
+  assert.match(result.skill.content, /manifest\.json/);
+});
 const options = answer => ({ connection: { provider: "typesafe-api", key: "test", model: "jev-latest" }, begin: () => audit,
   evaluate: async (_provider, _key, _model, state) => {
     assert.equal(state.currentRequest, "пересобери");

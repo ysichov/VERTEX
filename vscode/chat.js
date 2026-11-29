@@ -981,20 +981,23 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         const keptIndices=newTopic?[]:history.map((_,index)=>index),keptHistory=newTopic?[]:history;
         topicSelection={...topicSelection,history:keptHistory,keptIndices,report:{...topicSelection.report,basis:"jev_topic_only",keptIndices,afterMessages:keptHistory.length}};
       }
-      if((mode==="folder"||mode==="both")&&workDir&&!images.length&&require("./review-jev").enabled(vscode)
-        && gitRoot && await require("./skill-match").isVertexRepository(gitRoot)){
-        const root=gitRoot;
-        const match=await require("./skill-match").match(vscode,prompt,root,{signal:turn.controller.signal,turnId,topic:topicSelection?.topic});
+      if(require("./review-jev").enabled(vscode)){
+        const matcher=require("./skill-match"), root=gitRoot;
+        const projectSkills=(mode==="folder"||mode==="both")&&workDir&&!images.length&&gitRoot&&await matcher.isVertexRepository(gitRoot) ? matcher.discover(gitRoot) : [];
+        const bundledRoot=require("path").join(__dirname,"skills");
+        const bundledSkills=(mode==="sap"||mode==="both") ? matcher.discoverBundled(bundledRoot) : [];
+        const match=await matcher.match(vscode,prompt,root,{skills:[...projectSkills,...bundledSkills],signal:turn.controller.signal,turnId,topic:topicSelection?.topic});
         if(superseded()||turn.controller.signal.aborted)return replaced();
         if(match.matched){
           matchedSkill=match.skill;
           skillVersionChoice=match.versionChoice || "current";
           skillRoot=root;
-          contextHistory=[];contextTurns=[];
+          if(matchedSkill.name==="build-vertex-vsix"){contextHistory=[];contextTurns=[];}
           const before=require("./topic-routing").serialize(history).length,skillCharacters=matchedSkill.content.length;
-          skillReport={kind:"skill_search",status:"skill",basis:"jev-skill",skill:matchedSkill.name,usage:match.usage,beforeMessages:history.length,afterMessages:0,
-            contextReduction:{beforeCharacters:before,topicAfterCharacters:before,afterCharacters:0,skillCharacters,currentPromptCharacters:String(prompt||"").length,
-              estimatedSavedTokens:Math.round(before/4),estimatedTopicSavedTokens:0,estimatedDuplicateSavedTokens:0,method:"characters/4",blocks:[]}};
+          const isolated=matchedSkill.name==="build-vertex-vsix";
+          skillReport={kind:"skill_search",status:"skill",basis:"jev-skill",skill:matchedSkill.name,usage:match.usage,beforeMessages:history.length,afterMessages:isolated?0:history.length,
+            contextReduction:{beforeCharacters:before,topicAfterCharacters:before,afterCharacters:isolated?0:before,skillCharacters,currentPromptCharacters:String(prompt||"").length,
+              estimatedSavedTokens:isolated?Math.round(before/4):0,estimatedTopicSavedTokens:0,estimatedDuplicateSavedTokens:0,method:"characters/4",blocks:[]}};
         }else log?.routing?.({kind:"skill_search",status:match.status,candidate:match.candidate||null,probability:match.probability??null,usage:match.usage||null});
       }
       // Topic routing is a Jev call: with Jev switched off in LLM Providers there is none.
@@ -1045,7 +1048,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
           estimatedDuplicateSavedTokens:0,method:"characters/4",blocks}});
       }
       if(matchedSkill){
-        contextHistory=[];contextTurns=[];
+        if(matchedSkill.name==="build-vertex-vsix"){contextHistory=[];contextTurns=[];}
         // For build-vertex-vsix skill, assign a Build VSIX topic: first check existing topics, then create new if none found.
         let skillTopic=routedTopic;
         if(matchedSkill.name==="build-vertex-vsix"){
@@ -1064,9 +1067,9 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         }
         skillReport.topic=skillTopic;
         log?.routing?.(skillReport);
-        reportProgress({status:"Jev matched "+matchedSkill.name+" · 0 previous prompts",topic:skillTopic,
-          topicRouting:{...skillReport,exchangesKept:0,exchangesTotal:require("./topic-routing").exchangesOf(history).length,
-            savedPercent:skillReport.contextReduction.beforeCharacters?100:0}});
+        reportProgress({status:"Jev matched "+matchedSkill.name,topic:skillTopic,
+          topicRouting:{...skillReport,exchangesKept:matchedSkill.name==="build-vertex-vsix"?0:require("./topic-routing").exchangesOf(history).length,exchangesTotal:require("./topic-routing").exchangesOf(history).length,
+            savedPercent:matchedSkill.name==="build-vertex-vsix"&&skillReport.contextReduction.beforeCharacters?100:0}});
       }
       if (matchedSkill?.name === "build-vertex-vsix") {
         const workflow = require("./vsix-workflow");
@@ -1310,6 +1313,9 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         reportProgress({status:"Selecting tools with Jev…"});
         const candidates = hasSap ? await codeTools.orchestratorTools() : [];
         const available = candidates.filter(tool => sapDebugger || !/^debug_/.test(tool.name));
+        const requiredTools=matchedSkill?.requiredTools || [];
+        const missingRequiredTools=requiredTools.filter(name=>!available.some(tool=>tool.name===name));
+        if(missingRequiredTools.length) reportProgress({status:"Skill tools unavailable: "+missingRequiredTools.join(", ")});
         for (const tool of localTools?.schemas || []) available.push(tool);
         if (!hasSap) available.push(...toolSchemas.filter(tool=>/abap_transpiler/.test(tool.name)));
         if (modelCapabilities?.tools === false) available.length = 0;
@@ -1326,7 +1332,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         const identity=()=>{const cfg=vscode.workspace.getConfiguration("vertex"),systems=cfg.get("systems",[])||[],name=cfg.get("active","")||systems[0]?.name;const sys=systems.find(s=>s.name===name);return sys?{system:sys.name,client:sys.client,user:sys.user}:null;};
         const makeSession=(initial=null,fixedPermissions=null)=>routing.createSession({vscode,task:prompt,context:{context:requestOptions.prompt},tools:available,schemas:toolSchemas,
           choose:(...args)=>{if(initial){const selected=initial;initial=null;return selected;}return routing.select(...args);},
-          options:{permissions:fixedPermissions,managed:true,signal:turn.controller.signal,connection:jevConnection,cacheScope:()=>JSON.stringify(identity()),onEvent:event=>log?.orchestration(event),onLimit:()=>stageController?.abort(),
+          options:{permissions:fixedPermissions,requiredTools,managed:true,signal:turn.controller.signal,connection:jevConnection,cacheScope:()=>JSON.stringify(identity()),onEvent:event=>log?.orchestration(event),onLimit:()=>stageController?.abort(),
             onWait:({ms,limit,reason})=>reportProgress({status:reason==="budget"?"Decision budget "+limit+" input tokens/min reached. Waiting "+Math.ceil(ms/1000)+" s…":"Decision model rate-limited. Waiting "+Math.ceil(ms/1000)+" s…"})},
           onSelection:selection=>{
             if(!plannerInfo)plannerInfo={model:selection.model,provider:selection.provider,usage:{},waitedMs:0};
@@ -1338,7 +1344,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         const initialContext=executorContext.slice(0,12000);
         const quiet=event=>onModelCall({...event,withheld:true});
         plannedRun=async()=>{
-          const decision=await routing.select(vscode,prompt,{context:initialContext,sap_identity:identity()},available,{decideMode:true,connection:jevConnection,signal:turn.controller.signal});
+          const decision=await routing.select(vscode,prompt,{context:initialContext,sap_identity:identity(),missing_skill_tools:missingRequiredTools},available,{decideMode:true,requiredTools,connection:jevConnection,signal:turn.controller.signal});
           if(!["direct","staged"].includes(decision.executionMode))throw new Error("Jev did not return a valid execution mode.");
           log?.orchestration({kind:"execution_mode",mode:decision.executionMode,requested_mode:decision.requestedMode,tools:decision.tools.map(t=>t.name)});
           if(decision.executionMode==="direct") {

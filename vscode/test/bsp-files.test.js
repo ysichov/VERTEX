@@ -18,3 +18,14 @@ test("BSP resources can be listed, read and searched by UI text", async () => {
   assert.equal(found.filesScanned, 2);
   await assert.rejects(bsp.read(api, { app: "GRC_RM_RISK", path: "../secret.txt" }), /Invalid BSP/);
 });
+test("BSP read caps oversized pages and continues without gaps", async () => {
+  const source = "a".repeat(60000) + "b".repeat(50000);
+  const api = { ui5Resource: async () => source };
+  const first = await bsp.read(api, { app: "GRC_RM_RISK", path: "manifest.json", limit: 100000 });
+  assert.equal(first.content.length, 60000);
+  assert.equal(first.nextStart, 60000);
+  const second = await bsp.read(api, { app: "GRC_RM_RISK", path: "manifest.json", start: first.nextStart, limit: 100000 });
+  assert.equal(first.content + second.content, source);
+  assert.equal(second.nextStart, null);
+  await assert.rejects(bsp.read(api, { app: "GRC_RM_RISK", path: "manifest.json", limit: 0 }), /positive integer/);
+});
