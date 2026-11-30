@@ -1,8 +1,10 @@
 "use strict";
 const fs = require("fs"), path = require("path"), motion = require("./motion"), logo = require("./vertex-logo");
 // Object Navigator is VS Code's: the page and the reading of ADT's trees are this host's. First in the picker and what a package, request, class or interface opens on.
-const NAVIGATOR = ["navigator", "Object Navigator", ["CLAS", "INTF", "DEVC", "TR", "PROG", "INCL", "FUNC"],
-  "Object Navigator (action navigator) is the SE80 tree of a package, transport request, program, include (its program's tree), function module (its group), class or interface; each entry opens its source.", ["CLAS", "INTF", "DEVC", "TR", "PROG", "FUNC"]];
+const objects = require("./resources/object-tools");
+if (!objects.objects.some(o => o[0] === "BSP")) objects.objects.push(["BSP", "UI5 / BSP", []]);
+const NAVIGATOR = ["navigator", "Object Navigator", ["CLAS", "INTF", "DEVC", "TR", "PROG", "INCL", "FUNC", "BSP"],
+  "Object Navigator also browses UI5 BSP resources.", ["CLAS", "INTF", "DEVC", "TR", "PROG", "FUNC", "BSP"]];
 require("./resources/object-tools").enable(...NAVIGATOR);
 function html(pages, initial) {
   const read = name => fs.readFileSync(path.join(pages, name), "utf8");
@@ -19,7 +21,7 @@ function html(pages, initial) {
   for (const name of Object.keys(bundle)) bundle[name] = motion.apply(bundle[name]);
   return motion.apply(read("tools.html"))
     .replace("/*INIT*/null/*INIT*/", () => JSON.stringify(initial || null).replace(/</g, "\\u003c"))
-    .replace("/*OBJECT_MODEL*/", () => read("object-tools.js") + "\nVertexObjects.enable(..." + JSON.stringify(NAVIGATOR) + ");")
+    .replace("/*OBJECT_MODEL*/", () => read("object-tools.js") + '\nVertexObjects.objects.push(["BSP", "UI5 / BSP", []]);\nVertexObjects.enable(...' + JSON.stringify(NAVIGATOR) + ");")
     .replace("/*TOOL_ROUTES*/", () => read("tool-routes.js"))
     .replace("/*BUNDLE*/{}", () => JSON.stringify(bundle).replace(/</g, "\\u003c"));
 }

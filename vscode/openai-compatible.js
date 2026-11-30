@@ -168,7 +168,7 @@ async function models(id, apiKey, request = requestJson) {
     && !(isLocal(id) && /(?:^|[-_/.])embed(?:ding)?(?:$|[-_/.])|^text-embedding/i.test(String(item.id)))
     && !/(?:^|[-_/:])batch(?:$|[-_/:])/i.test(String(item.id))
     && !/\bbatch\b/i.test(String(item.name || "") + " " + String(item.display_name || ""))).map(item => id === "opencode-api" ? require("./opencode-models").decorate(item) : ({
-    id: String(item.id), label: String(item.name || item.display_name || item.id),
+    id: String(item.id), label: String(item.name || item.display_name || item.id).replace(/^models\//, ""),
     ...(id === "openrouter-api" ? { free: /:free$/i.test(item.id) || item.id === "openrouter/free" || [item.pricing?.prompt,item.pricing?.completion].every(value => (typeof value === "number" || typeof value === "string" && value.trim() !== "") && Number(value) === 0) && Object.values(item.pricing || {}).every(value => Number(value) === 0) } : {}),
     ...(id === "vercel-api" ? require("./model-capabilities").metadata(item) : {})
   }));

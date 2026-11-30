@@ -1,3 +1,7 @@
+## VSIX 0.9.128
+
+The VS Code extension version is 0.9.128. The VSIX is built after the version changes are approved.
+
 ## VSIX 0.9.127
 
 The VS Code extension version is 0.9.127. The VSIX is built after the version changes are approved.
@@ -4747,4 +4751,18 @@ The VS Code extension version is 0.9.111. The VSIX is built after the version ch
 ## Open recorded tool results
 
 Logs and Flow offer a link to open a saved tool result in the editor, including MCP results.
+
+# 2026-11-30
+
+Jev's topic comparison now considers whether a short request asks to translate or rephrase the previous answer, or changes the language of the ongoing conversation.
+
+UI5/BSP Object Navigator searches text in checked files and folders, with results that open at the matching line.
+
+UI5 Object Navigator can search application files for entity-set names from an OData service, show matching SADL CDS names and open the source at the matching line.
+
+UI5 Object Navigator can expand a local OData V2 service to its registered Gateway classes and CDS named in its SADL model.
+
+Object Navigator can browse a UI5 application's BSP files, show its UI5 ID and open text resources beside the tree.
+
+The standalone VERTEX MCP server can connect to SAP again for BSP resources and transport reviews after the authentication changes.
 

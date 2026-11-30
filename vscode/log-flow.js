@@ -914,7 +914,7 @@
         run.bottom = y;
       });
       const stepBottom = Math.max(299, ...stepRuns.map(run => run.bottom));
-      const width = view === "step" ? Math.max(1236, stepRuns.length * 280 + 36) : Math.max(1, shown.length) * 280 + 24;
+      let width = view === "step" ? Math.max(1236, stepRuns.length * 280 + 36) : Math.max(1, shown.length) * 280 + 24;
       const maxBlockTokens = Math.max(1, ...blocks.flat().filter(node => node.kind === "included" || node.kind === "excluded")
         .map(node => Number(node.estimatedTokens || 0)));
       const nodeHeight = node => view === "context" && node.kind === "section" ? 40 : view === "context" && (node.kind === "included" || node.kind === "excluded")
@@ -925,9 +925,86 @@
             : view === "steps" && node.kind === "tool" ? (node.operationDiff ? 92 : node.toolCommand ? Math.max(124, 44 + node.toolCommand.split("\\n").reduce((height, line) => height + 14 * Math.ceil(line.length / 34), 0)) : node.operationPreview ? 88 : 60) + (node.metrics ? 24 : 0)
               : view === "steps" && node.kind === "model" ? 132
                 : view === "steps" && (node.kind === "screenshot" || node.preview && (node.kind === "request" || node.kind === "user" || node.kind === "user_interjection" || node.title === "Response")) ? 92 : 72;
-      const height = view === "step" ? Math.max(340, stepBottom + 30) : Math.max(672, ...blocks.map(items => (view==="context"?242:88) + items.reduce((sum, node, row) => sum + nodeHeight(node) + 24 + (view === "steps" && node.kind === "tool" && items[row - 1]?.kind !== "note" && (items[row - 1]?.kind !== "tool" || items[row - 1]?.noteEventIndex !== node.noteEventIndex) ? 32 : 0), 0)));
+      let height = view === "step" ? Math.max(340, stepBottom + 30) : Math.max(672, ...blocks.map(items => (view==="context"?242:88) + items.reduce((sum, node, row) => sum + nodeHeight(node) + 24 + (view === "steps" && node.kind === "tool" && items[row - 1]?.kind !== "note" && (items[row - 1]?.kind !== "tool" || items[row - 1]?.noteEventIndex !== node.noteEventIndex) ? 32 : 0), 0)));
       const surface = color("--vscode-editorWidget-background"), border = color("--vscode-panel-border");
       const contextMaximum = Math.max(1,...visiblePrompts.map(({group})=>{const c=group.prompt.flow?.contextComposition;return c ? c.systemBytes+c.messageBytes+c.toolBytes : 0;}));
+      // Content view: one horizontal row per prompt; every document in the request is a clickable card.
+      // Files open the object/file, messages open their recorded details. Same document = same colour in every row.
+      if (view === "context") {
+        const kb = value => (value / 1024).toLocaleString(undefined,{maximumFractionDigits:1}) + " KB";
+        const palette = ["#4e79a7","#f28e2b","#76b7b2","#edc948","#b07aa1","#ff9da7","#9c755f","#86bcb6","#a0cbe8","#d4a66a","#8cd17d","#d37295"];
+        const hash = text => { let h = 2166136261; for (const ch of String(text)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; };
+        const base = name => String(name).split(/[\\/]/).filter(Boolean).slice(-1)[0] || String(name);
+        const LEFT = 16, ROW_GAP = 6;
+        const rows = shown.map((group, index) => {
+          const prompt = group.prompt, c = prompt.flow?.contextComposition, r = prompt.flow?.contextReduction, cards = [];
+          if (c) {
+            const LABELS = { host: "Environment and host rules", code: "Code Agent", build: "Build rules", agent: "VERTEX agent", workspace: "Current workspace", rules: "Project rules", logs: "VERTEX log context", tabs: "Open editor tabs", tool_schemas: "Tool definitions", other: "Other request text" };
+            const sys = Array.isArray(c.systemParts) && c.systemParts.length ? c.systemParts : [{ key: "system", bytes: c.systemBytes }];
+            sys.forEach(part => cards.push({ group: "system", key: "sys:" + part.key + ":" + (part.path || ""), kind: "system", name: part.path ? base(part.path) : LABELS[part.key] || (part.key === "system" ? "System Context" : part.key), sub: part.path ? "project rules" : "system", full: part.path, bytes: part.bytes, accent: color(colors.vertex), object: part.path ? { path: part.path, kind: "file" } : null }));
+            const messages = (r?.blocks || []).filter(b => b.included);
+            if (messages.length) messages.forEach((b, i) => cards.push({ group: "conversation", key: "msg:" + (b.sourcePromptNumber || "") + ":" + b.role + ":" + i, kind: "message", name: (b.role === "user" ? "Question" : "Answer") + (b.sourcePromptNumber ? " · prompt " + b.sourcePromptNumber : ""), sub: String(b.preview || "").replace(/\s+/g, " ").slice(0, 90), bytes: Number(b.estimatedTokens || 0) * 4, accent: color(colors.answer), block: b }));
+            else if (c.messageBytes) cards.push({ group: "conversation", key: "qa", kind: "message", name: "Questions and answers", sub: "conversation history", bytes: c.messageBytes, accent: color(colors.answer) });
+            const merged = new Map();
+            (c.files || []).forEach(f => { const k = "file:" + (f.path || f.name); const m = merged.get(k); if (m) { m.bytes += f.bytes; m.reads++; } else merged.set(k, { group: "tools", key: k, kind: "file", name: base(f.name), full: f.path || f.name, sub: [f.object_type, f.tool].filter(Boolean).join(" · ") || "tool result", bytes: f.bytes, reads: 1, accent: palette[hash(f.path || f.name) % palette.length], object: f.path || /^[a-z]:[\\/]|^[\\/]/i.test(String(f.name)) ? { path: f.path || f.name, kind: "file" } : { object_name: f.object_name || f.name, ...(f.object_type ? { object_type: f.object_type } : {}) } }); });
+            [...merged.values()].sort((a, b) => b.bytes - a.bytes).forEach(card => cards.push(card));
+            const saved = r && !r.skill ? Number(r.estimatedSavedTokens || 0) * 4 : 0;
+            if (saved) cards.push({ group: "conversation", key: "omitted", kind: "omitted", name: "Left out", sub: "history not sent (topic selection)", bytes: saved });
+          }
+          const order = { system: 0, conversation: 1, tools: 2 };
+          cards.sort((x, y) => order[x.group] - order[y.group] || (x.kind === "omitted") - (y.kind === "omitted"));
+          return { prompt, number: shownEntries[index].index + 1, cards: cards.filter(card => card.bytes > 0), sent: c ? c.systemBytes + c.messageBytes + c.toolBytes : 0 };
+        });
+        const seenIn = new Map(); rows.forEach(row => row.cards.forEach(card => { if (card.kind === "file") (seenIn.get(card.key) || seenIn.set(card.key, []).get(card.key)).push(row.number); }));
+        const avail = Math.max(900, viewport.clientWidth / Math.max(zoom, .1) - LEFT * 2 - 40);
+        const pxPerByte = avail / Math.max(1, ...rows.map(row => row.cards.reduce((n, card) => n + card.bytes, 0) + row.cards.length * 3 * 1));
+        if (!doc.getElementById("flow-cards-style")) { const style = doc.createElement("style"); style.id = "flow-cards-style";
+          style.textContent = `
+.flow-cards-row{position:absolute;left:${LEFT}px;right:${LEFT}px;box-sizing:border-box;padding:4px 8px 6px 10px;border-left:3px solid var(--row-accent);background:var(--vscode-editorWidget-background);border-radius:0 4px 4px 0}
+.flow-cards-head{display:flex;gap:10px;align-items:baseline;margin-bottom:4px;font-size:.85em;white-space:nowrap;overflow:hidden}
+.flow-cards-head strong{color:var(--row-accent)}.flow-cards-head .q{overflow:hidden;text-overflow:ellipsis;color:var(--vscode-editor-foreground)}
+.flow-cards-head .total{margin-left:auto;color:var(--vscode-descriptionForeground)}
+.flow-cards-list{display:flex;flex-wrap:wrap;gap:3px}
+.flow-card{all:unset;box-sizing:border-box;height:24px;padding:0 6px;border-radius:3px;cursor:pointer;overflow:hidden;display:flex;align-items:center;
+ background:color-mix(in srgb,var(--card) 70%,var(--vscode-editor-background));transition:filter .1s,opacity .1s}
+.flow-card:hover,.flow-card:focus-visible{filter:brightness(1.25);outline:1px solid var(--vscode-focusBorder)}
+.flow-card b{font-size:.75em;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.flow-card.tiny{padding:0}
+.flow-card.omitted{cursor:default;background:transparent;border:1px dashed var(--vscode-descriptionForeground)}.flow-card.omitted b{color:var(--vscode-descriptionForeground)}
+.flow-cards-focus .flow-card:not(.hit){opacity:.3}.flow-card.hit{outline:2px solid #fff}`;
+          doc.head.appendChild(style); }
+        let y = 12;
+        rows.forEach(row => {
+          const topicNumber = Number(row.prompt.topic?.id?.slice(6)) || 0;
+          const box = make("section", "flow-cards-row"); box.style.top = y + "px"; box.style.setProperty("--row-accent", color("--vscode-charts-" + ["blue", "green", "orange", "purple", "red", "yellow"][topicNumber % 6]));
+          const head = make("div", "flow-cards-head");
+          head.append(make("strong", "", "Prompt " + row.number), make("span", "q", String(row.prompt.text || row.prompt.operation || "Question not logged").replace(/\s+/g, " ").slice(0, 200)),
+            make("span", "total", row.sent ? kb(row.sent) : "no breakdown in this log"));
+          const list = make("div", "flow-cards-list");
+          const groupColor = { system: color(colors.vertex), conversation: color(colors.answer), tools: color(colors.tool) };
+          row.cards.forEach(card => {
+            const el = make("button", "flow-card " + card.kind); el.type = "button"; el.dataset.key = card.key;
+            el.style.setProperty("--card", card.kind === "omitted" ? "var(--vscode-descriptionForeground)" : groupColor[card.group]);
+            const cardWidth = Math.max(6, Math.round(pxPerByte * card.bytes)); el.style.width = cardWidth + "px";
+            // Small cards carry no text at all: name, size and actions live in the hover and the click.
+            if (cardWidth >= 48) el.appendChild(make("b", "", card.name)); else el.classList.add("tiny");
+            el.setAttribute("aria-label", (card.full || card.name) + ", " + kb(card.bytes));
+            const where = seenIn.get(card.key) || [];
+            el.title = (card.full || card.name) + "\n" + kb(card.bytes) + (row.sent && card.kind !== "omitted" ? " · " + (100 * card.bytes / row.sent).toFixed(1) + "%" : card.kind === "omitted" ? " · not sent" : "")
+              + (card.reads > 1 ? " · read " + card.reads + "×" : "") + (where.length > 1 ? "\nIn prompts: " + where.join(", ") : "") + (card.object ? "\nClick to open" : card.kind !== "omitted" ? "\nClick for details" : "");
+            if ((card.kind === "file" || card.object) && options.openObject) el.onclick = () => options.openObject(card.object);
+            else if (card.kind === "message" || card.kind === "system") el.onclick = () => choose(row.prompt, { kind: "included", title: card.name, label: card.sub, preview: card.block?.preview, estimatedTokens: Math.ceil(card.bytes / 4), state: "recorded" }, el);
+            list.appendChild(el);
+          });
+          box.append(head, list); world.appendChild(box);
+          const perLine = Math.max(1, Math.floor((Math.max(1000, viewport.clientWidth / Math.max(zoom, .1)) - LEFT * 2 - 30) / 190));
+          const lines = Math.max(1, Math.ceil(row.cards.reduce((n, card) => n + Math.max(6, Math.round(pxPerByte * card.bytes)) + 3, 0) / (avail + 20)));
+          y += 30 + lines * 27 + 4 + ROW_GAP;
+        });
+        const hover = event => { const key = event.target?.closest?.(".flow-card")?.dataset.key; world.classList.toggle("flow-cards-focus", !!key && key !== "omitted"); world.querySelectorAll(".flow-card").forEach(node => node.classList.toggle("hit", !!key && node.dataset.key === key)); };
+        world.onmouseover = hover; world.onmouseleave = () => hover({ target: null });
+        width = Math.max(1000, viewport.clientWidth / Math.max(zoom, .1) - 4); height = y + 20;
+      } else
       shown.forEach((group, index) => {
         const prompt = group.prompt;
         const actualUsage = groupUsage(group);

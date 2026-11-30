@@ -1,3 +1,7 @@
+## Prepare VSIX 0.9.128
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Prepare VSIX 0.9.127
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
@@ -8020,4 +8024,18 @@ Review hunks, recorded Edit details and Flow previews previously paired changed 
 ## Open recorded tool results
 
 Reused the existing log detail link in Logs and Flow to open the paired saved tool result in a VS Code text editor. The host resolves the prompt and tool ID from the log; it does not trust result content from the webview. Results retain the logging redaction and truncation already applied.
+
+# 2026-11-30
+
+Clarified the existing Jev topic comparison prompt and same-task criterion for answer-dependent and language follow-ups. The routing decision remains Jev's; removed an unused confidence calculation without adding thresholds or a short-prompt rule. Tests were not run after the change at the user's request.
+
+Added a scoped BSP text search to the Navigator using the existing ADT resource reader. Selected folders are traversed recursively, overlapping selections are deduplicated, and generated and large text resources are included. Binary resources and read failures are reported; results cap at 1,000 lines. Clicking a hit reuses the read-only BSP snapshot and line navigation.
+
+Added an on-demand bounded UI5 literal reference scan using the selected service's live OData metadata and registered MPC SADL structures. It reports file and line, name-based CDS matches, omitted files and limits, without claiming runtime use or model resolution. Debug JS is preferred over its minified counterpart. Against ALC-200, ARC-1 confirmed GRC_RM_RISK Worklist.view.xml line 113 names GRRM_CV_Risk and the MPC names a matching structure bound to GRRM_CV_RISK; the integrated UI scan itself has not been run against SAP.
+
+OData V2 expansion reads Gateway service/model registrations and their DPC/MPC class inheritance, and lists CDS named in the MPC's SADL data sources. CDS opens as an ADT source snapshot. Remote backends, RAP and indirect CDS usage are not resolved. Live Gateway table verification was blocked by the running ARC-1 instance's data-preview setting; focused mock tests exercise the registered-class and SADL path.
+
+Added the VS Code UI5/BSP navigator using the existing ADT filestore reader and WAPA/WO name search. Folders load on expansion and files open as read-only snapshots; the manifest supplies the UI5 ID. UI5 ID reverse lookup and Launchpad mappings are not implemented.
+
+Reconnected the standalone MCP reader to the shared HTTP authentication wire after removal of `sap-http`. A local HTTP integration test exercises the real ADT client, Basic authentication, client selection and BSP manifest read; the existing BSP tests also pass. A running MCP process must be restarted to load the fix.
 

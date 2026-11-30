@@ -2,6 +2,12 @@
 
 SelecTor's **Technical names / Text** toggle changes field labels in Selection and table headers. The choice is remembered; fields without a description keep their technical name.
 
+For UI5, choose **UI5 / BSP** and enter or search for a BSP technical name. Object Navigator shows its UI5 ID from the manifest and a folder tree; clicking a text resource opens a read-only snapshot beside it. Expand an OData V2 data source to see registered Gateway classes and CDS explicitly declared in the MPC SADL model. Remote services, RAP and indirect ABAP dependencies need further analysis. The name search does not search UI5 IDs.
+
+Check the files and folders to include, enter text in **Search selected files**, then press **Search**. A folder includes its descendants; the application root selects all files. Results open on the matching line. The search skips binary resources, reports unreadable resources and stops at 1,000 matching lines.
+
+**UI5 references (static scan)** searches up to 200 application files for literal entity-set names from that service's live metadata. A result opens its file at the matching line and shows a CDS when a SADL structure has the same name. These are name matches, not proof of a request or the model used; generated preload files and dynamic paths are excluded. Skipped files and truncation are reported.
+
 **Fields** (a table's function beside Data) lists the fields of a table or structure as SE11 does - key, data element, type, length, decimals, short text - and an `.INCLUDE` or `.APPEND` row names the structure it brings in as a link that opens that structure's fields. A structure has no rows, so it opens on Fields; the chat opens a structure that way too.
 
 Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code points in the VERTEX source editor gutter. Click a point to remove it from SAP and VERTEX Smart Debugger too. Conditions, disabled state and logpoint mode are synchronized; opening a source tab refreshes its points.

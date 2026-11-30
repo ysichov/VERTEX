@@ -1,6 +1,7 @@
 "use strict";
 
-const TEXT_FILE = /\.(?:properties|json|xml|html|js|ts|css|txt|md)$/i;
+const TEXT_FILE = /\.(?:properties|json|xml|html|htm|js|ts|css|txt|md|svg|csv|yaml|yml|less|scss|map)$/i;
+const BINARY_FILE = /\.(?:png|jpe?g|gif|ico|webp|bmp|pdf|zip|gz|br|woff2?|ttf|otf|eot|mp[34]|webm|avi|exe|dll|jar|xlsx?|docx?|pptx?)$/i;
 function clean(app, path = "") {
   if (typeof app !== "string" || !/^[A-Z0-9_/$]{1,40}$/i.test(app)) throw new Error("Use an exact BSP application name.");
   if (typeof path !== "string" || path.length > 240 || /[\\?#\x00-\x1f]/.test(path)
@@ -34,6 +35,13 @@ async function read(api, args) {
   return { app, path, start, content: content.slice(start, start + limit), totalLength: content.length,
     nextStart: start + limit < content.length ? start + limit : null };
 }
+async function readAll(api, args) {
+  const { app, path } = clean(args.app, args.path);
+  if (!path || BINARY_FILE.test(path)) throw new Error("Name a text resource such as i18n/i18n.properties or manifest.json.");
+  const content = await api.ui5Resource(app, path);
+  if (content.includes("\0")) throw new Error("This BSP resource is binary and cannot be opened as text.");
+  return content;
+}
 async function search(api, args) {
   const { app, path } = clean(args.app, args.path);
   const query = String(args.query || "");
@@ -60,6 +68,57 @@ async function search(api, args) {
   }
   return { app, query, filesScanned: scanned, hits, skipped, truncated: folders.length > 0 || scanned >= maxFiles || hits.length >= 100 };
 }
+// Search every text resource, including generated files and localService. Binary and failed resources are reported.
+async function searchAll(api, args) {
+  const { app } = clean(args.app);
+  const query = String(args.query || "");
+  if (!query.trim() || query.length > 120) throw new Error("Search text must be 1..120 characters.");
+  const selected = args.paths === undefined ? [{ path: "", type: "folder" }] : args.paths;
+  if (!Array.isArray(selected) || !selected.length || selected.length > 1000) throw new Error("Select at least one BSP file or folder.");
+  const normalized = selected.map(item => {
+    if (!item || !["folder", "file"].includes(item.type) || typeof item.path !== "string") throw new Error("Invalid selected BSP file or folder.");
+    const path = clean(app, item.path).path;
+    if (item.type === "file" && !path) throw new Error("Invalid selected BSP file.");
+    return { path, type: item.type };
+  });
+  const folders = normalized.filter(item => item.type === "folder").map(item => item.path);
+  const files = normalized.filter(item => item.type === "file").map(item => item.path);
+  const hits = [], skipped = [], visited = new Set(), visitedFiles = new Set();
+  let scanned = 0, binary = 0, truncated = false;
+  while ((folders.length || files.length) && !truncated) {
+    if (!files.length) {
+      const folder = folders.shift();
+      if (visited.has(folder)) continue;
+      visited.add(folder);
+      try {
+        const children = (await list(api, { app, path: folder })).entries;
+        for (const entry of children) {
+          if (entry.type === "folder") folders.push(entry.path);
+          else if (entry.type === "file") files.push(entry.path);
+        }
+      } catch (error) { skipped.push({ path: folder || "/", error: error.message }); }
+      continue;
+    }
+      const path = files.shift();
+      if (visitedFiles.has(path)) continue;
+      visitedFiles.add(path);
+      if (BINARY_FILE.test(path)) { binary++; continue; }
+      scanned++;
+      let content;
+      try { content = await api.ui5Resource(app, path); }
+      catch (error) { skipped.push({ path, error: error.message }); continue; }
+      if (content.includes("\0")) { scanned--; binary++; continue; }
+      const needle = query.toLocaleLowerCase();
+      for (const [index, line] of content.split(/\r?\n/).entries()) {
+        const pos = line.toLocaleLowerCase().indexOf(needle);
+        if (pos < 0) continue;
+        const begin = Math.max(0, pos - 80);
+        hits.push({ path, line: index + 1, text: (begin ? "…" : "") + line.slice(begin, begin + Math.max(240, query.length + 80)).trim() });
+        if (hits.length >= 1000) { truncated = true; break; }
+      }
+  }
+  return { app, query, filesScanned: scanned, hits, skipped, binary, truncated };
+}
 async function request(api, resource) {
   const url = new URL(resource, "https://vertex.invalid");
   if (url.pathname !== "/sap/bc/adt/vertex/bsp-resource") return null;
@@ -75,4 +134,4 @@ async function request(api, resource) {
     default: throw new Error("BSP action must be list, read or search.");
   }
 }
-module.exports = { list, read, search, request };
+module.exports = { list, read, readAll, search, searchAll, request };

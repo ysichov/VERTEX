@@ -18,10 +18,14 @@ li>.row:hover{background:var(--vscode-list-hoverBackground,#8882)}
 .mark.public{background:#2e9e44}.mark.protected{background:#d9a400;width:7px;height:7px;transform:rotate(45deg)}.mark.private{background:#d33a2c;border-radius:50%}
 li.closed>ul{display:none}
 #toolbar{display:flex;align-items:center;gap:8px;padding:6px 10px 0}#options[hidden]{display:none}
+#bsp-search[hidden],#bsp-results[hidden]{display:none}#bsp-search{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#bsp-search input{font:inherit;color:var(--vscode-input-foreground,CanvasText);background:var(--vscode-input-background,Canvas);border:1px solid var(--vscode-input-border,transparent);padding:4px 6px;width:220px}
+#bsp-search input:focus{outline:1px solid var(--vscode-focusBorder,Highlight)}#bsp-results{padding:6px 0 8px}#bsp-search-status{padding:4px 10px;color:var(--vscode-descriptionForeground,GrayText)}
 body:not(.show-removed) li.removed{display:none}
 li.removed>.row>.label{color:var(--vscode-errorForeground,#d33a2c)}
 </style></head><body>
-<div id="toolbar"><button id="copy-context" type="button" hidden title="Copy the loaded navigator tree for use in an external assistant">Copy context</button><div id="options" hidden><label title="Objects a released task holds that were taken out of the request"><input type="checkbox" id="show-removed"> Show removed objects</label></div></div>
+<div id="toolbar"><button id="copy-context" type="button" hidden title="Copy the loaded navigator tree for use in an external assistant">Copy context</button><div id="options" hidden><label title="Objects a released task holds that were taken out of the request"><input type="checkbox" id="show-removed"> Show removed objects</label></div><form id="bsp-search" hidden><input id="bsp-search-text" type="search" maxlength="120" placeholder="Search selected files" aria-label="Search text in selected BSP files and folders"><button id="bsp-search-submit" type="submit">Search</button><button id="bsp-search-clear" type="button" hidden>Clear results</button></form></div>
+<div id="bsp-results" hidden><div id="bsp-search-status" role="status"></div><ul id="bsp-search-list"></ul></div>
 <div id="status" role="status"></div><div id="tree" role="tree"></div>
 <script>
 const initial = /*INIT*/null/*INIT*/;
@@ -81,12 +85,34 @@ function open(target) {
   // Beside the tree, the focus kept on it: the next click needs no way back.
   sdeOpenUmlSource(Object.assign({ beside: true, preserveFocus: true }, target));
 }
+const selectedBspPaths = new Map();
+function syncBspChecks() {
+  document.querySelectorAll("#tree input[data-bsp-path]").forEach(box => {
+    const path = box.dataset.bspPath;
+    const inherited = [...selectedBspPaths].some(([parent, kind]) => kind === "folder" && parent !== path && (!parent || path.startsWith(parent + "/")));
+    box.checked = inherited || selectedBspPaths.has(path);
+    box.disabled = inherited;
+  });
+}
 function item(node) {
   const li = document.createElement("li"), row = document.createElement("div");
   li.__vertexNode = node;
   li.__vertexLoaded = !!node.children;
   row.className = "row"; li.appendChild(row);
   const twist = document.createElement("span"); twist.className = "twist"; row.appendChild(twist);
+  if (typeof node.bspPath === "string" && ["file", "folder"].includes(node.bspKind)) {
+    const box = document.createElement("input"); box.type = "checkbox"; box.dataset.bspPath = node.bspPath;
+    box.setAttribute("aria-label", "Search " + (node.bspPath || "entire application"));
+    box.addEventListener("change", () => {
+      if (box.checked) {
+        if (node.bspKind === "folder") for (const path of selectedBspPaths.keys())
+          if (!node.bspPath || path.startsWith(node.bspPath + "/")) selectedBspPaths.delete(path);
+        selectedBspPaths.set(node.bspPath, node.bspKind);
+      } else selectedBspPaths.delete(node.bspPath);
+      syncBspChecks();
+    });
+    row.appendChild(box);
+  }
   if (node.visibility) { const mark = document.createElement("span"); mark.className = "mark " + node.visibility; mark.title = node.visibility; row.appendChild(mark); }
   const label = document.createElement("span"); label.className = "label"; label.textContent = node.label; row.appendChild(label);
   if (node.description) { const d = document.createElement("span"); d.className = "desc"; d.textContent = node.description; row.appendChild(d); }
@@ -109,6 +135,7 @@ function item(node) {
         twist.textContent = "⌄";
         if (error) { loaded = false; li.classList.add("closed"); twist.textContent = "›"; status.textContent = node.expand.name + ": " + error; return; }
         data.forEach(child => list.appendChild(item(child)));
+        syncBspChecks();
         li.__vertexLoaded = true;
         publishContext();
         if (!data.length) { const empty = document.createElement("li"); empty.className = "desc"; empty.textContent = "(empty)"; list.appendChild(empty); }
@@ -119,6 +146,34 @@ function item(node) {
   }
   return li;
 }
+const bspSearch = document.getElementById("bsp-search"), bspResults = document.getElementById("bsp-results");
+let bspSearchGeneration = 0;
+if (initial && String(initial.type).toUpperCase() === "BSP") bspSearch.hidden = false;
+bspSearch.addEventListener("submit", event => {
+  event.preventDefault();
+  const query = document.getElementById("bsp-search-text").value;
+  const message = document.getElementById("bsp-search-status"), list = document.getElementById("bsp-search-list");
+  if (!query.trim()) { bspResults.hidden = false; message.textContent = "Enter text to search."; return; }
+  if (!selectedBspPaths.size) { bspResults.hidden = false; message.textContent = "Select files or folders in the tree to search."; return; }
+  const button = document.getElementById("bsp-search-submit"), clear = document.getElementById("bsp-search-clear");
+  const generation = ++bspSearchGeneration;
+  button.disabled = true; clear.hidden = false; bspResults.hidden = false; list.replaceChildren();
+  message.textContent = "Searching selected files and folders…"; message.classList.add("vertex-busy");
+  const request = { query, paths: [...selectedBspPaths].map(([path, type]) => ({ path, type })) };
+  load(initial.name, "BSP", (data, error) => {
+    button.disabled = false; message.classList.remove("vertex-busy");
+    if (generation !== bspSearchGeneration) return;
+    if (error) { message.textContent = error; return; }
+    message.textContent = "Results for “" + query + "”";
+    data.forEach(node => list.appendChild(item(node)));
+  }, "find64:" + btoa(Array.from(new TextEncoder().encode(JSON.stringify(request)), byte => String.fromCharCode(byte)).join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
+});
+document.getElementById("bsp-search-clear").addEventListener("click", () => {
+  bspSearchGeneration++;
+  document.getElementById("bsp-search-text").value = ""; bspResults.hidden = true;
+  document.getElementById("bsp-search-list").replaceChildren();
+  document.getElementById("bsp-search-clear").hidden = true;
+});
 function show(state) {
   loading = true;
   const copyButton = document.getElementById("copy-context");
@@ -131,11 +186,12 @@ function show(state) {
     if (error) { status.textContent = error; publishContext(); return; }
     // SAP's tree may have nothing under the object: said, not shown as a bare root.
     status.textContent = data.length ? "" : "SAP's tree has nothing under " + state.name + ".";
-    const root = { label: state.name, children: data };
+    const root = { label: state.name, children: data, ...(String(state.type).toUpperCase() === "BSP" ? { bspPath: "", bspKind: "folder" } : {}) };
     if (["CLAS", "INTF", "PROG", "INCL", "FUNC"].includes(state.type)) root.open = { name: state.name, type: state.type };
     const ul = document.createElement("ul"), top = item(root);
     top.classList.remove("closed"); top.querySelector(".twist").textContent = "⌄";
     ul.appendChild(top); document.getElementById("tree").appendChild(ul);
+    syncBspChecks();
     const copyButton = document.getElementById("copy-context");
     if (copyButton) copyButton.hidden = !["TR", "DEVC"].includes(String(state.type).toUpperCase());
     // A request with objects taken out of it offers to show them; others have nothing to offer.

@@ -766,7 +766,7 @@ findButton.onclick=()=>requestDialog.showModal();
 document.getElementById("request-find").onclick=()=>{findRequests();};
 /* A name with * or +: ADT's quick search lists what matches, of the chosen
    type; a pick fills the name and runs. A request number has its own finder. */
-const ADT_TYPES={TABL:"TABL/DT",CLAS:"CLAS/OC",INTF:"INTF/OI",PROG:"PROG/P",INCL:"PROG/I",DEVC:"DEVC/K",FUGR:"FUGR/F",FUNC:"FUGR/FF",DDLS:"DDLS/DF",DOMA:"DOMA/DD",DTEL:"DTEL/DE"};
+const ADT_TYPES={TABL:"TABL/DT",CLAS:"CLAS/OC",INTF:"INTF/OI",PROG:"PROG/P",INCL:"PROG/I",DEVC:"DEVC/K",FUGR:"FUGR/F",FUNC:"FUGR/FF",DDLS:"DDLS/DF",DOMA:"DOMA/DD",DTEL:"DTEL/DE",BSP:"WAPA/WO"};
 const matchBox=document.getElementById("object-matches");let matchAt=-1;
 function closeMatches(){matchBox.classList.remove("on");matchBox.replaceChildren();matchAt=-1;}
 function pick(name){nameBox.value=name;closeMatches();run();}

@@ -1245,7 +1245,8 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         const accessBlock = /\n\nCurrent local project access \(authoritative for this request; project_rules are the user's project instructions, subject to explicit user overrides\):\n([^\n]*)/.exec(String(request.prompt || ""));
         let requestRules = [];
         if (accessBlock) try { requestRules = JSON.parse(accessBlock[1]).project_rules || []; } catch (_) { /* no valid access block */ }
-        log?.request({instructions:request.instructions,prompt:request.prompt,tools:schemas,schema:request.schema,projectRules:requestRules});
+        const requestSections=(()=>{try{const sent=String(request.instructions||"");return typeof instructionBlocks==="object"&&instructionBlocks?Object.entries(instructionBlocks).filter(([key])=>includeContext(key)).map(([key,value])=>({key,text:String(contextText(key,value)||"")})).filter(item=>item.text&&sent.includes(item.text)).map(item=>({key:item.key,bytes:Buffer.byteLength(item.text)})):[];}catch(_){return [];}})();
+        log?.request({instructions:request.instructions,prompt:request.prompt,tools:schemas,schema:request.schema,projectRules:requestRules,sections:requestSections});
         if(compatible.PROVIDERS[id])return compatible.ask({...request,apiKey:(await keyProfiles.getActiveKey(secrets,id)).key,tools:schemas,callTool,recoverUnavailableTools:!!orchestration||!!matchedSkill});
         if(id==="copilot")return copilot.ask(vscode,{...request,tools:schemas,callTool,recoverUnavailableTools:!!orchestration});
         if(id==="anthropic-api")return anthropic.ask({...request,apiKey:(await keyProfiles.getActiveKey(secrets,id)).key,tools:schemas,callTool,recoverUnavailableTools:!!orchestration});

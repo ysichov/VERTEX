@@ -338,6 +338,24 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
   }
   async function openToolSource(args, searched = new Set()) {
     const repo = await repository();
+    if (args.type === 'DDLS') {
+      const document = await snapshot(await repo.api.cdsSource(args.name), args.name, 'abap', 'ddls');
+      await vscode.window.showTextDocument(document, { viewColumn: args.beside ? vscode.ViewColumn.Beside : vscode.ViewColumn.One, preserveFocus: args.preserveFocus === true, preview: true });
+      return;
+    }
+    if (args.type === 'BSP') {
+      const content = await require('./bsp-files').readAll(repo.api, { app: args.name, path: args.path });
+      const ext = String(args.path).split('.').pop().toLowerCase();
+      const language = ({ js: 'javascript', ts: 'typescript', json: 'json', xml: 'xml', html: 'html', css: 'css' })[ext] || 'plaintext';
+      const document = await snapshot(content, args.name + '/' + args.path, language, ext);
+      const editor = await vscode.window.showTextDocument(document, { viewColumn: args.beside ? vscode.ViewColumn.Beside : vscode.ViewColumn.One, preserveFocus: args.preserveFocus === true, preview: true });
+      if (Number.isInteger(args.line) && args.line > 0) {
+        const at = new vscode.Position(Math.min(document.lineCount - 1, args.line - 1), 0);
+        editor.selection = new vscode.Selection(at, at);
+        editor.revealRange(new vscode.Range(at, at), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+      }
+      return;
+    }
     // A class's local include (definitions, implementations, macros, testclasses) is its own document.
     const entry = args.classInclude ? await sourceDocument(repo, { object_name: args.name, object_type: 'CLAS', include: String(args.classInclude) })
       : [...opened.values()].find(item=>item.repo===repo&&item.document&&!item.document.isClosed&&String(item.data.object_name).toUpperCase()===String(args.name).toUpperCase())
@@ -1247,8 +1265,8 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     try { await entry.document.save(); }
     finally { entry.acknowledged = undefined; }
   }
-  async function snapshot(source, title, language = "abap") {
-    const uri = vscode.Uri.parse("vertex-source:/" + (++sequence) + "/" + encodeURIComponent(title) + (language === "json" ? ".json" : ".abap"));
+  async function snapshot(source, title, language = "abap", extension) {
+    const uri = vscode.Uri.parse("vertex-source:/" + (++sequence) + "/" + encodeURIComponent(title) + "." + (extension || (language === "json" ? "json" : "abap")));
     texts.set(uri.toString(), source);
     const document = await vscode.workspace.openTextDocument(uri);
     return vscode.languages.setTextDocumentLanguage(document, language);

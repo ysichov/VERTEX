@@ -37,8 +37,22 @@ function createReader(config, repository0) {
       // abap-adt-api is the VS Code extension's dependency; this server runs from the same checkout.
       const { ADTClient } = require(require.resolve("abap-adt-api", { paths: [require("node:path").join(__dirname, "..", "vscode")] }));
       const client = new ADTClient(config.url, config.user, config.password, config.client || "", "EN", { timeout: config.timeout });
-      client.httpClient.httpclient = require("../vscode/sap-http").create({ url: config.url,
-        allowInsecureCertificate: config.allowInsecureCertificate });
+      const ok = { ok: true };
+      const provider = {
+        prepare: async () => ok,
+        establish: async () => ok,
+        authorize: async target => {
+          target.header("Authorization", "Basic " + Buffer.from(config.user + ":" + config.password).toString("base64"));
+          return ok;
+        },
+        rejected: async () => ({ ok: false, refusal: { reason: "SAP rejected the credentials." } })
+      };
+      const wire = require("../vscode/auth/http-wire").createHttpWire(config, {
+        providerFor: async () => provider, onRefusal: () => {}
+      });
+      client.httpClient.httpclient = wire;
+      const request = client.httpClient.request.bind(client.httpClient);
+      client.httpClient.request = (...args) => wire.runOperation(() => request(...args));
       api = require("../vscode/sap-code").createRepository({ client, systemId: config.url });
     }
     return api;

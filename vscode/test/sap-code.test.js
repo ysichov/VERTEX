@@ -49,6 +49,51 @@ test("UI5 resource reader uses the ADT filestore with encoded BSP path", async (
   await assert.rejects(repo.ui5Resource("GRC_RM_RISK", "../secret.txt"), /Invalid BSP/);
 });
 
+test("BSP navigator reads manifest identity and expands folders lazily", async () => {
+  const { repo, client } = fixture();
+  const requests = [];
+  client.httpClient = { request: async path => {
+    requests.push(path);
+    const key = decodeURIComponent(path.split('/objects/')[1].split('/content')[0]);
+    if (key === 'ZAPP/manifest.json') return { body: '{"sap.app":{"id":"example.app"}}' };
+    const entries = key === 'ZAPP/' ? [['folder', 'ZAPP/view'], ['file', 'ZAPP/manifest.json']]
+      : [['file', 'ZAPP/view/Main.view.xml']];
+    return { body: '<atom:feed>' + entries.map(([type, title]) => '<atom:entry><atom:category term="' + type + '"/><atom:title>' + title + '</atom:title></atom:entry>').join('') + '</atom:feed>' };
+  } };
+  const root = await repo.objectNavigator('ZAPP', 'BSP');
+  assert.equal(root[0].description, 'example.app');
+  assert.deepEqual(root[1].expand, { name: 'ZAPP', type: 'BSP', node: 'view' });
+  assert.equal(requests.length, 2);
+  const folder = await repo.objectNavigator('ZAPP', 'BSP', 'view');
+  assert.deepEqual(folder[0].open, { name: 'ZAPP', type: 'BSP', path: 'view/Main.view.xml' });
+});
+
+test("BSP navigator search opens a matching file at its line", async () => {
+  const { repo, client } = fixture();
+  client.httpClient = { request: async path => {
+    const key = decodeURIComponent(path.split('/objects/')[1].split('/content')[0]);
+    return { body: key === 'GRC_RM_RISK/' ? '<atom:feed><atom:entry><atom:category term="file"/><atom:title>GRC_RM_RISK/i18n.properties</atom:title></atom:entry></atom:feed>' : 'title=Risk\nlabel=Manage Risks' };
+  } };
+  const request = { query: 'Manage Risks', paths: [{ path: '', type: 'folder' }] };
+  const tree = await repo.objectNavigator('GRC_RM_RISK', 'BSP', 'find64:' + Buffer.from(JSON.stringify(request)).toString('base64url'));
+  assert.deepEqual(tree[1].open, { name: 'GRC_RM_RISK', type: 'BSP', path: 'i18n.properties', line: 2 });
+});
+
+test("BSP OData expansion uses registered Gateway classes and SADL CDS sources", async () => {
+  const { repo, client } = fixture();
+  client.runQuery = async sql => {
+    if (sql.includes('/iwbep/i_mgw_srh')) return { values: [{ TECHNICAL_NAME: 'Z_SRV', VERSION: '0001', CLASS_NAME: 'ZCL_DPC' }] };
+    if (sql.includes('/iwbep/i_mgw_srg')) return { values: [{ MODEL_TECH_NAME: 'Z_MDL', MODEL_VERSION: '0001' }] };
+    if (sql.includes('/iwbep/i_mgw_ohd')) return { values: [{ CLASS_NAME: 'ZCL_MPC' }] };
+    return { values: [] };
+  };
+  client.searchObject = async (query, filter) => [{ 'adtcore:name': query, 'adtcore:type': filter, 'adtcore:uri': '/sap/bc/adt/oo/classes/' + query.toLowerCase() }];
+  client.getObjectSource = async () => '<sadl:dataSource type="CDS" name="Z_CDS" binding="Z_CDS" />';
+  const tree = await repo.objectNavigator('ZAPP', 'BSP', 'odata:Z_SRV');
+  assert.deepEqual(tree[0].children[0].children.map(c => c.label), ['ZCL_DPC', 'ZCL_MPC']);
+  assert.deepEqual(tree[0].children.find(c => c.label === 'CDS from SADL model').children[0].open, { name: 'Z_CDS', type: 'DDLS' });
+});
+
 test('package Metrics discovery includes programs but not standalone includes',async()=>{
   const {repo,client}=fixture();
   client.nodeContents=async()=>({nodes:[

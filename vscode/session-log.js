@@ -153,7 +153,7 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
       return eventId;
     },
     interjectionApplied(eventId) { if (eventId) write({ type: "vertex_user_interjection_applied", id: eventId }); },
-    request({ instructions, prompt, tools, schema, projectRules }) {
+    request({ instructions, prompt, tools, schema, projectRules, sections }) {
       // The rule text is embedded in the prepared prompt as JSON; measure only what was supplied,
       // not the current file on disk. These entries overlap the prepared total, not additions to it.
       const ruleFiles = Array.isArray(projectRules) ? projectRules.filter(rule =>
@@ -173,11 +173,16 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
           for(;end<input.length;end++){const c=input[end];if(quoted){if(escaped)escaped=false;else if(c==="\\")escaped=true;else if(c==='"')quoted=false;}else if(c==='"')quoted=true;else if(c==='['||c==='{')depth++;else if((c===']'||c==='}')&&--depth===0){end++;break;}}
           const history=JSON.parse(input.slice(start,end));
           const calls=history.flatMap(message=>Array.isArray(message.tool_history)?message.tool_history:[]);
-          const files=calls.map(call=>({name:call?.arguments?.object_name||call?.arguments?.file_path||call?.tool||"Tool result",bytes:Buffer.byteLength(JSON.stringify(call.result ?? ""))}));
+          const files=calls.map(call=>({name:call?.arguments?.object_name||call?.arguments?.file_path||call?.tool||"Tool result",bytes:Buffer.byteLength(JSON.stringify(call.result ?? "")),...(call?.tool?{tool:String(call.tool)}:{}),...(call?.arguments?.object_name?{object_name:String(call.arguments.object_name)}:{}),...(call?.arguments?.object_type?{object_type:String(call.arguments.object_type)}:{}),...(call?.arguments?.file_path?{path:String(call.arguments.file_path)}:{})}));
           const requestAt=input.lastIndexOf("\n\nRequest:\n");
           const messageBytes=Buffer.byteLength(JSON.stringify(history.map(({tool_history,...message})=>message))) + (requestAt>=end ? Buffer.byteLength(input.slice(requestAt+11)) : 0);
           const toolBytes=files.reduce((sum,file)=>sum+file.bytes,0);
-          contextComposition={systemBytes:Math.max(0,bytes-messageBytes-toolBytes),messageBytes,toolBytes,files};
+          const systemBytes=Math.max(0,bytes-messageBytes-toolBytes);
+          // Break the system part into the same categories as the Request context panel; the remainder stays visible.
+          const systemParts=[...(Array.isArray(sections)?sections.filter(part=>part&&part.key&&part.bytes>0).map(part=>({key:String(part.key),bytes:Number(part.bytes)})):[]),
+            ...ruleFiles.map(rule=>({key:"rules",path:rule.path,bytes:rule.bytes})),{key:"tool_schemas",bytes:Buffer.byteLength(JSON.stringify(tools||[]))+Buffer.byteLength(JSON.stringify(schema||null))}].filter(part=>part.bytes>0);
+          const partsBytes=systemParts.reduce((sum,part)=>sum+part.bytes,0);if(systemBytes>partsBytes+256)systemParts.push({key:"other",bytes:systemBytes-partsBytes});
+          contextComposition={systemBytes,messageBytes,toolBytes,files,systemParts};
         }
       } catch (_) { /* Keep the total when the history cannot be parsed. */ }
       // Read only named, JSON-encoded source blocks from this particular protected prompt.

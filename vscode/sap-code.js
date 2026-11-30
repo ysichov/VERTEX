@@ -538,6 +538,105 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
   // Object Navigator: a package's tree from ADT's node structure, a class's or interface's from its object structure.
   async function objectNavigator(objectName, objectType, node, parts) {
     const navigator = require("./object-navigator");
+    if (objectType === "BSP") {
+      const bsp = require("./bsp-files"), app = name(objectName);
+      if (String(node || "").startsWith("find64:")) {
+        const encoded = node.slice(7);
+        if (!/^[A-Za-z0-9_-]{1,120000}$/.test(encoded)) throw new Error("Invalid BSP search request.");
+        let request;
+        try { request = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")); }
+        catch (_) { throw new Error("Invalid BSP search request."); }
+        const found = await bsp.searchAll({ ui5Resource }, { app, query: request.query, paths: request.paths });
+        return [{ label: found.hits.length + " matching lines", description: found.filesScanned + " text files searched"
+          + (found.binary ? "; " + found.binary + " non-text files skipped" : "") + (found.truncated ? "; stopped at 1000 matches" : "") },
+          ...found.skipped.map(item => ({ label: "Could not read " + item.path, description: item.error })),
+          ...found.hits.map(hit => ({ label: hit.path + ":" + hit.line, description: hit.text,
+            open: { name: app, type: "BSP", path: hit.path, line: hit.line } }))];
+      }
+      if (/^(?:odata|usage):/.test(String(node || ""))) {
+        const usage = node.startsWith("usage:"), service = name(node.slice(6), "OData service"), literal = value => "'" + value.replace(/'/g, "''") + "'";
+        const rows = (await query("SELECT technical_name, external_name, version, class_name FROM /iwbep/i_mgw_srh WHERE technical_name = "
+          + literal(service) + " OR external_name = " + literal(service), 100)).values;
+        if (!rows.length) return [{ label: "No local Gateway registration found", description: "The service may be remote, RAP, or unavailable in this system." }];
+        const result = [];
+        for (const row of rows) {
+          const technical = String(row.TECHNICAL_NAME || "").trim(), version = String(row.VERSION || "").trim();
+          if (!technical || !version) continue;
+          const classes = [], cds = new Set(), warnings = [], sadlSources = [];
+          const inspect = async (initial, role) => {
+            let current = String(initial || "").trim().toUpperCase();
+            const seen = new Set();
+            while (current && !seen.has(current) && seen.size < 5) {
+              seen.add(current);
+              classes.push({ label: current, description: role + (seen.size > 1 ? " superclass" : ""), open: { name: current, type: "CLAS" } });
+              if (role === "MPC") {
+                try {
+                  const object = await resolve({ object_name: current, object_type: "CLAS" });
+                  const source = await client.getObjectSource(object.object_url + "/source/main", { version: "active" });
+                  sadlSources.push(String(source));
+                  for (const match of String(source).matchAll(/<sadl:dataSource\b[^>]*\btype=["']CDS["'][^>]*\bname=["']([A-Z0-9_/$]+)["']/gi)) cds.add(match[1].toUpperCase());
+                } catch (error) { warnings.push("Could not inspect " + current + ": " + error.message); }
+              }
+              const parent = (await query("SELECT refclsname FROM seometarel WHERE clsname = " + literal(current) + " AND reltype = '2'", 1)).values[0];
+              current = parent ? String(parent.REFCLSNAME || "").trim().toUpperCase() : "";
+              if (current.startsWith("/IWBEP/") || current === "CL_OBJECT") break;
+            }
+          };
+          if (row.CLASS_NAME) await inspect(row.CLASS_NAME, "DPC");
+          const models = (await query("SELECT model_tech_name, model_version FROM /iwbep/i_mgw_srg WHERE group_tech_name = "
+            + literal(technical) + " AND group_version = " + literal(version), 100)).values;
+          for (const model of models) {
+            const modelName = String(model.MODEL_TECH_NAME || "").trim(), modelVersion = String(model.MODEL_VERSION || "").trim();
+            if (!modelName || !modelVersion) continue;
+            const headers = (await query("SELECT class_name FROM /iwbep/i_mgw_ohd WHERE technical_name = " + literal(modelName)
+              + " AND version = " + literal(modelVersion), 1)).values;
+            if (headers[0] && headers[0].CLASS_NAME) await inspect(headers[0].CLASS_NAME, "MPC");
+          }
+          if (usage) {
+            const response = await client.httpClient.request("/sap/opu/odata/sap/" + encodeURIComponent(service) + "/$metadata", { method: "GET", headers: { Accept: "application/xml" } });
+            const found = await require("./ui5-usage").scan({ ui5Resource }, app, String(response.body || ""), sadlSources);
+            const hits = found.hits.map(hit => ({ label: hit.entity, description: (hit.cds ? "SADL name match → " + hit.cds + " · " : "CDS not mapped · ") + hit.path + ":" + hit.line,
+              open: { name: app, type: "BSP", path: hit.path, line: hit.line },
+              ...(hit.cds ? { children: [{ label: hit.cds, description: "SADL data source (name match)", open: { name: hit.cds, type: "DDLS" } }] } : {}) }));
+            result.push({ label: technical + " v" + version, description: found.scanned + " files scanned; literal matches, not runtime calls", children: hits.concat(
+              found.truncated ? [{ label: "Results truncated", description: "Scan reached its file or hit limit." }] : [],
+              found.issues.map(message => ({ label: "Not scanned", description: message })),
+              !hits.length ? [{ label: "No literal matches found" }] : []) });
+            continue;
+          }
+          const children = [];
+          if (classes.length) children.push({ label: "Gateway classes", children: classes });
+          children.push({ label: "UI5 references (static scan)", description: "Find literal entity set names in UI5 files", expand: { name: app, type: "BSP", node: "usage:" + service } });
+          if (cds.size) children.push({ label: "CDS from SADL model", children: [...cds].sort().map(value => ({ label: value, open: { name: value, type: "DDLS" } })) });
+          else children.push({ label: "No CDS found in the inspected SADL model", description: "Other implementations may use CDS indirectly." });
+          children.push(...warnings.map(message => ({ label: message })));
+          result.push({ label: technical, description: "version " + version, children });
+        }
+        return result;
+      }
+      const entries = (await bsp.list({ ui5Resource }, { app, path: node || "" })).entries;
+      const tree = entries.map(entry => ({ label: entry.path.split("/").pop(), bspPath: entry.path, bspKind: entry.type,
+        ...(entry.type === "folder" ? { expand: { name: app, type: "BSP", node: entry.path } }
+          : /\.(?:properties|json|xml|html|js|ts|css|txt|md)$/i.test(entry.path) ? { open: { name: app, type: "BSP", path: entry.path } } : {}) }));
+      if (!node && entries.some(entry => entry.path === "manifest.json")) {
+        try {
+          const manifest = JSON.parse(await ui5Resource(app, "manifest.json"));
+          const appInfo = manifest["sap.app"] || {}, fiori = manifest["sap.fiori"] || {};
+          const info = [];
+          if (appInfo.id) info.push({ label: "UI5 ID", description: appInfo.id });
+          if (Array.isArray(fiori.registrationIds) && fiori.registrationIds.length)
+            info.push({ label: "Fiori IDs", description: fiori.registrationIds.join(", ") });
+          const services = Object.entries(appInfo.dataSources || {}).filter(([, value]) => value && value.uri)
+            .map(([key, value]) => {
+              const match = /^\/sap\/opu\/odata\/(?:sap|iwbep)\/([A-Z0-9_$]+)\/?(?:\?.*)?$/i.exec(value.uri);
+              return { label: key, description: value.uri, ...(match ? { expand: { name: app, type: "BSP", node: "odata:" + match[1] } } : {}) };
+            });
+          if (services.length) info.push({ label: "Data sources", children: services });
+          tree.unshift(...info);
+        } catch (_) { tree.unshift({ label: "UI5 ID", description: "Could not read manifest.json" }); }
+      }
+      return tree;
+    }
     if (objectType === "DEVC") return navigator.packageTree(await client.nodeContents("DEVC/K", name(objectName)));
     // An include has no tree of its own; SE80 shows it under its program, which D010INC names. More than one program
     // includes it: they are named, none is picked.
@@ -670,6 +769,12 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
     const response = await client.httpClient.request(path, { method: "GET", headers: { Accept: "*/*" } });
     return String(response.body || "");
   };
+  const cdsSource = async objectName => {
+    const technical = name(objectName), matches = await client.searchObject(technical, "DDLS/DF", 100);
+    const object = matches.find(item => item["adtcore:type"] === "DDLS/DF" && String(item["adtcore:name"]).toUpperCase() === technical);
+    if (!object) throw new Error("CDS " + technical + " was not found in this system.");
+    return client.getObjectSource(String(object["adtcore:uri"]).replace(/\/$/, "") + "/source/main", { version: "active" });
+  };
   // Whether VERTEX's ABAP on this system can store a review (ZCL_VX_ADT_RES_STORE): its about answer lists the
   // service as active. Asked once a session; a system without VERTEX's ABAP answers 404, which is a plain no.
   // /ui2/cl_json writes ZCL_VX_ADT_RES_ABOUT's ABAP_BOOL as true; an older one as "X".
@@ -695,7 +800,7 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
   const classComponents = url => client.classComponents(adtPath(url));
   // ADT's object types with their descriptions, as the New Object wizard lists them: [{ name: "CLAS/OC", description }].
   const objectTypes = () => client.objectTypes();
-  return { classComponents, objectTypes, ddicVersions, ddicVersion, execute, apply, query, ui5Resource, publishBinding, bindingState, revisions, revisionSource, currentSource, canStore, storeReview, language: () => client.language, user: () => client.username, draft, analysisReader, packageObjects, objectNavigator, unitTests, atcCheck, whereUsed, documentation, elementInfo, elementDetails, definition, implementation, sourceAt, textElements, dataElement, discard: id => drafts.delete(id),
+  return { classComponents, objectTypes, ddicVersions, ddicVersion, execute, apply, query, ui5Resource, cdsSource, publishBinding, bindingState, revisions, revisionSource, currentSource, canStore, storeReview, language: () => client.language, user: () => client.username, draft, analysisReader, packageObjects, objectNavigator, unitTests, atcCheck, whereUsed, documentation, elementInfo, elementDetails, definition, implementation, sourceAt, textElements, dataElement, discard: id => drafts.delete(id),
     dispose: async () => { drafts.clear(); await client.logout(); } };
 }
 module.exports = { createRepository, TYPES, revision, adtPath, sourcePath, dataPreviewLines };

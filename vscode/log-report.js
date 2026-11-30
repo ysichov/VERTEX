@@ -971,7 +971,8 @@ function open(vscode, options = {}, context) {
     }
     if (message?.action === "openObject") {
       try {
-        const object = require("./session-log").objectReference(message.object);
+        // A file card from the Content view carries its absolute path: open it as the Request context panel does.
+        const object = typeof message.object?.path === "string" && /^(?:\/|[A-Za-z]:[\\/])/.test(message.object.path) ? { path: message.object.path } : require("./session-log").objectReference(message.object);
         if (object.path) {
           const document = await vscode.workspace.openTextDocument(vscode.Uri.file(object.path));
           await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });

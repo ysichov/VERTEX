@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
+const http = require("node:http");
 const { configuration, createReader } = require("../sap");
 
 const serverPath = path.join(__dirname, "../server.js");
@@ -26,6 +27,23 @@ function run(env, messages) {
   });
 }
 const rpc = (id, method, params) => ({ jsonrpc: "2.0", id, method, params });
+
+test("standalone BSP reads use the real ADT client and authenticate to SAP", async t => {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push({ url: req.url, authorization: req.headers.authorization });
+    res.setHeader("x-csrf-token", "token");
+    res.end(req.url.includes("filestore") ? '{"sap.app":{"id":"example.app"}}' : "ok");
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const read = createReader({ url: `http://127.0.0.1:${server.address().port}`, user: "TEST", password: "secret", client: "200", timeout: 3000 });
+  const result = JSON.parse(await read(null, "/sap/bc/adt/vertex/bsp-resource?action=read&app=TEST&path=manifest.json"));
+  assert.equal(JSON.parse(result.content)["sap.app"].id, "example.app");
+  assert.ok(seen.some(request => request.url.includes("filestore")));
+  assert.ok(seen.some(request => request.url.includes("sap-client=200")));
+  assert.ok(seen.every(request => request.authorization === "Basic " + Buffer.from("TEST:secret").toString("base64")));
+});
 
 // A saved review as ZAVE_REVIEW holds it, read through a stand-in for ADT's data preview.
 function fakeAdt() {

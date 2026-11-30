@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.127**
+**Version: 0.9.128**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -310,6 +310,14 @@ or enter its path in Settings. Relative paths use the first workspace folder.
 ## Commands
 
 **VERTEX: Open Panel** (or the VERTEX icon in the Activity Bar) opens the chat. With **SAP** enabled, **SAP Tools** on the second header row opens the tools window. Choose an object type and a name, then a function - Object Navigator, Data (SelecTor), UML, Metrics, Calls and Logic diagrams, Diff, Versions and the review of a transport.
+
+For a UI5 application, select **UI5 / BSP**, enter its BSP name and open **Object Navigator**. The tree shows the UI5 ID from `manifest.json` and the BSP files; expand folders and click a text file to read it beside the tree. The editor is a read-only snapshot. Name search uses the BSP name, not the UI5 ID.
+
+To find text, check one or more files or folders in the BSP tree, enter the value in **Search selected files**, and choose **Search**. A checked folder includes its subfolders; check the application root to search all its files. Results show the path, line and matching text; click a result to open the file at that line. Binary resources are skipped, inaccessible files are reported, and the result stops at 1,000 matching lines.
+
+Expand an OData V2 data source to inspect local Gateway registration, its registered DPC and MPC classes and their superclasses. CDS data sources explicitly declared in the MPC's SADL model appear as read-only links. A service on a remote backend, a RAP binding, or a CDS used indirectly by ABAP may require further analysis.
+
+Expand **UI5 references (static scan)** under a service to find literal entity-set names in the application's JS, TS, XML and JSON. Each result opens its file at the matching line; a CDS is shown when the entity-set name matches a SADL structure. Results are static text matches, not proof of a runtime request or of which model a file uses. The scan is limited to 200 files and 500 hits and reports skipped files or truncation; dynamic paths and generated preload files are not analysed.
 
 Every command and window: [Commands and the VERTEX Tools window](https://github.com/ysichov/VERTEX/blob/main/vscode/docs/commands.md).
 
