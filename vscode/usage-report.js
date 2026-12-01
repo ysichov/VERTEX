@@ -17,13 +17,21 @@ function costKind(operation,provider,model) {
  return provider==="typesafe-api"||/\bJev\b/i.test(operation||"")||/^(?:jev-|gemini-decision)/i.test(model||"")?"jev":"model";
 }
 // Native CodeMie exposes list-price estimates, not the service's project spending.
+/* What a CLI reports for one run. Every CLI that reports a cost is taken, not only codemie: a subscription run
+   is still priced by the provider, and the row is marked as an estimate rather than service billing. */
 function cliEstimates(provider, response = {}) {
- if(provider!=="codemie")return [];
  const valid=v=>number(v)!==null&&number(v)>=0;
  const models=Object.entries(response.modelUsage||{}),total=number(response.total_cost_usd);
  const listed=models.filter(([,u])=>valid(u.costUSD)).map(([model,u])=>({model,canonicalModel:u.canonicalModel||model.replace(/\[1m\]$/, ""),cost:Number(u.costUSD)}));
  if(valid(total)&&(!listed.length||listed.length!==models.length||Math.abs(listed.reduce((s,r)=>s+r.cost,0)-total)>1e-8))return [{model:"CLI run (all models)",cost:total,unallocated:true}];
  return listed;
+}
+/* A provider that reports no cost of its own is priced from the published list: Anthropic as a bill, a Codex
+   subscription run as an estimate, since the subscription is what actually paid for it. */
+function priced(provider, model, usage) {
+ if(provider==="anthropic-api")return require("./anthropic-pricing").priceUsage(model,usage);
+ if(provider==="codex")return require("./codex-pricing").priceUsage(model,usage);
+ return usage;
 }
 function normalize(usage={}) {
  const estimated=number(usage.cost_usd??usage.gateway_cost??usage.cost)===null&&number(usage.estimated_cost_usd)!==null;
@@ -77,6 +85,13 @@ function parseUsage(files){
       if(estimate.unallocated){const key=provider+":"+entry.name+":estimate:"+(++sequence);records.set(key,{id:key,provider:record.provider||provider,model:estimate.model,time:Number.isFinite(time)?time:null,operation,input:0,output:0,cacheRead:0,cacheWrite:0,cost:estimate.cost,estimated:true,costOnly:true});}
       else {held[0].cost=estimate.cost;held[0].estimated=true;delete held[0].costCovered;}
      }
+     // The run's own usage is the provider's total for the turn. The streamed messages under-report it: a
+     // structured answer retried by the CLI shows two output tokens per message and thousands in the run.
+     const runUsage=normalize(record.response?.usage);
+     if(turn.length&&(runUsage.input||runUsage.output||runUsage.cacheRead||runUsage.cacheWrite)){
+      for(const row of turn){row.input=0;row.output=0;row.cacheRead=0;row.cacheWrite=0;}
+      Object.assign(turn[turn.length-1],{input:runUsage.input,output:runUsage.output,cacheRead:runUsage.cacheRead,cacheWrite:runUsage.cacheWrite});
+     }
      turnResponses.clear();pendingNative=true;continue;
     }
     const r=record.response||{},source=record.provider||provider,models=r.modelUsage&&typeof r.modelUsage==="object"?Object.entries(r.modelUsage):[];
@@ -90,7 +105,7 @@ function parseUsage(files){
    if(record.type==="vertex_provider_response"&&record.scope==="model_response"){
     hadResponses=true;
     const r=record.response||{},source=record.provider||provider,id=r.id||entry.name+":provider:"+(++sequence),key=source+":"+id;
-    const previous=records.get(key),usage=normalize(source==="anthropic-api"?require("./anthropic-pricing").priceUsage(r.model,r.usage):r.usage);
+    const previous=records.get(key),usage=normalize(priced(source,r.model,r.usage));
     records.set(key,{id:key,provider:source,operation,model:r.model||previous?.model||"Unknown model",time:Number.isFinite(time)?time:previous?.time,...usage,cost:usage.cost??previous?.cost??null});
     turnResponses.add(key);pending=key;continue;
    }
@@ -100,7 +115,7 @@ function parseUsage(files){
    const known=message.usage.generation_id?provider+":"+message.usage.generation_id:null;
    const matching=pending&&records.get(pending)?.model===message.model?pending:null;
    const key=known&&records.has(known)?known:matching||provider+":"+entry.name+":"+(message.id||++sequence);
-   const previous=records.get(key),usage=normalize(provider==="anthropic-api"?require("./anthropic-pricing").priceUsage(message.model,message.usage):message.usage);
+   const previous=records.get(key),usage=normalize(priced(provider,message.model,message.usage));
    if(previous&&!usage.input&&!usage.output&&!usage.cacheRead&&!usage.cacheWrite)for(const field of ["input","output","cacheRead","cacheWrite"])usage[field]=previous[field];
    records.set(key,{id:key,provider:previous?.provider||provider,operation:previous?.operation||operation,model:message.model||previous?.model||"Unknown model",time:previous?.time??(Number.isFinite(time)?time:null),...usage,cost:usage.cost??previous?.cost??null,...((usage.cost!=null?usage.estimated:previous?.estimated)?{estimated:true}:{}),...((previous?.costCovered||pendingEstimate)&&usage.cost==null?{costCovered:true}:{})});pending=null;pendingEstimate=false;
   }
@@ -128,7 +143,8 @@ function renderUsage(root,rows,range,aggregate){
  root.replaceChildren();
  const make=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
  const number=value=>Number(value||0).toLocaleString();
- const money=row=>row.known?(row.estimated?"≈ $":"$")+row.cost.toLocaleString("en-US",{maximumFractionDigits:6,useGrouping:false})+(row.missing?" (partial)":""):"—";
+ // A calculated price is marked with * and explained in the note below: it is list price, not a bill.
+ const money=row=>row.known?(row.estimated?"≈ $":"$")+row.cost.toLocaleString("en-US",{maximumFractionDigits:6,useGrouping:false})+(row.estimated?"*":"")+(row.missing?" (partial)":""):"—";
  const bar=make("div");bar.className="list-tools";
  for(const [key,label,all] of [["provider","Provider","All providers"],["operation","Activity","All activities"]]){
   const wrapper=make("label",label+" "),select=make("select");select.className="log-context";
@@ -142,7 +158,7 @@ function renderUsage(root,rows,range,aggregate){
  const totals=make("div");totals.className="totals";
  for(const [label,part] of [["LLM",result.costs.model],["Jev",result.costs.jev]])totals.appendChild(make("div",label+": "+number(part.input+part.output+part.cacheRead+part.cacheWrite)+" tokens · "+money(part)+" · missing cost: "+number(part.missing)));
  root.appendChild(totals);
- const note=make("p","Recorded usage from local logs. ≈ marks estimates from CodeMie CLI or Jev, not the service bill or project budget spending. Claude subscription estimates are excluded.");note.className="muted";root.appendChild(note);
+ const note=make("p","Recorded usage from local logs. ≈ and * mark a price calculated at API list rates or reported by a CLI, not the service bill or project budget spending: a subscription run is charged to the subscription, whatever its tokens are worth at list price.");note.className="muted";root.appendChild(note);
  for(const [title,data,model,subtotal] of [["LLM activities",result.activitiesByKind.model,false,result.costs.model],["Jev activities",result.activitiesByKind.jev,false,result.costs.jev],["By provider",result.providers,false,total],["By model",result.models,true,total]]){
   root.appendChild(make("h2",title));const scroll=make("div"),table=make("table"),head=make("tr");scroll.className="table-scroll";
   const sorts=root.usageSort||(root.usageSort={}),sort=sorts[title]||null;
@@ -162,11 +178,11 @@ function html(nonce){
  const dateMarkup=shared.slice(shared.indexOf('<div id="date-range"'),shared.indexOf('<div id="date-error"')).trim().replace('class="list-tools"','class="bar"');
  return String.raw`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'nonce-${nonce}';script-src 'nonce-${nonce}';"><style nonce="${nonce}">
 body{font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);color:var(--vscode-foreground);background:var(--vscode-editor-background);padding:16px}h1{font-size:20px}h2{font-size:16px;margin-top:22px}.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.bar label{display:flex;align-items:center;gap:5px}input,select{font:inherit;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,var(--vscode-panel-border));padding:3px 6px}input[type=text]{width:110px}button{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border:1px solid var(--vscode-button-border,transparent);padding:3px 10px;cursor:pointer;font:inherit}button:hover{background:var(--vscode-button-secondaryHoverBackground)}.muted{color:var(--vscode-descriptionForeground)}#error{color:var(--vscode-errorForeground)}.scroll{overflow:auto}table{border-collapse:collapse;width:100%}th,td{text-align:right;padding:7px 10px;border-bottom:1px solid var(--vscode-panel-border);white-space:nowrap}th{background:var(--vscode-editorWidget-background);position:sticky;top:0}th:first-child,td:first-child{text-align:left}td.model{text-align:left}#total{padding:12px;background:var(--vscode-editorWidget-background);border:1px solid var(--vscode-panel-border)}
-</style></head><body><h1>Usage &amp; Cost</h1><div class="bar"><button id="refresh">Refresh</button><button id="folder">Choose Folder…</button><button id="logs">Session Logs</button></div><p id="source" class="muted"></p><div class="bar"><label>Provider <select id="provider"><option value="">All providers</option></select></label><label>Activity <select id="operation"><option value="">All activities</option></select></label></div>${dateMarkup}<p id="error" role="alert"></p><div id="total"></div><p class="muted">Recorded usage from local logs. USD totals include reported costs and Anthropic token costs calculated at published list prices; missing costs are shown separately. CodeMie CLI and Jev estimates are marked ≈; these are not the service bill or project budget spending. Claude subscription estimates are excluded.</p><h2>LLM activities</h2><div id="activities" class="scroll"></div><h2>Jev activities</h2><div id="jev-activities" class="scroll"></div><h2>By provider</h2><div id="providers" class="scroll"></div><h2>By model</h2><div id="models" class="scroll"></div><script nonce="${nonce}">
+</style></head><body><h1>Usage &amp; Cost</h1><div class="bar"><button id="refresh">Refresh</button><button id="folder">Choose Folder…</button><button id="logs">Session Logs</button></div><p id="source" class="muted"></p><div class="bar"><label>Provider <select id="provider"><option value="">All providers</option></select></label><label>Activity <select id="operation"><option value="">All activities</option></select></label></div>${dateMarkup}<p id="error" role="alert"></p><div id="total"></div><p class="muted">Recorded usage from local logs. USD totals include reported costs and Anthropic and OpenAI token costs calculated at published list prices; missing costs are shown separately. A calculated or CLI-reported price is marked ≈ and *: it is what the tokens are worth at API list price, not the service bill or project budget spending, and a subscription run is paid for by the subscription.</p><h2>LLM activities</h2><div id="activities" class="scroll"></div><h2>Jev activities</h2><div id="jev-activities" class="scroll"></div><h2>By provider</h2><div id="providers" class="scroll"></div><h2>By model</h2><div id="models" class="scroll"></div><script nonce="${nonce}">
 const api=acquireVsCodeApi(),$=id=>document.getElementById(id);let rows=[];
 const costKind=${costKind.toString()};
 const aggregate=${aggregate.toString()};
-const n=value=>Number(value||0).toLocaleString(),money=row=>row.known?(row.estimated?'≈ $':'$')+row.cost.toLocaleString('en-US',{maximumFractionDigits:6,useGrouping:false})+(row.missing?' (partial)':''):'—';
+const n=value=>Number(value||0).toLocaleString(),money=row=>row.known?(row.estimated?'≈ $':'$')+row.cost.toLocaleString('en-US',{maximumFractionDigits:6,useGrouping:false})+(row.estimated?'*':'')+(row.missing?' (partial)':''):'—';
 const iso=input=>input.value;
 ${dateScript}
 const sorts={};

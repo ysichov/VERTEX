@@ -474,11 +474,16 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     let orchestratorRun = null;
     defineOrchestratorTools();
     function defineOrchestratorTools() {
-      Object.defineProperty(wrapped, "orchestratorTools", {value:async () => {
+      Object.defineProperty(wrapped, "orchestratorTools", {value:async (options = {}) => {
         orchestratorRun = null;
         const entry = servers().find(server => server.name === "ARC-1");
         if (!entry) throw new Error("Configure the ARC-1 MCP server before using VERTEX Orchestrator.");
+        // The orchestrator starts ARC-1 itself: prepare() skips the orchestrator toolset, so without this the
+        // start happens with no scene and no log entry, inside whatever status the caller last reported.
+        const cold = !isRunning(entry.name);
+        if (cold) options.onStarting?.({ name: entry.name, installing: needsInstall(entry.name) });
         const run = await ensure(entry.name);
+        if (cold) options.onReady?.({ name: entry.name, tools: run.tools.length });
         orchestratorRun = run;
         const names = new Set(own.schemas.map(tool=>tool.name));
         if (run.tools.some(tool=>names.has(tool.name))) throw new Error("VERTEX and ARC-1 have conflicting tool names.");

@@ -1127,6 +1127,13 @@ function markdown(text, target) {
           openResult.title = "Open the saved result in an editor; logging may mask or omit content";
           openResult.onclick = function () { vscode.postMessage({ action: "openToolResult", key: p.key, toolId: d.tool_id }); };
           target.appendChild(openResult);
+          // The saved result keeps only a placeholder where a source body was: offer the object itself beside it.
+          var read;
+          try { read = JSON.parse(text); } catch (e) { /* not a structured result */ }
+          if (read && typeof read === "object" && read.object_name && typeof read.source === "string"
+              && /^\[\d+ characters, not logged/.test(read.source)) {
+            objectLinks(target, [{ object_name: read.object_name, object_type: read.object_type }]);
+          }
         }
         if (window.vertexCanOpenBashOutput && d.type === "tool result" && d.tool_id &&
             (p.details || []).some(function (call) { return call.type === "tool" && call.name === "Bash" && call.tool_id === d.tool_id; })) {
@@ -1586,6 +1593,13 @@ function markdown(text, target) {
         inspector.appendChild(el("p","muted",node.label||node.title));
         var target=node.filePath ? {path:node.filePath,kind:"file"} : node.objectName ? {object_name:node.objectName} : node.systemPath ? {path:node.systemPath,kind:"file"} : null;
         if(target) objectLinks(inspector,[target]);
+        // The result this card measured, where the log holds it: the same read-only view the Logs list opens.
+        if(node.toolId && node.promptKey){
+          var openResultCard=el("button","recording-link","Open tool result");
+          openResultCard.type="button";openResultCard.title="Opens the recorded result of this call";
+          openResultCard.onclick=function(){vscode.postMessage({action:"openToolResult",key:node.promptKey,toolId:node.toolId});};
+          inspector.appendChild(openResultCard);
+        }
         if(node.kind==="system" && /^(host|code|build|agent)$/.test(node.systemKey||"")){
           var source=el("button","recording-link review-file","Open system prompt source");
           source.type="button";source.title="Opens the block in the extension's chat.js that builds this part";

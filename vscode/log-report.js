@@ -939,8 +939,10 @@ function open(vscode, options = {}, context) {
         const call = prompt?.details.find(detail => detail.type === "tool" && detail.tool_id === toolId);
         const result = call && prompt.details.find(detail => detail.type === "tool result" && detail.tool_id === toolId);
         if (!toolId || !result || typeof result.text !== "string") throw new Error("This tool result is not available in the session log.");
-        const document = await vscode.workspace.openTextDocument({ language: "plaintext", content: result.text });
-        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
+        // The read-only vertex-source snapshot the Request context panel uses: a log result is for reading, and an
+        // untitled buffer asks to be saved when it is closed.
+        await vscode.commands.executeCommand("vertex.openContextSnapshot", result.text,
+          (call.name || "tool") + " result", "plaintext", "txt");
       } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
     }
     if (message?.action === "openBashOutput") {
@@ -967,9 +969,11 @@ function open(vscode, options = {}, context) {
         } else {
           if (typeof data.stdout !== "string" && typeof data.stderr !== "string") throw new Error("No Bash output was saved in this session log.");
           const note = data.output_truncated || data.log_error ? "Recorded output is partial.\n\n" : "Recorded output may be sanitized or limited by logging settings.\n\n";
-          document = await vscode.workspace.openTextDocument({ language: "plaintext", content: note + "stdout:\n" + (data.stdout || "") + "\n\nstderr:\n" + (data.stderr || "") });
+          await vscode.commands.executeCommand("vertex.openContextSnapshot",
+            note + "stdout:\n" + (data.stdout || "") + "\n\nstderr:\n" + (data.stderr || ""), "Bash output", "plaintext", "txt");
+          return;
         }
-        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
+        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preview: true });
       } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
     }
     if (message?.action === "openObject") {

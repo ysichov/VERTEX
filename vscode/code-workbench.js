@@ -1271,8 +1271,8 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     const document = await vscode.workspace.openTextDocument(uri);
     return vscode.languages.setTextDocumentLanguage(document, language);
   }
-  context.subscriptions.push(vscode.commands.registerCommand("vertex.openContextSnapshot", async (content, title, language) => {
-    const document = await snapshot(content, title, language);
+  context.subscriptions.push(vscode.commands.registerCommand("vertex.openContextSnapshot", async (content, title, language, extension) => {
+    const document = await snapshot(content, title, language, extension);
     return vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true, preview: true });
   }));
   async function sourceDocument(repo, args) {

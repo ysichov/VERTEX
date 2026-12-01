@@ -59,7 +59,7 @@ test('CodeMie streamed CLI estimates match canonical models once without doublin
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('reported CodeMie costs take precedence over list-price CLI estimates; subscription costs stay excluded',()=>{
+test('reported CodeMie costs take precedence over list-price CLI estimates; a subscription run is kept as an estimate',()=>{
  for(const provider of ['codemie','claude']){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-cost-source-'));
   try{
@@ -67,10 +67,52 @@ test('reported CodeMie costs take precedence over list-price CLI estimates; subs
    log.providerResponse({provider,scope:'model_response',response:{id:'a',model:'m',usage:{input_tokens:10,output_tokens:2,...(provider==='codemie'?{cost_usd:0.3}:{})}}});
    log.assistant({model:'m',usage:{input_tokens:10,output_tokens:2,...(provider==='codemie'?{cost_usd:0.3}:{})},text:'answer'});
    log.providerResponse({provider,scope:'cli_run',response:{total_cost_usd:9,modelUsage:{m:{costUSD:9}}}});
-   const total=usage.aggregate(usage.readUsage(root).rows).total;assert.equal(total.cost,provider==='codemie'?0.3:0);assert.equal(total.estimated,0);
-   const session=require('../log-report').readSessions(root).sessions[0];assert.equal(session.usage.cost,provider==='codemie'?0.3:undefined);
+   // A reported cost wins over the CLI's own figure; without one the run's figure is kept, marked as an estimate.
+   const total=usage.aggregate(usage.readUsage(root).rows).total;assert.equal(total.cost,provider==='codemie'?0.3:9);assert.equal(total.estimated,provider==='codemie'?0:1);
+   const session=require('../log-report').readSessions(root).sessions[0];assert.equal(session.usage.cost,provider==='codemie'?0.3:9);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
  }
+});
+
+test('a CLI run is counted with the tokens the provider reports, not the streamed parts',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-run-tokens-'));
+ try{
+  const log=require('../session-log').create(root,'claude','20261114_100000',{questions:true});log.user('question');
+  // What the stream shows for a structured answer the CLI had to retry, and what the finished run reports.
+  for(const id of ['a','b','c'])log.providerResponse({provider:'claude',scope:'model_response',
+   response:{id,model:'m',usage:{input_tokens:2,output_tokens:2,cache_read_input_tokens:100,cache_creation_input_tokens:10}}});
+  log.providerResponse({provider:'claude',scope:'cli_run',response:{subtype:'error_max_structured_output_retries',is_error:true,
+   usage:{input_tokens:10,output_tokens:6365,cache_read_input_tokens:103141,cache_creation_input_tokens:30113}}});
+  const total=usage.aggregate(usage.readUsage(root).rows).total;
+  assert.equal(total.output,6365);assert.equal(total.input,10);
+  assert.equal(total.cacheRead,103141);assert.equal(total.cacheWrite,30113);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('Codex tokens are priced at OpenAI list rates as an estimate, with the long-context tier and unknown models left alone',()=>{
+ const price=require('../codex-pricing');
+ // Short context: 100k uncached input, 50k cached, 10k output at gpt-6.1-sol's $2 / $0.10 / $10.
+ const short=price.priceUsage('gpt-6.1-sol',{input_tokens:150000,cached_input_tokens:50000,output_tokens:10000});
+ assert.equal(Number(short.estimated_cost_usd.toFixed(6)),0.305);
+ assert.equal(short.cost_usd,undefined);
+ assert.equal(short.cost_source,'openai_list_price');
+ // Above the short-context limit the same call is priced at the long-context rates ($4 / $0.20 / $15).
+ const long=price.priceUsage('gpt-6.1-sol',{input_tokens:300000,cached_input_tokens:50000,output_tokens:10000});
+ assert.equal(Number(long.estimated_cost_usd.toFixed(6)),1.16);
+ // A model with no published rate, or a reported cost, is returned untouched: no invented money.
+ assert.equal(price.priceUsage('gpt-6-astra',{input_tokens:10,cached_input_tokens:0,output_tokens:10}).estimated_cost_usd,undefined);
+ assert.equal(price.priceUsage('gpt-6-luna',{input_tokens:10,cached_input_tokens:20,output_tokens:10}).estimated_cost_usd,undefined);
+ assert.equal(price.priceUsage('gpt-6-luna',{input_tokens:10,cached_input_tokens:0,output_tokens:10,cost_usd:3}).estimated_cost_usd,undefined);
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-codex-price-'));
+ try{
+  const log=require('../session-log').create(root,'codex','20261114_100000',{questions:true});log.user('question');
+  log.providerResponse({provider:'codex',scope:'model_response',response:{id:'a',model:'gpt-6-luna',
+   usage:{input_tokens:1000000,cached_input_tokens:0,output_tokens:1000000}}});
+  const report=usage.aggregate(usage.readUsage(root).rows);
+  // A million input tokens is past the short-context limit, so the long-context rates apply: $0.20 + $0.75.
+  assert.equal(Number(report.total.cost.toFixed(6)),0.95);
+  assert.equal(report.total.estimated,1);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
 test('CodeMie aggregate-only estimates and Jev estimates are labeled without being treated as bills',()=>{

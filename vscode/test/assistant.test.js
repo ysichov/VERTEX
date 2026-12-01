@@ -224,6 +224,37 @@ test("Claude's thinking is recorded at block stop before its completed model mes
   assert.deepEqual(order, ["thinking: Found the markup; checking logs.js.", "text: Now the notes.", "model m1"]);
 });
 
+test("the blocks of one streamed message are reported as one model response", async () => {
+  const seen = [];
+  const spawn = spawner(call => {
+    const send = event => call.child.stdout.emit("data", JSON.stringify(event) + "\n");
+    const usage = { input_tokens: 2, output_tokens: 7 };
+    // Claude Code sends an assistant event per content block of the same message.
+    send({ type: "assistant", message: { id: "m1", usage, content: [{ type: "text", text: "Reading." }] } });
+    send({ type: "assistant", message: { id: "m1", usage, content: [{ type: "tool_use", id: "t1", name: "Read", input: {} } ] } });
+    send({ type: "assistant", message: { id: "m2", usage: { input_tokens: 2, output_tokens: 9 }, content: [{ type: "text", text: "Done." }] } });
+    send({ type: "result", subtype: "success", is_error: false, structured_output: PLAN, modelUsage: {} });
+    call.child.emit("close", 0);
+  });
+  await assistant.ask(common(spawn, "claude", { onProgress() {},
+    onProviderResponse: event => { if (event.scope === "model_response") seen.push(event.response.id); } }));
+  assert.deepEqual(seen, ["m1", "m2"]);
+});
+
+test("a changed usage on the same streamed message is still reported", async () => {
+  const seen = [];
+  const spawn = spawner(call => {
+    const send = event => call.child.stdout.emit("data", JSON.stringify(event) + "\n");
+    send({ type: "assistant", message: { id: "m1", usage: { input_tokens: 2, output_tokens: 7 }, content: [{ type: "text", text: "Reading." }] } });
+    send({ type: "assistant", message: { id: "m1", usage: { input_tokens: 2, output_tokens: 31 }, content: [{ type: "text", text: "Reading." }] } });
+    send({ type: "result", subtype: "success", is_error: false, structured_output: PLAN, modelUsage: {} });
+    call.child.emit("close", 0);
+  });
+  await assistant.ask(common(spawn, "claude", { onProgress() {},
+    onProviderResponse: event => { if (event.scope === "model_response") seen.push(event.response.usage.output_tokens); } }));
+  assert.deepEqual(seen, [7, 31]);
+});
+
 test("a streamed tool start closes and records the preceding reasoning segment", async () => {
   const steps = [];
   const spawn = spawner(call => {

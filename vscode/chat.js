@@ -538,7 +538,15 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         return mode==="both" ? { mode:"both", folder:workDir, system, client }
           : workDir ? { mode: "folder", folder: workDir } : { mode: "sap", system, client };
       };
-      const webDecision = options.webDecision || (typeof options.web === "boolean" ? null : await require("./web-intent").decide(vscode, prompt, { signal: turn.controller.signal, turnId, context: heldIn() }));
+      // A bare object name is answered from SAP without a model, so asking Jev about a web search would only cost
+      // tokens. A plain word is not certain: it reaches the model when the system knows nothing by that name.
+      const sapConfigured = vscode.workspace.getConfiguration("vertex").get("systems", null);
+      const namedObject = directSearch.objectRequest(prompt);
+      const answeredFromSap = !!namedObject && namedObject.word !== true
+        && (mode === "sap" || mode === "both") && (!Array.isArray(sapConfigured) || sapConfigured.length > 0)
+        && !(Array.isArray(options.images) && options.images.length);
+      const webDecision = options.webDecision || (typeof options.web === "boolean" || answeredFromSap ? null
+        : await require("./web-intent").decide(vscode, prompt, { signal: turn.controller.signal, turnId, context: heldIn() }));
       const webRequested = webDecision ? webDecision.web : options.web;
       const logWebDecision = log => { if (webDecision) log?.decision?.({ web_intent: webDecision }, true); };
       const selectedAssistant = options.assistant || subscriptionProvider(vscode);
@@ -666,6 +674,8 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       // Only a screenshot attached to this message turns a bare name into a screenshot question.
       const request = hasSap && !currentImages.length && directSearch.objectRequest(prompt);
       let text = null, choices = [];
+      // The search runs before the log exists; its calls are replayed into the log once it does.
+      const directCalls = [];
       const navigation = null;
       if (request) {
         // No model for a bare object name: search the system and open it.
@@ -674,8 +684,8 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         // VERTEX window, and the reader opens it there if that is what they
         // want.
         text = await directSearch.answer(request.query, {
-          search: async args => { const value=await codeTools.execute("search_sap_objects",args);taskEvidence.record("search_sap_objects",args,value);return value; },
-          open: async args => { const value=await codeTools.execute("open_sap_object",args);taskEvidence.record("open_sap_object",args,value);return value; },
+          search: async args => { const value=await codeTools.execute("search_sap_objects",args);taskEvidence.record("search_sap_objects",args,value);directCalls.push({name:"search_sap_objects",args,result:value});return value; },
+          open: async args => { const value=await codeTools.execute("open_sap_object",args);taskEvidence.record("open_sap_object",args,value);directCalls.push({name:"open_sap_object",args,result:value});return value; },
           choices: found => { choices = found; }, word: request.word === true
         });
         if (superseded()) return replaced();
@@ -688,6 +698,9 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         logWebDecision(log);
         log?.setOperation("Chat"); log?.setTurnId(turnId); log?.user(prompt.trim());
         if(directTopic)log?.routing({status:"routed",basis:"navigation",topic:directTopic});
+        // Without this the answer stands in the log and in Flow with no record of the search that produced it.
+        for(const call of directCalls){const toolId=log?.toolUse(call.name,call.args);
+          if(toolId)log?.toolResult(toolId,{content:[{type:"text",text:JSON.stringify(call.result)}]});}
         const checked=await finishTask(text,log);
         if(superseded())return replaced();
         text=checked.answer;
@@ -1311,8 +1324,19 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         if(modelCapabilities?.tools===false)throw new Error("Select a tool-capable executor for VERTEX Orchestrator.");
         // Refuse before starting ARC-1: a missing decision model must not cost an MCP server start.
         const jevConnection = await require("./orchestrator-plan").connect(vscode);
+        let arcStarted = 0;
+        const candidates = hasSap ? await codeTools.orchestratorTools({
+          onStarting: ({name,installing}) => {
+            arcStarted = Date.now();
+            log?.orchestration({kind:"mcp_start",server:name,installing:!!installing});
+            reportProgress({status:(installing?"Installing ":"Starting ")+"MCP server "+name+"…",kind:installing?"install":"start",subject:name});
+          },
+          onReady: ({name,tools}) => {
+            log?.orchestration({kind:"mcp_started",server:name,tools,elapsedMs:arcStarted?Date.now()-arcStarted:null});
+            reportProgress({status:"MCP server "+name+" is ready.",kind:"thinking"});
+          }
+        }) : [];
         reportProgress({status:"Selecting tools with Jev…"});
-        const candidates = hasSap ? await codeTools.orchestratorTools() : [];
         const available = candidates.filter(tool => sapDebugger || !/^debug_/.test(tool.name));
         const requiredTools=matchedSkill?.requiredTools || [];
         const missingRequiredTools=requiredTools.filter(name=>!available.some(tool=>tool.name===name));

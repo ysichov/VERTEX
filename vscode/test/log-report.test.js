@@ -596,12 +596,13 @@ test("Bash result links open only the associated recorded output", async () => {
     const relative = path.relative(path.join(__dirname, "../resources"), String(file));
     return fs.readFileSync(!relative.startsWith("..") && !path.isAbsolute(relative) ? path.join(__dirname, "../../org.vertex.abap.ui/resources", relative) : file, ...args);
   } };
-  let receive, dispose; const opened = [], errors = [], posted = [];
+  let receive, dispose; const opened = [], errors = [], posted = [], snapshots = [];
   const panel = { webview: { postMessage: async m => { posted.push(m); return true; }, onDidReceiveMessage: fn => { receive = fn; } }, onDidDispose: fn => { dispose = fn; } };
   const vscode = { ViewColumn: { Beside: 2 }, Uri: { file: file => ({ file }) }, workspace: {
     getConfiguration: () => ({ get: (key, fallback) => key === "logPath" ? root : fallback }),
     openTextDocument: async input => { opened.push(input); return input; }
-  }, window: { createWebviewPanel: () => panel, showTextDocument: async () => {}, showErrorMessage: message => errors.push(message) } };
+  }, commands: { executeCommand: async (command, content, title, language, extension) => { snapshots.push({ command, content, title, language, extension }); } },
+    window: { createWebviewPanel: () => panel, showTextDocument: async () => {}, showErrorMessage: message => errors.push(message) } };
   const sandbox = { module: { exports: {} }, __dirname: path.join(__dirname, ".."), require: name => name === "fs" ? fakeFs :
     name === "./usage-report" ? { ...realRequire(name), browserEngine: () => "" } : name === "./review-jev" ? { enabled: () => false } : realRequire(name),
     setInterval: () => 1, clearInterval() {} };
@@ -610,14 +611,16 @@ test("Bash result links open only the associated recorded output", async () => {
     sandbox.module.exports.open(vscode); await receive({ action: "ready" });
     const key = posted.at(-1).report.sessions[0].prompts[0].key;
     await receive({ action: "openBashOutput", key, toolId: "short" });
-    assert.match(opened[0].content, /hello\nworld\n\nstderr:\nwarning/);
-    await receive({ action: "openBashOutput", key, toolId: "large" }); assert.equal(opened[1].file, outputFile);
-    await receive({ action: "openBashOutput", key, toolId: "partial" }); assert.match(opened[2].content, /partial/);
-    await receive({ action: "openToolResult", key, toolId: "short" }); assert.match(opened[3].content, /hello/);
+    // Recorded text opens as a read-only snapshot; only a saved output file opens as a file.
+    assert.equal(snapshots[0].command, "vertex.openContextSnapshot");
+    assert.match(snapshots[0].content, /hello\nworld\n\nstderr:\nwarning/);
+    await receive({ action: "openBashOutput", key, toolId: "large" }); assert.equal(opened[0].file, outputFile);
+    await receive({ action: "openBashOutput", key, toolId: "partial" }); assert.match(snapshots[1].content, /partial/);
+    await receive({ action: "openToolResult", key, toolId: "short" }); assert.match(snapshots[2].content, /hello/);
     await receive({ action: "openToolResult", key, toolId: "missing" });
     await receive({ action: "openBashOutput", key, toolId: "unsafe" });
     await receive({ action: "openBashOutput", key, toolId: "missing" });
-    assert.equal(opened.length, 4); assert.equal(errors.length, 3);
+    assert.equal(opened.length, 1); assert.equal(snapshots.length, 3); assert.equal(errors.length, 3);
   } finally { dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

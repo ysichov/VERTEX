@@ -509,6 +509,7 @@ async function ask(options) {
         options.onProgress({ status, kind: scene });
       }
     };
+    const reportedMessages = new Map();
     const onData = streaming ? function (chunk) {
       pending += chunk;
       let end;
@@ -520,7 +521,13 @@ async function ask(options) {
         if (["assistant", "user", "result"].includes(event.type)) flushStreamNote();
         if (event.type === "result") { resultEvent = event; }
         if (event.type === "assistant" && event.message && options.onProviderResponse) {
-          options.onProviderResponse({ provider: options.assistant, scope: "model_response", response: event.message });
+          // Claude Code sends one assistant event per content block of the same message: text, then a tool call.
+          // They carry the same id and the same usage, so reporting each one records the round several times.
+          const id = event.message.id, usage = JSON.stringify(event.message.usage || null);
+          if (!id || reportedMessages.get(id) !== usage) {
+            if (id) reportedMessages.set(id, usage);
+            options.onProviderResponse({ provider: options.assistant, scope: "model_response", response: event.message });
+          }
         }
 
         // Claude Code's own steps - Read, Edit, Bash and the rest - for the session log: the call, then its result.

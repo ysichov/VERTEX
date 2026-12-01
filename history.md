@@ -4766,3 +4766,23 @@ Object Navigator can browse a UI5 application's BSP files, show its UI5 ID and o
 
 The standalone VERTEX MCP server can connect to SAP again for BSP resources and transport reviews after the authentication changes.
 
+
+# 2026-12-01
+
+Orchestrator requests now show the MCP server start animation and status while ARC-1 starts, instead of showing the Jev tool-selection status for the whole wait.
+
+A tool result or Bash output opened from the log is read only and no longer asks to be saved when it is closed.
+
+A tool card in Flow opens the recorded result of a call made in that prompt, and no longer offers to open an object when the card is named after its tool.
+
+A read whose source body the log does not keep offers the object itself beside its recorded result, so the current source can be opened from the log.
+
+An object search answered without a model now appears in the log and in Flow as the search it ran, not as an answer out of nowhere.
+
+A request that is only an object name no longer spends a decision call on whether it needs a web search.
+
+One reply from Claude Code is recorded once, so the log and Flow no longer repeat a round for each part of the same message.
+
+Token counts and cost now follow what a CLI reports for the whole run, including a run that ended in an error, instead of the much smaller numbers its streamed parts carry. A subscription run appears as an estimate (≈ $), not as a service bill.
+
+Codex usage is costed at OpenAI's published list prices, with the long-context rates above 272K input tokens. A calculated price carries a * and the note under the totals says it is list price, not a bill; a model with no published rate stays without a cost instead of being guessed.

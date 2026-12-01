@@ -321,7 +321,7 @@
         const result = resultOf(d), input = d.input || {};
         if (!Number.isSafeInteger(result?.resultBytes) || result.resultBytes <= 0) return null;
         const path = input.file_path || input.path || "";
-        return { name: input.object_name || path || d.name || "Tool result", bytes: result.resultBytes, tool: String(d.name || ""), current: true,
+        return { name: input.object_name || path || d.name || "Tool result", bytes: result.resultBytes, tool: String(d.name || ""), current: true, tool_id: String(d.tool_id),
           ...(input.object_name ? { object_name: String(input.object_name) } : {}), ...(input.object_type ? { object_type: String(input.object_type) } : {}),
           ...(path ? { path: String(path) } : {}) };
       }).filter(Boolean);
@@ -978,7 +978,9 @@
             if (messages.length) messages.forEach((b, i) => cards.push({ group: "conversation", key: "msg:" + (b.sourcePromptNumber || "") + ":" + b.role + ":" + i, kind: "message", name: (b.role === "user" ? "Question" : "Answer") + (b.sourcePromptNumber ? " · prompt " + b.sourcePromptNumber : ""), sub: String(b.preview || "").replace(/\s+/g, " ").slice(0, 90), bytes: Math.round(Number(b.estimatedTokens || 0) * 4 * scale), accent: color(colors.answer), block: b }));
             else if (c.messageBytes) cards.push({ group: "conversation", key: "qa", kind: "message", name: "Questions and answers", sub: "conversation history", bytes: c.messageBytes, accent: color(colors.answer) });
             const merged = new Map();
-            (c.files || []).forEach(f => { const k = "file:" + (f.path || f.name); const m = merged.get(k); if (m) { m.bytes += f.bytes; m.reads++; } else merged.set(k, { group: "tools", key: k, kind: "file", name: base(f.name), full: f.path || f.name, sub: [f.object_type, f.tool, f.current ? "this prompt" : ""].filter(Boolean).join(" · ") || "tool result", bytes: f.bytes, reads: 1, accent: palette[hash(f.path || f.name) % palette.length], object: f.path || /^[a-z]:[\\/]|^[\\/]/i.test(String(f.name)) ? { path: f.path || f.name, kind: "file" } : { object_name: f.object_name || f.name, ...(f.object_type ? { object_type: f.object_type } : {}) } }); });
+            (c.files || []).forEach(f => { const k = "file:" + (f.path || f.name); const m = merged.get(k); if (m) { m.bytes += f.bytes; m.reads++; } else merged.set(k, { group: "tools", key: k, kind: "file", name: base(f.name), full: f.path || f.name, sub: [f.object_type, f.tool, f.current ? "this prompt" : ""].filter(Boolean).join(" · ") || "tool result", bytes: f.bytes, reads: 1, accent: palette[hash(f.path || f.name) % palette.length], toolId: f.tool_id || "",
+              // A card named after its tool carries no object: offering to open an object of that name opens nothing.
+              object: f.path || /^[a-z]:[\\/]|^[\\/]/i.test(String(f.name)) ? { path: f.path || f.name, kind: "file" } : f.object_name ? { object_name: f.object_name, ...(f.object_type ? { object_type: f.object_type } : {}) } : null }); });
             [...merged.values()].sort((a, b) => b.bytes - a.bytes).forEach(card => cards.push(card));
             const saved = r && !r.skill ? Number(r.estimatedSavedTokens || 0) * 4 : 0;
             const left = (r?.blocks || []).filter(b => !b.included);
@@ -1062,6 +1064,7 @@
             const sizeNote = kb(card.bytes) + (row.sent ? " · " + (100 * card.bytes / row.sent).toFixed(1) + "% of what prompt " + row.number + " sent" : "");
             if (card.kind === "file") el.onclick = () => choose(row.prompt, { kind: "file", title: card.name, label: (card.full || card.name) + " · " + sizeNote + (card.reads > 1 ? " · read " + card.reads + "×" : ""),
               filePath: card.object?.path || "", objectName: card.object?.object_name || "",
+              toolId: card.toolId || "", promptKey: row.prompt.key,
               open: card.object && options.openObject ? () => options.openObject(card.object) : null, state: "recorded" }, el);
             else if (card.kind === "message") el.onclick = () => {
               const source = sourcePromptOf(row, card.block);

@@ -979,6 +979,37 @@ test("a bare object name is searched and opened without a model", async (t) => {
   assert.equal(asked.mock.callCount(), 0);
 });
 
+test("a search answered without a model is logged as the tool call it made", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-direct-log-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.mock.method(assistant, "ask", async () => { throw new Error("no model expected"); });
+  let webAsked = 0;
+  t.mock.method(require("../web-intent"), "decide", async () => { webAsked++; return { web: false, status: "decided" }; });
+  const tools = { schemas: [], instructions: "", editorContext: () => null,
+    execute: async (tool, args) => tool === "open_sap_object" ? { opened: true }
+      : { system: "QAS / DEV / 100", objects: args.query === "Z*TRANS*"
+        ? [{ object_name: "Z_TEXT_AI_TRANSLATOR", object_type: "PROG", package: "Z_OTR_AI_TRANSLATOR" },
+          { object_name: "Z_CDS_AI_TRANSLATOR", object_type: "PROG", package: "Z_OTR_AI_TRANSLATOR" }]
+        : [], truncated: false } };
+  const vscode = fakeVscode({ provider: "claude-subscription", contextMode: "sap", logPath: root,
+    "log.questions": true, "log.answers": true, "log.tools": true, "log.toolResults": true });
+  const answered = await chat.create(vscode, tools, { start: async () => { throw new Error("no server expected"); } })("Z*trans*");
+  assert.equal(answered.direct, true);
+  const file = fs.readdirSync(path.join(root, "claude_compatible")).find(name => name.startsWith("claude_"));
+  const records = fs.readFileSync(path.join(root, "claude_compatible", file), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const parts = record => Array.isArray(record.message?.content) ? record.message.content : [];
+  const use = records.find(record => parts(record).some(part => part.type === "tool_use"));
+  const result = records.find(record => parts(record).some(part => part.type === "tool_result"));
+  assert.equal(use.message.content[0].name, "search_sap_objects");
+  assert.equal(use.message.content[0].input.query, "Z*TRANS*");
+  assert.match(JSON.stringify(result.message.content[0].content), /Z_TEXT_AI_TRANSLATOR/);
+  // The call is recorded before the answer it produced.
+  const answerAt = records.findIndex(record => parts(record).some(part => part.type === "text"));
+  assert.ok(records.indexOf(use) < answerAt && records.indexOf(result) < answerAt);
+  // An answer that never reaches a model needs no web-search decision.
+  assert.equal(webAsked, 0);
+});
+
 test("a name pattern with one result opens it without asking again", async () => {
   const direct = require("../direct-search");
   const opened = [], choices = [];
