@@ -923,19 +923,32 @@
         run.summary = parts.join(" · ");
       }
       const stepPositions = new Map();
-      const stepHeight = node => {
-        const row = stepNodes.indexOf(node), paragraphs = thinkingParagraphs.get(row);
+      // A preview span wraps at ~42 characters and is clamped by CSS (.flow-step-preview: 5 lines, .model: 7).
+      const previewLines = (text, clamp) => Math.min(clamp, String(text).split("\n")
+        .reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 42)), 0));
+      const stepHeight = (node, nodeRow, containing) => {
+        const row = nodeRow === undefined ? stepNodes.indexOf(node) : nodeRow, paragraphs = thinkingParagraphs.get(row);
         const run = stepRuns.find(item => item.rows[0] === row);
         const summaryHeight = run?.summary ? 42 + 14 * Math.ceil(run.summary.length / 36) : 75;
         if (paragraphs) return Math.max(summaryHeight, 75, 34 + paragraphs.reduce((height, text) => height + 14 * Math.ceil(text.length / 42) + 8, 0) + (run?.summary ? 14 * Math.ceil(run.summary.length / 36) : 0));
         if (node.toolCommand) return Math.max(124, 44 + node.toolCommand.split("\\n").reduce((height, line) => height + 14 * Math.ceil(line.length / 34), 0));
-        return Math.max(summaryHeight, node.metrics ? 100 : 75);
+        // The card also draws preview text; without counting it the fixed height cuts the last lines in half.
+        const toolCount = node.kind === "model"
+          ? node.toolCount || (containing && row === containing.rows[0] ? containing.rows.filter(toolRow => stepNodes[toolRow]?.kind === "tool").length : 0)
+          : 0;
+        let preview = 0;
+        if (node.usagePreview?.length) preview += 14 * previewLines(node.usagePreview.join("\n"), 5) + 8;
+        if (node.preview && !toolCount && (node.kind === "model" || node.kind === "answer" || node.kind === "request"
+          || node.kind === "user" || node.kind === "user_interjection" || node.title === "Response"))
+          preview += 14 * previewLines(node.preview, node.kind === "model" ? 7 : 5) + 8;
+        return Math.max(summaryHeight, node.metrics ? 100 : 75,
+          preview ? 34 + preview + (node.metrics ? 24 : 0) + (run?.summary ? 14 * Math.ceil(run.summary.length / 36) : 0) : 0);
       };
       stepRuns.forEach((run, column) => {
         let y = run.vertexRound === 0 ? 151 : 52;
         run.rows.forEach(row => {
           stepPositions.set(row, { column, y, side: run.side });
-          y += stepHeight(blocks[0][row]) + 24;
+          y += stepHeight(blocks[0][row], row, run) + 24;
         });
         run.bottom = y;
       });
@@ -1212,7 +1225,7 @@
             ? roundRun.rows.filter(toolRow => stepNodes[toolRow]?.kind === "tool").length
             : node.toolCount || (row === roundRun?.rows[0] ? roundRun.rows.filter(toolRow => stepNodes[toolRow]?.kind === "tool").length : 0);
           const compactRound = stepView && node.kind === "model" && effectiveToolCount > 0;
-          const blockWidth = stepView ? 260 : 236, left = stepView ? 10 + stepPosition.column * stepWidth : 12, blockHeight = stepView ? stepHeight(node) : nodeHeight(node);
+          const blockWidth = stepView ? 260 : 236, left = stepView ? 10 + stepPosition.column * stepWidth : 12, blockHeight = stepView ? stepHeight(node, row, roundRun) : nodeHeight(node);
           const stepY = stepView ? stepPosition.y : y;
           if (!stepView) cursorY += blockHeight + (view === "steps" && node.kind === "note" ? 8 : 24);
           if (view === "steps" && (node.kind === "note" || node.kind === "tool" || node.kind === "model")) {
@@ -1246,7 +1259,7 @@
               const nextPosition = stepPositions.get(nextRow);
               const entersRoundZero = nextPosition.column !== stepPosition.column && stepRuns[nextPosition.column]?.vertexRound === 0;
               const nextLeft = 10 + nextPosition.column * stepWidth, nextY = entersRoundZero ? 52 : nextPosition.y;
-              const nextHeight = entersRoundZero ? 75 : stepHeight(recordedStages[nextRow]);
+              const nextHeight = entersRoundZero ? 75 : stepHeight(recordedStages[nextRow], nextRow, stepRuns[nextPosition.column]);
               // DOM connectors survive the accessible/WebGL fallback and follow the world zoom.
               const connection = make("div", "flow-connection");
               connection.setAttribute("aria-hidden", "true");

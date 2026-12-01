@@ -1443,6 +1443,31 @@ test('Other MCP modes do not invoke JSON planning or Jev selection',async t=>{
  assert.equal((await ask('user question')).answer,'done');ask.dispose();
 });
 
+test('A selected folder keeps its own tools fixed for Jev, beside the SAP set',async t=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-folder-baseline-'));
+ t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+ const router=require('../orchestrator-plan');
+ let fixed=null,offered=null;
+ t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
+ t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
+ t.mock.method(router,'select',async(_v,_task,_c,tools,options)=>{
+  fixed=options.requiredTools;offered=tools.map(tool=>tool.name);
+  return {tools:tools.filter(tool=>tool.name==='read_evidence'),executionMode:'direct',model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}};
+ });
+ t.mock.method(compatible,'ask',async()=>({plan:{answer:'done',navigation:null,build_command:''},model:'weak'}));
+ const vscode=fakeVscode({provider:'openrouter-api',model:'weak',contextMode:'both'});
+ vscode.workspace.workspaceFolders=[{uri:{scheme:'file',fsPath:folder}}];
+ vscode.Uri={file:fsPath=>({fsPath,scheme:'file'})};
+ const ask=chat.create(vscode,routingTools(),null,{get:async()=>null});
+ try{
+  await ask('user question',{contextMode:'both'});
+  for(const name of ['Read','Glob','Grep','Edit','Write','Bash']){
+   assert.ok(offered.includes(name),name+' is a candidate');
+   assert.ok(fixed.includes(name),name+' is fixed for the folder request');
+  }
+ }finally{await ask.dispose();}
+});
+
 test('saved historical screenshots keep file references without attaching their bytes',async t=>{
  let received;t.mock.method(assistant,'ask',async options=>{received=options;return{plan:{answer:'Reference only'},model:'test'};});
  const ask=chat.create(fakeVscode({provider:'claude-subscription',model:'test'}),{schemas:[],instructions:'',editorContext:()=>null},{start:async()=>({url:'http://127.0.0.1:1/mcp'}),token:'t'});

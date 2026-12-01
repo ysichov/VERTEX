@@ -660,7 +660,7 @@ async function ask(options) {
                       + " seconds and was stopped.");
     }
     const answer=claudeLike(options.assistant)
-      ? readClaude(streaming ? { ...result, stdout: resultEvent ? JSON.stringify(resultEvent) : result.stdout } : result, lastText)
+      ? readClaude(streaming ? { ...result, stdout: resultEvent ? JSON.stringify(resultEvent) : result.stdout } : result, lastText, options.proseAnswer === true)
       : readCodex(result, command.answerFile,options.model);
     if(options.assistant==="codex"&&answer.usage&&options.onModelCall){
       const responses=codexUsage(result,options.model).responses;
@@ -697,7 +697,9 @@ function claudeCommand(options, dir) {
   const nativeWebTools = options.nativeWebSearch ? ["WebSearch", "WebFetch"] : [];
   const args = [
     "-p", "--output-format", options.onProgress ? "stream-json" : "json",
-    "--json-schema", JSON.stringify(options.schema),
+    // A prose answer asks for no schema: with --json-schema the CLI demands a StructuredOutput call and
+    // repeats the whole answer on every retry when the model writes prose instead.
+    ...(options.proseAnswer ? [] : ["--json-schema", JSON.stringify(options.schema)]),
     "--system-prompt-file", system,
     // No built-in tool. For a visible method explanation there are no MCP
     // tools either: supplying a server would make the CLI run an agent loop
@@ -820,7 +822,7 @@ function codexCommand(options, dir) {
   return { args, input, answerFile };
 }
 
-function readClaude(result, lastText) {
+function readClaude(result, lastText, proseAnswer) {
   let answer;
   try {
     answer = JSON.parse(result.stdout);
@@ -837,6 +839,14 @@ function readClaude(result, lastText) {
   }
   if (answer.is_error || answer.subtype !== "success") {
     throw named(new Error("Claude Code: " + (answer.result || answer.subtype || "the run failed.")), model);
+  }
+  // No schema was sent: the run's own text is the answer, as the model wrote it.
+  if (proseAnswer) {
+    const text = String(typeof answer.result === "string" && answer.result.trim() ? answer.result : lastText || "").trim();
+    if (!text) { throw named(new Error("Claude Code returned an empty answer."), model); }
+    const read = { plan: { answer: text, navigation: null }, model: model, usage: totalUsage(answer), unstructured: true };
+    if (typeof answer.total_cost_usd === "number" && isFinite(answer.total_cost_usd)) { read.cost = answer.total_cost_usd; }
+    return read;
   }
   if (!answer.structured_output || typeof answer.structured_output !== "object") {
     throw named(new Error("Claude Code answered without a plan"

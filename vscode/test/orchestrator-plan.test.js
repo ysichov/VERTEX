@@ -9,10 +9,20 @@ test('skill required tools bypass Jev decisions while other tools remain selecta
  assert.deepEqual(Object.keys(request.questions),['tool_2']);
  assert.deepEqual(router.apply(list,{tool_2:{type:'choice',choice:'exclude'}},{requiredTools}).map(t=>t.name),requiredTools);
 });
+test('The MCP reading and writing package is fixed like the SAP tools; the specialities stay with Jev',()=>{
+ const list=[{name:'SAPRead'},{name:'SAPSearch'},{name:'SAPWrite'},{name:'SAPActivate'},{name:'SAPTransport'},{name:'SAPGit'}];
+ const request=router.input('Fix the class',{},list,{permissions:{write:true,execute:true}});
+ assert.deepEqual(request.state.baseline_tools,['SAPRead','SAPSearch','SAPWrite','SAPActivate']);
+ assert.deepEqual(request.state.tools.map(t=>t.name),['SAPTransport','SAPGit']);
+ const kept=router.apply(list,{tool_4:{type:'choice',choice:'exclude'},tool_5:{type:'choice',choice:'exclude'}},{});
+ assert.deepEqual(kept.map(t=>t.name),['SAPRead','SAPSearch','SAPWrite','SAPActivate']);
+ // A read stage still drops the writing tools, whatever the package holds.
+ assert.equal(router.restrict({name:'SAPWrite',annotations:{readOnlyHint:false}},{write:false,execute:false}),null);
+});
 test('One decision packet contains the task and one question for every tool; all selections are validated',()=>{
  const request=router.input('Explain source',{history:[]},tools);
  assert.equal(request.state.task,'Explain source');assert.equal(request.state.tools.length,2);
- assert.deepEqual(Object.keys(request.questions),['tool_0','tool_1','allow_write','allow_execution']);
+ assert.deepEqual(Object.keys(request.questions),['tool_0','tool_1']);
  assert.match(request.questions.tool_1.instructions,/write/);
  assert.deepEqual(router.apply(tools,{tool_0:{type:'choice',choice:'include'},tool_1:{type:'choice',choice:'exclude'}}),[tools[0]]);
  assert.throws(()=>router.apply(tools,{tool_0:{type:'choice',choice:'include'}}),/write/);
@@ -23,7 +33,7 @@ test('Jev is called once and logs the exact selected tools and probabilities',as
  let calls=0,report,logged;
  t.mock.method(require('../review-jev'),'connection',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(require('../ai-accounting'),'begin',(_v,_p,_m,operation)=>{assert.equal(operation,'Orchestrator tool selection');return {callbacks:{},decision:r=>logged=r,selection:r=>report=r,finish(){},fail(){}};});
- t.mock.method(require('../jev'),'evaluate',async(_p,_k,_m,state,questions)=>{calls++;assert.equal(state.task,'Explain source');assert.equal(Object.keys(questions).length,4);return {model:'jev-latest',answers:{allow_write:{type:'choice',choice:'no'},allow_execution:{type:'choice',choice:'no'},tool_0:{type:'choice',choice:'include',probabilities:{include:0.9,exclude:0.1}},tool_1:{type:'choice',choice:'exclude'}},usage:{input_tokens:20},elapsedMs:8};});
+ t.mock.method(require('../jev'),'evaluate',async(_p,_k,_m,state,questions)=>{calls++;assert.equal(state.task,'Explain source');assert.equal(Object.keys(questions).length,2);return {model:'jev-latest',answers:{tool_0:{type:'choice',choice:'include',probabilities:{include:0.9,exclude:0.1}},tool_1:{type:'choice',choice:'exclude'}},usage:{input_tokens:20},elapsedMs:8};});
  const result=await router.select({},'Explain source',{},tools);
  assert.equal(calls,1);assert.deepEqual(result.tools,[tools[0]]);assert.deepEqual(report.selected,['read']);assert.equal(report.answers.tool_0.probabilities.include,0.9);assert.equal(logged.state.task,'Explain source');
 });
@@ -101,15 +111,16 @@ test('Repeated empty boundaries and excessive stages do not create unbounded dec
  await assert.rejects(session.run(router.STEP,{subtask:'stage 9',evidence:''},async()=>{}),/stage limit/);assert.equal(count,8);
 });
 
-test('Later decision packets keep the original authorization; logs explain blocked and uncertain tools',async t=>{
+test('A later decision packet is bound by the permissions it is given; logs explain blocked and uncertain tools',async t=>{
  const list=[{name:'SAPContext',annotations:{readOnlyHint:true}},{name:'run_atc_check',annotations:{readOnlyHint:true}}];let calls=0,report;
  t.mock.method(require('../ai-accounting'),'begin',()=>({callbacks:{},decision(){},selection:r=>report=r,finish(){},fail(){}}));
- t.mock.method(require('../jev'),'evaluate',async(_p,_k,_m,state,questions)=>{calls++;assert.equal(state.original_task,'Inspect only; run nothing');assert.equal(Object.hasOwn(questions,'allow_execution'),calls===1);return {model:'jev-latest',usage:{input_tokens:10},answers:{tool_0:{type:'choice',choice:'exclude',confidence:0.51},tool_1:{type:'choice',choice:'include'},...(calls===1?{allow_write:{type:'choice',choice:'no'},allow_execution:{type:'choice',choice:'no'}}:{})}};});
+ t.mock.method(require('../jev'),'evaluate',async(_p,_k,_m,state,questions)=>{calls++;assert.equal(state.original_task,'Inspect only; run nothing');assert.ok(!Object.hasOwn(questions,'allow_execution'),'authorization is not asked about');return {model:'jev-latest',usage:{input_tokens:10},answers:{tool_0:{type:'choice',choice:'exclude',confidence:0.51},tool_1:{type:'choice',choice:'include'}}};});
  const connection={provider:'typesafe-api',model:'jev-latest',key:'test'};
  const first=await router.select({},'Inspect only; run nothing',{},list,{connection});
- assert.deepEqual(first.tools.map(t=>t.name),['SAPContext']);assert.deepEqual(report.blocked,['run_atc_check']);assert.deepEqual(report.retained_uncertain,['SAPContext']);
- await router.select({},'Run ATC now',{},list,{connection,originalTask:'Inspect only; run nothing',permissions:first.permissions,stage:2});
- assert.equal(calls,2);assert.deepEqual(report.permissions,{write:false,execute:false});assert.equal(report.stage,2);assert.deepEqual(report.selected,['SAPContext']);
+ assert.deepEqual(first.permissions,{write:true,execute:true});
+ assert.deepEqual(report.blocked,[]);assert.deepEqual(report.retained_uncertain,['SAPContext']);
+ await router.select({},'Run ATC now',{},list,{connection,originalTask:'Inspect only; run nothing',permissions:{write:false,execute:false},stage:2});
+ assert.equal(calls,2);assert.deepEqual(report.permissions,{write:false,execute:false});assert.equal(report.stage,2);assert.deepEqual(report.blocked,['run_atc_check']);assert.deepEqual(report.selected,['SAPContext']);
 });
 test('Stop during a later stage preserves the previous set and refuses late execution',async()=>{
  const controller=new AbortController();let calls=0,started;const ready=new Promise(resolve=>started=resolve),schemas=[];
@@ -173,10 +184,10 @@ test('Compact Jev input omits full tool schemas and real decisions expose at mos
 
 test('SQL SELECT and source reading remain available without Jev questions; only one specialized function is added',async t=>{
  const catalog=[{name:'run_sap_select',annotations:{readOnlyHint:true}},{name:'read_sap_object',annotations:{readOnlyHint:true}},{name:'SAPTransport',inputSchema:{type:'object',properties:{action:{enum:['list','get','diff']}}}},{name:'SAPRead'}];
- const input=router.input('List transports',{},catalog);assert.ok(!input.questions.tool_0);assert.ok(!input.questions.tool_1);assert.ok(input.questions.tool_2);
+ const input=router.input('List transports',{},catalog);assert.ok(!input.questions.tool_0);assert.ok(!input.questions.tool_1);assert.ok(input.questions.tool_2);assert.ok(!input.questions.tool_3,'the MCP reading minimum is not asked about either');
  t.mock.method(require('../ai-accounting'),'begin',()=>({callbacks:{},decision(){},selection(){},finish(){},fail(){}}));
  t.mock.method(require('../jev'),'evaluate',async()=>({model:'jev-latest',usage:{},answers:{tool_2:{type:'choice',choice:'include',probabilities:{include:0.99}},tool_3:{type:'choice',choice:'maybe',probabilities:{maybe:0.8}},allow_write:{type:'choice',choice:'no'},allow_execution:{type:'choice',choice:'no'}}}));
- const result=await router.select({},'List transports',{},catalog,{connection:{provider:'typesafe-api',model:'jev-latest',key:'test'}});assert.deepEqual(result.tools.map(t=>t.name),['run_sap_select','read_sap_object','SAPTransport']);
+ const result=await router.select({},'List transports',{},catalog,{connection:{provider:'typesafe-api',model:'jev-latest',key:'test'}});assert.deepEqual(result.tools.map(t=>t.name),['run_sap_select','read_sap_object','SAPRead','SAPTransport']);
 });
 test('Discovery stage exposes only transport listing; future-stage reads are refused before SAP',async()=>{
  const tool={name:'SAPTransport',inputSchema:{type:'object',properties:{action:{enum:['list','get','diff','history']}}}};const schemas=[];

@@ -777,7 +777,7 @@ test("CLI usage cards show recorded aggregate and model values while empty detai
   assert.deepEqual(previews[0].usagePreview, ["Estimated run cost · $0.25", "Run tokens · 100 input · 0 output", "Run model · model-a", "model-a · 25 cache read"]);
   const host = flowHost(), dispose = flow.mount(host.root, parsed, { state: {} });
   const cards = host.elements.filter(node => node.className?.includes("flow-step-node") && node.className.includes("detail"));
-  assert.equal(cards[0].style.height, "75px");
+  assert.equal(cards[0].style.height, "98px");
   assert.ok(cards[0].children.some(node => /Estimated run cost/.test(node.textContent || "")));
   assert.equal(cards[1].style.height, "75px");
   dispose();

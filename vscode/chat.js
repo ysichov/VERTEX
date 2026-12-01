@@ -1343,6 +1343,9 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         if(missingRequiredTools.length) reportProgress({status:"Skill tools unavailable: "+missingRequiredTools.join(", ")});
         for (const tool of localTools?.schemas || []) available.push(tool);
         if (!hasSap) available.push(...toolSchemas.filter(tool=>/abap_transpiler/.test(tool.name)));
+        // The user enabled a folder for this request, so its tools are fixed for the selection the way the SAP
+        // read tools are: Jev may not drop the whole folder. Write and command tools still need the permissions.
+        const fixedTools=[...requiredTools,...(localTools?.schemas || []).map(tool=>tool.name)];
         if (modelCapabilities?.tools === false) available.length = 0;
         const routing=require("./orchestrator-plan");
         const verifyStage=async(stage,report,evidence)=>{
@@ -1357,7 +1360,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         const identity=()=>{const cfg=vscode.workspace.getConfiguration("vertex"),systems=cfg.get("systems",[])||[],name=cfg.get("active","")||systems[0]?.name;const sys=systems.find(s=>s.name===name);return sys?{system:sys.name,client:sys.client,user:sys.user}:null;};
         const makeSession=(initial=null,fixedPermissions=null)=>routing.createSession({vscode,task:prompt,context:{context:requestOptions.prompt},tools:available,schemas:toolSchemas,
           choose:(...args)=>{if(initial){const selected=initial;initial=null;return selected;}return routing.select(...args);},
-          options:{permissions:fixedPermissions,requiredTools,managed:true,signal:turn.controller.signal,connection:jevConnection,cacheScope:()=>JSON.stringify(identity()),onEvent:event=>log?.orchestration(event),onLimit:()=>stageController?.abort(),
+          options:{permissions:fixedPermissions,requiredTools:fixedTools,managed:true,signal:turn.controller.signal,connection:jevConnection,cacheScope:()=>JSON.stringify(identity()),onEvent:event=>log?.orchestration(event),onLimit:()=>stageController?.abort(),
             onWait:({ms,limit,reason})=>reportProgress({status:reason==="budget"?"Decision budget "+limit+" input tokens/min reached. Waiting "+Math.ceil(ms/1000)+" s…":"Decision model rate-limited. Waiting "+Math.ceil(ms/1000)+" s…"})},
           onSelection:selection=>{
             if(!plannerInfo)plannerInfo={model:selection.model,provider:selection.provider,usage:{},waitedMs:0};
@@ -1369,7 +1372,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         const initialContext=executorContext.slice(0,12000);
         const quiet=event=>onModelCall({...event,withheld:true});
         plannedRun=async()=>{
-          const decision=await routing.select(vscode,prompt,{context:initialContext,sap_identity:identity(),missing_skill_tools:missingRequiredTools},available,{decideMode:true,requiredTools,connection:jevConnection,signal:turn.controller.signal});
+          const decision=await routing.select(vscode,prompt,{context:initialContext,sap_identity:identity(),missing_skill_tools:missingRequiredTools},available,{decideMode:true,requiredTools:fixedTools,connection:jevConnection,signal:turn.controller.signal});
           if(!["direct","staged"].includes(decision.executionMode))throw new Error("Jev did not return a valid execution mode.");
           log?.orchestration({kind:"execution_mode",mode:decision.executionMode,requested_mode:decision.requestedMode,tools:decision.tools.map(t=>t.name)});
           if(decision.executionMode==="direct") {
@@ -1387,9 +1390,15 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
               return result;
             }catch(error){
               if(turn.controller.signal.aborted || !orchestration.guard().reason)throw error;
+              // Claude Code answers this one in Markdown prose: asking it for the JSON envelope made the CLI
+              // repeat the whole answer on every StructuredOutput retry. The other hosts keep the envelope.
+              const prose = id === "claude" || id === "codemie";
               return runModel({...requestOptions,structuredResult:true,structuredFallback:false,textOnly:true,capabilities:{tools:false},maxRounds:1,
-                workDir:undefined,localTools:false,reviewAfter:false,images:undefined,
-                instructions:"Return the required JSON envelope with a concise prose answer. Execution stopped at the action guard. Report only supported partial results and disclose the stop; do not claim completion or perform new actions.",
+                workDir:undefined,localTools:false,reviewAfter:false,images:undefined,proseAnswer:prose,
+                instructions:(prose
+                  ? "Answer in Markdown prose in the user's language, with no JSON and no code fence around the whole answer."
+                  : "Return the required JSON envelope with a concise prose answer.")
+                  +" Execution stopped at the action guard. Report only supported partial results and disclose the stop; do not claim completion or perform new actions.",
                 prompt:JSON.stringify({task:contextProtection.text(prompt),reason:orchestration.guard().reason,evidence:orchestration.snapshot()})},[]);
             }finally{turn.controller.signal.removeEventListener("abort",cancel);stageController=null;}
           }

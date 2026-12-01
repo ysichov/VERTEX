@@ -983,3 +983,32 @@ test("a silent caller (no onProgress) still gets the plain-text fallback", async
   assert.match(result.plan.answer, /^Add Mac build script/);
   assert.equal(after(spawn.calls[0].args, "--output-format"), "stream-json");
 });
+
+test("a prose answer sends no schema, so the CLI cannot ask for StructuredOutput again", async () => {
+  const spawn = spawner(call => {
+    const send = event => call.child.stdout.emit("data", JSON.stringify(event) + "\n");
+    send({ type: "result", subtype: "success", is_error: false, result: "**Stopped** at the action guard.\n\n- read only",
+      total_cost_usd: 0.02, modelUsage: { "claude-sonnet-5": { outputTokens: 20 } } });
+    call.child.emit("close", 0);
+  });
+  const result = await assistant.ask(common(spawn, "claude", { proseAnswer: true, onProgress() {} }));
+  assert.equal(spawn.calls[0].args.includes("--json-schema"), false);
+  assert.equal(result.plan.answer, "**Stopped** at the action guard.\n\n- read only");
+  assert.equal(result.plan.navigation, null);
+  assert.equal(result.unstructured, true);
+  assert.equal(result.cost, 0.02);
+  const schemaRun = spawner(call => {
+    call.child.stdout.emit("data", JSON.stringify({ type: "result", subtype: "success", is_error: false, structured_output: PLAN, modelUsage: {} }) + "\n");
+    call.child.emit("close", 0);
+  });
+  await assistant.ask(common(schemaRun, "claude", { onProgress() {} }));
+  assert.equal(after(schemaRun.calls[0].args, "--json-schema"), JSON.stringify({ type: "object" }));
+});
+
+test("a prose run with no text at all is reported, not answered empty", async () => {
+  const spawn = spawner(call => {
+    call.child.stdout.emit("data", JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "  ", modelUsage: {} }) + "\n");
+    call.child.emit("close", 0);
+  });
+  await assert.rejects(assistant.ask(common(spawn, "claude", { proseAnswer: true, onProgress() {} })), /empty answer/);
+});

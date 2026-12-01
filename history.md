@@ -4786,3 +4786,9 @@ One reply from Claude Code is recorded once, so the log and Flow no longer repea
 Token counts and cost now follow what a CLI reports for the whole run, including a run that ended in an error, instead of the much smaller numbers its streamed parts carry. A subscription run appears as an estimate (≈ $), not as a service bill.
 
 Codex usage is costed at OpenAI's published list prices, with the long-context rates above 272K input tokens. A calculated price carries a * and the note under the totals says it is list price, not a bill; a model with no published rate stays without a cost instead of being guessed.
+
+After the action guard stops a run, Claude Code is asked for a plain Markdown answer instead of the JSON envelope. It no longer repeats the same answer while the CLI asks again for a structured result, so the panel shows it once and Flow draws one round instead of four or five.
+
+With a folder selected, its tools (Read, Glob, Grep, Edit, Write, Bash) are always offered to the executor in VERTEX Orchestrator mode; tool selection can no longer leave a folder request without them. Editing and commands still need the authorization the task gives. The SAP working package - reading, searching, writing and activating, from both VERTEX and the MCP server - is fixed the same way, so a request to change something is never left without the tools for it. Tool selection now decides only the specialities: transports, Git, diagnostics, lint, BSP and the runners.
+
+VERTEX Orchestrator no longer decides from the wording of a request whether it may write or run anything. Those limits belong to the MCP server's own settings, to the folder approvals and to the panel switches, so a follow-up such as "try again" keeps the tools the task needs instead of silently losing them.
