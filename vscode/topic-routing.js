@@ -97,10 +97,16 @@ async function route(vscode,question,history,scope,options={}){
    const a=result.answers?.[key];let choice=a?.choice;
    if(!['same','dependency','unrelated'].includes(choice))throw Error('Invalid topic comparison.');
    // Dropping context is the costly mistake: an uncertain "unrelated" keeps the more likely related choice.
+   // Confidence is not the probability of the choice (a 54% "unrelated" can report 31% confidence),
+   // so flip only when the probabilities do not favour "unrelated" or are missing.
    const p=a.probabilities||{},confidence=typeof a.confidence==='number'?a.confidence:1;
-   if(choice==='unrelated'&&confidence<LOW_CONFIDENCE)choice=Number(p.same||0)>=Number(p.dependency||0)?'same':'dependency';
-   return {id:key.slice(8),choice};
+   const pu=Number(p.unrelated),favoured=Number.isFinite(pu)&&pu>0&&pu>Number(p.same||0)+Number(p.dependency||0);
+   let uncertain=false;
+   if(choice==='unrelated'&&confidence<LOW_CONFIDENCE&&!favoured){choice=Number(p.same||0)>=Number(p.dependency||0)?'same':'dependency';uncertain=true;}
+   return {id:key.slice(8),choice,uncertain,confident:confidence>=LOW_CONFIDENCE};
   });
+  // A request that confidently continues one topic does not need topics kept only out of doubt.
+  if(comparisons.some(x=>x.choice==='same'&&!x.uncertain&&x.confident))for(const x of comparisons)if(x.uncertain)x.choice='unrelated';
   const exchanges=exchangesOf(history),matches=comparisons.filter(x=>x.choice==='same');
   const recency=id=>id==='previous'?exchanges.length:exchanges.findLastIndex(x=>topicOf(history[x.start].topic)?.id===id);
   matches.sort((a,b)=>recency(b.id)-recency(a.id));

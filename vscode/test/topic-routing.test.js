@@ -348,3 +348,22 @@ test('a low-confidence correction stays in its only retained previous topic',asy
  assert.equal(result.report.status,'routed');
  assert.deepEqual(result.history,history);
 });
+test('doubtful unrelated topics are dropped when probabilities favour unrelated or another topic confidently continues',async t=>{
+ const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');
+ t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));
+ t.mock.method(accounting,'begin',()=>({callbacks:{},decision(){},finish(){},fail(){}}));
+ const hist=[{role:'user',content:'ABAP history search',topic:{id:'topic_0001',label:'ABAP',scope}},{role:'assistant',content:'Added search',topic:{id:'topic_0001',label:'ABAP',scope}},{role:'user',content:'standalone script?',topic:{id:'topic_0002',label:'script',scope}},{role:'assistant',content:'generate_standalone.sh',topic:{id:'topic_0002',label:'script',scope}}];
+ let answers;t.mock.method(jev,'evaluate',async()=>({answers}));
+ // Replays 2026-12-01 13:47: unrelated 38% confidence but favoured by probabilities.
+ answers={compare_topic_0001:{choice:'unrelated',confidence:0.38,probabilities:{unrelated:0.59,same:0.33,dependency:0.08}},compare_topic_0002:{choice:'same',confidence:0.74}};
+ let r=await routing.route({},'abapmerge не установлен',hist,scope);
+ assert.equal(r.topic.id,'topic_0002');assert.deepEqual(r.topic.dependencies,[]);assert.deepEqual(r.keptIndices,[2,3]);
+ // Probabilities favour related, but another topic is a confident continuation.
+ answers={compare_topic_0001:{choice:'unrelated',confidence:0.3,probabilities:{unrelated:0.4,same:0.45,dependency:0.15}},compare_topic_0002:{choice:'same',confidence:0.8}};
+ r=await routing.route({},'скопируй для мак',hist,scope);
+ assert.equal(r.topic.id,'topic_0002');assert.deepEqual(r.keptIndices,[2,3]);
+ // Nothing confident: doubt still keeps the context.
+ answers={compare_topic_0001:{choice:'unrelated',confidence:0.3,probabilities:{unrelated:0.4,same:0.45,dependency:0.15}},compare_topic_0002:{choice:'same',confidence:0.4}};
+ r=await routing.route({},'а это?',hist,scope);
+ assert.deepEqual(r.keptIndices,[0,1,2,3]);
+});

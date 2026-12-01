@@ -97,7 +97,7 @@ test("Claude Code runs shut in: no built-in tool, one MCP server, the token only
   assert.equal(call.args.includes("--system-prompt"), false);
   assert.match(after(call.args, "--system-prompt-file"), /system-prompt\.md$/);
   assert.equal(systemPrompt, "RULES");
-  assert.equal(after(call.args, "--output-format"), "json");
+  assert.equal(after(call.args, "--output-format"), "stream-json", "always streamed: only the stream carries the plain-text fallback");
   assert.equal(call.input, "PROMPT");
   assert.equal(call.options.env.VERTEX_WINDOW_TOKEN, "secret-token");
   assert.equal(call.options.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
@@ -925,4 +925,30 @@ test('streamed tool intent does not claim an edit when tools are controlled by t
   const kinds=updates.filter(update=>Object.hasOwn(update,'kind')).map(update=>update.kind);
   assert.deepEqual(kinds,localTools?[]:['edit',null]);
  }
+});
+
+test("a run that never called StructuredOutput falls back to the model's last plain-text answer", async () => {
+  const run = text => spawner(call => {
+    const send = event => call.child.stdout.emit("data", JSON.stringify(event) + "\n");
+    if (text) for (let i = 0; i < 2; i++) send({ type: "assistant", message: { content: [{ type: "text", text: text + i }] } });
+    send({ type: "result", subtype: "error_max_structured_output_retries", is_error: true, modelUsage: {} });
+    call.child.emit("close", 0);
+  });
+  const result = await assistant.ask(common(run("Created the file. "), "claude", { onProgress() {} }));
+  assert.match(result.plan.answer, /^Created the file\. 1/);
+  assert.doesNotMatch(result.plan.answer, /plain text/);
+  assert.equal(result.unstructured, true);
+  await assert.rejects(assistant.ask(common(run(""), "claude", { onProgress() {} })), /error_max_structured_output_retries/);
+});
+
+test("a silent caller (no onProgress) still gets the plain-text fallback", async () => {
+  const spawn = spawner(call => {
+    const send = event => call.child.stdout.emit("data", JSON.stringify(event) + "\n");
+    send({ type: "assistant", message: { content: [{ type: "text", text: "Add Mac build script\n\nDetails." }] } });
+    send({ type: "result", subtype: "error_max_structured_output_retries", is_error: true, modelUsage: {} });
+    call.child.emit("close", 0);
+  });
+  const result = await assistant.ask(common(spawn, "claude"));
+  assert.match(result.plan.answer, /^Add Mac build script/);
+  assert.equal(after(spawn.calls[0].args, "--output-format"), "stream-json");
 });
