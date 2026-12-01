@@ -25,7 +25,7 @@
     "codex",
     "reviewer"
   ],
-  "version": "0.9.127",
+  "version": "0.9.128",
   "publisher": "YuriiSychov",
   "engines": {
     "vscode": "^1.85.0"

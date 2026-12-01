@@ -255,6 +255,9 @@ function parseSession(text, file, listOnly = false) {
           ...(size.contextComposition ? { contextComposition: size.contextComposition } : {}),
           ...(Number.isSafeInteger(size.bytes) && size.bytes >= 0 ? { bytes: size.bytes } : {}) };
       }
+      const defs = size?.toolDefinitions;
+      if (current && defs && Number.isSafeInteger(defs.count) && Number.isSafeInteger(defs.bytes))
+        (current.toolDefinitionCalls || (current.toolDefinitionCalls = [])).push({ count: defs.count, bytes: defs.bytes, schemaBytes: Number(defs.schemaBytes) || 0, names: Array.isArray(defs.names) ? defs.names.map(String) : [] });
       if (current && Array.isArray(size?.ruleFiles) && size.ruleFiles.length) {
         const files = size.ruleFiles.filter(file => typeof file?.path === "string" && Number.isSafeInteger(file.bytes) && file.bytes >= 0);
         if (files.length) current.details.push({ type: "Prepared project rule sizes",
@@ -977,6 +980,17 @@ function open(vscode, options = {}, context) {
           const document = await vscode.workspace.openTextDocument(vscode.Uri.file(object.path));
           await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
         } else if (object.object_name && options.openObject) await options.openObject(object);
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openSystemPrompt") {
+      try {
+        // System prompt blocks are assembled in chat.js requestInstructionBlocks: open the bundled source at the block.
+        const key = String(message.key || ""), file = require("path").join(__dirname, "chat.js");
+        if (!/^(host|code|build|agent)$/.test(key)) throw new Error("This system prompt part has no source block.");
+        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file)), text = document.getText();
+        const start = text.indexOf("function requestInstructionBlocks("), at = start < 0 ? -1 : text.indexOf("const " + key + " =", start);
+        const position = document.positionAt(Math.max(0, at < 0 ? start : at));
+        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, selection: new vscode.Range(position, position) });
       } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
     }
     if (message?.action === "openSelect") {

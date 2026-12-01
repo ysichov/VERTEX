@@ -1015,7 +1015,7 @@ body[data-provider="codemie"] #provider-select option { color: var(--vscode-drop
 #messages .review-step{border-left:3px solid var(--vscode-focusBorder);padding-left:8px}
 #topic-view{flex:none}#topic-view[hidden]{display:none}#topic-view-select{flex:1;min-width:0;max-width:100%}
 #topic-now{color:var(--vscode-descriptionForeground,var(--vscode-foreground));font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#topic-picker{max-width:100%}#topic-picker-label{display:inline-flex;align-items:center;gap:6px;margin:4px 14px 4px 0;vertical-align:middle}#topic-picker-label[hidden]{display:none}
-#topic-picker-label{min-width:0;max-width:100%}#history-mode{width:max-content;min-width:max-content;max-width:max-content;box-sizing:border-box;flex:none;flex-wrap:nowrap}#history-mode button{flex:0 0 auto;width:auto;min-width:max-content;overflow:visible;text-overflow:clip;white-space:nowrap}#history-mode button[data-history="full"]{flex:0 0 auto}#history-mode button[data-history="auto"]{flex:0 0 auto}
+#topic-picker-label{min-width:0;max-width:100%}#history-mode{width:max-content;min-width:0;max-width:100%;box-sizing:border-box;flex:none;flex-wrap:wrap}#history-mode button{flex:0 0 auto;width:auto;min-width:max-content;overflow:visible;text-overflow:clip;white-space:nowrap}#history-mode button[data-history="full"]{flex:0 0 auto}#history-mode button[data-history="auto"]{flex:0 0 auto}
 #conversation-history{flex:none;margin:6px 0;border-bottom:1px solid var(--vscode-panel-border)}
 #conversation-history>summary{cursor:pointer;padding:6px 0;color:var(--vscode-foreground)}
 .history-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0}

@@ -57,4 +57,4 @@ async function scan(api, app, metadata, sources, maxFiles = 200) {
   }
   return { hits, scanned, truncated, issues };
 }
-module.exports = { mappings, scan };
+module.exports = { attributes, mappings, scan };

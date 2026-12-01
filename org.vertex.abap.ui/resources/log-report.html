@@ -892,7 +892,11 @@ function markdown(text, target) {
       });
     }
     var tools=details.find(function(d){return d.type==="Available tools";});
-    if(tools)add("Tools · available functions",tools.text);
+    if(tools){
+      // Full schemas are long and repetitive: list the tool names the call carried.
+      var toolNames=null;try{var parsed=JSON.parse(tools.text);if(Array.isArray(parsed))toolNames=parsed.map(function(tool){return tool&&tool.name;}).filter(Boolean);}catch(_){/* keep the recorded text */}
+      add("Tools · available functions"+(toolNames?" · "+toolNames.length:""),toolNames?(toolNames.join("\n")||"No tools"):tools.text);
+    }
     var schema=details.find(function(d){return d.type==="Answer schema";});
     if(schema)add("Output · answer schema",schema.text);
     return sources;
@@ -1578,9 +1582,41 @@ function markdown(text, target) {
       }
       if(node.title==="Conversation context" || node.title==="Context unavailable") { inspector.appendChild(el("p", "muted", node.label)); return; }
       if(node.kind==="excluded" || node.kind==="included") { inspector.appendChild(el("p", "muted", node.label)); return; }
+      if(node.kind==="system" || node.kind==="file"){
+        inspector.appendChild(el("p","muted",node.label||node.title));
+        var target=node.filePath ? {path:node.filePath,kind:"file"} : node.objectName ? {object_name:node.objectName} : node.systemPath ? {path:node.systemPath,kind:"file"} : null;
+        if(target) objectLinks(inspector,[target]);
+        if(node.kind==="system" && /^(host|code|build|agent)$/.test(node.systemKey||"")){
+          var source=el("button","recording-link review-file","Open system prompt source");
+          source.type="button";source.title="Opens the block in the extension's chat.js that builds this part";
+          source.onclick=function(){vscode.postMessage({action:"openSystemPrompt",key:node.systemKey});};
+          inspector.appendChild(source);
+        }
+        if(node.kind==="system"){
+          // Match the card to the recorded request parts shown in "Sent to the model, in assembly order".
+          var prefixes={host:["System · Environment and host rules"],code:["System · Code Agent"],build:["System · Build rules"],agent:["System · VERTEX agent"],
+            workspace:["Prompt · Current workspace"],logs:["Prompt · Current VERTEX log context"],tabs:["Prompt · Open editor tabs"],
+            tool_schemas:["Tools · available functions","Output · answer schema"],rules:node.systemPath?["Project rule · "+node.systemPath]:[]}[node.systemKey]||[];
+          if(node.systemKey==="tool_schemas" && (node.toolDefinitionCalls||[]).length){
+            node.toolDefinitionCalls.forEach(function(call,index){
+              var text=call.count ? call.names.join("\n") : "No tool definitions were sent in this call.";
+              var part=section("Model call "+(index+1)+" · "+call.count+" tools · "+Math.round((call.bytes+call.schemaBytes)/102.4)/10+" KB","technical",text);
+              inspector.appendChild(part);part.open=index===node.toolDefinitionCalls.length-1;
+            });
+          }
+          var parts=promptSources(prompt).filter(function(source){return prefixes.some(function(prefix){return source.label.indexOf(prefix)===0;});});
+          parts.forEach(function(source){var part=section(source.label,"technical",source.text);inspector.appendChild(part);part.open=parts.length===1;});
+          if(!parts.length) inspector.appendChild(el("p","muted",node.systemKey==="other" ? "Request text outside the recognised parts; it is included in the request parts listed under the question." : "The text of this part was not recorded in this log. Turn on the vertex.ai.log.request setting to record it for new requests."));
+        }
+        return;
+      }
       if(node.kind==="prompt" || node.kind==="user"){
         var user=conversation(Object.assign({},prompt,{events:[],technicalChildren:[]})).querySelector(".entry.user");
-        if(user){inspector.appendChild(user);user.open=true;return;}
+        if(user){
+          // A context card is one earlier question sent as history, not the whole request it was assembled into.
+          if(node.contextCard){var assembly=user.querySelector(".prompt-source-links");if(assembly)assembly.remove();var assemblyOpen=user.querySelector(".prompt-source-open");if(assemblyOpen)assemblyOpen.remove();inspector.appendChild(el("p","muted",node.label));}
+          inspector.appendChild(user);user.open=true;return;
+        }
       }
       if(node.kind==="tool"){
         var call=(prompt.details||[]).filter(function(d){return d.type==="tool";})[node.stepIndex];

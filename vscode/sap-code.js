@@ -558,7 +558,7 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
         const rows = (await query("SELECT technical_name, external_name, version, class_name FROM /iwbep/i_mgw_srh WHERE technical_name = "
           + literal(service) + " OR external_name = " + literal(service), 100)).values;
         if (!rows.length) return [{ label: "No local Gateway registration found", description: "The service may be remote, RAP, or unavailable in this system." }];
-        const result = [];
+        const result = [], scanCache = new Map();
         for (const row of rows) {
           const technical = String(row.TECHNICAL_NAME || "").trim(), version = String(row.VERSION || "").trim();
           if (!technical || !version) continue;
@@ -574,7 +574,10 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
                   const object = await resolve({ object_name: current, object_type: "CLAS" });
                   const source = await client.getObjectSource(object.object_url + "/source/main", { version: "active" });
                   sadlSources.push(String(source));
-                  for (const match of String(source).matchAll(/<sadl:dataSource\b[^>]*\btype=["']CDS["'][^>]*\bname=["']([A-Z0-9_/$]+)["']/gi)) cds.add(match[1].toUpperCase());
+                  for (const match of String(source).matchAll(/<sadl:dataSource\b[^>]*>/gi)) {
+                    const a = require("./ui5-usage").attributes(match[0]), entity = String(a.binding || a.name || "");
+                    if (String(a.type).toUpperCase() === "CDS" && /^[A-Z0-9_/$]+$/i.test(entity)) cds.add(entity.toUpperCase());
+                  }
                 } catch (error) { warnings.push("Could not inspect " + current + ": " + error.message); }
               }
               const parent = (await query("SELECT refclsname FROM seometarel WHERE clsname = " + literal(current) + " AND reltype = '2'", 1)).values[0];
@@ -593,8 +596,24 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
             if (headers[0] && headers[0].CLASS_NAME) await inspect(headers[0].CLASS_NAME, "MPC");
           }
           if (usage) {
-            const response = await client.httpClient.request("/sap/opu/odata/sap/" + encodeURIComponent(service) + "/$metadata", { method: "GET", headers: { Accept: "application/xml" } });
-            const found = await require("./ui5-usage").scan({ ui5Resource }, app, String(response.body || ""), sadlSources);
+            const external = String(row.EXTERNAL_NAME || technical).trim(), numeric = Number(version);
+            const path = "/sap/opu/odata/sap/" + encodeURIComponent(external)
+              + (numeric > 1 ? ";v=" + String(numeric).padStart(4, "0") : "") + "/$metadata";
+            if (scanCache.has(path)) continue;
+            let found;
+            try {
+              scanCache.set(path, (async () => {
+                const response = await client.httpClient.request(path, { method: "GET", headers: { Accept: "application/xml" } });
+                const status = Number(response.status || response.statusCode || 200), body = String(response.body || "");
+                if (status >= 400) throw new Error("$metadata request failed with HTTP " + status);
+                if (!/<(?:\w+:)?Edmx\b/.test(body)) throw new Error("$metadata response is not OData metadata");
+                return require("./ui5-usage").scan({ ui5Resource }, app, body, sadlSources);
+              })());
+              found = await scanCache.get(path);
+            } catch (error) {
+              result.push({ label: technical + " v" + version, description: "Not scanned", children: [{ label: "Could not scan", description: error.message }] });
+              continue;
+            }
             const hits = found.hits.map(hit => ({ label: hit.entity, description: (hit.cds ? "SADL name match → " + hit.cds + " · " : "CDS not mapped · ") + hit.path + ":" + hit.line,
               open: { name: app, type: "BSP", path: hit.path, line: hit.line },
               ...(hit.cds ? { children: [{ label: hit.cds, description: "SADL data source (name match)", open: { name: hit.cds, type: "DDLS" } }] } : {}) }));

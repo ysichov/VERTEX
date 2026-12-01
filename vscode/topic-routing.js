@@ -3,7 +3,7 @@
    SCOPE is still recorded on a new topic, as where it started. */
 const serialize=history=>JSON.stringify(history.map(({images,...message})=>({...message,...(images?.length?{screenshots:images.map((image,index)=>image.file?{file:image.file,description:image.description||"Description unavailable"}:{image:index+1,description:image.description||"Description unavailable"})}:{})})),null,2);
 function exchangesOf(history){const exchanges=[];for(let index=0;index<history.length;index++){if(history[index].role==='user')exchanges.push({start:index,end:index+1});else if(exchanges.length)exchanges[exchanges.length-1].end=index+1;}return exchanges;}
-const LIMIT=24000,MAX_TOPICS=32;
+const LIMIT=24000,MAX_TOPICS=32,LOW_CONFIDENCE=0.5;
 const clip=(s,n)=>String(s||'').slice(0,n);
   function scopeOf(vscode,mode,folder){const config=vscode.workspace.getConfiguration("vertex"),all=config.get("systems",[])||[],name=mode==="sap"||mode==="both"?(config.get("active","")||all[0]?.name||""):"",system=all.find?.(s=>s.name===name);return JSON.stringify([mode,folder||"",name,system?.client||"",system?.url||""]);}
 function topicOf(value){return value&&/^topic_\d{4,8}$/.test(value.id)&&typeof value.scope==='string'&&typeof value.label==='string'?{id:value.id,label:clip(value.label,160),scope:value.scope,...(Array.isArray(value.dependencies)?{dependencies:value.dependencies.filter(x=>/^topic_\d{4,8}$/.test(x)).slice(0,MAX_TOPICS)}:{})}:null;}
@@ -94,8 +94,11 @@ async function route(vscode,question,history,scope,options={}){
   report.usage=result.usage;report.model=result.model;report.answers=result.answers;
   if(options.signal?.aborted)throw Error('Topic routing stopped.');
   const comparisons=Object.keys(request.questions).map(key=>{
-   const a=result.answers?.[key],choice=a?.choice;
+   const a=result.answers?.[key];let choice=a?.choice;
    if(!['same','dependency','unrelated'].includes(choice))throw Error('Invalid topic comparison.');
+   // Dropping context is the costly mistake: an uncertain "unrelated" keeps the more likely related choice.
+   const p=a.probabilities||{},confidence=typeof a.confidence==='number'?a.confidence:1;
+   if(choice==='unrelated'&&confidence<LOW_CONFIDENCE)choice=Number(p.same||0)>=Number(p.dependency||0)?'same':'dependency';
    return {id:key.slice(8),choice};
   });
   const exchanges=exchangesOf(history),matches=comparisons.filter(x=>x.choice==='same');

@@ -9,7 +9,7 @@
 //   tools     - SAP tool calls with their arguments and a summary of the result
 //   request   - VERTEX instructions and model context, with source bodies omitted
 // Automatic source bodies are replaced with object references, including legacy code:true settings.
-// Explicit Jev inputs are saved with question logging so each decision can be restored.
+// Every Jev input is saved through ai-accounting regardless of question logging, so each decision can be restored.
 
 const fs = require("fs");
 const path = require("path");
@@ -175,8 +175,10 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
           const calls=history.flatMap(message=>Array.isArray(message.tool_history)?message.tool_history:[]);
           const files=calls.map(call=>({name:call?.arguments?.object_name||call?.arguments?.file_path||call?.tool||"Tool result",bytes:Buffer.byteLength(JSON.stringify(call.result ?? "")),...(call?.tool?{tool:String(call.tool)}:{}),...(call?.arguments?.object_name?{object_name:String(call.arguments.object_name)}:{}),...(call?.arguments?.object_type?{object_type:String(call.arguments.object_type)}:{}),...(call?.arguments?.file_path?{path:String(call.arguments.file_path)}:{})}));
           const requestAt=input.lastIndexOf("\n\nRequest:\n");
-          const messageBytes=Buffer.byteLength(JSON.stringify(history.map(({tool_history,...message})=>message))) + (requestAt>=end ? Buffer.byteLength(input.slice(requestAt+11)) : 0);
           const toolBytes=files.reduce((sum,file)=>sum+file.bytes,0);
+          // The whole history block is conversation: tool arguments, JSON keys and omitted placeholders
+          // belong to it too, not to the unclassified system remainder. Only tool results are counted separately.
+          const messageBytes=Math.max(0,Buffer.byteLength(input.slice(start,end))-toolBytes) + (requestAt>=end ? Buffer.byteLength(input.slice(requestAt+11)) : 0);
           const systemBytes=Math.max(0,bytes-messageBytes-toolBytes);
           // Break the system part into the same categories as the Request context panel; the remainder stays visible.
           const systemParts=[...(Array.isArray(sections)?sections.filter(part=>part&&part.key&&part.bytes>0).map(part=>({key:String(part.key),bytes:Number(part.bytes)})):[]),
@@ -207,7 +209,10 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
         } catch (_) { /* The protected block is not valid JSON. */ }
       }
       const contextSize = { characters, bytes, estimatedTokens: Math.ceil(characters / 4), method: "characters/4", scope: "prepared_request", ...(contextComposition ? {contextComposition} : {}),
-        ...(ruleFiles.length ? { ruleFiles } : {}), ...(sourceFiles.length ? { sourceFiles } : {}) };
+        ...(ruleFiles.length ? { ruleFiles } : {}), ...(sourceFiles.length ? { sourceFiles } : {}),
+        // Every model call records the tool definitions it actually carried: Jev narrows them per stage.
+        toolDefinitions: { count: Array.isArray(tools) ? tools.length : 0, bytes: Buffer.byteLength(JSON.stringify(tools || [])), schemaBytes: Buffer.byteLength(JSON.stringify(schema || null)),
+          ...(on.request && Array.isArray(tools) ? { names: tools.map(tool => String(tool?.name || "")).filter(Boolean) } : {}) } };
       if (!on.request) { write({ type: "vertex_context_size", contextSize }); return; }
       ({ instructions, prompt, tools, schema } = protection.protect({ instructions, prompt, tools, schema }));
       const objects = [], snapshots = [];

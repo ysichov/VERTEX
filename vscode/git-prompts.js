@@ -61,6 +61,7 @@ async function triage(vscode, blocks, requirements, options = {}) {
       context_before: b.context_before, context_after: b.context_after },
       scope: "Only the selected before/after block is the review target. Adjacent lines are context." };
     const audit = require("./ai-accounting").begin(vscode, connected.provider || "typesafe-api", connected.model, "Triage review block with Jev");
+    audit.decision?.({ provider: connected.provider || "typesafe-api", model: connected.model, state, questions });
     try {
       const result = await require("./jev").evaluate(connected.provider || "typesafe-api", connected.key, connected.model, state, questions, { ...audit.callbacks, signal: options.signal });
       audit.finish(result);
