@@ -104,7 +104,7 @@ test('review tree nests folders and binary files have no text counters',()=>{
  const html=review.filesReviewHtml(files,{readonly:{title:'Changes',commit:true,refresh:true}});
  assert.ok(html.indexOf('id="askall"')<html.indexOf('id="commit-open"'));assert.ok(html.indexOf('id="commit-open"')<html.indexOf('id="push-open"'));
  assert.match(html,/<nav class="review-tree"/);assert.doesNotMatch(html,/<table class="ave groups"/);assert.match(html,/<summary>docs<\/summary>[\s\S]*?<summary>nested<\/summary>/);
- const row=html.match(/<div class="tree-file"><button[^>]*data-open="b"[\s\S]*?<\/div>/)[0];assert.match(row,/>Binary<\/span>/);assert.doesNotMatch(row,/tree-count/);
+ const row=html.match(/<div class="tree-file">(?:<input[^>]*>)?<button[^>]*data-open="b"[\s\S]*?<\/div>/)[0];assert.match(row,/>Binary<\/span>/);assert.doesNotMatch(row,/tree-count/);
  assert.match(html,/function selectFile/);assert.match(html,/grid-template-columns:var\(--tree-width,minmax/);assert.match(html,/id="tree-split"/);assert.match(html,/border-radius:3px;color:white;cursor:pointer/);
  const script=html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];assert.doesNotThrow(()=>new (require('node:vm').Script)(script));
 });
@@ -143,4 +143,17 @@ test('new SAP and folder files use neutral rows while existing file additions st
  const changed=r.fileDiffHtml({before,after:updated,parts:r.hunks(before,updated),abap:true});
  assert.match(changed,/<tr class="added"/);
  assert.equal(r.reviewedSource('',parts,[0]),after);
+});
+
+test('readonly and worktree file trees tick every text file for AI and send unticked ones as exclude', () => {
+  const review = require('../code-review');
+  const files = [{ id: 'f1', path: 'a.sh', label: 'a.sh', parts: [{ before: [], after: ['x'] }], after: 'x' },
+    { id: 'f2', path: 'b.png', label: 'b.png', parts: [], after: '', binary: true }];
+  for (const options of [{ readonly: { title: 'Commit' } }, { worktree: true }]) {
+    const html = review.filesReviewHtml(files, options);
+    assert.match(html, /class="tree-include" data-include="f1" checked/);
+    assert.match(html, /data-include="f2" disabled/);
+    assert.match(html, /action:'ask',all:true,exclude:window\.reviewExclude\(\)/);
+  }
+  assert.doesNotMatch(review.filesReviewHtml(files, {}), /class="tree-include"/);
 });

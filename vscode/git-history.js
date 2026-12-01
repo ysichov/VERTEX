@@ -325,11 +325,12 @@ async function openCommitReview(vscode, folder, commit) {
     const copying = message.action === "copyPrompt";
     let context;
     if (message.all || copying) {
-      // The whole commit: every file's blocks, numbered through, each naming its file.
-      const blocks = [];
-      files.filter(f => !f.binary).forEach(f => review.askContext(f.parts, null, f.after, "local", f.path).blocks.forEach(b => blocks.push({ ...b, file: f.path })));
+      // The whole commit: every file's blocks, numbered through, each naming its file - less the files unticked in the tree.
+      const blocks = [], excluded = new Set(Array.isArray(message.exclude) ? message.exclude : []);
+      const included = files.filter(f => !f.binary && !excluded.has(f.id));
+      included.forEach(f => review.askContext(f.parts, null, f.after, "local", f.path).blocks.forEach(b => blocks.push({ ...b, file: f.path })));
       blocks.forEach((b, i) => { b.block = i + 1; });
-      context = { system: "local", object: name, total: blocks.length, all: true, blocks, files: files.filter(f => !f.binary).map(f => f.path) };
+      context = { system: "local", object: name, total: blocks.length, all: true, blocks, files: included.map(f => f.path) };
     } else {
       const f = files.find(x => x.id === message.file);
       if (!f || f.binary) return;

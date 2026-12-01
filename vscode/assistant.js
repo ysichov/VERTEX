@@ -433,8 +433,9 @@ async function ask(options) {
   if ((options.images || []).length && !claudeLike(options.assistant) && options.assistant !== "codex") {
     throw new Error("Screenshots are sent to Claude Code, Codex and EPAM CodeMie; nothing was sent.");
   }
-  // Claude Code takes screenshots only as a stream-json message, so a silent caller (screenshot recognition) streams too.
-  if ((options.images || []).length && claudeLike(options.assistant) && typeof options.onProgress !== "function") {
+  // A silent caller streams too: Claude Code takes screenshots only as a stream-json message, and only the stream
+  // carries the model's plain text - the answer when it never calls StructuredOutput (commit messages, for one).
+  if (claudeLike(options.assistant) && typeof options.onProgress !== "function") {
     options = Object.assign({}, options, { onProgress: function () {} });
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-window-"));
@@ -462,7 +463,7 @@ async function ask(options) {
     }
     const timeout = options.timeout || TIMEOUT;
     const streaming = claudeLike(options.assistant) && typeof options.onProgress === "function";
-    let pending = "", resultEvent = null, generated = "", structured = "", thinking = "", lastAnswer = "", lastStatus = "";
+    let pending = "", resultEvent = null, lastText = "", generated = "", structured = "", thinking = "", lastAnswer = "", lastStatus = "";
     let codexPending = "", codexSummary = "";
     const codexReasons = new Map(), loggedCodexReasons = new Set();
     const toolBlocks = new Map(), steps = new Map();
@@ -520,6 +521,11 @@ async function ask(options) {
         try { event = JSON.parse(line); } catch (_) { continue; }
         if (["assistant", "user", "result"].includes(event.type)) flushStreamNote();
         if (event.type === "result") { resultEvent = event; }
+        // The model's last plain-text answer: the fallback when it never calls StructuredOutput.
+        if (event.type === "assistant" && Array.isArray(event.message?.content)) {
+          const text = event.message.content.filter(b => b && b.type === "text").map(b => b.text || "").join("").trim();
+          if (text) lastText = text;
+        }
         if (event.type === "assistant" && event.message && options.onProviderResponse) {
           // Claude Code sends one assistant event per content block of the same message: text, then a tool call.
           // They carry the same id and the same usage, so reporting each one records the round several times.
@@ -654,7 +660,7 @@ async function ask(options) {
                       + " seconds and was stopped.");
     }
     const answer=claudeLike(options.assistant)
-      ? readClaude(streaming ? { ...result, stdout: resultEvent ? JSON.stringify(resultEvent) : "" } : result)
+      ? readClaude(streaming ? { ...result, stdout: resultEvent ? JSON.stringify(resultEvent) : result.stdout } : result, lastText)
       : readCodex(result, command.answerFile,options.model);
     if(options.assistant==="codex"&&answer.usage&&options.onModelCall){
       const responses=codexUsage(result,options.model).responses;
@@ -814,7 +820,7 @@ function codexCommand(options, dir) {
   return { args, input, answerFile };
 }
 
-function readClaude(result) {
+function readClaude(result, lastText) {
   let answer;
   try {
     answer = JSON.parse(result.stdout);
@@ -823,6 +829,12 @@ function readClaude(result) {
                     + tail(result.stderr || result.stdout));
   }
   const model = modelsUsed(answer.modelUsage);
+  // The model answered in plain text and never called StructuredOutput; its work is done, so keep the text.
+  if (answer.subtype === "error_max_structured_output_retries" && String(lastText || "").trim()) {
+    const read = { plan: { answer: String(lastText).trim() }, model: model, usage: totalUsage(answer), unstructured: true };
+    if (typeof answer.total_cost_usd === "number" && isFinite(answer.total_cost_usd)) { read.cost = answer.total_cost_usd; }
+    return read;
+  }
   if (answer.is_error || answer.subtype !== "success") {
     throw named(new Error("Claude Code: " + (answer.result || answer.subtype || "the run failed.")), model);
   }

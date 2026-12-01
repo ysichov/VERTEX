@@ -52,11 +52,14 @@ function open(vscode, copy, changes, onDone, options = {}) {
     // ASK AI stays open after Apply: the reader may still ask about a change already decided.
     if (message.action === "ask" && (message.all || byId.has(message.file))) {
       const scope = message.all ? null : { file: byId.get(message.file).file, hunk: message.hunk };
+      // Files unticked in the tree stay out of ASK AI for all files, now and when the review is checked again.
+      const excluded = new Set((message.all && Array.isArray(message.exclude) ? message.exclude : []).map(id => byId.get(id)?.file).filter(Boolean));
+      const keep = snapshot => snapshot.filter(change => !excluded.has(change.file));
       const folder = copy.folder || copy.top;
       const buildContext = snapshot => {
-        const context = aiContext(snapshot, folder, options.task || "", scope);
+        const context = aiContext(keep(snapshot), folder, options.task || "", scope);
         const fingerprint = JSON.stringify(context.blocks);
-        context.isCurrent = async () => fingerprint === JSON.stringify(aiContext(await copy.changes(), folder, options.task || "", scope).blocks);
+        context.isCurrent = async () => fingerprint === JSON.stringify(aiContext(keep(await copy.changes()), folder, options.task || "", scope).blocks);
         context.refresh = async () => buildContext(await copy.changes());
         // The chat turn whose changes these are: Session Logs shows the AI Review as a step of that turn.
         if (options.turnId) context.relatedTurnId = options.turnId;

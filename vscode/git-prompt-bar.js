@@ -38,7 +38,7 @@ reqText.value=state.requirements;paint();
 bar.addEventListener('click',e=>{const b=e.target.closest('[data-kind]');if(!b)return;state.kind=b.dataset.kind;keep();paint();});
 reqText.addEventListener('input',()=>{state.requirements=reqText.value;keep();});
 jevBox.addEventListener('change',()=>{state.jev=jevBox.checked;keep();});
-window.promptOptions=()=>({kind:state.kind,requirements:state.requirements,jev:jevOn&&state.jev});
+window.promptOptions=()=>({kind:state.kind,requirements:state.requirements,jev:jevOn&&state.jev,...(window.reviewExclude?{exclude:window.reviewExclude()}:{})});
 document.getElementById('prompt-copy').onclick=()=>api.postMessage({action:'copyPrompt',...window.promptOptions()});
 const fileRequest=(kind,operation,text)=>new Promise((resolve,reject)=>{waiter={resolve,reject};api.postMessage({action:'promptFile',kind,operation,text:text||''});});
 window.addEventListener('message',e=>{const m=e.data||{};
