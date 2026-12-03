@@ -1,3 +1,7 @@
+## Restore log history across days
+
+Date filtering now considers the interval from a log file's creation date in its name through its last modification date, including previously started conversations in subsequent days. The live report uses the same file selection. The open chat history refreshes when a turn finishes. Folder-mode local tools receive the configured log folder as a read-only reference when log context is enabled.
+
 ## Prepare VSIX 0.9.130
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.

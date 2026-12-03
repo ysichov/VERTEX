@@ -25,6 +25,30 @@ test("sidebar history groups chat files, keeps the latest failed question and ex
   assert.equal(items[0].providers,'claude · codex');
 });
 
+test("a conversation continued on a later day is found in that day's history", () => {
+  const report = require('../log-report');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vx-history-date-'));
+  const folder = path.join(root, 'claude_compatible');
+  fs.mkdirSync(folder);
+  const file = path.join(folder, 'codex_20261202_212343_abc.jsonl');
+  const context = { mode: 'folder', folder: '/project' };
+  const rows = [
+    { timestamp: '2026-12-02T19:30:00Z', type: 'user', vertex_context: context, vertex_operation: 'Chat', message: { role: 'user', content: 'First question' } },
+    { timestamp: '2026-12-03T08:38:00Z', type: 'user', vertex_context: context, vertex_operation: 'Chat', message: { role: 'user', content: 'Add Push' } }
+  ];
+  fs.writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  fs.utimesSync(file, new Date('2026-12-03T09:00:00Z'), new Date('2026-12-03T09:00:00Z'));
+  try {
+    for (const listOnly of [true, false]) {
+      const found = report.readSessions(root, { from: '2026-12-03', to: '2026-12-03', place: context, listOnly });
+      const items = report.conversationList(found, context);
+      assert.equal(items.length, 1);
+      assert.equal(items[0].lastQuestion, 'Add Push');
+    }
+    assert.equal(report.readSessions(root, { from: '2026-12-04', to: '2026-12-04' }).sessions.length, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a conversation that changed provider is continued from all its files, in order", async () => {
   const sessionLog = require("../session-log"), report = require("../log-report");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vx-continue-"));

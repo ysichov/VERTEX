@@ -1546,7 +1546,7 @@ document.getElementById('prompt').addEventListener('paste', event => {
 // The message field grows with what is typed or pasted, up to a few lines; ⤢ lets it take most of the panel.
 let chatRunning = false, chatStopping = false, activeLogSessionId = '', activeLogConversationId = '';
 const stopChat = document.getElementById('chat-stop');
-function setChatRunning(value) { chatRunning=value;if(!value){chatStopping=false;activeLogSessionId='';activeLogConversationId='';}stopChat.hidden=!value;stopChat.disabled=chatStopping;document.getElementById('new-conversation').hidden=value;document.getElementById('prompt').title=value?'Send this as an addition to the active conversation; it will be included at the next model step.':'Enter sends a new message.';renderHistory(); }
+function setChatRunning(value) { const wasRunning=chatRunning;chatRunning=value;if(!value){chatStopping=false;activeLogSessionId='';activeLogConversationId='';}stopChat.hidden=!value;stopChat.disabled=chatStopping;document.getElementById('new-conversation').hidden=value;document.getElementById('prompt').title=value?'Send this as an addition to the active conversation; it will be included at the next model step.':'Enter sends a new message.';renderHistory();if(wasRunning&&!value&&historyBox.open)loadHistory(); }
 stopChat.addEventListener('click',()=>{chatStopping=true;stopChat.disabled=true;api.postMessage({action:'stopChat'});});
 const promptField = document.getElementById('prompt'), expandPrompt = document.getElementById('expand-prompt');
 function fitPrompt() { promptField.style.height = 'auto'; promptField.style.height = promptField.scrollHeight + 2 + 'px'; }

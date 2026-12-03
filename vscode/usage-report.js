@@ -1,16 +1,8 @@
 "use strict";
 const fs=require("fs"),path=require("path"),crypto=require("crypto");
 const fileUsageCache=new Map();
-function dateKey(time){const d=new Date(time),p=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate());}
 function fileNameDate(name){const m=/_(\d{4})(\d{2})(\d{2})_\d{6}(?:_[\w.-]+)?\.jsonl$/i.exec(name);return m?m[1]+"-"+m[2]+"-"+m[3]:"";}
-function inRange(name,stat,filter={},currentNames){
- const valid=value=>typeof value==="string"&&/^\d{4}-\d\d-\d\d$/.test(value)?value:"",from=valid(filter.from),to=valid(filter.to);
- if(!from&&!to)return true;
- const today=dateKey(Date.now());if(currentNames?.has(name)&&(!from||today>=from)&&(!to||today<=to))return true;
- const named=fileNameDate(name);if(named)return(!from||named>=from)&&(!to||named<=to);
- const dates=[stat?dateKey(stat.mtimeMs):""];
- return dates.some(date=>date&&(!from||date>=from)&&(!to||date<=to));
-}
+const inRange = (...args) => require("./log-report").fileInDateRange(...args);
 function placeKey(context){if(!context)return"";if(context.mode==="zero")return"zero";if(context.mode==="both")return"both:"+context.folder+"|"+context.system+(context.client?"/"+context.client:"");return context.mode==="folder"?"folder:"+context.folder:context.mode==="sap"?"sap:"+context.system+(context.client?"/"+context.client:""):"";}
 const number=value=>value!==null&&value!==undefined&&value!==""&&Number.isFinite(Number(value))?Number(value):null;
 function costKind(operation,provider,model) {

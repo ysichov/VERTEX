@@ -267,7 +267,7 @@ function requestLogContext(config, file) {
     setting: "vertex.ai.logPath", configured_root: configuredRoot, effective_root: effectiveRoot,
     folder: effectiveRoot ? nodePath.join(effectiveRoot, "claude_compatible") : null,
     current_file: file || null, source: configuredRoot ? "configured" : effectiveRoot ? "accounting fallback" : "not configured",
-    note: "Use current_file for this conversation. For another recent conversation, list the actual folder by modification time and select the requested provider/session. Do not search ~/.claude or globalStorage guesses instead. Use Bash target=directory for this supplied log folder if file tools are confined to the source tree; a missing file must be reported as its actual error, not as a permissions diagnosis."
+    note: "The log folder is available read-only through Read, Glob and Grep when local project tools are enabled. Use current_file for this conversation and list the folder for other conversations. Report actual tool errors."
   };
 }
 
@@ -886,6 +886,8 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         return false;
       };
       const readOnlyFolders = workDir ? referenceFolders().filter(item=>item.enabled).map(item=>item.path) : [];
+      const logFolder = includeContext("logs") && requestLogContext(config).folder;
+      if (workDir && logFolder) readOnlyFolders.push(logFolder);
       if (workDir && modelCapabilities?.tools !== false) {
         localTools = folderTools.create(vscode, { cwd: working ? working.cwd : workDir, projectFolder: workDir, provider: id, model,
           overlayFiles, readOnlyFolders,

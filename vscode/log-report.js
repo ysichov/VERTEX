@@ -37,9 +37,9 @@ function fileInDateRange(name, stat, filter, currentNames) {
   const today=dateKey(Date.now());
   if (currentNames?.has(name)&&(!from||today>=from)&&(!to||today<=to)) return true;
   const named = fileNameDate(name);
-  if (named) return (!from || named >= from) && (!to || named <= to);
-  const dates = [stat ? dateKey(stat.mtimeMs) : ""];
-  return dates.some(date => date && (!from || date >= from) && (!to || date <= to));
+  const modified = stat ? dateKey(stat.mtimeMs) : "";
+  if (named) return (!to || named <= to) && (!from || !stat || (modified || named) >= from);
+  return !!modified && (!from || modified >= from) && (!to || modified <= to);
 }
 
 const emptyUsage = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
@@ -1040,4 +1040,4 @@ function register(vscode, context, options) {
     openSessionDate:/^\d{4}-\d\d-\d\d$/.test(target.date||"")?target.date:""} : options, context)));
 }
 
-module.exports = { listReport, setModelCatalog, tagTopics, parseSession, readSessions, register, open, resetLiveConversation, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };
+module.exports = { fileInDateRange, listReport, setModelCatalog, tagTopics, parseSession, readSessions, register, open, resetLiveConversation, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };

@@ -1,3 +1,7 @@
+## Keep continued conversations visible in logs
+
+Conversations continued on a later day appear in the selected day's logs and chat history. The open history refreshes after a chat response, and the assistant can read the configured VERTEX log folder through local read-only tools.
+
 ## VSIX 0.9.130
 
 The VS Code extension version is 0.9.130. The VSIX is built after the version changes are approved.
