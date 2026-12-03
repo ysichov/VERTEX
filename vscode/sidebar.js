@@ -638,7 +638,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
             if (reply.superseded) { await view.webview.postMessage({ progress: { id: requestId, remove: true } }); return; }
             await view.webview.postMessage({ progress: { id: requestId,
               answer: reply.answer + (reply.navigationError ? "\n\nVERTEX could not open the object: " + reply.navigationError : ""),
-              done: true, ...(reply.topic?{topic:reply.topic}:{}), model: reply.model, usage: usageLine(reply)+(reply.planner?" · Jev tools: "+usageLine(reply.planner):""), choices: reply.choices || [],
+              done: true, ...(reply.topic?{topic:reply.topic}:{}), ...(pending.logSessionId?{logSessionId:pending.logSessionId,logConversationId:pending.logConversationId||"",questionDate:(d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"))(new Date())}:{}), model: reply.model, usage: usageLine(reply)+(reply.planner?" · Jev tools: "+usageLine(reply.planner):""), choices: reply.choices || [],
               runs: (await vscode.commands.executeCommand("vertex.knownEvidenceSessions")) || [] } });
             await view.webview.postMessage({topicList:ask.topics?.()||[]});
             // The answer names a VERTEX function to run - a table's data, a
@@ -781,7 +781,7 @@ const historyDateRange=document.getElementById('history-date-range');
 const historyFrom=historyDateRange.querySelector('[data-date="from"]'),historyTo=historyDateRange.querySelector('[data-date="to"]');
 function loadHistory(){if(historyOpening)return;historyLoading=true;if(!historyItems.length)historyStatus.textContent=historyIsJev?'Loading Jev requests…':'Loading conversations…';api.postMessage({action:historyIsJev?'jevHistory':'conversationHistory',from:historyFrom.value,to:historyTo.value,requestId:++historyRequest});}
 window.vertexDateRange(historyDateRange,()=>{historyItems=[];renderHistory();if(historyBox.open)loadHistory();});
-historyBox.ontoggle=()=>{if(historyBox.open){renderHistory();loadHistory();}};
+historyBox.ontoggle=()=>{if(historyBox.open){if(historyDateRange.vertexFollowToday?.())historyItems=[];renderHistory();loadHistory();}};
 document.getElementById('history-search').oninput=renderHistory;
 const jevTypePicker=document.getElementById('jev-history-type');if(jevTypePicker)jevTypePicker.onchange=renderHistory;
 window.addEventListener('message',event=>{const data=event.data||{};
@@ -890,7 +890,7 @@ body[data-provider="vercel-api"] #vercel-row-break, body[data-provider="opencode
 body.no-providers #provider-select, body.no-providers #vercel-row-break, body.no-providers #subprovider-select, body.no-providers .model-picker, body.no-providers #effort-select, body.no-providers #model-status { display:none !important; }
 /* Hide model controls while the catalog is pending or unavailable. Keep provider switching available. */
 body.models-loading #vercel-row-break, body.models-loading #subprovider-select, body.models-loading .model-picker, body.models-loading #effort-select { display:none !important; }
-body.no-choice #vercel-row-break, body.no-choice #subprovider-select, body.no-choice .model-picker, body.no-choice #effort-select, body.no-choice #model-status { display:none !important; }
+body.no-choice #vercel-row-break, body.no-choice #subprovider-select, body.no-choice .model-picker, body.no-choice #effort-select { display:none !important; }
 body.model-list-pending #vercel-row-break, body.model-list-pending #subprovider-select, body.model-list-pending .model-picker, body.model-list-pending #effort-select { display:none !important; }
 body[data-provider="vercel-api"] #subprovider-select, body[data-provider="opencode-api"] #subprovider-select, body[data-provider="openrouter-api"] #subprovider-select { flex:0 1 150px; max-width:45%; }
 body[data-provider="vercel-api"] .model-picker, body[data-provider="opencode-api"] .model-picker, body[data-provider="openrouter-api"] .model-picker { flex:1 1 170px; }
@@ -1364,7 +1364,6 @@ function vercelGroups(models){
 }
 function drawModelPickers(selected) {
   const model=document.getElementById('model-select'),sub=document.getElementById('subprovider-select');
-  // MF0 is disabled as a chat provider until its API supports tool calls.
   const vercel=['vercel-api','openrouter-api','opencode-api'].includes(document.getElementById('provider-select').value);sub.hidden=!vercel;
   const offered=modelCatalog.slice();
   if(selected&&!offered.some(m=>m.id===selected))offered.push({id:selected,label:selected+' (off)'});
@@ -1759,6 +1758,7 @@ window.addEventListener('message', event => {
         copy.className = 'secondary copy-answer'; copy.textContent = 'Copy'; copy.title = 'Copy this answer to the clipboard';
         copy.addEventListener('click', () => { lastCopy = copy; api.postMessage({ action: 'copyAnswer', text: answer }); });
         item.appendChild(copy);
+        answerLogButtons(update).forEach(button=>item.appendChild(button));
         // An AI Review answer: Discuss in chat closes the review and attaches this result to the next chat question.
         if (update.discuss && update.discuss.review && update.discuss.id) {
           const discuss = document.createElement('button');
@@ -1893,7 +1893,7 @@ window.addEventListener('message', event => {
       // Nothing to select for this provider; the chat remains available to resolve an available configured provider model.
       select.title = data.error;
       const status = document.getElementById('model-status');
-      if (status) status.textContent = '';
+      if (status) status.textContent = data.error;
     } else if (!Array.isArray(data.models) || !data.models.length) {
       document.body.classList.remove('models-loading');
       modelCatalog = [];drawModelPickers('');drawModelCapabilities();
@@ -1901,7 +1901,7 @@ window.addEventListener('message', event => {
       select.replaceChildren(new Option('no models', ''));
       select.title = 'No models are currently offered by this provider.';
       const status = document.getElementById('model-status');
-      if (status) status.textContent = '';
+      if (status) status.textContent = 'No models are currently offered. Open LLM Providers to enable a model.';
     } else {
       select.title = 'Model';
       document.body.classList.remove('no-choice');
@@ -1934,13 +1934,7 @@ window.addEventListener('message', event => {
       copy.className = 'secondary copy-answer'; copy.textContent = 'Copy'; copy.title = 'Copy this answer to the clipboard';
       const text = event.data.chat.replace(/^VERTEX:\\s*/, '');
       copy.addEventListener('click', () => { lastCopy = copy; api.postMessage({ action: 'copyAnswer', text }); });
-      if(event.data.logSessionId){
-        const log=document.createElement('button');log.className='secondary copy-answer';log.textContent='Log';log.title='Open this historical conversation in Logs & Cost';
-        log.addEventListener('click',()=>api.postMessage({action:'openLogConversation',sessionId:event.data.logSessionId,conversationId:event.data.logConversationId,date:event.data.questionDate}));
-        const flow=document.createElement('button');flow.className='secondary copy-answer';flow.innerHTML='<svg aria-hidden="true" viewBox="0 0 20 20" width="13" height="13" style="vertical-align:middle" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h4l2-4 3 8 2-4h3"/><circle cx="3" cy="10" r="1.5" fill="currentColor" stroke="none"/><circle cx="17" cy="10" r="1.5" fill="currentColor" stroke="none"/></svg>';flow.title='Open this historical run full screen in Flow';flow.setAttribute('aria-label',flow.title);
-        flow.addEventListener('click',()=>api.postMessage({action:'showHistoricalLog',promptKey:event.data.logPromptKey,sessionId:event.data.logSessionId,conversationId:event.data.logConversationId,date:event.data.questionDate}));
-        logButtons.push(log,flow);
-      }
+      logButtons=answerLogButtons(event.data);
     }
     document.getElementById('messages').appendChild(item);
     if (event.data.usage) {
@@ -1955,6 +1949,15 @@ window.addEventListener('message', event => {
     box.scrollTop = box.scrollHeight;
   }
 });
+// Log and Flow buttons under an answer whose conversation log is known (live or restored).
+function answerLogButtons(data) {
+  if(!data||!data.logSessionId)return [];
+  const log=document.createElement('button');log.className='secondary copy-answer';log.textContent='Log';log.title='Open this conversation in Logs & Cost';
+  log.addEventListener('click',()=>api.postMessage({action:'openLogConversation',sessionId:data.logSessionId,conversationId:data.logConversationId,date:data.questionDate}));
+  const flow=document.createElement('button');flow.className='secondary copy-answer';flow.innerHTML='<svg aria-hidden="true" viewBox="0 0 20 20" width="13" height="13" style="vertical-align:middle" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h4l2-4 3 8 2-4h3"/><circle cx="3" cy="10" r="1.5" fill="currentColor" stroke="none"/><circle cx="17" cy="10" r="1.5" fill="currentColor" stroke="none"/></svg>';flow.title='Open this run full screen in Flow';flow.setAttribute('aria-label',flow.title);
+  flow.addEventListener('click',()=>api.postMessage({action:'showHistoricalLog',promptKey:data.logPromptKey||'',sessionId:data.logSessionId,conversationId:data.logConversationId,date:data.questionDate}));
+  return [log,flow];
+}
 function links(item, choices) {
   const used = new Set();
   item.querySelectorAll('strong').forEach(name => {

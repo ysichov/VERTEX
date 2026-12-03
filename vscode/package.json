@@ -25,7 +25,7 @@
     "codex",
     "reviewer"
   ],
-  "version": "0.9.128",
+  "version": "0.9.130",
   "publisher": "YuriiSychov",
   "engines": {
     "vscode": "^1.85.0"
@@ -938,6 +938,7 @@
             "openai-api",
             "mistral-api",
             "gemini-api",
+            "mf0-api",
             "groq-api",
             "cerebras-api",
             "openrouter-api",

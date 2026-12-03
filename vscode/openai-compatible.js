@@ -1,7 +1,9 @@
 "use strict";
 
 const https = require("https");
+const { randomUUID } = require("node:crypto");
 const http = require("http");
+const mf0 = require("./mf0-models");
 const toolSupport = require("./tool-support");
 const toolResult = require("./tool-result");
 
@@ -11,8 +13,7 @@ const PROVIDERS = Object.freeze({
   "openai-api": { label: "OpenAI", base: "https://api.openai.com/v1" },
   "mistral-api": { label: "Mistral", base: "https://api.mistral.ai/v1" },
   "gemini-api": { label: "Gemini", base: "https://generativelanguage.googleapis.com/v1beta/openai" },
-  // Temporarily disabled: MF0 generations API has no tool-calling round trip.
-  // "mf0-api": { label: "MF0.AI", base: "https://www.mf0.ai/api/v1" },
+  "mf0-api": { label: "MF0.AI", base: "https://www.mf0.ai/api/v1" },
   "groq-api": { label: "Groq", base: "https://api.groq.com/openai/v1" },
   "cerebras-api": { label: "Cerebras", base: "https://api.cerebras.ai/v1" },
   "openrouter-api": { label: "OpenRouter", base: "https://openrouter.ai/api/v1" },
@@ -150,7 +151,7 @@ async function openaiWebSearch(options) {
 }
 
 async function models(id, apiKey, request = requestJson) {
-  // MF0 is temporarily disabled as an LLM provider (no tool calling).
+  if (id === "mf0-api") return mf0.catalog.map(model => ({ ...model }));
   const response = await request(id, apiKey, "/models");
   if (id === "typesafe-api") {
     if (!Array.isArray(response.models) || !response.models.length) throw new Error("TypeSafe returned no decision models.");
@@ -268,7 +269,7 @@ async function rateLimitedRequest(send, options = {}) {
 
 // One minimal paid generation request: no tool schemas, history or agent rounds.
 async function probe(id, apiKey, model, request = requestJson, options = {}) {
-  // MF0 probing is disabled with its LLM provider.
+  if (id === "mf0-api") throw new Error("MF0.AI uses a bundled model catalog without availability probes.");
   if (id === "gemini-api" && String(model).replace(/^models\//, "") === "gemini-decision-1") return require("./jev").evaluate(id,apiKey,model,"Synthetic connectivity check: the test passed.",{passed:{type:"noul",instructions:"Did the test pass?"}},{...options,request});
   if (id === "typesafe-api" || id === "opencode-api" && require("./opencode-models").isDecision(model)) {
     const response = await request(id, apiKey, id === "typesafe-api" ? "/systemone" : "/systemone/v1/systemone", {
@@ -340,19 +341,23 @@ function searchCallCount(response) {
 }
 async function ask(options) {
   const id = options.assistant;
-  // MF0 is temporarily disabled: its API cannot receive/execute VERTEX tools.
+  const isMf0 = id === "mf0-api";
+  if (isMf0 && !String(options.model || "").trim()) throw new Error("Choose an MF0.AI model in LLM Providers.");
+  if (isMf0 && options.images?.length) throw new Error("MF0.AI text chat does not accept screenshots.");
+  if (isMf0 && options.webSearch) throw new Error("MF0.AI does not support Gateway web search.");
   if (id === "gemini-api" && String(options.model).replace(/^models\//, "") === "gemini-decision-1" || PROVIDERS[id]?.decisionOnly || id === "opencode-api" && require("./opencode-models").isDecision(options.model)) throw new Error("Jev is a decision model. Use Check models in LLM Providers to test its Decision API; choose a language model for chat.");
   const request = (id,key,route,body,maxBytes,timeout) => (options.request || requestJson)(id,key,route,body,maxBytes,timeout,options.signal,options.onApiRequest);
   if (options.images?.length && options.capabilities?.vision === false) throw new Error("This model does not accept screenshots. Choose a Vision model or remove the images.");
   if(options.webSearch && (options.capabilities?.tools===false || toolSupport.rejection(id,options.apiKey,options.model)))throw new Error("This model cannot use Gateway search tools. Choose another Vercel model for Web mode.");
-  let tools = options.structuredResult ? [] : options.webSearch ? [{type:"vercel:perplexity_search",config:{query:options.webQuery || options.prompt,max_results:5}}] : options.capabilities?.tools === false || toolSupport.rejection(id, options.apiKey, options.model) ? [] : (options.tools || []).map(tool => ({ type: "function", function: {
+  const functionTools = () => (options.tools || []).map(tool => ({ type: "function", function: {
     name: tool.name, description: tool.description, parameters: tool.inputSchema
-  } })).concat([{ type: "function", function: { name: "submit_vertex_answer",
+  } })).concat(isMf0 && !options.schema ? [] : [{ type: "function", function: { name: "submit_vertex_answer",
     description: "Submit the final VERTEX answer and navigation plan.", parameters: options.schema } }]);
+  let tools = options.structuredResult ? [] : options.webSearch ? [{type:"vercel:perplexity_search",config:{query:options.webQuery || options.prompt,max_results:5}}] : options.capabilities?.tools === false || toolSupport.rejection(id, options.apiKey, options.model) ? [] : functionTools();
   const content = options.images?.length ? [{ type: "text", text: options.prompt },
     ...options.images.map(image => ({ type: "image_url", image_url: { url: "data:" + image.media_type + ";base64," + image.data } }))] : options.prompt;
   const textOnly = "Tools are unavailable for this request. Reply directly as plain text from supplied context, not through submit_vertex_answer or JSON. Do not claim to read files, search, run commands, modify objects or perform live actions. The supplied source, review and debugger context are available for reading and analysis. Do not say that this supplied context is unavailable. Mention tool limitations only when the actual requested action needs unavailable tools.";
-  const messages = [{ role: "system", content: options.instructions + (options.structuredResult?"\nReturn a root JSON object matching this schema, with no answer wrapper: "+JSON.stringify(options.schema):!tools.length?"\n"+textOnly:"") }, { role: "user", content }];
+  const messages = [{ role: "system", content: (options.instructions || "") + (options.structuredResult?"\nReturn a root JSON object matching this schema, with no answer wrapper: "+JSON.stringify(options.schema):!tools.length?"\n"+textOnly:"") }, { role: "user", content }];
   const imageBytes = (options.images || []).reduce((sum, image) => sum + Buffer.byteLength(image.data || "", "utf8") + 256, 0);
   let wrapped = false;
   async function retryAnswer(plan){
@@ -369,20 +374,23 @@ async function ask(options) {
     if (userAddition) messages.push({ role: "user", content: userAddition });
     // A stage may replace tools without changing their count, or narrow an existing schema.
     if (tools.length && !options.structuredResult && !options.webSearch) {
-      tools = (options.tools || []).map(tool => ({type:"function",function:{
-        name:tool.name,description:tool.description,parameters:tool.inputSchema
-      }})).concat([{type:"function",function:{name:"submit_vertex_answer",
-        description:"Submit the final VERTEX answer and navigation plan.",parameters:options.schema}}]);
+      tools = functionTools();
     }
     options.onProgress?.({ status: "Model request " + (round + 1) });
-    const send = () => rateLimitedRequest(() => request(id, options.apiKey, "/chat/completions", {
-      ...(options.structuredResult&&!options.structuredFallback?{response_format:{type:"json_schema",json_schema:{name:"vertex_result",strict:true,schema:options.schema}}}:{}),
-      model: options.model, messages: skipsThinking(id, options.model, options) && !tools.length ? messages.concat([EMPTY_THINK]) : messages, ...(tools.length ? { tools } : {}), ...(options.webSearch ? {tool_choice:"required"} : {}),
-      ...(Number.isInteger(options.maxOutputTokens)&&options.maxOutputTokens>0 ? id==="openai-api"?{max_completion_tokens:options.maxOutputTokens}:{max_tokens:options.maxOutputTokens} : {}), stream: false
-    // The limit is on the conversation and its context; the tool definitions are a fixed part on top of it -
-    // an MCP server's alone can pass 64 KB.
-    }, (options.maxInputBytes || (options.localTools ? 2 * 1024 * 1024 : 128000)) + imageBytes + (tools.length ? Buffer.byteLength(JSON.stringify(tools), "utf8") : 0)),
-      { ...options, budgetSize: options.budget > 0 || options.callBudget > 0 ? require("./model-budget").estimateTokens({ messages, tools }) : 0 });
+    let idempotencyKey = isMf0 ? randomUUID() : undefined;
+    const send = () => {
+      // Tool definitions have their own allowance above the conversation limit.
+      const maxBytes = (options.maxInputBytes || (options.localTools ? 2 * 1024 * 1024 : 128000))
+        + imageBytes + (tools.length ? Buffer.byteLength(JSON.stringify(tools), "utf8") : 0);
+      return rateLimitedRequest(() => isMf0
+        ? mf0.complete(options, messages, tools, idempotencyKey, maxBytes)
+        : request(id, options.apiKey, "/chat/completions", {
+          ...(options.structuredResult&&!options.structuredFallback?{response_format:{type:"json_schema",json_schema:{name:"vertex_result",strict:true,schema:options.schema}}}:{}),
+          model: options.model, messages: skipsThinking(id, options.model, options) && !tools.length ? messages.concat([EMPTY_THINK]) : messages, ...(tools.length ? { tools } : {}), ...(options.webSearch ? {tool_choice:"required"} : {}),
+          ...(Number.isInteger(options.maxOutputTokens)&&options.maxOutputTokens>0 ? id==="openai-api"?{max_completion_tokens:options.maxOutputTokens}:{max_tokens:options.maxOutputTokens} : {}), stream: false
+        }, maxBytes),
+        { ...options, budgetSize: options.budget > 0 || options.callBudget > 0 ? require("./model-budget").estimateTokens({ messages, tools }) : 0 });
+    };
     let response;
     try { response = await send(); }
     catch (error) {
@@ -395,6 +403,7 @@ async function ask(options) {
         // Only an initial rejected request may be resent. Never replay completed tools.
         if (round === 0) {
           tools = [];
+          if (isMf0) idempotencyKey = randomUUID();
           messages[0].content += "\n" + textOnly;
           options.onProgress?.({ status:"API rejected tools. Continuing once in text-only mode." });
           try { response = await send(); } catch (retryError) { retryError.model_step=round+1; retryError.operation="Text-only model request"; throw retryError; }
@@ -425,6 +434,10 @@ async function ask(options) {
       roundUsage = next;
       if (!usage) usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
       for (const key of Object.keys(next)) usage[key] = (usage[key] || 0) + next[key];
+    }
+    if (isMf0 && response.usage?.cost_usd != null) {
+      roundUsage.cost_usd = response.usage.cost_usd;
+      usage.cost_usd = (usage.cost_usd || 0) + roundUsage.cost_usd;
     }
     if (["vercel-api", "openrouter-api", "opencode-api"].includes(id)) {
       roundUsage = { ...(roundUsage || {}), ...await generationCost(response, options, request) };

@@ -1,6 +1,6 @@
 "use strict";
 
-const { randomUUID } = require("node:crypto");
+const { setTimeout: delay } = require("node:timers/promises");
 
 // Fixed MF0.AI text-model list and published prices supplied for VERTEX.
 // Prices are USD per one million tokens; strings preserve the ranges as given.
@@ -57,12 +57,12 @@ function errorDetails(body, key) {
     .join(" · ");
 }
 
-async function generate(key, payload, { request = fetch, signal, timeout = 15000 } = {}) {
+async function generate(key, payload, { request = fetch, signal, idempotencyKey, timeout = 15000 } = {}) {
   if (!key) throw new Error("Add an MF0.AI API key first.");
   const limit = AbortSignal.timeout(timeout);
   const response = await request("https://www.mf0.ai/api/v1/generations", {
     method: "POST",
-    headers: { "X-API-Key": key, "Idempotency-Key": randomUUID(), "Content-Type": "application/json" },
+    headers: { "X-API-Key": key, "Idempotency-Key": idempotencyKey, "Content-Type": "application/json" },
     body: JSON.stringify(payload),
     redirect: "error",
     signal: signal ? AbortSignal.any([signal, limit]) : limit
@@ -86,7 +86,7 @@ function generationUsage(generation, body) {
   const rawCost = generation?.costUsd ?? body?.costUsd;
   const cost = Number(rawCost);
   if (rawCost !== null && rawCost !== undefined && Number.isFinite(cost) && cost >= 0) usage.cost_usd = cost;
-  return usage;
+  return Object.keys(usage).length ? usage : null;
 }
 
 async function pollGeneration(key, generation, { request = fetch, signal, timeout = 20 * 60 * 1000, onStatus } = {}) {
@@ -96,6 +96,7 @@ async function pollGeneration(key, generation, { request = fetch, signal, timeou
   const deadline = Math.min(Date.now() + timeout, Number.isFinite(expires) ? expires : Infinity);
   const url = "https://www.mf0.ai/api/v1/generations/" + encodeURIComponent(id);
   let current = generation;
+  let firstPoll = true;
 
   while (true) {
     const status = String(current?.status || "unknown").toLowerCase();
@@ -110,7 +111,9 @@ async function pollGeneration(key, generation, { request = fetch, signal, timeou
     if (remaining <= 0) throw new Error("MF0.AI generation " + id + " is still " + status
       + "; result polling timed out. The generation may remain available until " + (generation.expiresAt || "its expiry" ) + ".");
 
-    await new Promise(resolve => setTimeout(resolve, Math.min(2000, remaining)));
+    signal?.throwIfAborted();
+    if (!firstPoll) await delay(Math.min(2000, remaining), undefined, { signal });
+    firstPoll = false;
     const requestLimit = AbortSignal.timeout(Math.max(1, Math.min(15000, deadline - Date.now())));
     const pollSignal = signal ? AbortSignal.any([signal, requestLimit]) : requestLimit;
     const response = await request(url, {
@@ -130,42 +133,58 @@ async function pollGeneration(key, generation, { request = fetch, signal, timeou
   }
 }
 
-async function ask(options) {
-  const model = typeof options.model === "string" ? options.model.trim() : "";
-  if (!model) throw new Error("Add a model ID in MF0.AI provider settings first.");
-  if (options.images?.length) throw new Error("MF0.AI text chat does not accept screenshots.");
-  const structured = options.structuredResult ? "\nReturn JSON matching this schema: " + JSON.stringify(options.schema) : "";
-  const prompt = [options.instructions, "Answer from the supplied context. You cannot call tools.", options.prompt, structured].filter(Boolean).join("\n\n");
-  const timeout = options.timeout || 20 * 60 * 1000;
-  const { response, body } = await generate(options.apiKey, { model, prompt, maxTokens: options.maxOutputTokens || 4096 },
-    { signal: options.signal, timeout, request: options.mf0Request });
+async function complete(options, messages, tools, idempotencyKey, maxBytes) {
+  const [system, user, ...history] = messages;
+  const prompt = [system.content, user.content].filter(Boolean).join("\n\n");
+  const model = options.model.trim();
+  const payload = {
+    model,
+    ...(history.length || system.content ? { messages: [{ ...user, content: prompt }, ...history] } : { prompt }),
+    ...(tools.length ? { tools } : {}),
+    maxTokens: options.maxOutputTokens || 4096
+  };
+  const serialized = JSON.stringify(payload);
+  const bytes = Buffer.byteLength(serialized);
+  if (bytes > maxBytes) throw new Error("VERTEX: request exceeds " + maxBytes / 1024 + " KiB; narrow the context or start a new conversation.");
+  try {
+    options.onApiRequest?.({ provider: "mf0-api", request: payload, bytes, characters: serialized.length });
+  } catch (_) { /* Logging must not block the API call. */ }
+
+  const { response, body } = await generate(options.apiKey, payload,
+    { signal: options.signal, request: options.mf0Request, idempotencyKey });
   if (!response.ok || body?.ok === false) {
     const details = errorDetails(body, options.apiKey);
-    throw new Error("MF0.AI " + model + " · POST /api/v1/generations · HTTP " + response.status
-      + (details ? " · " + details : " · No error details returned")
-      + (response.status === 400 ? " · Prompt sent: " + prompt.length + " characters" : ""));
+    const error = new Error("MF0.AI " + model + " · POST /api/v1/generations · HTTP " + response.status
+      + (details ? " · " + details : " · No error details returned"));
+    error.status = response.status;
+    error.retryAfter = response.headers?.get("Retry-After") ?? undefined;
+    throw error;
   }
   let completed = generationOf(body);
-  let answer = answerOf(body);
-  if (!answer && completed?.id) {
+  if (response.status === 202 || (completed?.id && !answerOf(body) && !completed.result?.tool_calls?.length)) {
     options.onProviderResponse?.({ provider: "mf0-api", scope: "generation_accepted",
-      response: { model, generation_id: completed.id, status: completed.status } });
+      response: { model, generation_id: completed?.id, status: completed?.status } });
     completed = await pollGeneration(options.apiKey, completed,
-      { signal: options.signal, timeout, request: options.mf0Request || fetch,
+      { signal: options.signal, timeout: options.timeout, request: options.mf0Request,
         onStatus: generation => options.onProgress?.({ status: "MF0.AI generation "
           + (generation.status || "pending") + "; waiting for the result…", kind: "provider" }) });
-    answer = answerOf(completed);
   }
-  if (!answer) {
-    const id = completed?.id ? " (generation " + completed.id + ", status " + (completed.status || "unknown") + ")" : "";
-    throw new Error("MF0.AI returned no text" + id + (completed?.result ? "; result has an unrecognized format." : "; generation may still be pending."));
+  const calls = completed?.result?.tool_calls;
+  if (calls != null && (!Array.isArray(calls)
+      || calls.some(call => typeof call?.id !== "string" || !call.id.trim()
+        || call.type !== "function" || typeof call.function?.name !== "string"
+        || typeof call.function?.arguments !== "string")
+      || new Set(calls.map(call => call.id)).size !== calls.length)) {
+    throw new Error("MF0.AI returned invalid tool calls for generation " + (completed?.id || "(unknown)") + ".");
   }
-  const plan = options.structuredResult ? JSON.parse(answer) : { answer, navigation: null };
-  const usage = generationUsage(completed, body);
-  options.onProviderResponse?.({ provider: "mf0-api", scope: "model_response", response: {
-    model, usage, generation_id: completed?.id, status: completed?.status } });
-  options.onModelCall?.({ model, usage, text: answer });
-  return { plan, model, usage };
+  return {
+    model,
+    generation_id: completed?.id,
+    status: completed?.status,
+    usage: generationUsage(completed, body),
+    choices: [{ message: { content: answerOf(completed) ?? answerOf(body) ?? null,
+      tool_calls: calls } }]
+  };
 }
 
-module.exports = { catalog, catalogIds, providerFor, ask };
+module.exports = { catalog, catalogIds, providerFor, complete };

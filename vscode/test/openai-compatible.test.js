@@ -16,25 +16,74 @@ test("API provider catalog matches the ABAP-AI-Code key providers", () => {
 
 test("MF0 uses its catalog and native text endpoint through the provider interface", async () => {
   const models = await api.models("mf0-api", "", () => assert.fail("Catalog should be local"));
-  assert.equal(models.length, 40);
-  assert.equal(models.find(model => model.id === "qwen-2-pro").modelKind, "image");
-  const result = await api.ask({ assistant: "mf0-api", model: "glm-5.3-flash", apiKey: "fixture", prompt: "hello",
-    mf0Request: async (url, request) => {
-      assert.equal(url, "https://www.mf0.ai/api/v1/generations");
-      assert.equal(request.headers["X-API-Key"], "fixture");
-      assert.equal(JSON.parse(request.body).model, "glm-5.3-flash");
-      return { ok: true, json: async () => ({ ok: true, text: "hello" }) };
-    } });
-  assert.equal(result.plan.answer, "hello");
-  const availability = await require("../mf0-models").probe("fixture", { id: "glm-5.3-flash", kind: "text" },
-    async () => ({ status: 402, json: async () => ({ error: "insufficient_balance" }) }));
-  assert.equal(availability.available, true);
-  assert.match(availability.status, /insufficient balance/);
+  assert.ok(models.every(model => model.modelKind === "language"));
+  assert.ok(models.some(model => model.id === "claude-haiku-5-5"));
   await assert.rejects(api.ask({ assistant: "mf0-api", model: "glm-5.3-flash", apiKey: "fixture-secret", prompt: "hello",
     mf0Request: async () => ({ ok: false, status: 400, json: async () => ({
       error: { code: "invalid_request", message: "Invalid maxTokens for fixture-secret" }
     }) }) }), error => /HTTP 400.*invalid_request.*Invalid maxTokens for \[REDACTED\]/.test(error.message)
       && !error.message.includes("fixture-secret"));
+});
+
+test("MF0 polls each generation and submits tool results with the original call ID", async () => {
+  const prompt = "Use add_numbers to add 17 and 25";
+  const inputSchema = { type: "object", properties: { a: { type: "number" }, b: { type: "number" } }, required: ["a", "b"] };
+  const tool = { type: "function", function: { name: "add_numbers", description: "Add two numbers", parameters: inputSchema } };
+  const call = { id: "call-mf0", type: "function", function: { name: "add_numbers", arguments: '{"a":17,"b":25}' } };
+  const keys = [];
+  const modelCalls = [];
+  const steps = [];
+  let toolRuns = 0;
+  const result = await api.ask({
+    assistant: "mf0-api", model: "claude-haiku-5-5", apiKey: "fixture", prompt, instructions: "Follow the user request.", maxOutputTokens: 128,
+    tools: [{ name: "add_numbers", description: "Add two numbers", inputSchema }],
+    callTool: async (name, args) => {
+      steps.push(name);
+      toolRuns++;
+      assert.deepEqual(args, { a: 17, b: 25 });
+      return { result: args.a + args.b };
+    },
+    onModelCall: event => modelCalls.push(event),
+    sleep: async () => {},
+    mf0Request: async (url, request) => {
+      const path = new URL(url).pathname;
+      steps.push(request.method + " " + path);
+      assert.equal(request.headers["X-API-Key"], "fixture");
+      if (request.method === "POST") {
+        assert.ok(request.headers["Idempotency-Key"]);
+        keys.push(request.headers["Idempotency-Key"]);
+        const payload = JSON.parse(request.body);
+        const common = { model: "claude-haiku-5-5", tools: [tool], maxTokens: 128 };
+        if (keys.length === 1) {
+          assert.deepEqual(payload, { ...common, messages: [{ role: "user", content: "Follow the user request.\n\n" + prompt }] });
+          return { ok: true, status: 202, json: async () => ({ generation: { id: "first", status: "queued" } }) };
+        }
+        assert.deepEqual(payload, { ...common, messages: [
+          { role: "user", content: "Follow the user request.\n\n" + prompt },
+          { role: "assistant", content: null, tool_calls: [call] },
+          { role: "tool", tool_call_id: call.id, content: '{"result":42}' }
+        ] });
+        if (keys.length === 2) {
+          return { ok: false, status: 429, json: async () => ({ error: "rate_limited" }) };
+        }
+        return { ok: true, status: 202, json: async () => ({ generation: { id: "second", status: "queued" } }) };
+      }
+      assert.equal(request.headers["Idempotency-Key"], undefined);
+      const first = path.endsWith("/first");
+      return { ok: true, status: 200, json: async () => ({ generation: {
+        id: first ? "first" : "second", status: "succeeded", costUsd: first ? 0.01 : 0.02,
+        result: first ? { text: null, tool_calls: [call] } : { text: "42" }
+      } }) };
+    }
+  });
+  assert.deepEqual(steps, ["POST /api/v1/generations", "GET /api/v1/generations/first", "add_numbers",
+    "POST /api/v1/generations", "POST /api/v1/generations", "GET /api/v1/generations/second"]);
+  assert.equal(toolRuns, 1);
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(keys[1], keys[2]);
+  assert.equal(result.plan.answer, "42");
+  assert.equal(result.usage.cost_usd, 0.03);
+  assert.deepEqual(modelCalls.map(call => call.usage.cost_usd), [0.01, 0.02]);
 });
 
 test("local LM Studio and Ollama servers are reached over HTTP without a key", async () => {

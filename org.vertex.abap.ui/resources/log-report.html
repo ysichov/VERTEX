@@ -369,7 +369,18 @@ window.vertexDateRange = function vertexDateRange(root, changed) {
   }
   previous.onclick = function () { move(-1); }; next.onclick = function () { move(1); };
   // Today is the default period; set its dates now without re-rendering (nothing is loaded yet).
-  if (period.value === 'day' && !from.value && !to.value) { from.value = to.value = iso(new Date()); }
+  var followsToday = period.value === 'day' && !from.value && !to.value;
+  if (followsToday) { from.value = to.value = iso(new Date()); }
+  // A choice of the user's stops the range from following the calendar day.
+  [previous, next, period, from, to].forEach(function (control) { control.addEventListener('click', function (event) { if (event.isTrusted && control !== period) followsToday = false; }); control.addEventListener('change', function () { followsToday = false; }); });
+  /* A view that stays open past midnight still shows the day it was created on. Before it reloads, move an
+     untouched default to the current day; returns true when the dates changed. */
+  root.vertexFollowToday = function () {
+    if (!followsToday || period.value !== 'day') return false;
+    var today = iso(new Date());
+    if (from.value === today && to.value === today) return false;
+    from.value = to.value = today; controls(); return true;
+  };
   controls();
 }
 </script>

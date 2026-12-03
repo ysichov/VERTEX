@@ -1,6 +1,18 @@
+## VSIX 0.9.130
+
+The VS Code extension version is 0.9.130. The VSIX is built after the version changes are approved.
+
+## VSIX 0.9.129
+
+The VS Code extension version is 0.9.129. The VSIX is built after the version changes are approved.
+
 ## VSIX 0.9.128
 
 The VS Code extension version is 0.9.128. The VSIX is built after the version changes are approved.
+
+## Restore MF0.AI chat in VS Code
+
+MF0.AI is available again in LLM Providers. Its text models can request VERTEX tools and use the returned results to answer in chat.
 
 ## VSIX 0.9.127
 

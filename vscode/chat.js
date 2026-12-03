@@ -355,15 +355,14 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
   // Every model the provider has, asked once per provider; the switched-off
   // ones are left out each time, so a change in Config models counts at once.
   async function fullModels(id, fresh = false) {
-    /* MF0 disabled as a chat LLM until tool calling is supported.
     if (id === "mf0-api") {
       const models = (await modelConfig.mf0Models(vscode)).map(model => ({
-        ...model, capabilities: { tools: false, vision: false, web: false }
+        ...model, capabilities: { vision: false, web: false }
       }));
       await modelConfig.adopt(vscode, id, models);
+      require("./log-report").setModelCatalog(id, models);
       return models;
     }
-    */
     if (fresh) forgetModels(id);
     const apiKey = (id === "anthropic-api" || compatible.PROVIDERS[id]) && secrets
       ? (await keyProfiles.getActiveKey(secrets, id)).key : undefined;

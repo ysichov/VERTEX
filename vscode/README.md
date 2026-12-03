@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.128**
+**Version: 0.9.130**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -550,7 +550,7 @@ from the model's list price, not what CodeMie charges; the budget and spending
 are on the CodeMie site, under Profile → Your personal spending. VERTEX never reads the clients' login
 tokens. Each API provider can keep several named keys in VS Code SecretStorage.
 
-Open **LLM Providers → API providers → MF0.AI** and save a key with **Add or replace key**. Enter a model ID and select **Add**, switch it on in the table, choose **In use**, and select **Save** to use MF0.AI in chat. MF0 has no built-in model catalog in VERTEX and adding an ID does not contact MF0. MF0 text generation is asynchronous: after HTTP 202 VERTEX polls the returned generation ID until the result is ready, then records returned usage and cost.
+Open **LLM Providers → API providers → MF0.AI** and save a key with **Add or replace key**. Enable a text model from the bundled catalog, select **In use**, then **Save**. In chat, choose that model and ask a question. When the model requests a VERTEX tool, VERTEX runs it through the usual tool checks and sends back its result. VERTEX waits for each generation and records usage and cost returned by MF0.AI.
 Choose the active name manually in **LLM Providers**; VERTEX uses that key for
 model loading and requests. Existing single keys appear as `DEFAULT`. API
 requests go directly to the selected provider.

@@ -1,6 +1,18 @@
+## Prepare VSIX 0.9.130
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
+## Prepare VSIX 0.9.129
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Prepare VSIX 0.9.128
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
+## Use asynchronous MF0.AI generations in the shared tool loop
+
+The MF0.AI transport sends the initial context as a user message and includes tool schemas, then polls the accepted generation ID. This avoids placing the full VERTEX context in the prompt field after a real request with an 18,133-character prompt was rejected as prompt_invalid. The messages-only initial request needs verification against MF0.AI. It passes completed text and tool calls to the existing provider loop. Continuations include the assistant calls and the matching tool results in `messages`. Each generation has its own idempotency key, and retries of the same request reuse that key. Usage and cost returned by MF0.AI are accumulated across generations.
 
 ## Prepare VSIX 0.9.127
 

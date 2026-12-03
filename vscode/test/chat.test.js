@@ -483,6 +483,17 @@ test("API model catalogs survive restart, coalesce loads and refresh only explic
  assert.doesNotMatch(JSON.stringify([...saved]),/private-test-key|another-private-key/);
 });
 
+test("MF0 enabled catalog models reach the chat selector", async () => {
+ const catalog = require('../mf0-models').catalog;
+ const ids = catalog.map(model => model.id);
+ const settings = { provider: 'mf0-api', model: ids[0], modelConfig: { 'mf0-api': { enabled: ids, known: ids } } };
+ const ask = chat.create(fakeVscode(settings), { schemas: [] }, null, null);
+ const result = await ask.listModels();
+ assert.deepEqual(result.models.map(model => model.id), ids);
+ assert.equal(result.model, ids[0]);
+ await ask.dispose();
+});
+
 test("local loaded-model lists remain live instead of using persisted catalogs",async t=>{
  let calls=0;t.mock.method(compatible,'models',async()=>{calls++;return [{id:'local',loaded:true}];});
  const memory={get(){throw Error('Local catalog must not use persistent cache');},update(){throw Error('Local catalog must not be saved');}};
