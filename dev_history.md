@@ -1,3 +1,7 @@
+## Refine the post-commit Push action
+
+The commit dialog aligns its Push button to the start and hides it on the existing successful push notification. Cancelled and failed pushes leave it available. Host and theme rendering remain to be verified.
+
 ## Restore log history across days
 
 Date filtering now considers the interval from a log file's creation date in its name through its last modification date, including previously started conversations in subsequent days. The live report uses the same file selection. The open chat history refreshes when a turn finishes. Folder-mode local tools receive the configured log folder as a read-only reference when log context is enabled.

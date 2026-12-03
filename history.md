@@ -1,3 +1,7 @@
+## Keep the post-commit Push action compact
+
+The Push button in the commit dialog stays compact and disappears after a successful push.
+
 ## Keep continued conversations visible in logs
 
 Conversations continued on a later day appear in the selected day's logs and chat history. The open history refreshes after a chat response, and the assistant can read the configured VERTEX log folder through local read-only tools.
