@@ -591,12 +591,13 @@
     const fillFilters = () => {
       topicFilter.replaceChildren();
       const all = make("option", "", "All topics"); all.value = "all"; topicFilter.appendChild(all);
+      if (hasUntagged) { const unassigned = make("option", "", "Without a topic"); unassigned.value = "unassigned"; topicFilter.appendChild(unassigned); }
       [...topicOptions.entries()].sort((a,b)=>a[0].localeCompare(b[0])).forEach(([id,label])=>{
         const number=Number(id.slice(6))||id, option=make("option","", "T"+number+(label?" · "+label:""));option.value=id;topicFilter.appendChild(option);
       });
       if (![...topicFilter.options].some(option=>option.value===selectedTopic)) selectedTopic="all";
       topicFilter.value=selectedTopic;
-      const visible=prompts.map((group,index)=>({group,index})).filter(({group})=>selectedTopic==="all"||group.prompt.topic?.id===selectedTopic);
+      const visible=prompts.map((group,index)=>({group,index})).filter(({group})=>selectedTopic==="all"||(selectedTopic==="unassigned" ? !group.prompt.topic?.id : group.prompt.topic?.id===selectedTopic));
       stepSelect.replaceChildren();
       visible.forEach(({group,index})=>{
         const prompt=group.prompt,question=String(prompt.text||prompt.operation||"Question not logged").replace(/\s+/g," ").slice(0,72);
@@ -680,7 +681,7 @@
       const scrollTop = viewportRestored ? viewport.scrollTop : Number(state.scrollTop) || 0;
       revealTimers.forEach(timer => win.clearTimeout(timer)); revealTimers.clear();
       release(); world.replaceChildren(); nodes.length = 0;
-      visiblePrompts=prompts.map((group,index)=>({group,index})).filter(({group})=>selectedTopic==="all"||group.prompt.topic?.id===selectedTopic);
+      visiblePrompts=prompts.map((group,index)=>({group,index})).filter(({group})=>selectedTopic==="all"||(selectedTopic==="unassigned" ? !group.prompt.topic?.id : group.prompt.topic?.id===selectedTopic));
       if(view==="step"&&visiblePrompts.length&&!visiblePrompts.some(item=>item.index===selectedPrompt))selectedPrompt=visiblePrompts[0].index;
       const shownEntries = view === "step" ? visiblePrompts.filter(item=>item.index===selectedPrompt) : view === "context" ? visiblePrompts : visiblePrompts.slice(page * pageSize, (page + 1) * pageSize);
       const shown = shownEntries.map(item=>item.group);

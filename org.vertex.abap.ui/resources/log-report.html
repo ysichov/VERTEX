@@ -1729,7 +1729,7 @@ function markdown(text, target) {
     var record = lastRenderedRecords.find(function (item) { return item.item.id === request.id || request.conversationId && item.item.conversation === request.conversationId; });
     if (record) { pendingConversationOpen = null; record.toggle(request.mode, request.live, request.promptKey); }
   }
-  var conversationScreen = document.getElementById("conversation-screen"), listScroll = 0, conversationState = null;
+  var conversationScreen = document.getElementById("conversation-screen"), listScroll = 0, conversationState = null, chatTopicSelection = null;
   function closeConversation(clearState) {
     if (clearState !== false) conversationState = null;
     if (conversationScreen.hidden) return;
@@ -1746,8 +1746,9 @@ function markdown(text, target) {
     var topicIds=new Map();session.prompts.forEach(function(prompt){var topic=prompt.topic;if(topic&&topic.id&&!topicIds.has(topic.id))topicIds.set(topic.id,topic.label||"");});
     var chosenTopic=previous?.topic||listState.topic||"all";
     if(promptKey || requestedLive === true)chosenTopic="all";
-    if(chosenTopic!=="all"&&!topicIds.has(chosenTopic))chosenTopic="all";
-    conversationState = { id: session.id, mode: requestedMode || (previous ? previous.mode : "logs"), topic:chosenTopic, live:requestedLive === undefined ? Boolean(previous?.live) : requestedLive === true };
+    if (!previous && chatTopicSelection && chatTopicSelection.conversationId === session.conversation) chosenTopic = chatTopicSelection.topic;
+    if(chosenTopic!=="all"&&chosenTopic!=="unassigned"&&!topicIds.has(chosenTopic))chosenTopic="all";
+    conversationState = { id: session.id, conversationId: session.conversation || "", mode: requestedMode || (previous ? previous.mode : "logs"), topic:chosenTopic, live:requestedLive === undefined ? Boolean(previous?.live) : requestedLive === true };
     // Capture Flow's viewport while it is still attached and has a scroll range.
     if (flowDispose) { flowDispose(); flowDispose = null; }
     if (requestedLive === true && !promptKey && flowView.states?.[session.id]) {
@@ -1782,6 +1783,7 @@ function markdown(text, target) {
     var conversationTopic=el("select","log-context conversation-topic-filter");
     conversationTopic.setAttribute("aria-label","Filter this conversation by topic");
     var allConversationTopics=el("option","","All topics");allConversationTopics.value="all";conversationTopic.appendChild(allConversationTopics);
+    if (session.prompts.some(function (prompt) { return !prompt.topic?.id; })) { var unassigned = el("option", "", "Without a topic"); unassigned.value = "unassigned"; conversationTopic.appendChild(unassigned); }
     [...topicIds.entries()].sort(function(a,b){return a[0].localeCompare(b[0]);}).forEach(function(entry){
       var id=entry[0],number=Number(id.slice(6))||id,option=el("option","","T"+number+(entry[1]?" · "+entry[1]:""));option.value=id;conversationTopic.appendChild(option);
     });
@@ -2194,7 +2196,7 @@ function markdown(text, target) {
     var steps=promptSteps(s.prompts),technicalByChat=steps.technicalByChat;
     var states = promptTable.states || (promptTable.states = Object.create(null));
     var tableState = states[s.id] || (states[s.id] = { page: 0 });
-    var source=steps.rows.filter(function(prompt){return !topicId||topicId==="all"||prompt.topic?.id===topicId;}),pageNumber=tableState.page,pageSize=30;
+    var source=steps.rows.filter(function(prompt){return !topicId||topicId==="all"||(topicId==="unassigned" ? !prompt.topic?.id : prompt.topic?.id===topicId);}),pageNumber=tableState.page,pageSize=30;
     function childrenOf(p){return technicalByChat.get(p)||[];}
     function runsOf(p){return [p].concat(childrenOf(p)).reduce(function(sum,item){return sum+(item.toolCalls||0);},0);}
     function usageOf(p,kind){
@@ -2391,6 +2393,16 @@ function markdown(text, target) {
       conversationScreen.appendChild(el("p", "muted", "Waiting for the new conversation's first prompt."));
       conversationScreen.hidden = false;
       document.body.classList.add("conversation-open");
+    }
+    if (m.action === "selectChatTopic" && typeof m.conversationId === "string" && (m.topic === "all" || m.topic === "unassigned" || /^topic_\d{4,8}$/.test(m.topic || ""))) {
+      chatTopicSelection = { conversationId: m.conversationId, topic: m.topic };
+      if (conversationState?.conversationId === m.conversationId && !conversationScreen.hidden) {
+        var topicControl = conversationScreen.querySelector(".conversation-topic-filter");
+        if (topicControl && Array.from(topicControl.options).some(function (option) { return option.value === m.topic; })) {
+          topicControl.value = m.topic;
+          topicControl.onchange();
+        }
+      }
     }
     if (m.action === "openConversation") { pendingConversationOpen = { id:String(m.id || ""), promptKey:String(m.promptKey||""), conversationId:String(m.conversationId||""), mode:m.mode === "flow" ? "flow" : "logs", live:m.live===true, placeKey:String(m.placeKey||""), place:m.place&&typeof m.place==="object"?m.place:null, date:String(m.date||"") }; openRequestedConversation(); }
     if (m.action === "data") {

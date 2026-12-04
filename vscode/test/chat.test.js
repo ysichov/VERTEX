@@ -60,6 +60,102 @@ for (const contextMode of ['folder', 'zero']) test('web-intent decision starts w
   assert.equal(rows[0].vertex_turn, rows.find(row => row.type === 'user').vertex_turn);
 });
 
+for (const mode of ['folder', 'zero']) test('selected topic controls the context preview and the next request in ' + mode, async t => {
+ const vscode = fakeVscode({ provider: 'openai-api', model: 'fixture', contextMode: mode });
+ const first = { id: 'topic_0001', label: 'First', scope: mode };
+ const second = { id: 'topic_0002', label: 'Second', scope: mode };
+ let request;
+ t.mock.method(require('../review-jev'), 'enabled', () => false);
+ t.mock.method(compatible, 'ask', async options => { request = options; return { plan: { answer: 'Done' }, model: 'fixture' }; });
+ const ask = chat.create(vscode, { schemas: [], instructions: '', editorContext: () => null }, null, { get: async () => null });
+ try {
+  ask.restoreConversation([{ question: 'FIRST_TOPIC', answer: 'FIRST_ANSWER', topic: first }, { question: 'SECOND_TOPIC', answer: 'SECOND_ANSWER', topic: second }]);
+  const preview = ask.previewRequestContext('history', {}, first.id);
+  assert.match(preview, /FIRST_TOPIC/);
+  assert.doesNotMatch(preview, /SECOND_TOPIC/);
+  assert.match(ask.previewRequestContext('history', {}, 'all'), /SECOND_TOPIC/);
+  const result = await ask('Continue first', { contextMode: mode, topicView: first.id });
+  assert.equal(result.topic.id, first.id);
+  assert.match(request.prompt, /FIRST_TOPIC/);
+  assert.doesNotMatch(request.prompt, /SECOND_TOPIC/);
+ } finally { await ask.dispose(); }
+});
+
+test('all topics sends the full history even when Jev selects a new topic', async t => {
+ const vscode = fakeVscode({ provider: 'openai-api', model: 'fixture', 'context.routeTopics': true });
+ let request;
+ t.mock.method(require('../review-jev'), 'enabled', () => true);
+ t.mock.method(require('../topic-routing'), 'route', async (_v, _question, history, scope) => ({
+  topic: { id: 'topic_0003', label: 'New task', scope }, history: [], keptIndices: [],
+  report: { status: 'routed', basis: 'jev', keptIndices: [], beforeMessages: history.length, afterMessages: 0 }
+ }));
+ t.mock.method(compatible, 'ask', async options => { request = options; return { plan: { answer: 'Done' }, model: 'fixture' }; });
+ const ask = chat.create(vscode, { schemas: [], instructions: '', editorContext: () => null }, null, { get: async () => null });
+ try {
+  ask.restoreConversation([{ question: 'FIRST_TOPIC', answer: 'A', topic: { id: 'topic_0001', label: 'First', scope: 'folder' } },
+    { question: 'SECOND_TOPIC', answer: 'B', topic: { id: 'topic_0002', label: 'Second', scope: 'folder' } }]);
+  await ask('New question', { contextMode: 'folder', topicView: 'all', routeTopics: true });
+  assert.match(request.prompt, /FIRST_TOPIC/);
+  assert.match(request.prompt, /SECOND_TOPIC/);
+ } finally { await ask.dispose(); }
+});
+
+test("Git review starts a separate clean topic and retains only review follow-ups", async t => {
+ const vscode = fakeVscode({ provider: 'openai-api', model: 'fixture', 'context.routeTopics': false });
+ const prior = { id: 'topic_0001', label: 'Earlier work', scope: 'folder' };
+ const requests = [];
+ t.mock.method(require('../review-jev'), 'enabled', () => false);
+ t.mock.method(compatible, 'ask', async request => {
+  requests.push(request.prompt);
+  return { plan: { answer: requests.length === 1 ? 'Review findings' : 'Review explanation' }, model: 'fixture' };
+ });
+ const ask = chat.create(vscode, { schemas: [], instructions: '', editorContext: () => null }, null, { get: async () => null });
+ try {
+  ask.restoreConversation([{ question: 'PRIOR_PRIVATE_CONTEXT', answer: 'Earlier answer', topic: prior }]);
+  const first = await ask('Review selected changes', { contextMode: 'folder', gitReview: true, state: { review_ask: { object: 'changes' } } });
+  assert.equal(first.topic.id, 'topic_0002');
+  assert.equal(first.topic.label, 'Git review');
+  assert.doesNotMatch(requests[0], /PRIOR_PRIVATE_CONTEXT|Earlier answer/);
+  const follow = await ask('Explain the first finding', { contextMode: 'folder' });
+  assert.equal(follow.topic.id, first.topic.id);
+  assert.match(requests[1], /Review selected changes/);
+  assert.match(requests[1], /Review findings/);
+  assert.doesNotMatch(requests[1], /PRIOR_PRIVATE_CONTEXT|Earlier answer/);
+ } finally { await ask.dispose(); }
+});
+
+test("Jev routes review follow-ups to Git review and permits a different topic", async t => {
+ const vscode = fakeVscode({ provider: 'openai-api', model: 'fixture', 'context.routeTopics': false });
+ const requests = [];
+ let decisions = 0;
+ t.mock.method(require('../review-jev'), 'enabled', () => true);
+ t.mock.method(require('../topic-routing'), 'route', async (_v, question, history, scope) => {
+  decisions++;
+  if (question === 'Why this finding?') {
+   const topic = history.find(message => message.topic?.label === 'Git review').topic;
+   return { topic, history, keptIndices: history.map((_, index) => index), report: { status: 'routed', basis: 'jev', keptIndices: history.map((_, index) => index) } };
+  }
+  const topic = { id: 'topic_0003', label: 'Another task', scope };
+  return { topic, history: [], keptIndices: [], report: { status: 'routed', basis: 'jev', keptIndices: [] } };
+ });
+ t.mock.method(compatible, 'ask', async request => {
+  requests.push(request.prompt);
+  return { plan: { answer: 'Answer ' + requests.length }, model: 'fixture' };
+ });
+ const ask = chat.create(vscode, { schemas: [], instructions: '', editorContext: () => null }, null, { get: async () => null });
+ try {
+  ask.restoreConversation([{ question: 'Unrelated earlier task', answer: 'Earlier answer', topic: { id: 'topic_0001', label: 'Earlier', scope: 'folder' } }]);
+  const review = await ask('Review selected changes', { contextMode: 'folder', gitReview: true, state: { review_ask: { object: 'changes' } } });
+  const follow = await ask('Why this finding?', { contextMode: 'folder' });
+  assert.equal(follow.topic.id, review.topic.id);
+  assert.match(requests[1], /Review selected changes/);
+  assert.doesNotMatch(requests[1], /Unrelated earlier task/);
+  const other = await ask('Different task', { contextMode: 'folder' });
+  assert.equal(other.topic.label, 'Another task');
+  assert.equal(decisions, 2);
+ } finally { await ask.dispose(); }
+});
+
 test("Full history still tags topics with Jev but retains every exchange", async t => {
  const vscode=fakeVscode({provider:'openai-api',model:'fixture','context.routeTopics':false}),topic={id:'topic_0001',label:'Prior task',scope:'folder'};
  let routes=0,received=[];t.mock.method(require('../review-jev'),'enabled',()=>true);

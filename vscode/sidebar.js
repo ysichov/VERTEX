@@ -65,7 +65,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
     const first = found.turns.find(turn => turn.time), when = first ? questionTime(first.time) : "";
 
     for (const turn of found.turns) {
-      await view.webview.postMessage({ ...(turn.topic?{topic:{...turn.topic,label:restoredLabels.get(turn.topic.id)||turn.topic.label}}:{}), chat: "You: " + turn.question
+      await view.webview.postMessage({ ...(turn.topic?{topic:{...turn.topic,label:restoredLabels.get(turn.topic.id)||turn.topic.label}}:{}), chat: "You: " + (turn.displayQuestion || turn.question)
         + (turn.images?.length ? "  [" + turn.images.length + " screenshot(s) restored]" : "")
         + (turn.missingScreenshots ? "  [" + turn.missingScreenshots + " screenshot(s) unavailable]" : ""),questionTime:questionTime(turn.time) });
       await view.webview.postMessage({ ...(turn.topic?{topic:{...turn.topic,label:restoredLabels.get(turn.topic.id)||turn.topic.label}}:{}), chat: "VERTEX: " + (turn.answer || (turn.failed
@@ -288,7 +288,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
       const nonce = require("crypto").randomBytes(24).toString("hex");
       view.webview.options = { enableScripts: true, localResourceRoots: [] };
       view.webview.html = html(nonce);
-      let refreshSerial = 0;
+      let refreshSerial = 0, contextSnapshotSerial = 0;
       const refresh = async (fresh = false) => {
         const chosen = active();
         const serial = ++refreshSerial;
@@ -394,6 +394,10 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
         }
         if(message.action==="setRouteTopics"){await vscode.workspace.getConfiguration("vertex.ai").update("context.routeTopics",!!message.value,vscode.ConfigurationTarget.Global);return;}
         if (message.action === "openJev") { openJev(); return; }
+        if (message.action === "selectContextTopic") {
+          require("./log-report").selectChatTopic(require("./session-log").activeConversationId(), message.topic);
+          return;
+        }
         if (message.action === "conversationHistory") {
           const requestId = Number(message.requestId) || 0;
           try {
@@ -419,16 +423,19 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
           return;
         }
         if (message.action === "inspectRequestContext" || message.action === "measureRequestContext" || message.action === "syncRequestContext") {
+          const serial = ++contextSnapshotSerial;
           try {
             const rows = await contextInspector.snapshot(ask, toolContext, message);
-            await view.webview.postMessage({contextMeasurement: rows.map(({key, size}) => ({key, size}))});
+            if (serial !== contextSnapshotSerial) return;
+            await view.webview.postMessage({contextMeasurement: rows.map(({key, size, excludedSize, error}) => ({key, size: Math.max(0, size - (excludedSize || 0)), ...(error ? {error} : {})})), contextMeasurementId: message.measurementId});
             if (message.action === "syncRequestContext" && contextPanel) await contextPanel.webview.postMessage({rows,checks:message.checks,settings:ask.state()});
             if (message.action === "inspectRequestContext") {
               contextPanel = contextInspector.open(vscode, contextPanel, rows, message.checks, ask.state(), update =>
                 view.webview.postMessage({contextPanelUpdate:update}), () => { contextPanel = undefined; });
             }
           } catch (error) {
-            await view.webview.postMessage({contextMeasurement: []});
+            if (serial !== contextSnapshotSerial) return;
+            await view.webview.postMessage({contextMeasurement: [], contextMeasurementId: message.measurementId});
             if (message.action === "inspectRequestContext") vscode.window.showErrorMessage("VERTEX: " + error.message);
           }
           return;
@@ -437,7 +444,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
           if (!["host","code","build","agent","history","workspace","rules","logs","tabs"].includes(message.key)) return;
           try {
             const state = message.key === "workspace" ? await toolContext() : {};
-            await view.webview.postMessage({requestContextPreview:{key:message.key,text:ask.previewRequestContext(message.key,state)}});
+            await view.webview.postMessage({requestContextPreview:{key:message.key,text:ask.previewRequestContext(message.key,state,message.topicView)}});
           } catch (error) {
             await view.webview.postMessage({requestContextPreview:{key:message.key,error:error.message}});
           }
@@ -620,7 +627,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
               delete state.selected_fragment;
             }
             pending.started=true;
-            const reply = await ask(asked ? review.askRequest(asked.review_result ? shown : message.text, asked) : shown, {model: message.model, state, web,webDecision,requestContext:message.requestContext,requestContextEdits:message.requestContextEdits,excludedHistory:message.excludedHistory,routeTopics:!!message.routeTopics,contextMode:asked?.system==="local"?"folder":asked?"sap":ask.state().contextMode,
+            const reply = await ask(asked ? review.askRequest(asked.review_result ? shown : message.text, asked) : shown, {...(asked ? { displayQuestion: shown, gitReview: asked.system === "local" && !!asked.prompt_kind } : {}), model: message.model, state, web,webDecision,topicView:message.topicView,requestContext:message.requestContext,requestContextEdits:message.requestContextEdits,excludedHistory:message.excludedHistory,routeTopics:!!message.routeTopics,contextMode:asked?.system==="local"?"folder":asked?"sap":ask.state().contextMode,
               interjections: pending.interjections,
               ...(images.length ? { images } : {}),
               onProgress: update => {
@@ -1061,7 +1068,7 @@ ${historyMarkup(false)}
 <div id="topic-view" class="line" hidden><label for="topic-view-select">Show conversation</label><select id="topic-view-select" aria-label="Visible conversation topic"><option value="current">Current topic</option><option value="all">All topics</option></select></div>
 <main id="messages" aria-live="polite"><p class="chat-empty">Ask anything — about SAP or any project in your folder. You can paste screenshots here too.</p></main>
 <div class="dock">
-<div class="line chat-head"><select id="provider-select" aria-label="AI provider" title="AI provider"></select><span id="vercel-row-break" aria-hidden="true"></span><select id="subprovider-select" aria-label="Model provider" title="Model provider (model ID prefix)" hidden disabled></select><span class="model-picker"><select id="model-select" aria-label="Model" title="Model · Ctrl+C / Cmd+C copies the model ID"><option value="">Loading…</option></select><button type="button" class="secondary" id="model-details-button" title="Model capabilities, context and prices" aria-label="Model capabilities, context and prices" aria-haspopup="dialog" hidden disabled>$</button></span><select id="effort-select" aria-label="Effort" title="Effort: how much the model thinks before it answers" hidden></select><button type="button" class="secondary" id="context-smart-bar" title="Open request context diagram"><span id="context-smart-fill"></span><span id="context-smart-label">0 / 1 Mi chars · 0%</span></button><details id="system-context" hidden><summary class="secondary vertex-icon-button context-tooltip" aria-label="System context: Full" data-tooltip="System context: all blocks enabled"><span aria-hidden="true">⚙</span> <span id="context-level">Full</span></summary><div class="line system-context-actions"><button type="button" class="secondary" id="close-system-context">Close</button></div><fieldset id="request-context-blocks"><legend>Request context</legend><div class="context-block"><input type="checkbox" data-request-context="host" aria-label="Include Environment and host rules" checked><a class="link" href="#" data-edit-context="host">Environment and host rules</a></div><div class="context-block"><input type="checkbox" data-request-context="code" aria-label="Include Code Agent" checked><a class="link" href="#" data-edit-context="code">Code Agent</a></div><div class="context-block"><input type="checkbox" data-request-context="build" aria-label="Include Build rules" checked><a class="link" href="#" data-edit-context="build">Build rules</a></div><div class="context-block"><input type="checkbox" data-request-context="agent" aria-label="Include VERTEX agent" checked><a class="link" href="#" data-edit-context="agent">VERTEX agent</a></div><div class="context-block"><input type="checkbox" data-request-context="history" aria-label="Include Previous conversation" checked><a class="link" href="#" data-edit-context="history">Previous conversation</a></div><div class="context-block"><input type="checkbox" data-request-context="workspace" aria-label="Include Current workspace" checked><a class="link" href="#" data-edit-context="workspace">Current workspace</a></div><div class="context-block"><input type="checkbox" data-request-context="rules" aria-label="Include Project rules" checked><a class="link" href="#" data-edit-context="rules">Project rules</a></div><div class="context-block"><input type="checkbox" data-request-context="logs" aria-label="Include Current VERTEX log context" checked><a class="link" href="#" data-edit-context="logs">Current VERTEX log context</a></div><div class="context-block"><input type="checkbox" data-request-context="tabs" aria-label="Include Open editor tabs" checked><a class="link" href="#" data-edit-context="tabs">Open editor tabs</a></div></fieldset><label>Primary folder <select id="primary-context-folder" aria-label="Primary folder for editing"></select></label><div id="reference-folders"></div><button type="button" class="secondary" id="toggle-system-context">Disable all</button></details></div><div class="note" id="model-status" role="status" aria-live="polite"></div>
+<div class="line chat-head"><select id="provider-select" aria-label="AI provider" title="AI provider"></select><span id="vercel-row-break" aria-hidden="true"></span><select id="subprovider-select" aria-label="Model provider" title="Model provider (model ID prefix)" hidden disabled></select><span class="model-picker"><select id="model-select" aria-label="Model" title="Model · Ctrl+C / Cmd+C copies the model ID"><option value="">Loading…</option></select><button type="button" class="secondary" id="model-details-button" title="Model capabilities, context and prices" aria-label="Model capabilities, context and prices" aria-haspopup="dialog" hidden disabled>$</button></span><select id="effort-select" aria-label="Effort" title="Effort: how much the model thinks before it answers" hidden></select><button type="button" class="secondary" id="context-smart-bar" title="Open request context diagram"><span id="context-smart-fill"></span><span id="context-smart-label">Context unavailable</span></button><details id="system-context" hidden><summary class="secondary vertex-icon-button context-tooltip" aria-label="System context: Full" data-tooltip="System context: all blocks enabled"><span aria-hidden="true">⚙</span> <span id="context-level">Full</span></summary><div class="line system-context-actions"><button type="button" class="secondary" id="close-system-context">Close</button></div><fieldset id="request-context-blocks"><legend>Request context</legend><div class="context-block"><input type="checkbox" data-request-context="host" aria-label="Include Environment and host rules" checked><a class="link" href="#" data-edit-context="host">Environment and host rules</a></div><div class="context-block"><input type="checkbox" data-request-context="code" aria-label="Include Code Agent" checked><a class="link" href="#" data-edit-context="code">Code Agent</a></div><div class="context-block"><input type="checkbox" data-request-context="build" aria-label="Include Build rules" checked><a class="link" href="#" data-edit-context="build">Build rules</a></div><div class="context-block"><input type="checkbox" data-request-context="agent" aria-label="Include VERTEX agent" checked><a class="link" href="#" data-edit-context="agent">VERTEX agent</a></div><div class="context-block"><input type="checkbox" data-request-context="history" aria-label="Include Previous conversation" checked><a class="link" href="#" data-edit-context="history">Previous conversation</a></div><div class="context-block"><input type="checkbox" data-request-context="workspace" aria-label="Include Current workspace" checked><a class="link" href="#" data-edit-context="workspace">Current workspace</a></div><div class="context-block"><input type="checkbox" data-request-context="rules" aria-label="Include Project rules" checked><a class="link" href="#" data-edit-context="rules">Project rules</a></div><div class="context-block"><input type="checkbox" data-request-context="logs" aria-label="Include Current VERTEX log context" checked><a class="link" href="#" data-edit-context="logs">Current VERTEX log context</a></div><div class="context-block"><input type="checkbox" data-request-context="tabs" aria-label="Include Open editor tabs" checked><a class="link" href="#" data-edit-context="tabs">Open editor tabs</a></div></fieldset><label>Primary folder <select id="primary-context-folder" aria-label="Primary folder for editing"></select></label><div id="reference-folders"></div><button type="button" class="secondary" id="toggle-system-context">Disable all</button></details></div><div class="note" id="model-status" role="status" aria-live="polite"></div>
 <div id="work-composer">
 <form id="chat"><span id="context-optimization-status" class="note" role="status"></span><section id="ai-review-box" aria-label="AI Review" hidden><div class="ai-review-head"><strong id="ai-review-title">AI Review</strong><span id="ai-review-scope" class="note"></span><button type="button" class="secondary" id="ai-review-restart" title="Start a new review of the current changes">Check again</button><button type="button" class="secondary" id="ai-review-close" title="Close AI Review and continue with the ordinary chat, its history and tools" aria-label="Close AI Review and continue in chat">×</button></div><p id="ai-review-stale" hidden>Changes have updated. This review checks the earlier snapshot. Select Check again to start a new review.</p><details id="ai-review-settings" open><summary id="ai-review-settings-label">Review settings · Technical review</summary><label class="ai-review-task">Requirements for this review (optional)<textarea id="ai-review-task" rows="3" placeholder="Enter requirements relevant to these changes"></textarea></label>${require(require("path").join(__dirname,"git-prompt-bar")).html(require(require("path").join(__dirname,"html-escape")).escapeHtml)}</details><p id="ai-review-status" role="status" aria-live="polite"></p></section><div id="review-chip" hidden><span id="review-label"></span><button type="button" id="review-clear" class="secondary" title="Ask without the review's blocks" aria-label="Remove the review context">×</button></div><details id="review-result-preview" hidden><summary>Attached review result</summary><div id="review-result-body"></div></details><div id="image-chips" hidden></div><div class="prompt-box"><button type="button" id="expand-prompt" class="secondary" title="Expand the message field" aria-label="Expand the message field" aria-pressed="false">⤢</button><textarea id="prompt" rows="4" placeholder="Ask VERTEX… (Enter to send · Ctrl+Enter for a new line)" aria-label="Message"></textarea></div><div class="chat-actions"><span id="topic-picker-label" title="Jev assigns a topic to each request whenever the selected decision model is available. Choose whether chat history includes everything or only the topic Jev selects. Right-click Auto to choose the decision model (or press Shift+F10)." hidden><span class="vertex-segment-toggle" id="history-mode" role="group" aria-label="History"><button type="button" data-history="full" class="active" aria-pressed="true">Full history</button><button type="button" data-history="auto" aria-pressed="false" title="Right-click or press Shift+F10 to choose the decision model">Auto (Jev)</button></span><select id="topic-picker" hidden aria-hidden="true"><option value="full">Full history</option><option value="auto">Auto (Jev)</option></select><select id="decision-provider" aria-label="Decision model for Auto" title="Decision model for Auto, topic tagging and ASK Jev" hidden></select></span><button type="button" id="chat-stop" class="secondary" title="Stop AI response" aria-label="Stop AI response" hidden><span aria-hidden="true">■</span> Stop</button><button type="button" class="secondary" data-action="newConversation" id="new-conversation">New conversation</button></div></form>
 </div>
@@ -1079,7 +1086,7 @@ document.querySelectorAll('[data-history="full"],[data-history="auto"]').forEach
 document.querySelector('[data-history="auto"]').addEventListener('contextmenu',event=>{event.preventDefault();if(document.getElementById('topic-picker').value==='auto')api.postMessage({action:'chooseDecisionModel'});});
 document.getElementById('topic-picker').onchange=event=>{const value=event.target.value;if(value==='full'||value==='auto'){routeMode=value;api.postMessage({action:'setRouteTopics',value:value==='auto'});}};
 let topicCatalog=[];
-let topicViewMode='current';
+let topicViewMode='current', explicitTopicSelection=false;
 function refreshTopicView(){
  const box=document.getElementById('messages'),control=document.getElementById('topic-view'),select=document.getElementById('topic-view-select');
  /* AI Review steps have no topic of their own: they stay visible and do not decide the current topic. */
@@ -1087,7 +1094,7 @@ function refreshTopicView(){
  const topics=new Map();for(const item of messages){const id=item.dataset.topicId;if(!id)continue;const text=(topicCatalog.find(t=>t.id===id)?.label||(item.classList.contains('you')?item.textContent.replace(/^You:\\s*/,''):'')).replace(/\\s+/g,' ').trim();if(/^Build VSIX$/i.test(text))continue;if(!topics.has(id)||(!topics.get(id)&&text))topics.set(id,text);}
  control.hidden=!topics.size;
  select.replaceChildren();for(const [value,label] of [['current','Current topic'],['all','All topics'],['unassigned','Without a topic'],...Array.from(topics,([id,label])=>[id,'T'+Number(id.slice(6))+' · '+(label||'Untitled topic').slice(0,65)])]){const option=document.createElement('option');option.value=value;option.textContent=label;select.appendChild(option);}
- if(!['current','all','unassigned'].includes(topicViewMode)&&!topics.has(topicViewMode))topicViewMode='current';select.value=topicViewMode;
+ if(!['current','all','unassigned'].includes(topicViewMode)&&!topics.has(topicViewMode)){topicViewMode='current';explicitTopicSelection=false;}select.value=topicViewMode;
  const selected=topicViewMode==='current'?(messages.at(-1)?.dataset.topicId||''):topicViewMode==='unassigned'?'':topicViewMode;
  const visibleTopics=new Set([selected]);
  if(topicViewMode==='current'&&selected){
@@ -1103,14 +1110,16 @@ function refreshTopicView(){
    }
  }
  for(const item of messages)item.hidden=topicViewMode!=='all'&&!visibleTopics.has(item.dataset.topicId||'');
+ return topicViewMode==='all'?'all':topicViewMode==='unassigned'?'unassigned':selected;
 }
-document.getElementById('topic-view-select').onchange=e=>{topicViewMode=e.target.value;refreshTopicView();};
-window.addEventListener('message',e=>{const d=e.data||{};if(d.historyContinued)topicViewMode=d.viewTopic||'all';/* A pinned topic from Continue a chat must not hide the exchange that just arrived under a new topic. */if(d.progress?.topic&&topicViewMode.startsWith('topic_')&&topicViewMode!==d.progress.topic.id)topicViewMode='current';if(d.chat||d.cleared||d.topicList||d.historyContinued||d.progress?.topic||d.progress?.done)queueMicrotask(refreshTopicView);});
+function selectedContextTopic(){return topicViewMode==='current'&&explicitTopicSelection ? (refreshTopicView() || 'current') : topicViewMode;}
+document.getElementById('topic-view-select').onchange=e=>{topicViewMode=e.target.value;explicitTopicSelection=true;const topic=refreshTopicView();api.postMessage({action:'selectContextTopic',topic});requestContextMap('syncRequestContext');};
+window.addEventListener('message',e=>{const d=e.data||{};if(d.historyContinued){topicViewMode=d.viewTopic||'all';explicitTopicSelection=true;}/* A pinned topic from Continue a chat must not hide the exchange that just arrived under a new topic. */if(d.progress?.topic&&topicViewMode.startsWith('topic_')&&topicViewMode!==d.progress.topic.id){topicViewMode='current';explicitTopicSelection=false;}if(d.chat||d.cleared||d.topicList||d.historyContinued||d.progress?.topic||d.progress?.done)queueMicrotask(refreshTopicView);});
 function setTopic(item,topic){if(!topic||!/^topic_\\d{4,8}$/.test(topic.id))return;const canonical=typeof topicCatalog!=='undefined'&&topicCatalog.find(t=>t.id===topic.id);if(canonical)topic={...topic,label:canonical.label};item.dataset.topicId=topic.id;const colors=['blue','green','orange','purple','red','yellow'];const color='var(--vscode-charts-'+colors[Number(topic.id.slice(6))%colors.length]+',var(--vscode-focusBorder))';item.style.borderLeft='3px solid '+color;/* The topic is named once, in the Conversations header. A badge on every message said it twice per exchange and the
    working status said it a third time, all repeating the question standing right there; the coloured stripe on the
    left still groups the pair. */
 const now=document.getElementById('topic-now');if(now){const words=topic.label.split(/\\s+/).filter(Boolean).slice(0,6).join(' ');now.textContent=words?' · '+words+(words.length<topic.label.trim().length?'…':''):'';now.title=topic.label+(topic.dependencies?.length?' · Dependencies: '+topic.dependencies.join(', '):'');}}
-window.addEventListener('message',event=>{const d=event.data||{};if(d.decisionModels){const decision=document.getElementById('decision-provider');if(decision){decision.replaceChildren();const groups=new Map();for(const m of d.decisionModels.models){let group=groups.get(m.provider);if(!group){group=document.createElement('optgroup');group.label=m.providerLabel;groups.set(m.provider,group);decision.appendChild(group);}const option=document.createElement('option');option.value=JSON.stringify([m.provider,m.model]);option.textContent=m.label;group.appendChild(option);}const selected=d.decisionModels.selected;decision.value=JSON.stringify([selected.provider,selected.model]);decision.disabled=!decision.options.length;const model=Array.from(decision.options).find(option=>option.value===decision.value);const auto=document.querySelector('[data-history="auto"]');auto.textContent=model?selected.model:'Auto (Jev)';auto.title='Decision model: '+(model?model.parentElement.label+' · '+model.textContent:'none')+' · Right-click or press Shift+F10 to choose';}}if(d.progress?.topic&&!topicCatalog.some(t=>t.id===d.progress.topic.id)){topicCatalog=[...topicCatalog,d.progress.topic];drawTopicPicker();}if(typeof d.routeTopics==='boolean'){const picker=document.getElementById('topic-picker');routeMode=d.routeTopics?'auto':'full';drawTopicPicker(routeMode);}if(typeof d.jevOn==='boolean'){/* Jev switched off in LLM Providers: no history choice, the whole history goes. */document.getElementById('topic-picker-label').hidden=!d.jevOn;if(!d.jevOn)drawTopicPicker('full');}if(Array.isArray(d.topicList)){topicCatalog=d.topicList;drawTopicPicker();for(const item of document.querySelectorAll('[data-topic-id]')){const topic=topicCatalog.find(t=>t.id===item.dataset.topicId);if(topic)setTopic(item,topic);}} if(d.progress?.topicRouting){const r=d.progress.topicRouting;document.getElementById('context-optimization-status').textContent=r.topic?'T'+Number(r.topic.id.slice(6))+(r.basis==='manual'?' · manual':' · Jev')+(r.exchangesTotal?' · '+r.exchangesKept+' of '+r.exchangesTotal+' exchanges'+(r.savedPercent>=1?' · history '+Math.round(r.savedPercent)+'% shorter':''):''):'Full history: '+r.reason;}});
+window.addEventListener('message',event=>{const d=event.data||{};if(d.decisionModels){const decision=document.getElementById('decision-provider');if(decision){decision.replaceChildren();const groups=new Map();for(const m of d.decisionModels.models){let group=groups.get(m.provider);if(!group){group=document.createElement('optgroup');group.label=m.providerLabel;groups.set(m.provider,group);decision.appendChild(group);}const option=document.createElement('option');option.value=JSON.stringify([m.provider,m.model]);option.textContent=m.label;group.appendChild(option);}const selected=d.decisionModels.selected;decision.value=JSON.stringify([selected.provider,selected.model]);decision.disabled=!decision.options.length;const model=Array.from(decision.options).find(option=>option.value===decision.value);const auto=document.querySelector('[data-history="auto"]');auto.textContent=model?selected.model:'Auto (Jev)';auto.title='Decision model: '+(model?model.parentElement.label+' · '+model.textContent:'none')+' · Right-click or press Shift+F10 to choose';}}if(d.progress?.topic&&!topicCatalog.some(t=>t.id===d.progress.topic.id)){topicCatalog=[...topicCatalog,d.progress.topic];drawTopicPicker();}if(typeof d.routeTopics==='boolean'){const picker=document.getElementById('topic-picker');routeMode=d.routeTopics?'auto':'full';drawTopicPicker(routeMode);}if(typeof d.jevOn==='boolean'){/* Jev switched off in LLM Providers: no history choice, the whole history goes. */document.getElementById('topic-picker-label').hidden=!d.jevOn;if(!d.jevOn)drawTopicPicker('full');}if(Array.isArray(d.topicList)){topicCatalog=d.topicList;drawTopicPicker();for(const item of document.querySelectorAll('[data-topic-id]')){const topic=topicCatalog.find(t=>t.id===item.dataset.topicId);if(topic)setTopic(item,topic);}} if(d.progress?.topicRouting){const r=d.progress.topicRouting;document.getElementById('context-optimization-status').textContent=r.topic?'T'+Number(r.topic.id.slice(6))+(r.basis==='manual'?' · manual':r.basis==='review'||r.basis==='review_fallback'?' · Git review':' · Jev')+(r.exchangesTotal?' · '+r.exchangesKept+' of '+r.exchangesTotal+' exchanges'+(r.savedPercent>=1?' · history '+Math.round(r.savedPercent)+'% shorter':''):''):'Full history: '+r.reason;}});
 /* AI Review in the main chat. While a review is open, the input asks the review (its own conversation, no main-chat
    history, no tools); the review's settings - type, requirements, prompt files, Copy prompt - sit above the input, and
    each question and answer is a step of the chat. × closes the review; the next question goes to the chat again. */
@@ -1178,31 +1187,33 @@ const contextText = document.getElementById('request-context-text');
 const contextError = document.getElementById('request-context-error');
 let editingContext = '';
 const smartBar = document.getElementById('context-smart-bar');
+const formatContextSize = ${require(require("path").join(__dirname,"request-context-panel")).formatContextSize.toString()};
 let contextSizes = null;
-let hasConversationContext = false;
+let contextMeasurementId = 0;
 let measureTimer;
 function requestContextMap(action){
  const checks = {...Object.fromEntries(requestContextChecks.map(input=>[input.dataset.requestContext,input.checked])),__excludedHistory:excludedHistory};
- api.postMessage({action,checks,edits:requestContextEdits});
+ api.postMessage({action,checks,edits:requestContextEdits,topicView:selectedContextTopic(),measurementId:++contextMeasurementId});
 }
 function drawContextBar(){
-
  const max = 1048576;
- const size = contextSizes?.reduce((total,row)=>total+(requestContextChecks.some(input=>input.dataset.requestContext===row.key&&input.checked)?row.size:0),0);
- const percent = !hasConversationContext ? 0 : size === undefined ? null : 100*size/max;
+ const enabled = row => requestContextChecks.some(input=>input.dataset.requestContext===row.key&&input.checked);
+ const size = contextSizes && !contextSizes.some(row=>enabled(row)&&row.error)
+   ? contextSizes.reduce((total,row)=>total+(enabled(row)?row.size:0),0) : null;
+ const percent = size === null ? null : 100*size/max;
  const fill = document.getElementById('context-smart-fill');
- const width = Math.min(100,percent ?? 0);
- fill.style.width = width+'%';
- document.getElementById('context-smart-label').textContent = percent===null?'Context unavailable':(hasConversationContext?size.toLocaleString():'0')+' / 1 Mi chars · '+Number(percent.toFixed(1))+'%';
- smartBar.dataset.overflow=String(percent!==null&&size>max&&hasConversationContext);
- smartBar.title = !hasConversationContext?'New conversation · open request context diagram':percent===null?'Open request context diagram':size.toLocaleString()+' / '+max.toLocaleString()+' characters · estimated enabled blocks';
+ fill.style.width = Math.min(100,percent ?? 0)+'%';
+ const percentText = percent > 0 && percent < 0.1 ? '<0.1' : Number(percent?.toFixed(1));
+ document.getElementById('context-smart-label').textContent = percent===null?'Context unavailable':formatContextSize(size)+' / '+formatContextSize(max)+' · '+percentText+'%';
+ smartBar.dataset.overflow=String(size!==null&&size>max);
+ smartBar.title = size===null?'Open request context diagram':size.toLocaleString()+' / '+max.toLocaleString()+' characters · estimated enabled blocks';
 }
 smartBar.onclick=()=>requestContextMap('inspectRequestContext');
 window.addEventListener('message',event=>{
  const data=event.data||{};
- if(data.cleared){hasConversationContext=false;contextSizes=null;excludedHistory=[];clearTimeout(measureTimer);drawContextBar();}
- if((data.historyContinued&&data.topicList)||data.contextTurnCompleted){hasConversationContext=true;drawContextLevel();}
- if(data.contextMeasurement){contextSizes=data.contextMeasurement.length?data.contextMeasurement:null;drawContextBar();}
+ if(data.cleared){contextMeasurementId++;contextSizes=null;excludedHistory=[];drawContextLevel();}
+ if((data.historyContinued&&data.topicList)||data.contextTurnCompleted)drawContextLevel();
+ if(data.contextMeasurement&&data.contextMeasurementId===contextMeasurementId){contextSizes=data.contextMeasurement.length?data.contextMeasurement:null;drawContextBar();}
  if(data.contextPanelUpdate){
    const update=data.contextPanelUpdate;
    if(Array.isArray(update.excludedHistory)) excludedHistory=update.excludedHistory;
@@ -1229,7 +1240,7 @@ for(const link of document.querySelectorAll('[data-edit-context]')){
      contextText.value=requestContextEdits[editingContext];contextText.disabled=false;
    }else{
      contextText.value='';contextText.disabled=true;
-     api.postMessage({action:'previewRequestContext',key:editingContext});
+     api.postMessage({action:'previewRequestContext',key:editingContext,topicView:selectedContextTopic()});
    }
  });
 }
@@ -1262,10 +1273,8 @@ function drawContextLevel(){
  summary.dataset.tooltip=level==='Void'?'Empty system context':level==='Partial'?'System context: custom selection or edited blocks':'System context: all request blocks are enabled';
  summary.setAttribute('aria-label','System context: '+level);
  drawContextBar();
- if(hasConversationContext){
-   clearTimeout(measureTimer);
-   measureTimer=setTimeout(()=>requestContextMap('measureRequestContext'),150);
- }
+ clearTimeout(measureTimer);
+ measureTimer=setTimeout(()=>requestContextMap('measureRequestContext'),150);
 }
 requestContextChecks.forEach(input=>input.addEventListener('change',drawContextLevel));
 let savedRequestContextChecks = [];
@@ -1490,7 +1499,7 @@ document.getElementById('chat').addEventListener('submit', event => {
   if (!text && document.getElementById('review-chip').hidden && !images.length) return;
   const selected = modelCatalog.find(m => m.id === document.getElementById('model-select').value);
   if (images.length && selected?.capabilities?.vision === false) { document.getElementById('model-status').textContent = 'This model does not accept screenshots. Choose a Vision model or remove the images.'; return; }
-  topicViewMode='current';
+  const requestTopicView=selectedContextTopic();
   refreshTopicView();
   setChatRunning(true);
   const requestId = ++nextRequest;
@@ -1507,7 +1516,7 @@ document.getElementById('chat').addEventListener('submit', event => {
   document.getElementById('messages').appendChild(optimisticTask);
   progressItems.set(requestId, optimisticTask);
   if(images.length)requestScreenshots.set(requestId,images.map(image=>({media_type:image.media_type,data:image.data})));
-  api.postMessage({ action: 'chat', requestId, text, requestContextEdits, excludedHistory, requestContext:Object.fromEntries(requestContextChecks.map(input=>[input.dataset.requestContext,input.checked])), model: document.getElementById('model-select').value,
+  api.postMessage({ action: 'chat', requestId, text, topicView:requestTopicView, requestContextEdits, excludedHistory, requestContext:Object.fromEntries(requestContextChecks.map(input=>[input.dataset.requestContext,input.checked])), model: document.getElementById('model-select').value,
     routeTopics:!document.getElementById('topic-picker-label').hidden&&document.getElementById('topic-picker').value==='auto',
     images: images.map(image => ({ media_type: image.media_type, data: image.data })) });
   field.value = '';
@@ -1640,7 +1649,7 @@ window.addEventListener('message', event => {
   }
   if (event.data && event.data.cleared) {
     historyRequest++;historyItems=[];historyLoading=false;historyOpening=false;historyStatus.textContent='';historyBox.open=false;renderHistory();
-    topicCatalog=[];topicViewMode='current';drawTopicPicker(routeMode);document.getElementById('context-optimization-status').textContent='';
+    topicCatalog=[];topicViewMode='current';explicitTopicSelection=false;drawTopicPicker(routeMode);document.getElementById('context-optimization-status').textContent='';
     const box = document.getElementById('messages');
     box.textContent = '';
     const hint = document.createElement('p');

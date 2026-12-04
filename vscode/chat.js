@@ -524,13 +524,22 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       const initialTopic=continuationTopic;continuationTopic=null;
       let topicSelection=null,routedTopic=null;
       const config=vscode.workspace.getConfiguration("vertex.ai");
-      if(mode==="zero"&&require("./review-jev").enabled(vscode)){
+      const workDir = mode==="sap"||mode==="zero"?"":workingFolder(vscode, options.assistant || subscriptionProvider(vscode))||((mode==="folder"||mode==="both")&&vscode.workspace.workspaceFolders?.length===1?vscode.workspace.workspaceFolders[0].uri.fsPath:"");
+      if (!options.gitReview && (options.topicView === "unassigned" || /^topic_\d{4,8}$/.test(options.topicView || ""))) {
+        const routing = require("./topic-routing");
+        const topic = options.topicView === "unassigned" ? null : routing.topicOf(conversation.find(message => message.topic?.id === options.topicView)?.topic);
+        if (options.topicView !== "unassigned" && !topic) throw new Error("The selected topic is no longer in this conversation.");
+        const keptIndices = history.flatMap((message, index) => (topic ? message.topic?.id === topic.id : !routing.topicOf(message.topic)) ? [index] : []);
+        topicSelection = { topic, history: keptIndices.map(index => history[index]), keptIndices, report: {
+          status: "routed", basis: "manual", topic, keptIndices, beforeMessages: history.length, afterMessages: keptIndices.length
+        } };
+        routedTopic = topic;
+      } else if(mode==="zero"&&require("./review-jev").enabled(vscode)){
         const scope=require("./topic-routing").scopeOf(vscode,mode,"");
         topicSelection=await require("./topic-routing").route(vscode,prompt,history,scope,{signal:turn.controller.signal,continuationTopic:initialTopic,turnId});
         if(superseded()||turn.controller.signal.aborted)return replaced();
         routedTopic=topicSelection.topic;
       }
-      const workDir = mode==="sap"||mode==="zero"?"":workingFolder(vscode, options.assistant || subscriptionProvider(vscode))||((mode==="folder"||mode==="both")&&vscode.workspace.workspaceFolders?.length===1?vscode.workspace.workspaceFolders[0].uri.fsPath:"");
       const heldIn = () => {
         if (mode === "zero") return { mode: "zero" };
         const [, , system, client] = JSON.parse(require("./topic-routing").scopeOf(vscode, mode==="both"?"both":workDir ? "folder" : "sap", workDir));
@@ -553,7 +562,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       if (mode === "zero" && !webRequested) {
         const id = options.assistant || subscriptionProvider(vscode);
         const model = options.model || config.get("model", "") || await defaultModel(id);
-        const messages = history.map(({ role, content }) => ({
+        const messages = (topicSelection?.report.basis === "manual" ? topicSelection.history : history).map(({ role, content }) => ({
           role, content: require("./topic-routing").observations(content).question
         }));
         const input = contextProtection.text(includeContext("history") && historyEdited ? "Chat history:\n"+contextText("history","")+"\n\nUser message:\n"+prompt : messages.length
@@ -566,7 +575,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         log?.setContext({ mode: "zero" });
         logWebDecision(log);
         log?.user(prompt, undefined, model, selectedModelLabel(id, model));
-        if(topicSelection)log?.routing?.(topicSelection.report);
+        if(topicSelection){log?.routing?.(topicSelection.report);if(topicSelection.report.basis === "manual")reportProgress({topic:topicSelection.topic,topicRouting:topicSelection.report});}
         const request = {
           assistant: id, model, prompt: input, instructions: "", tools: [],
           capabilities: { tools: false }, textOnly: true, schema: RESULT_SCHEMA,
@@ -690,7 +699,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         if (superseded()) return replaced();
       }
       if (request && text !== null) {
-        const directTopic=require("./topic-routing").topicOf(history.findLast(message=>message.topic)?.topic);
+        const directTopic=topicSelection?.report.basis === "manual" ? topicSelection.topic : require("./topic-routing").topicOf(history.findLast(message=>message.topic)?.topic);
         const config = vscode.workspace.getConfiguration("vertex.ai");
         const log = sessionLog.current(config.get("logPath", ""), options.assistant || subscriptionProvider(vscode), sessionLog.fromConfig(config));
         turn.log = log;
@@ -715,7 +724,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
 
       const log = sessionLog.current(config.get("logPath", ""), id, sessionLog.fromConfig(config));turn.log=log;log?.setOperation("Chat");log?.setTurnId(turnId);log?.setContext(heldIn());log?.setToolset(vscode.workspace.getConfiguration("vertex.chat").get("mcpServer", "VERTEX"));logWebDecision(log);
       const originalPrompt=prompt;
-      const savedScreenshots = log ? log.user(originalPrompt.trim() || (currentImages.length ? "Inspect the screenshot" : ""), currentImages, model, selectedModelLabel(id, model)) || [] : [];
+      const savedScreenshots = log ? log.user(originalPrompt.trim() || (currentImages.length ? "Inspect the screenshot" : ""), currentImages, model, selectedModelLabel(id, model), options.displayQuestion) || [] : [];
       if (log) reportProgress({ status: "Preparing request…" });
       // Recognize each attachment independently: no question, history, workspace or tools.
       const recognizedImages = [];
@@ -982,13 +991,38 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       let skillRoot="";
       // Every enabled Jev decision model assigns a topic. Auto controls only whether
       // the selected topic filters history sent to the chat model.
-      if(mode!=="zero"&&require("./review-jev").enabled(vscode)){
+      if (mode !== "zero" && options.gitReview) {
+        const routing = require("./topic-routing");
+        const scope = routing.scopeOf(vscode, mode, workDir);
+        const { topic } = routing.apply("Git review", history, scope, [], { route: { choice: "new" } });
+        topicSelection = { topic, history: [], keptIndices: [], report: {
+          status: "routed", basis: "review", scope, topic, keptIndices: [], beforeMessages: history.length, afterMessages: 0
+        } };
+        routedTopic = topic;
+      } else if(!topicSelection&&mode!=="zero"&&require("./review-jev").enabled(vscode)){
         const scope=require("./topic-routing").scopeOf(vscode,mode,workDir);
         topicSelection=await require("./topic-routing").route(vscode,prompt,history,scope,{signal:turn.controller.signal,continuationTopic:initialTopic,turnId});
         if(superseded()||turn.controller.signal.aborted)return replaced();
         routedTopic=topicSelection.topic;
       }
-      if(topicSelection&&mode!=="zero"&&!(options.routeTopics??config.get("context.routeTopics",false))){
+      const lastTopic = require("./topic-routing").topicOf(history.findLast(message => message.role === "user")?.topic);
+      if (!options.gitReview && !["manual"].includes(topicSelection?.report.basis) && mode !== "zero" && lastTopic?.label === "Git review"
+          && (!topicSelection || topicSelection.report.status === "fallback")) {
+        topicSelection = { topic: lastTopic, history: [], keptIndices: [], report: {
+          status: "routed", basis: "review_fallback", topic: lastTopic, beforeMessages: history.length
+        } };
+      }
+      if (options.topicView === "all" && !options.gitReview && topicSelection?.topic?.label !== "Git review") {
+        const keptIndices = history.map((_, index) => index);
+        if (topicSelection) topicSelection = { ...topicSelection, history, keptIndices,
+          report: { ...topicSelection.report, basis: "manual_all", keptIndices, afterMessages: history.length } };
+      }
+      if (topicSelection?.topic?.label === "Git review") {
+        const keptIndices = history.flatMap((message, index) => message.topic?.id === topicSelection.topic.id ? [index] : []);
+        topicSelection = { ...topicSelection, history: keptIndices.map(index => history[index]), keptIndices,
+          report: { ...topicSelection.report, keptIndices, afterMessages: keptIndices.length } };
+      }
+      if(topicSelection&&topicSelection.report.basis!=="manual"&&topicSelection.report.basis!=="manual_all"&&topicSelection.topic?.label!=="Git review"&&mode!=="zero"&&!(options.routeTopics??config.get("context.routeTopics",false))){
         // A topic that no earlier message carries is new: nothing of the old context belongs to it.
         const newTopic=topicSelection.report.status==="routed"&&topicSelection.report.basis!=="jev_uncertain"&&topicSelection.topic
           &&!history.some(message=>require("./topic-routing").topicOf(message.topic)?.id===topicSelection.topic.id);
@@ -1789,13 +1823,13 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
     await memory?.update?.(referenceKey(),references);
     return ask.state();
   };
-  ask.previewRequestContext = (key, state) => {
+  ask.previewRequestContext = (key, state, topicView) => {
     state = state ?? {};
     const config = vscode.workspace.getConfiguration("vertex.ai");
     const mode = ask.state().contextMode;
     const workDir = mode === "folder" || mode === "both" ? ask.state().contextFolder : "";
     const previews = {
-      history: () => JSON.stringify(conversation.map(sourceHistory),null,2),
+      history: () => JSON.stringify(conversation.filter(message => topicView === "unassigned" ? !require("./topic-routing").topicOf(message.topic) : /^topic_\d{4,8}$/.test(topicView || "") ? message.topic?.id === topicView : true).map(sourceHistory),null,2),
       workspace: () => JSON.stringify(mode==="sap" ? null : state.workspace || null,null,2),
       rules: () => JSON.stringify(workDir ? folderTools.projectRules(workDir,workDir) : [],null,2),
       logs: () => JSON.stringify(requestLogContext(config),null,2),

@@ -25,6 +25,46 @@ test("sidebar history groups chat files, keeps the latest failed question and ex
   assert.equal(items[0].providers,'claude · codex');
 });
 
+test("restored review turns show the reader's question while retaining model context", () => {
+  const report = require('../log-report');
+  const review = require('../code-review');
+  const raw = review.askRequest('Show Push after commit', {
+    instruction: 'Check this change.', system: 'local', object: 'changes', blocks: [{ block: 1, after: ['source'] }]
+  });
+  const records = [
+    { timestamp: '2026-12-03T08:00:00Z', type: 'user', vertex_operation: 'Chat', message: { role: 'user', content: raw } },
+    { timestamp: '2026-12-03T08:00:01Z', type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Done' }] } }
+  ];
+  for (const display of [undefined, 'Show Push after commit']) {
+    const rows = structuredClone(records);
+    if (display) rows[0].vertex_display_question = display;
+    const session = report.parseSession(rows.map(JSON.stringify).join('\n'), 'codex_20261203_100000_a.jsonl');
+    assert.equal(session.prompts[0].text, 'Show Push after commit');
+    assert.equal(report.conversationList({ sessions: [session] })[0].title, 'Show Push after commit');
+    const turn = report.conversationTurns({ sessions: [session] }, session.id).turns[0];
+    assert.equal(turn.displayQuestion, 'Show Push after commit');
+    assert.equal(turn.question, raw);
+  }
+  const ordinary = report.parseSession(JSON.stringify({ timestamp: '2026-12-03T08:00:00Z', type: 'user', message: { content: 'An ordinary question' } }), 'codex_test.jsonl');
+  assert.equal(ordinary.prompts[0].text, 'An ordinary question');
+});
+
+test("review log keeps the displayed question and the full model request", () => {
+  const logs = require('../session-log');
+  const report = require('../log-report');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vx-review-history-'));
+  try {
+    const log = logs.create(root, 'codex', 'review', { questions: true, answers: true });
+    log.user('Full review instructions and context', [], 'model', '', 'Show Push after commit');
+    log.assistant({ model: 'model', text: 'Done' });
+    const session = report.readSessions(root).sessions[0];
+    assert.equal(session.prompts[0].text, 'Show Push after commit');
+    const turn = report.conversationTurns({ sessions: [session] }, session.id).turns[0];
+    assert.equal(turn.question, 'Full review instructions and context');
+    assert.equal(turn.displayQuestion, 'Show Push after commit');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a conversation continued on a later day is found in that day's history", () => {
   const report = require('../log-report');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vx-history-date-'));

@@ -1,6 +1,22 @@
+## Keep topic selection consistent across context and Flow
+
+The chat passes the explicitly selected topic to context snapshots and subsequent model requests, preserving the archive. The request-context panel shares the selected topic and excluded-history accounting with the sidebar estimate. The open Logs & Cost conversation follows topic selection only when its conversation ID matches, while historical Flow remains based on each recorded request. Git review still starts with its own clean history.
+
+## Measure request context before the first turn
+
+The sidebar requests the existing request-context snapshot on initialization and after clearing a conversation, as well as on context changes. The bar sums enabled block sizes independently of conversation history, uses the diagram’s KB formatter and ignores stale measurement replies. Failed enabled blocks show the measurement as unavailable.
+
+## Isolate Git review topic context
+
+A prepared Git review attached to the main chat creates a new Git review topic before model execution and excludes earlier chat messages. Follow-ups routed to the topic retain only that topic's history even when Full history is selected. If Jev is unavailable or routing fails, the latest Git review topic is retained for subsequent messages. Existing topic assignments in saved logs are unchanged.
+
+## Separate review questions from generated context in restored chat
+
+Review attachments are assembled into the model request before chat logging. The log keeps that request and records the question shown to the reader separately. The session reader extracts the reader's refinement from older assembled review requests and restores the full request to model history while displaying the question in chat and log lists.
+
 ## Refine the post-commit Push action
 
-The commit dialog aligns its Push button to the start and hides it on the existing successful push notification. Cancelled and failed pushes leave it available. Host and theme rendering remain to be verified.
+The commit dialog replaces Commit with Push after success and hides Push on the existing successful push notification. Cancelled and failed pushes leave it available. Host and theme rendering remain to be verified.
 
 ## Restore log history across days
 

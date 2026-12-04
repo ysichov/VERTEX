@@ -1,6 +1,22 @@
+## Use the selected topic as conversation context
+
+Selecting a topic in the chat updates the context estimate, the next request’s history and the Flow filter for the same conversation.
+
+## Show request context in a new conversation
+
+The context bar reports the enabled system and project blocks in KB before the first chat message and updates when the context selection changes.
+
+## Keep Git reviews in their own topic
+
+A Git review sent to the main chat starts a Git review topic with clean conversation context. Follow-up questions in that topic use the review's own history.
+
+## Restore review conversations clearly
+
+Continued conversations show the reader's review question without expanding the review instructions and selected changes into the chat message. The full request remains available in the log and model context.
+
 ## Keep the post-commit Push action compact
 
-The Push button in the commit dialog stays compact and disappears after a successful push.
+After a commit, Push appears in place of Commit and disappears after a successful push.
 
 ## Keep continued conversations visible in logs
 

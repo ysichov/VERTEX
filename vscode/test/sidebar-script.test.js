@@ -419,6 +419,67 @@ test("Jev history filters saved decisions and opens the selected input", async (
   assert.deepEqual(opened,[["vertex.continueDecision",input]]);
 });
 
+test("context snapshot follows the selected topic and counts excluded history consistently", async () => {
+  const inspector = require('../request-context-panel');
+  const messages = [{ role: 'user', content: 'Keep' }, { role: 'assistant', content: 'Hide' }];
+  const ask = { previewRequestContext: (key, _state, topic) => key === 'history' ? JSON.stringify(topic === 'topic_0001' ? messages : []) : '' };
+  const excluded = 'm:' + JSON.stringify(messages[1]);
+  const rows = await inspector.snapshot(ask, async () => ({}), { topicView: 'topic_0001', checks: { __excludedHistory: [excluded] } });
+  const history = rows.find(row => row.key === 'history');
+  assert.equal(history.excludedSize, JSON.stringify(messages[1], null, 2).length);
+  assert.match(history.text, /Keep/);
+  const other = await inspector.snapshot(ask, async () => ({}), { topicView: 'topic_0002', checks: {} });
+  assert.equal(other.find(row => row.key === 'history').text, '[]');
+});
+
+test("chat topic changes filter Flow only for the same conversation", () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../org.vertex.abap.ui/resources/log-report.html'), 'utf8');
+  const start = source.indexOf('    if (m.action === "selectChatTopic"');
+  const end = source.indexOf('    if (m.action === "openConversation")', start);
+  assert.ok(start >= 0 && end > start);
+  let changes = 0;
+  const control = { value: 'all', options: [{ value: 'all' }, { value: 'topic_0001' }], onchange: () => changes++ };
+  const context = { m: { action: 'selectChatTopic', conversationId: 'c1', topic: 'topic_0001' }, chatTopicSelection: null,
+    conversationState: { conversationId: 'c1' }, conversationScreen: { hidden: false, querySelector: () => control } };
+  vm.runInNewContext(source.slice(start, end), context);
+  assert.equal(control.value, 'topic_0001');
+  assert.equal(changes, 1);
+  context.m = { action: 'selectChatTopic', conversationId: 'other', topic: 'all' };
+  vm.runInNewContext(source.slice(start, end), context);
+  assert.equal(control.value, 'topic_0001');
+  assert.equal(changes, 1);
+});
+
+test("context bar measures enabled blocks before the first message and after clearing", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../sidebar.js"), "utf8");
+  const draw = source.slice(source.indexOf("function drawContextBar(){"), source.indexOf("smartBar.onclick=", source.indexOf("function drawContextBar(){")));
+  const level = source.slice(source.indexOf("function drawContextLevel(){"), source.indexOf("requestContextChecks.forEach", source.indexOf("function drawContextLevel(){")));
+  const nodes = new Map();
+  const get = id => { if (!nodes.has(id)) nodes.set(id, { style: {}, dataset: {}, setAttribute() {} }); return nodes.get(id); };
+  const checks = [{ dataset: { requestContext: "rules" }, checked: true }, { dataset: { requestContext: "host" }, checked: true }];
+  let scheduled;
+  const context = { document: { getElementById: get, querySelector: () => get('summary'), querySelectorAll: () => [] },
+    requestContextChecks: checks, requestContextEdits: {}, contextMode: 'folder',
+    contextSizes: [{ key: 'rules', size: 8192 }, { key: 'host', size: 1024 }],
+    formatContextSize: require('../request-context-panel').formatContextSize, smartBar: get('bar'), measureTimer: null, clearTimeout() {}, setTimeout: callback => { scheduled = callback; },
+    requestContextMap: action => { context.requested = action; } };
+  vm.runInNewContext(draw + level, context);
+  context.drawContextLevel();
+  assert.match(get('context-smart-label').textContent, /9 KB \/ 1,024 KB · 0\.9%/);
+  scheduled();
+  assert.equal(context.requested, 'measureRequestContext');
+  checks.forEach(check => { check.checked = false; });
+  context.drawContextBar();
+  assert.match(get('context-smart-label').textContent, /^0 KB \/ 1,024 KB · 0%$/);
+  checks[0].checked = true;
+  context.contextSizes = [{ key: 'rules', size: 1 }];
+  context.drawContextBar();
+  assert.match(get('context-smart-label').textContent, /<0\.1%/);
+  context.contextSizes = [{ key: 'rules', size: 0, error: 'Unavailable' }];
+  context.drawContextBar();
+  assert.equal(get('context-smart-label').textContent, 'Context unavailable');
+});
+
 test("Void unchecks context sources and restores the previous selection", () => {
   const source=fs.readFileSync(path.join(__dirname,"../sidebar.js"),"utf8");
   const apply=source.slice(source.indexOf("function applyContextMode("),source.indexOf("${historyScript(false)}",source.indexOf("function applyContextMode(")));

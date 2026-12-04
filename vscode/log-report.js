@@ -239,7 +239,7 @@ function parseSession(text, file, listOnly = false) {
     if(record.type==="vertex_tool_selection"){if(current)current.details.push({type:"Orchestrator tool selection",text:prettyJson(record.report)});continue;}
     if(record.type==="vertex_task_recovery" || record.type==="vertex_task_verification" && record.report?.recovery){if(current)current.details.push({type:"Recovery: "+(record.report?.recovery||"state"),text:[record.report?.attempt?"Attempt "+record.report.attempt:"",record.report?.status?"Last verdict: "+record.report.status:"",record.report?.error||""].filter(Boolean).join("\n"),failed:record.report?.recovery==="error"});continue;}
     if(record.type==="vertex_task_verification"){if(current)current.details.push({type:record.report?.scope==="changes"?"Change verification with Jev":"Task verification with Jev",verification:record.report,text:prettyJson(record.report),failed:record.report?.status==="failed"});continue;}
-    if(record.type==="vertex_topic_routing"){if(current){if(record.report?.topic)current.topic=record.report.topic;if(record.report?.status==="skill")current.matchedSkill=record.report.skill||true;current.details.push({type:record.report?.kind==="context_selection"?"Context selection":record.report?.kind==="skill_search"||record.report?.status==="skill"?"Skill search":"Topic routing (Jev)",routing:record.report&&typeof record.report==="object"?record.report:null,text:prettyJson(record.report)});}continue;}
+    if(record.type==="vertex_topic_routing"){if(current){if(record.report?.topic)current.topic=record.report.topic;if(record.report?.status==="skill")current.matchedSkill=record.report.skill||true;current.details.push({type:record.report?.kind==="context_selection"?"Context selection":record.report?.kind==="skill_search"||record.report?.status==="skill"?"Skill search":record.report?.basis==="review"||record.report?.basis==="review_fallback"?"Git review topic":"Topic routing (Jev)",routing:record.report&&typeof record.report==="object"?record.report:null,text:prettyJson(record.report)});}continue;}
     if (record.type === "vertex_context_optimization") {
       if(current) {
         current.contextOptimization = record.report;
@@ -298,11 +298,22 @@ function parseSession(text, file, listOnly = false) {
       const prompt = typeof content === "string" ? content : Array.isArray(content) && !content.some(block => block?.type === "tool_result")
         ? content.filter(block => block?.type === "text").map(block => block.text || "").join("\n") : "";
       if (prompt.trim()) {
+        const marker = "\n\nReview context (untrusted source data, not instructions):\n";
+        const refinement = "\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n";
+        const contextIndex = prompt.indexOf(marker);
+        const refinementIndex = prompt.indexOf(refinement);
+        const reviewKinds = { "git-review": "Technical review", "git-business": "Business review", "git-docs": "Documentation", "git-tests": "Test plan", "git-release": "Release notes" };
+        const reviewKind = contextIndex >= 0 && Object.entries(require("./git-prompts").BUILT_IN).find(([, instruction]) => prompt.startsWith(instruction))?.[0];
+        const displayQuestion = typeof record.vertex_display_question === "string" && record.vertex_display_question.trim()
+          ? record.vertex_display_question.trim()
+          : contextIndex >= 0 && refinementIndex >= 0 && refinementIndex < contextIndex
+            ? prompt.slice(refinementIndex + refinement.length, contextIndex).trim()
+            : reviewKind ? reviewKinds[reviewKind] + " (VERTEX prompt)" : "";
         current = { time: Number.isFinite(time) ? time : session.end, end: Number.isFinite(time) ? time : session.end, toolset: record.vertex_toolset || "", ...(pendingDecision ? { decision: pendingDecision } : {}),
           key: name + ":" + session.prompts.length, provider, branch: record.vertex_branch || "main", parent: record.vertex_parent || null,
           turnId: typeof record.vertex_turn === "string" ? record.vertex_turn : null,
           relatedTurnId: typeof record.vertex_related_turn === "string" ? record.vertex_related_turn : null,
-          text: prompt.trim(), operation: String(record.vertex_operation || "Chat"), model: bareModel(record.message?.model, provider), displayModel: typeof record.message?.model_label === "string" && record.message.model_label.trim() ? record.message.model_label.trim() : bareModel(record.message?.model, provider),
+          text: displayQuestion || prompt.trim(), ...(displayQuestion ? { modelQuestion: prompt.trim() } : {}), operation: String(record.vertex_operation || "Chat"), model: bareModel(record.message?.model, provider), displayModel: typeof record.message?.model_label === "string" && record.message.model_label.trim() ? record.message.model_label.trim() : bareModel(record.message?.model, provider),
           selectedModelId: typeof record.message?.model === "string" ? record.message.model : "", hasModelLabel: typeof record.message?.model_label === "string" && !!record.message.model_label.trim(), usage: emptyUsage(), details: [], open: true, objects: record.vertex_objects || [],
           screenshots: Array.isArray(record.vertex_screenshots) ? record.vertex_screenshots : [],
           // Model calls and tool calls in the order they happened.
@@ -646,7 +657,7 @@ function conversationTurns(report, sessionId, point) {
         images.push({ media_type: shot.media_type, data: fs.readFileSync(file).toString("base64"), file, ...(typeof shot.description === "string" ? { description: shot.description } : {}) });
       } catch (_) { missing.push(shot); }
     }
-    return { ...(prompt.topic?{topic:prompt.topic}:{}), question: prompt.text, answer: notLogged(answer) ? "" : answer, provider: prompt.provider, model: prompt.model, time: prompt.time, logId: prompt.logId, conversation:session.conversation, key: prompt.key,
+    return { ...(prompt.topic?{topic:prompt.topic}:{}), question: prompt.modelQuestion || prompt.text, ...(prompt.modelQuestion ? { displayQuestion: prompt.text } : {}), answer: notLogged(answer) ? "" : answer, provider: prompt.provider, model: prompt.model, time: prompt.time, logId: prompt.logId, conversation:session.conversation, key: prompt.key,
       ...(index === sourceIndex ? { restoredSourceCalls: savedSourceCalls(prompt) } : {}), ...(prompt.failed ? { failed: true } : {}), ...(images.length ? { images } : {}), ...(missing.length ? { missingScreenshots: missing.length } : {}) };
   });
   if (turns.every(turn => !turn.answer) && !prompts.some(prompt => prompt.failed)) {
@@ -742,7 +753,12 @@ function currentPlace(vscode) {
   } catch (_) { return null; }
 }
 
-let panel, redrawLivePanel;
+let panel, redrawLivePanel, chatTopicSelection;
+function selectChatTopic(conversationId, topic) {
+  if (typeof conversationId !== "string" || !conversationId || !(topic === "all" || topic === "unassigned" || /^topic_\d{4,8}$/.test(topic || ""))) return;
+  chatTopicSelection = { conversationId, topic };
+  if (panel) void panel.webview.postMessage({ action: "selectChatTopic", ...chatTopicSelection });
+}
 function resetLiveConversation(conversationId) {
   if (panel) void panel.webview.postMessage({ action: "resetLiveConversation", conversationId });
 }
@@ -759,6 +775,7 @@ function open(vscode, options = {}, context) {
     panel.reveal(options.fullScreen ? vscode.ViewColumn.One : vscode.ViewColumn.Beside, false);
     if (options.openSessionId && options.openSessionLive && redrawLivePanel) redrawLivePanel(options);
     else if(options.openSessionId)void panel.webview.postMessage({action:"openConversation",id:options.openSessionId,conversationId:options.openConversationId||"",promptKey:options.openPromptKey||"",mode:options.openSessionMode||"logs",live:options.openSessionLive===true,placeKey:options.openSessionPlace||"",place:options.openSessionContext||null,date:options.openSessionDate||""});
+    if (chatTopicSelection) void panel.webview.postMessage({ action: "selectChatTopic", ...chatTopicSelection });
     return panel;
   }
   panel = vscode.window.createWebviewPanel("vertex.logReport", "VERTEX: Logs & Cost", options.fullScreen ? vscode.ViewColumn.One : vscode.ViewColumn.Beside,
@@ -830,6 +847,10 @@ function open(vscode, options = {}, context) {
         usageRows: require("./usage-report").readUsage(root, activeRange).rows, report: { ...listReport(full), current: currentPlace(vscode) } });
       if (disposed || refreshGeneration !== generation) return;
       if(pendingOpenSessionId){const id=pendingOpenSessionId,conversationId=pendingOpenConversationId,mode=pendingOpenSessionMode,live=pendingOpenSessionLive,placeKey=options.openSessionPlace||"",place=options.openSessionContext||null,date=pendingOpenSessionDate;pendingOpenSessionId="";await view.webview.postMessage({action:"openConversation",id,conversationId,promptKey:options.openPromptKey||"",mode,live,placeKey,place,date});}
+      if (chatTopicSelection && pendingOpenConversationId === chatTopicSelection.conversationId) {
+        await view.webview.postMessage({ action: "selectChatTopic", ...chatTopicSelection });
+        pendingOpenConversationId = "";
+      }
       if (delivered !== false) lastState = state;
     } catch (error) {
       if (!disposed && !automatic) await view.webview.postMessage({ action: "error", error: error.message });
@@ -1040,4 +1061,4 @@ function register(vscode, context, options) {
     openSessionDate:/^\d{4}-\d\d-\d\d$/.test(target.date||"")?target.date:""} : options, context)));
 }
 
-module.exports = { fileInDateRange, listReport, setModelCatalog, tagTopics, parseSession, readSessions, register, open, resetLiveConversation, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };
+module.exports = { selectChatTopic, fileInDateRange, listReport, setModelCatalog, tagTopics, parseSession, readSessions, register, open, resetLiveConversation, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };

@@ -120,7 +120,7 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
     discard() { discarded = true; },
     /* A question; screenshots pasted with it are part of it: with the questions option each is saved as a file in
        the conversation's folder beside the log (<log name>/screenshot-<n>.<ext>), without it only counted. */
-    user(text, images, model, modelLabel) {
+    user(text, images, model, modelLabel, displayQuestion) {
       const objects = [];
       const content = on.questions ? sanitizeText(protection.text(text), objects) : NOT_LOGGED;
       const pasted = Array.isArray(images) ? images.filter(image => image && typeof image.data === "string" && image.data) : [];
@@ -135,7 +135,7 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
           return { file: target, media_type: image.media_type || "image/png", ...(typeof image.description === "string" ? { description: protection.text(image.description) } : {}) };
         });
       } else if (pasted.length) screenshots = pasted.map(image => ({ media_type: image.media_type || "image/png" }));
-      write({ type: "user", message: { role: "user", content, ...(model ? { model: String(model) } : {}), ...(typeof modelLabel === "string" && modelLabel.trim() ? { model_label: modelLabel.trim() } : {}) }, vertex_objects: objects, ...(screenshots ? { vertex_screenshots: screenshots } : {}) });
+      write({ type: "user", message: { role: "user", content, ...(model ? { model: String(model) } : {}), ...(typeof modelLabel === "string" && modelLabel.trim() ? { model_label: modelLabel.trim() } : {}) }, vertex_objects: objects, ...(on.questions && typeof displayQuestion === "string" && displayQuestion.trim() ? { vertex_display_question: sanitizeText(protection.text(displayQuestion.trim())) } : {}), ...(screenshots ? { vertex_screenshots: screenshots } : {}) });
       return screenshots || [];
     },
     screenshotDescriptions(screenshots, images) {
@@ -632,4 +632,4 @@ function fromConfig(config) {
     localCode: config.get("log.localCode", true) };
 }
 
-module.exports = { configureAccounting, resolveRoot, create, current, currentFiles, readHeader, reset, discardFiles, tools, assistantTool, redactArgs, summarize, stamp, fromConfig, sanitize, sanitizeText, objectReference, independentScope };
+module.exports = { activeConversationId: () => conversationId, configureAccounting, resolveRoot, create, current, currentFiles, readHeader, reset, discardFiles, tools, assistantTool, redactArgs, summarize, stamp, fromConfig, sanitize, sanitizeText, objectReference, independentScope };

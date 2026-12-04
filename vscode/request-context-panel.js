@@ -6,16 +6,34 @@ const BLOCKS = {
   rules: "Project rules", logs: "Current VERTEX log context", tabs: "Open editor tabs"
 };
 
-async function snapshot(ask, toolContext, {edits}) {
+function historyExcludedSize(text, excludedHistory) {
+  let messages;
+  try { messages = JSON.parse(text); } catch (_) { return 0; }
+  if (!Array.isArray(messages)) return 0;
+  const excluded = new Set(Array.isArray(excludedHistory) ? excludedHistory : []);
+  const length = value => (typeof value === "string" ? value : JSON.stringify(value, null, 2) || "").length;
+  return messages.reduce((total, item) => {
+    if (!item || typeof item !== "object") return total;
+    const { tool_history, ...message } = item;
+    if (excluded.has("m:" + JSON.stringify(message))) total += length(message);
+    for (const call of Array.isArray(tool_history) ? tool_history : []) {
+      if (excluded.has("t:" + JSON.stringify(call))) total += length(call?.result ?? "");
+    }
+    return total;
+  }, 0);
+}
+
+async function snapshot(ask, toolContext, {edits, topicView, checks}) {
   const state = await Promise.resolve().then(() => toolContext()).catch(() => ({}));
   return Object.entries(BLOCKS).map(([key, label]) => {
     let text;
     try {
-      text = typeof edits?.[key] === "string" ? edits[key] : ask.previewRequestContext(key, state);
+      text = typeof edits?.[key] === "string" ? edits[key] : ask.previewRequestContext(key, state, topicView);
     } catch (error) {
       return {key, label, size:0, text:"", error:error.message};
     }
-    return { key, label, size: text.length, text, edited:typeof edits?.[key] === "string" };
+    return { key, label, size: text.length, text, edited:typeof edits?.[key] === "string",
+      ...(key === "history" ? { excludedSize: historyExcludedSize(text, checks?.__excludedHistory) } : {}) };
   });
 }
 
@@ -86,7 +104,12 @@ function open(vscode, panel, rows, checks, settings, changed, disposed) {
  return rectangles;
 }
 
-function browser(layout) {
+function formatContextSize(value) {
+  const kb = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+  return (value > 0 && value < 102.4 ? "<" + kb.format(0.1) : kb.format(value / 1024)) + " KB";
+}
+
+function browser(layout, number, excludedSizeOfHistory) {
   const api = acquireVsCodeApi();
   const map = document.getElementById("map");
   const toggles = document.getElementById("toggles");
@@ -146,8 +169,6 @@ function browser(layout) {
   }
   const back = document.getElementById("back");
   let rows = [], checks = {}, trail = [], selectedGroup = null, viewMode = "graphic", excludedHistory = new Set();
-  const kb = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
-  const number = value => (value > 0 && value < 102.4 ? "<" + kb.format(0.1) : kb.format(value / 1024)) + " KB";
   const serialize = value => typeof value === "string" ? value : JSON.stringify(value, null, 2);
   function node(label, value, children = []) {
     const text = serialize(value);
@@ -249,7 +270,7 @@ function browser(layout) {
     if (!groups.some(item=>item.label===selectedGroup)) selectedGroup=groups[0]?.label;
     for (const button of toggles.querySelectorAll("[data-group]")) button.setAttribute("aria-pressed",String(button.dataset.group===selectedGroup));
     const items = current ? (current.key ? sectionTiles(current).filter(item => item.key !== current.key) : children(current)) : (groups.find(item=>item.label===selectedGroup)?.children || []);
-    const excludedSize = historyItems.filter(item=>checks.history!==false && excludedHistory.has(item.exclusionId)).reduce((sum,item)=>sum+item.size,0);
+    const excludedSize = checks.history!==false && history ? excludedSizeOfHistory(history.text, [...excludedHistory]) : 0;
     const selected = Math.max(0,enabled.reduce((sum,row)=>sum+row.size,0)-excludedSize);
     const percent = (selected * 100 / 1048576).toFixed(1);
     const all = rows.reduce((sum,row)=>sum+row.size,0);
@@ -455,7 +476,7 @@ button:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:
 <div id="view-selector" class="vertex-segment-toggle" role="group" aria-label="Context display"><button id="view-graphic" class="active" type="button">Graphic</button><button id="view-list" type="button">List</button></div><fieldset><legend>Request context</legend><div id="toggles"></div><strong id="total"></strong></fieldset><div id="folders"></div>
 <nav><button id="back" disabled>Back</button><span id="caption" role="status"></span></nav>
 <div id="map" aria-label="Context by size"></div><div id="context-list" aria-label="Context items" hidden></div><div><button id="edit" hidden>Edit block</button> <button id="reset" hidden>Reset</button></div><textarea id="editor" rows="12" aria-label="Context block text" hidden></textarea><p id="edit-error" role="status"></p><pre id="inspector" tabindex="0" hidden></pre>
-<script nonce="${nonce}">(${browser.toString()})(${metricTreemap.toString()});</script></body></html>`;
+<script nonce="${nonce}">(${browser.toString()})(${metricTreemap.toString()},${formatContextSize.toString()},${historyExcludedSize.toString()});</script></body></html>`;
 }
 
-module.exports = {snapshot, open};
+module.exports = {snapshot, open, formatContextSize};
