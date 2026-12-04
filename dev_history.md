@@ -1,3 +1,13 @@
+## Record the review, routing and log changes from December 1
+
+For whole-review AI questions, the file tree passes excluded file IDs to Git and working-copy review contexts; filtering also applies to refresh and staleness checks. Claude-compatible silent calls stream responses so the last plain-text answer can be recovered when structured output retries fail. Topic routing preserves a probability-favoured unrelated choice and drops uncertain matches when another topic is a confident continuation. The commits include regression tests for the fallback, review selection and routing; they were not rerun for this documentation update.
+
+Flow groups request context by size, records per-call tool definition sizes and accounts for tool results separately from conversation bytes. Its inspector opens recorded parts and available sources. Jev accounting records decision inputs independently of question logging, including review triage and web intent. OData usage scanning parses SADL attributes, requests metadata using the external service name and version, caches by path and reports failed or invalid metadata responses as not scanned.
+
+## Ask Claude Code for the commit draft without a schema
+
+Commit and pull-request drafts were requested from Claude Code with --json-schema, so the CLI demanded a StructuredOutput call the model never made and the run ended in error_max_structured_output_retries. The plain-text fallback in readClaude only rescued runs that had streamed a text block first. generateCommitMessage now sets proseAnswer for claude and codemie and uses the same plain-text instruction as the API providers; Codex keeps its schema. The session log records the schema only for the runs that still send one.
+
 ## Keep topic selection consistent across context and Flow
 
 The chat passes the explicitly selected topic to context snapshots and subsequent model requests, preserving the archive. The request-context panel shares the selected topic and excluded-history accounting with the sidebar estimate. The open Logs & Cost conversation follows topic selection only when its conversation ID matches, while historical Flow remains based on each recorded request. Git review still starts with its own clean history.

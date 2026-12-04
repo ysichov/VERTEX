@@ -1,3 +1,19 @@
+## Select files for AI review
+
+In Git and working-copy reviews, clear a file's checkbox to exclude it from questions about all files. Binary files are excluded automatically.
+
+## Inspect request context and Jev decisions
+
+The log Flow presents request context in proportional groups, shows omitted history and lets you inspect cards and open available sources. Jev decision inputs are recorded for restoration, including web-search intent and review triage.
+
+## Improve OData usage scans
+
+UI5 usage scans use the registered external service name and version when requesting metadata, and report services that could not be scanned.
+
+## Generate commit messages with Claude Code again
+
+Generating a Summary and Description with Claude Code or EPAM CodeMie no longer fails with "error_max_structured_output_retries". The draft is requested as plain text, as it already is for the other providers.
+
 ## Use the selected topic as conversation context
 
 Selecting a topic in the chat updates the context estimate, the next request’s history and the Flow filter for the same conversation.

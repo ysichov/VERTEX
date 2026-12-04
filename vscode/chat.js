@@ -2042,8 +2042,11 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
     log?.setContext(snapshot.folder ? {mode:"folder",folder:snapshot.folder} : require("./log-report").currentPlace(vscode));
     const custom=await require("./prompt-files").promptFile(pr?"git-pr":"git-commit","read");
     const prompt=require("./context-protection").create().text(pr?helper.prPrompt(snapshot,draft,custom.exists?custom.text:undefined):helper.prompt(snapshot,draft,custom.exists?custom.text:undefined));
+    // A draft message is prose. Asking Claude Code for it under a schema demanded a StructuredOutput call the model
+    // never made, and the run ended in error_max_structured_output_retries; without a schema its own text is the answer.
+    const prose=compatible.PROVIDERS[id]||id==="anthropic-api"||id==="copilot"||id==="claude"||id==="codemie";
     const instructions="Generate only a draft "+what+" from the supplied snapshot. Tools, filesystem access and Git actions are unavailable. Never commit, push or claim to have done so. "
-      + (compatible.PROVIDERS[id]||id==="anthropic-api"||id==="copilot" ? "Reply as plain text only: one "+(pr?"Title":"Summary")+" line, blank line, then Description. No JSON, answer-field wrapper, labels or commentary."
+      + (prose ? "Reply as plain text only: one "+(pr?"Title":"Summary")+" line, blank line, then Description. No JSON, answer-field wrapper, labels or commentary."
         : "Put the entire "+what+" in the answer field of the required result schema. Return navigation null and build_command empty.");
     let calls=0,lastResponse,unknownCosts=0,knownCosts=0;
     const generation={provider:id,model,usage:null,cost_usd:null,partial:false};
@@ -2054,10 +2057,10 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       if(typeof u?.cost_usd==="number"&&Number.isFinite(u.cost_usd)&&u.cost_usd>=0){generation.cost_usd=(generation.cost_usd||0)+u.cost_usd;knownCosts++;}else unknownCosts++;
       generation.partial=knownCosts>0&&unknownCosts>0;
     };
-    const options={assistant:id,model,prompt,instructions,schema:RESULT_SCHEMA,tools:[],capabilities:{tools:false},textOnly:true,noThinking:true,maxRounds:1,maxOutputTokens:4096,maxInputBytes:256*1024,retryNetwork:true,
+    const options={assistant:id,model,prompt,instructions,schema:RESULT_SCHEMA,proseAnswer:id==="claude"||id==="codemie",tools:[],capabilities:{tools:false},textOnly:true,noThinking:true,maxRounds:1,maxOutputTokens:4096,maxInputBytes:256*1024,retryNetwork:true,
       effort:String(config.get("effort", "")||""),extensionPath:extensionPath(vscode,id),executable:await assistantExecutable(vscode,id),profile:assistant.profileFor(vscode,id),
       onProviderResponse:event=>{log?.providerResponse(event);if(event.scope==="model_response"||event.scope==="cli_run")lastResponse=event.response;if(event.scope==="network_retry"){unknownCosts++;generation.partial=knownCosts>0;}},onModelCall:event=>{calls++;collect(event);log?.assistant(event);}};
-    log?.user(pr?"Generate a pull request description for the branch":"Generate a commit message for the reviewed changes");log?.request({instructions,prompt,tools:[],schema:RESULT_SCHEMA});
+    log?.user(pr?"Generate a pull request description for the branch":"Generate a commit message for the reviewed changes");log?.request({instructions,prompt,tools:[],schema:options.proseAnswer?null:RESULT_SCHEMA});
     try{
       const result=compatible.PROVIDERS[id] ? await compatible.ask({...options,apiKey:(await keyProfiles.getActiveKey(secrets,id)).key})
         : id==="anthropic-api" ? await anthropic.ask({...options,apiKey:(await keyProfiles.getActiveKey(secrets,id)).key})
