@@ -1,3 +1,19 @@
+## Annotate Derivation at the statement stop
+
+Derivation reuses the With values toggle and uses the recording at the matching routine and line. Operands use the snapshot before the statement and the result uses the next snapshot in the same frame when available.
+
+## Preserve local object identity in code review
+
+The code-review hunk builder reuses line-diff.js with linear memory instead of the trace-budget fallback. Matching keys include the enclosing CLASS/INTERFACE name and definition/implementation section; rendering and counters reject cross-object inline pairs. Pure additions and removals use their own row kinds. Regression coverage includes 20,000 declarations with two large insertions, different deferred declarations and identical bodies belonging to different local objects. Targeted code-review and line-diff suites: 20 passed. No VSIX build or host UI verification was performed.
+
+## Take the flow node fill from the hue, not from the light-page fill
+
+applyDiagramTheme mixed each node fill from the palette's first colour, the pale tint meant for a white page, with the widget surface. On a dark theme that stayed pale under the theme's light text: measured contrast with the editor foreground was 1.5 to 2.0. The fill is now mixed from the palette's second colour, the same hue at full strength, with the editor background, which gives 8.0 to 9.5 on a dark theme and keeps 7.5 to 8.4 on a light one. The stroke and the meaning of each hue are unchanged, and no theme branch is needed because the mix reads the editor's own ground.
+
+## Prepare VSIX 0.9.131
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Record the review, routing and log changes from December 1
 
 For whole-review AI questions, the file tree passes excluded file IDs to Git and working-copy review contexts; filtering also applies to refresh and staleness checks. Claude-compatible silent calls stream responses so the last plain-text answer can be recovered when structured output retries fail. Topic routing preserves a probability-favoured unrelated choice and drops uncertain matches when another topic is a confident continuation. The commits include regression tests for the fallback, review selection and routing; they were not rerun for this documentation update.

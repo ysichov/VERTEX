@@ -36,12 +36,18 @@ function symbolic(graph) {
     return output + escape(text.slice(offset));
   };
   const symbolicExpression = (step, removeData = false) => {
-    const text = removeData ? dataText(step) : String(step.text || step.caller), names = dataNames(step), token = /\b[a-z][a-z0-9_]*(?:-[a-z][a-z0-9_]*)?\b/ig;
+    const text = removeData ? dataText(step) : String(step.text || step.caller), names = dataNames(step), token = /'(?:''|[^'])*'|\b[a-z][a-z0-9_]*(?:-[a-z][a-z0-9_]*)*\b/ig;
     let output = '', offset = 0, match;
     while ((match = token.exec(text))) {
       output += syntaxCode(text.slice(offset, match.index));
       const name = match[0], key = canonical(name), definition = dataDefinitions.get(key)?.definition;
-      if (step.colors?.has(key)) output += `<span style="color:var(--vscode-charts-${step.colors.get(key)},currentColor)">${escape(name)}</span>`;
+      if (name.startsWith("'")) output += syntaxCode(name);
+      else if (step.derivation && match.index === 0 && /^\s*(?:=|←|<[-])/.test(text.slice(token.lastIndex))) {
+        output += `<span class="data-calculated" data-derived-name="${escape(key)}" data-derived-result>${escape(name)}</span>`;
+      } else if (step.derivation && !/\s\u2190\s/.test(text)) {
+        const color = step.colors?.get(key);
+        output += `<span class="data-composed"${color ? ` style="color:var(--vscode-charts-${color},currentColor)"` : ''} data-derived-name="${escape(key)}">${escape(name)}</span>`;
+      } else if (step.colors?.has(key)) output += `<span style="color:var(--vscode-charts-${step.colors.get(key)},currentColor)">${escape(name)}</span>`;
       else if (names.calculated.has(key)) output += `<span class="data-calculated">${escape(name)}</span>`;
       else if (names.composed.has(key)) output += definition ? `<button class="data-composed" title="Open the definition of ${escape(name)}" data-node="${escape(definition.id)}" data-source="${escape(definition.source)}" data-line="${definition.line}">${escape(name)}</button>` : `<span class="data-composed">${escape(name)}</span>`;
       else output += syntaxCode(name);
@@ -66,10 +72,10 @@ function formulaPane(graph, derivation, sourceOf = node => node.source) {
   const formulaHtml = (node, root = false) => {
     const children = node.children.map(child => formulaHtml(child)).join('');
     // The formula itself is the link to its statement; no separate </> beside it.
-    const text = root ? escape(node.text) : dataFormula({ text: node.text, calculated: [], composed: [], colors });
+    const text = root ? `<span data-full="${escape(node.text)}">${escape(node.text)}</span>` : dataFormula({ text: node.text, calculated: [], composed: [], colors, derivation: node });
     // A recorded run marks what it made of each definition: ran, not run, a SELECT that found nothing.
     const run = node.run ? node.run.state : '', said = run === 'not-run' ? ' - not run in this run' : run === 'empty' ? ' - SELECT found nothing (sy-subrc ' + node.run.subrc + ')' : run === 'ran' ? ' - ran' : '';
-    const caption = `<button class="data-composed${run ? ' vx-' + run : ''}" title="${root ? 'Open the selected value in source' : 'Open this formula in source'}${escape(said)}; Ctrl+Click opens beside" data-node="${escape(node.id)}" data-source="${escape(sourceOf(node))}" data-line="${node.line}"><span class="formula-expression">${text}</span></button>`;
+    const caption = `<button class="data-composed${run ? ' vx-' + run : ''}" title="${root ? 'Open the selected value in source' : 'Open this formula in source'}${escape(said)}; Ctrl+Click opens beside" data-node="${escape(node.id)}" data-source="${escape(sourceOf(node))}" data-line="${node.line}"><span class="formula-expression" data-derived-location="${escape(node.location)}" data-derived-line="${node.line}">${text}</span></button>`;
     return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? ' open' : ''}><summary>${caption}</summary><div class="formula-children">${children}</div></details>` : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}</div>`;
   };
   // What the loaded pipeline took out is said above the tree, never left out without a word.

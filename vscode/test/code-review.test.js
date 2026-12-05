@@ -157,3 +157,42 @@ test('readonly and worktree file trees tick every text file for AI and send unti
   }
   assert.doesNotMatch(review.filesReviewHtml(files, {}), /class="tree-include"/);
 });
+
+
+test('large ABAP insertions preserve following declarations and separate change blocks',()=>{
+ const r=require('../code-review');
+ const original=Array.from({length:20000},(_,i)=>'CLASS zcl_original_'+i+' DEFINITION DEFERRED.');
+ const inserted=Array.from({length:1000},(_,i)=>'INTERFACE zif_added_'+i+' DEFERRED.');
+ const next=[...original.slice(0,33),...inserted,...original.slice(33),...inserted];
+ const before=original.join('\n'),after=next.join('\n'),parts=r.hunks(before,after);
+ assert.equal(parts.length,2);assert.ok(parts.every(p=>p.before.length===0));
+ assert.equal(r.reviewedSource(before,parts,[0,1]),after);
+});
+
+test('different ABAP class and interface identities never become inline modifications',()=>{
+ const r=require('../code-review');
+ for(const [before,after] of [
+  ['INTERFACE zif_smd_ai_agent_types DEFERRED.','INTERFACE zif_smd_formula_src DEFERRED.'],
+  ['CLASS zcl_smd_window DEFINITION DEFERRED.','INTERFACE zif_smd_ai_agent_types DEFERRED.'],
+  ['CLASS zcl_smd_text_viewer DEFINITION DEFERRED.','CLASS zcl_smd_window DEFINITION DEFERRED.']
+ ]) {
+  const file={id:'f',path:'source.abap',label:'source.abap',before,after,abap:true,parts:r.hunks(before,after)};
+  const html=r.fileDiffHtml(file,false,true);
+  assert.doesNotMatch(html,/<tr class="changed-line">/);
+  assert.match(html,/<tr class="removed">/);assert.match(html,/<tr class="added">/);
+ }
+});
+
+
+test('local object bodies only align with the same named object',()=>{
+ const r=require('../code-review');
+ for(const kind of ['CLASS','INTERFACE']) {
+  const before=kind+' local_a'+(kind==='CLASS'?' DEFINITION':'')+'.\n  METHODS run.\nEND'+kind+'.';
+  const after=before.replace('local_a','local_b');
+  const parts=r.hunks(before,after);
+  assert.equal(parts.length,1);assert.equal(parts[0].before.length,3);assert.equal(parts[0].after.length,3);
+  const html=r.fileDiffHtml({before,after,parts,abap:true},false,true);
+  assert.doesNotMatch(html,/<tr class="changed-line">|<tr class="context">/);
+  assert.equal(r.reviewedSource(before,parts,[0]),after);
+ }
+});

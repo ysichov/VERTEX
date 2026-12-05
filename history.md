@@ -1,3 +1,19 @@
+## Show recorded values in Derivation
+
+In VERTEX Smart Debugger, With values shows the operands and results recorded for each step in the Derivation tree.
+
+## Compare local ABAP objects by identity
+
+Code review compares local classes and interfaces only with the same named object and class section. Added objects no longer shift the comparison onto neighbouring declarations. Large reviews preserve matching lines instead of collapsing into one positional replacement.
+
+## Read the flow diagram in a dark theme
+
+Routine boxes in the VERTEX Smart Debugger and Value origin flow diagram follow the editor's background: dark in a dark theme, the familiar light tint in a light one. The colour of a routine kind is unchanged.
+
+## VSIX 0.9.131
+
+The VS Code extension version is 0.9.131. The VSIX is built after the version changes are approved.
+
 ## Select files for AI review
 
 In Git and working-copy reviews, clear a file's checkbox to exclude it from questions about all files. Binary files are excluded automatically.

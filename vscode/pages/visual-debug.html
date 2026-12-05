@@ -2178,10 +2178,11 @@ $("foptimized").onclick=function(){var on=!this.classList.contains("on");this.cl
    for is left as it is. */
 function recordedValue(full,location,steps,upto){
   var where=String(location||"").toUpperCase().replace(/->|→/g,"=>"),parts=String(full||"").toUpperCase().split("-");
+  var exact=arguments[4];
   var resolve=function(values){
     var value=values[parts[0]];
     for(var i=1;i<parts.length&&value!==undefined;i++){if(value===null||typeof value!=="object")return undefined;var k=Object.keys(value).filter(function(x){return x.toUpperCase()===parts[i];})[0];value=k===undefined?undefined:value[k];}
-    if(value===undefined&&parts.length>1)return undefined;
+    if(value===undefined&&(parts.length>1||exact))return undefined;
     if(value===undefined){var last=parts[parts.length-1];Object.keys(values).some(function(key){var s=values[key];if(!s||typeof s!=="object"||Array.isArray(s))return false;var k=Object.keys(s).filter(function(x){return x.toUpperCase()===last;})[0];if(k===undefined)return false;value=s[k];return true;});}
     return value;};
   for(var pass=0;pass<2;pass++)for(var i=upto;i>=0;i--){
@@ -2215,9 +2216,32 @@ function annotateValues(){
       if(!first||first.nodeType!==3||String(first.nodeValue).toUpperCase().indexOf(chosenValue.name+" =")!==0)return;
       var s=document.createElement("span");s.className="vx-value";s.textContent=" ("+(total!==null&&typeof total==="object"?JSON.stringify(total):String(total))+")";s.title="Recorded value";
       first.splitText(chosenValue.name.length);code.insertBefore(s,first.nextSibling);});}
-  if($("fvalues").classList.contains("on")&&steps.length)box.querySelectorAll("[data-full]").forEach(function(e){
-    var v=recordedValue(e.dataset.full,e.dataset.location,steps,upto);if(v===undefined)return;
-    var s=document.createElement("span");s.className="vx-value";s.textContent=" ("+(v!==null&&typeof v==="object"?JSON.stringify(v):String(v))+")";s.title="Recorded value";e.after(s);});
+  if($("fvalues").classList.contains("on")&&steps.length){
+    var appendValue=function(e,v){
+      if(v===undefined)return;
+      var s=document.createElement("span");s.className="vx-value";s.textContent=" ("+(v!==null&&typeof v==="object"?JSON.stringify(v):String(v))+")";s.title="Recorded value";e.after(s);
+    };
+    box.querySelectorAll("[data-full]").forEach(function(e){
+      appendValue(e,recordedValue(e.dataset.full,e.dataset.location,steps,upto));
+    });
+    box.querySelectorAll("[data-derived-location]").forEach(function(row){
+      var location=row.dataset.derivedLocation.toUpperCase().replace(/->|→/g,"=>"),line=Number(row.dataset.derivedLine);
+      if(!location||!line)return;
+      // A stop is captured before its statement runs. Keep reads and writes on opposite sides of it.
+      var before=upto;
+      while(before>=0&&(steps[before].line!==line||steps[before].location.toUpperCase().replace(/->|→/g,"=>")!==location))before--;
+      if(before<0)return;
+      var after=before+1;
+      while(after<=upto&&steps[after].depth>steps[before].depth)after++;
+      var input=steps[before],output=steps[after];
+      row.querySelectorAll("[data-derived-name]").forEach(function(e){
+        var snapshot=e.hasAttribute("data-derived-result")
+          ? after<=upto&&output.depth===input.depth&&output.location===input.location&&output.read&&output
+          : input.read&&input;
+        if(snapshot)appendValue(e,recordedValue(e.dataset.derivedName,location,[snapshot],0,true));
+      });
+    });
+  }
   // What the record did not give is red: a name of the analysis's formula it holds no value for, or only an initial one
   // (0, empty) - the parts of the formula this run did not compute.
   if(steps.length)box.querySelectorAll("[data-full]").forEach(function(e){

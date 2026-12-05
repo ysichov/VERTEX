@@ -160,50 +160,45 @@ function reviewJevUi(api) {
   api.postMessage({action:'jevReady'});
 }
 const JEV_REVIEW_CSS='.jev-review-result{position:relative;margin:8px;padding:10px 12px;border:1px solid var(--vscode-panel-border,var(--border));border-radius:4px;background:var(--vscode-editorWidget-background,var(--header));color:var(--vscode-editor-foreground,var(--fg));overflow-wrap:anywhere}.jev-review-result p{margin:3px 0;line-height:1.5}.jev-review-toolbar{display:flex;align-items:center;gap:6px;margin-bottom:8px;padding-right:30px}.jev-review-close{position:absolute;top:8px;right:8px;min-width:26px;padding:2px 7px!important}.jev-prompt{margin:5px 0;border-top:1px solid var(--vscode-panel-border,var(--border));padding-top:5px}.jev-prompt summary{cursor:pointer;color:var(--vscode-textLink-foreground,var(--fg))}.jev-prompt-body{padding:6px 8px}.jev-prompt-meta{color:var(--vscode-descriptionForeground,var(--muted));font-size:12px}.jev-prompt-task{margin:6px 0;padding:6px 8px;border-left:2px solid var(--vscode-focusBorder,var(--blue));white-space:pre-wrap;max-height:240px;overflow:auto}.jev-prompt-code-block{margin:6px 0;padding:6px 8px;border-left:2px solid var(--vscode-focusBorder,var(--blue));background:var(--vscode-editor-background,var(--bg))}.jev-prompt-code-block>strong{display:block;margin-bottom:4px;color:var(--vscode-textLink-foreground,var(--fg))}.jev-prompt-code{max-height:320px;overflow:auto;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:0.92em/1.45 var(--vscode-editor-font-family,monospace)}.jev-prompt-question{margin:6px 0;padding:6px 8px;border-left:2px solid var(--vscode-panel-border,var(--border));background:var(--vscode-editor-background,var(--bg))}.jev-prompt-question strong{display:block;margin-bottom:3px}.jev-prompt-question small{display:block;color:var(--vscode-descriptionForeground,var(--muted));white-space:pre-wrap}.jev-prompt-test{margin:2px 0 6px}.ask-jev[hidden]{display:none!important}.file .hunk .hunk-tools [data-action="ask"],.file .hunk .hunk-tools [data-action="ask-jev"]:not([hidden]){display:inline-block!important}';
+// Keep each local object's body in its own comparison namespace.
+function objectLineKeys(lines) {
+  let owner = '';
+  return lines.map(line => {
+    const start = /^\s*(CLASS|INTERFACE)\s+([/\w]+)\b(.*)/i.exec(line);
+    if (start && !/\b(?:DEFERRED|LOAD)\b/i.test(start[3])) {
+      const phase = /\bIMPLEMENTATION\b/i.test(start[3]) ? 'IMPLEMENTATION' : 'DEFINITION';
+      owner = start[1].toUpperCase() + ':' + start[2].toUpperCase() + ':' + phase;
+    }
+    const key = owner + '\0' + line;
+    if (/^\s*END(?:CLASS|INTERFACE)\s*\./i.test(line)) owner = '';
+    return key;
+  });
+}
 function hunks(before, after) {
   const a = before.replace(/\r\n/g, "\n").split("\n"), b = after.replace(/\r\n/g, "\n").split("\n");
+  const ak = objectLineKeys(a), bk = objectLineKeys(b);
   let prefix=0,suffix=0;
-  while(prefix<a.length&&prefix<b.length&&a[prefix]===b[prefix])prefix++;
+  while(prefix<a.length&&prefix<b.length&&ak[prefix]===bk[prefix])prefix++;
   if(prefix===a.length&&prefix===b.length)return [];
-  while(suffix<a.length-prefix&&suffix<b.length-prefix&&a[a.length-1-suffix]===b[b.length-1-suffix])suffix++;
+  while(suffix<a.length-prefix&&suffix<b.length-prefix&&ak[a.length-1-suffix]===bk[b.length-1-suffix])suffix++;
   // A coarse block remains exact and reversible: it includes every changed line.
   // Pure additions/deletions need no edit-path search at all.
   const coarse=()=>[{beforeFrom:prefix,beforeTo:a.length-suffix,afterFrom:prefix,afterTo:b.length-suffix,before:a.slice(prefix,a.length-suffix),after:b.slice(prefix,b.length-suffix)}];
   if(prefix+suffix===a.length||prefix+suffix===b.length)return coarse();
-  // Myers' shortest edit script: the matched lines are a longest common subsequence, so an inserted paragraph does
-  // not pair every following line with the wrong one (a greedy re-sync caught on the next blank line).
-  const n = a.length, m = b.length, max = n + m, off = max + 1, trace = [];
-  const vectorBytes=(2*max+3)*Int32Array.BYTES_PER_ELEMENT,traceBudget=16*1024*1024;
-  if(vectorBytes>traceBudget)return coarse();
-  let v = new Int32Array(2 * max + 3), d = 0;
-  outer: for (; d <= max; d++) {
-    if((trace.length+2)*vectorBytes>traceBudget)return coarse();
-    trace.push(v.slice());
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
-      let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
-      v[off + k] = x;
-      if (x >= n && y >= m) { break outer; }
+  // Reuse the linear-space comparer so large files keep their matching lines.
+  const oldMiddle = ak.slice(prefix, a.length - suffix), newMiddle = bk.slice(prefix, b.length - suffix);
+  const oldSet = new Set(oldMiddle);
+  if (!newMiddle.some(line => oldSet.has(line))) return coarse();
+  const ops = require('./line-diff').diffLines(oldMiddle, newMiddle);
+  const result = []; let i = prefix, j = prefix, part;
+  for (const {op} of ops) {
+    if (op === '=') { part = undefined; i++; j++; continue; }
+    if (!part) {
+      part = {beforeFrom:i,beforeTo:i,afterFrom:j,afterTo:j,before:[],after:[]};
+      result.push(part);
     }
-  }
-  const pairs = [];
-  let x = n, y = m;
-  for (; d > 0; d--) {
-    const pv = trace[d], k = x - y;
-    const prevK = k === -d || (k !== d && pv[off + k - 1] < pv[off + k + 1]) ? k + 1 : k - 1;
-    const px = pv[off + prevK], py = px - prevK;
-    while (x > px && y > py) { x--; y--; pairs.push([x, y]); }
-    x = px; y = py;
-  }
-  while (x > 0 && y > 0) { x--; y--; pairs.push([x, y]); }
-  pairs.reverse(); pairs.push([n, m]);
-  const result = []; let i = 0, j = 0;
-  for (const [pi, pj] of pairs) {
-    if (pi > i || pj > j) {
-      result.push({ beforeFrom: i, beforeTo: pi, afterFrom: j, afterTo: pj, before: a.slice(i, pi), after: b.slice(j, pj) });
-    }
-    i = pi + 1; j = pj + 1;
+    if (op === '-') { part.before.push(a[i++]); part.beforeTo = i; }
+    else { part.after.push(b[j++]); part.afterTo = j; }
   }
   return result;
 }
@@ -234,6 +229,11 @@ function affix(line, other) {
   return { start, end };
 }
 function overlapsEnough(before, after) {
+  // A shared ABAP keyword or name prefix is not an object identity.
+  const declaration = /^\s*(CLASS|INTERFACE)\s+([/\w]+)\b/i;
+  const a = declaration.exec(before), b = declaration.exec(after);
+  if ((a || b) && (!a || !b || a[1].toUpperCase() !== b[1].toUpperCase()
+      || a[2].toUpperCase() !== b[2].toUpperCase())) return false;
   const {start,end}=affix(before,after);
   return before.slice(0,start).trim().length>=2 || (end>0&&before.slice(before.length-end).trim().length>=2);
 }
@@ -277,10 +277,11 @@ function hunkSections(parts, newLines, hl, key = i => i, maxLine = Infinity, com
     const contextStart = full ? (i ? p.afterFrom : 0) : Math.max(i ? parts[i - 1].afterTo : 0, p.afterFrom - 3);
     let lines = newLines.slice(contextStart, p.afterFrom).map((s, j) => row(p.beforeFrom - (p.afterFrom - contextStart) + j + 1, contextStart + j + 1, 'context', ()=>hl(clip(s)))).join('');
     const hiding = !(neutral || window?.neutral);
+    const oldKeys = objectLineKeys(p.before), newKeys = objectLineKeys(p.after);
     const paired = Math.min(p.before.length, p.after.length);
     for (let j = 0; j < paired; j++) {
       const oldLine = p.before[j], newLine = p.after[j];
-      if (!overlapsEnough(oldLine,newLine)) {
+      if (oldKeys[j].split('\0')[0] !== newKeys[j].split('\0')[0] || !overlapsEnough(oldLine,newLine)) {
         lines += row(p.beforeFrom + j + 1, '', 'removed', ()=>hl(clip(oldLine)));
         lines += row('', p.afterFrom + j + 1, 'added', ()=>hl(clip(newLine)));
         continue;
@@ -292,8 +293,8 @@ function hunkSections(parts, newLines, hl, key = i => i, maxLine = Infinity, com
       }
       lines += changeRow(p.beforeFrom + j + 1, p.afterFrom + j + 1, clip(oldLine), clip(newLine));
     }
-    for (let j = paired; j < p.before.length; j++) lines += changeRow(p.beforeFrom + j + 1, '', clip(p.before[j]), undefined);
-    for (let j = paired; j < p.after.length; j++) lines += changeRow('', p.afterFrom + j + 1, undefined, clip(p.after[j]));
+    for (let j = paired; j < p.before.length; j++) lines += row(p.beforeFrom + j + 1, '', 'removed', ()=>hl(clip(p.before[j])));
+    for (let j = paired; j < p.after.length; j++) lines += row('', p.afterFrom + j + 1, 'added', ()=>hl(clip(p.after[j])));
     const tail = Math.min(newLines.length, full ? newLines.length : p.afterTo + 3, i + 1 < parts.length ? parts[i + 1].afterFrom : newLines.length);
     lines += newLines.slice(p.afterTo, tail).map((s, j) => row(p.beforeTo + j + 1, p.afterTo + j + 1, 'context', ()=>hl(clip(s)))).join('');
     if(window&&!lines)return '';
@@ -328,8 +329,9 @@ function reviewHtml(parts, { before, after, objectName, objectType, system, ai =
   const oldLines = before.replace(/\r\n/g, "\n").split("\n");
   const newLines = after.replace(/\r\n/g, "\n").split("\n");
   const count = parts.reduce((n, p) => {
+    const oldKeys=objectLineKeys(p.before),newKeys=objectLineKeys(p.after);
     let changed=0;
-    for(let i=0;i<Math.min(p.before.length,p.after.length);i++)if(overlapsEnough(p.before[i],p.after[i]))changed++;
+    for(let i=0;i<Math.min(p.before.length,p.after.length);i++)if(oldKeys[i].split("\0")[0]===newKeys[i].split("\0")[0]&&overlapsEnough(p.before[i],p.after[i]))changed++;
     return { added: n.added + p.after.length - changed, changed: n.changed + changed,
       deleted: n.deleted + p.before.length - changed };
   }, { added: 0, changed: 0, deleted: 0 });
@@ -400,7 +402,9 @@ function filesReviewHtml(files, { worktree = false, build = "", readonly = null,
   // meanwhile (conflict) cannot be approved.
   const nonce = randomBytes(24).toString("hex");
   const counts = files.map(f => f.parts.reduce((n, p) => {
-    const changed = Math.min(p.before.length, p.after.length);
+    const oldKeys=objectLineKeys(p.before),newKeys=objectLineKeys(p.after);
+    let changed = 0;
+    for (let i=0;i<Math.min(p.before.length,p.after.length);i++) if (oldKeys[i].split("\0")[0]===newKeys[i].split("\0")[0]&&overlapsEnough(p.before[i],p.after[i])) changed++;
     return { added: n.added + p.after.length - changed, changed: n.changed + changed, deleted: n.deleted + p.before.length - changed };
   }, { added: 0, changed: 0, deleted: 0 }));
   const total = counts.reduce((t, c) => ({ added: t.added + c.added, changed: t.changed + c.changed, deleted: t.deleted + c.deleted }),
