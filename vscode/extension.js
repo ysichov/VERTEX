@@ -29,7 +29,31 @@ const PAGES = fs.existsSync(PACKAGED)
   ? PACKAGED
   : path.join(__dirname, "..", "org.vertex.abap.ui", "resources");
 
+// The SAP authentication layer is built on first SAP use, not on activation:
+// loading its broker pulls in a few hundred modules, and folder-only work never
+// touches them. Until then the panel is not made to wait for that load.
 let auth;
+let makeAuth = null;
+const sapAuth = () => auth || (auth = makeAuth());
+// What is handed to the parts that only call these later, from their own callbacks.
+const authFacade = {
+  systemOf: entry => sapAuth().systemOf(entry),
+  systemAt: (entry, client) => sapAuth().systemAt(entry, client),
+  clientOf: name => sapAuth().clientOf(name),
+  setClient: (name, client) => sapAuth().setClient(name, client),
+  onClientChange: listener => sapAuth().onClientChange(listener),
+  currentSystems: () => sapAuth().currentSystems(),
+  makeClient: (system, use) => sapAuth().makeClient(system, use),
+  commandWire: system => sapAuth().commandWire(system),
+  password: system => sapAuth().password(system),
+  login: system => sapAuth().login(system),
+  hasPassword: system => sapAuth().hasPassword(system),
+  hostRefusal: system => sapAuth().hostRefusal(system),
+  explain: (system, error) => sapAuth().explain(system, error),
+  lastRefusal: system => sapAuth().lastRefusal(system),
+  forget: system => sapAuth().forget(system),
+  disposeAll: () => sapAuth().disposeAll()
+};
 let stopDebugger;
 let output;
 const outputLogger = {};
@@ -179,7 +203,7 @@ function active() {
   const pinned = pinnedSystem.getStore();
   const wanted = pinned || (vscode.workspace.getConfiguration("vertex").get("active") || "").trim();
   if (!wanted) {
-    return auth.systemOf(all[0]);
+    return sapAuth().systemOf(all[0]);
   }
   const found = all.filter(function (s) { return s.name === wanted; });
   if (found.length === 0) {
@@ -190,7 +214,7 @@ function active() {
     };
   }
   const held = pinned && pinnedClient.getStore();
-  return held && held.name === wanted ? auth.systemAt(found[0], held.client) : auth.systemOf(found[0]);
+  return held && held.name === wanted ? sapAuth().systemAt(found[0], held.client) : sapAuth().systemOf(found[0]);
 }
 
 /** The client belongs to every request, not to one of them. */
@@ -215,7 +239,7 @@ async function request(system, requestPath, extra) {
     headers["Content-Type"] = "application/json; charset=utf-8";
     headers["Content-Length"] = Buffer.byteLength(settings.body, "utf8");
   }
-  const wire = await auth.commandWire(system);
+  const wire = await sapAuth().commandWire(system);
   const res = await wire.request({ url: withClient(system, requestPath),
     method: settings.method || "GET", headers: headers, body: settings.body });
   return { status: res.status, headers: res.headers, body: res.body };
@@ -270,7 +294,7 @@ function failureText(system, error, sentence) {
     return "No password was entered, so the request was not sent.";
   }
   if (error && typeof error.code === "string") return describeConnection(error);
-  return sentence && error && error.message ? error.message : auth.explain(system, error);
+  return sentence && error && error.message ? error.message : sapAuth().explain(system, error);
 }
 
 /**
@@ -345,7 +369,7 @@ async function fetch(context, requestPath, body, progress, cancelled) {
 
   if (response.status === 401) {
     return "ERROR:HTTP 401: " + system.name + " rejected user " + system.user
-         + ". " + reasonAndHint(auth.lastRefusal(system))
+         + ". " + reasonAndHint(sapAuth().lastRefusal(system))
          + (system.authType === "basic" ? " The stored password has been discarded; loading again will ask for it." : "");
   }
   if (response.status === 404) {
@@ -839,8 +863,8 @@ function activate(context) {
   require("./session-log").configureAccounting(context);
   require("./tool-support").configure(context.globalState);
   require("./usage-report").register(vscode,context);
-  auth = require("./auth/clients").createAuth({ vscode, context, logger: outputLogger });
-  const sapCode = require("./code-workbench").register(vscode, context, { active, auth, pin: pinTo,
+  makeAuth = () => require("./auth/clients").createAuth({ vscode, context, logger: outputLogger });
+  const sapCode = require("./code-workbench").register(vscode, context, { active, auth: authFacade, pin: pinTo,
     pinned: () => pinnedSystem.getStore() || "", systems });
   require("./local-navigation").register(vscode, context);
   require("./reach-path").register(vscode, context);
@@ -861,7 +885,7 @@ function activate(context) {
   // The panel's chat debugs too: its assistant gets the debugger tools beside
   // the source tools, on the same /chat address, with nothing to register.
   // VERTEX Smart Debugger in the Tools window draws this same debugger.
-  const dbg = debuggerFor(context, auth);
+  const dbg = debuggerFor(context, authFacade);
   sapCode.attachDebugger(dbg);
   const debugTools = mcp.debugSet(dbg);
   const transpilerRunFolder = () => String(vscode.workspace.getConfiguration("vertex").get("transpiler.runPath", "") || "").trim()
@@ -910,7 +934,7 @@ function activate(context) {
         selection: request.selection, interventions: request.interventions, history: transpilerHistory });
   }, transpilerHistory);
   // The chat's SAP tools: VERTEX's own, or those of the MCP server picked in the VERTEX panel.
-  const chatMcp = require("./mcp-external").create({ vscode, active, password: system => auth.password(system),
+  const chatMcp = require("./mcp-external").create({ vscode, active, password: system => authFacade.password(system),
     storage: context.globalStorageUri && context.globalStorageUri.fsPath,
     // The version and tool list of each server, read the last time it started: the catalog and the MCP Servers window use them.
     catalog: { get: () => context.globalState.get("vertex.mcpCatalog", {}), update: value => context.globalState.update("vertex.mcpCatalog", value) },
@@ -989,6 +1013,13 @@ function activate(context) {
     pin: pinTo, pinned: () => pinnedSystem.getStore() || "",
     pages: Object.assign(windowTools(), { "/chat": chatSet, "/debug": agentDebugSet,
       "/approve": require("./folder-approval").set(vscode) }) });
+  // The chat panel is registered here, as soon as its arguments exist, rather than
+  // after the debug, run and window registrations below: VS Code resolves no webview
+  // until activate returns, so everything placed before this is a wait the reader sees.
+  require("./sidebar").register(vscode, context, active,
+    require("./chat").create(vscode, chatTools, tools, context.secrets, debugContextForChat, () => require("./value-origin-view").originContext(), context.globalState), systems,
+    extra => withShownDiff(context, extra ? { ...(toolsContextState.current() || {}), ...extra } : toolsContextState.current()),
+    { set: authFacade.setClient, onChange: authFacade.onClientChange }, chatMcp);
   const showTools = (initial, embeddedPanel) => initial && initial.systemName
     ? pinTo(initial.systemName, () => openTools(initial, embeddedPanel)) : openTools(initial, embeddedPanel);
   const openTools = (initial, embeddedPanel) => require("./tools-window").open(vscode, context,
@@ -1867,10 +1898,6 @@ function activate(context) {
     vscode.commands.registerCommand("vertex.debugOut", () => stepFromSource("out")),
     vscode.commands.registerCommand("vertex.debugContinue", () => stepFromSource("continue"))
   );
-  require("./sidebar").register(vscode, context, active,
-    require("./chat").create(vscode, chatTools, tools, context.secrets, debugContextForChat, () => require("./value-origin-view").originContext(), context.globalState), systems,
-    extra => withShownDiff(context, extra ? { ...(toolsContextState.current() || {}), ...extra } : toolsContextState.current()),
-    { set: auth.setClient, onChange: auth.onClientChange }, chatMcp);
   require("./log-report").register(vscode, context, { openObject: object => chatTools.execute("open_sap_object", object),
     readVersion: reference => pinTo(reference.system, async () => {
       const source = await chatMcp.readVersion(reference);
@@ -1888,13 +1915,13 @@ function activate(context) {
   // One system asked with its own user and password, the way every read is made: the answer says which part of the
   // setting is wrong. It starts with "OK - " when ADT answers.
   async function testSystem(entry) {
-    const chosen = auth.systemOf(entry);
+    const chosen = sapAuth().systemOf(entry);
     if (chosen.error) { return chosen.error; }
     const system = chosen.system;
     try {
       const res = await request(system, "/sap/bc/adt/discovery");
       return res.status === 200 ? "OK - ADT answers for " + system.user + (system.client ? " in client " + system.client : "")
-        : res.status === 401 ? "HTTP 401 - " + reasonAndHint(auth.lastRefusal(system))
+        : res.status === 401 ? "HTTP 401 - " + reasonAndHint(sapAuth().lastRefusal(system))
           + (system.authType === "basic" ? "; the stored password is dropped, the next test asks again" : "")
         : describeFailure(res.status, res.body);
     } catch (error) { return failureText(system, error); }
@@ -1902,9 +1929,9 @@ function activate(context) {
 
   context.subscriptions.push(
     // The server icon in the VERTEX panel's title: the SAP Systems table.
-    vscode.commands.registerCommand("vertex.openSystemSettings", () => require("./system-table").open(vscode, { test: testSystem, chosen: auth.clientOf, setClient: auth.setClient, onClientChange: auth.onClientChange,
-      hasPassword: async entry => { const chosen = auth.systemOf(entry); return !chosen.error && auth.hasPassword(chosen.system); },
-      login: async entry => { const chosen = auth.systemOf(entry); if (chosen.error) throw new Error(chosen.error); return auth.login(chosen.system); } })),
+    vscode.commands.registerCommand("vertex.openSystemSettings", () => require("./system-table").open(vscode, { test: testSystem, chosen: authFacade.clientOf, setClient: authFacade.setClient, onClientChange: authFacade.onClientChange,
+      hasPassword: async entry => { const chosen = sapAuth().systemOf(entry); return !chosen.error && sapAuth().hasPassword(chosen.system); },
+      login: async entry => { const chosen = sapAuth().systemOf(entry); if (chosen.error) throw new Error(chosen.error); return sapAuth().login(chosen.system); } })),
     vscode.commands.registerCommand("vertex.showLog", () => {
       if (!output) { output = vscode.window.createOutputChannel("VERTEX", { log: true }); }
       output.show(true);
@@ -1980,7 +2007,7 @@ function activate(context) {
         vscode.window.showWarningMessage("VERTEX: " + chosen.error);
         return;
       }
-      await auth.forget(chosen.system);
+      await sapAuth().forget(chosen.system);
       vscode.window.showInformationMessage(
         "VERTEX: the stored credentials for " + chosen.system.name + " were removed.");
     }),

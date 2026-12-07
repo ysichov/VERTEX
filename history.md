@@ -1,3 +1,7 @@
+## Open the VERTEX panel without waiting for SAP
+
+The chat panel appears as soon as the window loads, including the folder name and the GIT button, instead of waiting for the SAP connection layer. A window used for folder work only never loads it at all; the first SAP request loads it then.
+
 ## Save all transpiler debugger steps
 
 Continue and step commands update the same entry in SAP & Transpiler Logs with the steps collected so far.

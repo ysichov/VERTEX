@@ -12,7 +12,7 @@ test("discovery negotiates Atom service XML for connection checks and CSRF", asy
     calls.push(options);
     return { status: options.headers.Accept === "application/atomsvc+xml" ? 200 : 406, headers: {}, body: "" };
   } }) };
-  const context = vm.createContext({ Buffer, auth, withClient: (_system, requestPath) => requestPath });
+  const context = vm.createContext({ Buffer, sapAuth: () => auth, withClient: (_system, requestPath) => requestPath });
   vm.runInContext(source.slice(source.indexOf("async function request(system"), source.indexOf("/* A write needs a CSRF")), context);
   const system = { url: "http://sap.example", user: "TEST" };
   const request = context.request;

@@ -1,3 +1,11 @@
+## Build the SAP authentication layer on first use, and register the panel before the rest
+
+The chat panel was registered at the end of activate(), roughly 880 lines after the point where all of its arguments existed, and VS Code resolves no webview until activate() returns. Everything registered in between was a wait before the folder name and the GIT button appeared. The register call now sits immediately after tools = mcp.create(...), the first point where active, chatTools, tools, toolsContextState, debugContextForChat and chatMcp are all defined; the debug, run and window registrations follow it.
+
+createAuth ran unconditionally in activate() and pulled @mcp-abap-adt/auth-broker with it: measured on a warm disk, 235 modules and 463 ms of the 620 ms that activate() spent loading modules at all. A window used for folder work only never calls into it. auth is now built by sapAuth() on first use; makeAuth is bound to the extension context in activate(). Call sites that only reach auth from their own callbacks receive authFacade, an object of delegating arrows, because code-workbench destructures its auth argument and a getter would not survive that. deactivate() still disposes only when the layer was actually built. The activate-time module graph drops from 308 to 73 modules and from about 620 ms to 286 ms warm; cold on Windows that difference is the larger part of the delay, which is why a second reload was already fast.
+
+discovery-request.test.js evaluates the extracted request function in a VM context and supplied auth as a global; it now supplies sapAuth. Full suite before the change: 1949 tests, 1789 passed, 158 failed. After: the same counts and the same set of failing names, compared by name. The 158 are pre-existing. vertex-page.test.js's single-page test is order-dependent - it fails when its file is run alone and passed inside the full run - and behaves the same way without the change. No VSIX was built and no host UI timing was measured; the figures above come from require() timing in Node, not from the extension host.
+
 ## Update a saved transpiler trace after stepping
 
 Both debugger entry points persist the current trace and output under the original run ID after a live step advances the recording. The history manifest is replaced atomically and existing source snapshots are reused.
