@@ -282,7 +282,8 @@ function build(request) {
     node.children.forEach(child => { edges.push({ from: node.id, to: child.id, label: child.of }); walk(child); });
   };
   walk(display);
-  return { formula: { nodes, edges, maxLevel }, tree, hasValues, panes: { formula: formulaPane(display, said, hasValues), expression: expressionPane(tree, hasValues) } };
+  const panes = expressionPanes(tree, hasValues);
+  return { formula: { nodes, edges, maxLevel }, tree, hasValues, panes: { ...panes, formula: formulaPane(display, said, hasValues) } };
 }
 
 const where = node => node.outside ? "not changed in the record" : (String(node.location || "").split("->")[0] || node.source) + ":" + node.line + " · stop " + (node.stop + 1);
@@ -293,8 +294,8 @@ const link = (node, label) => node && node.source ? `<button class="data-compose
 
 function formulaPane(tree, said, hasValues = true) {
   const html = (node, root) => {
-    const caption = `<span class="formula-expression">${link(node, "<b>" + escape(node.of) + "</b>")}${hasValues ? " " + equals(node) + " " + (node.pending ? "not computed yet" : escape(node.value)) : ""}</span>`
-      + (node.outside ? ` <span class="edge">${escape(hasValues ? where(node) : "not written in the record")}</span>` : ` <code>${escape(node.text)}</code> <span class="edge">${escape(where(node))}${hasValues && node.before !== undefined ? " · before this assignment: " + (node.before === "" ? "empty" : escape(node.before)) : ""}</span>`);
+    const caption = `<span class="formula-expression">${link(node, "<b>" + escape(node.of) + "</b>")}${hasValues ? `<span class="rf-value"> ${equals(node)} ${node.pending ? "not computed yet" : escape(node.value)}</span>` : ""}</span>`
+      + (node.outside ? ` <span class="edge">${escape(hasValues ? where(node) : "not written in the record")}</span>` : ` <code>${escape(node.text)}</code> <span class="edge">${escape(where(node))}${hasValues && node.before !== undefined ? `<span class="rf-value"> · before this assignment: ${node.before === "" ? "empty" : escape(node.before)}</span>` : ""}</span>`);
     const children = node.children.map(child => html(child, false)).join("");
     return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? " open" : ""}><summary>${caption}</summary><div class="formula-children">${children}</div></details>`
       : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}</div>`;
@@ -584,7 +585,7 @@ function inlineText(node, hasValues, num, names = [], seen = new Set(), written 
 }
 // The formula first and its where right under it, then the product, the result, the values it started from and the
 // statements in the order they ran.
-function expressionPane(tree, hasValues = true) {
+function expressionPanes(tree, hasValues = true) {
   const changes = [];
   const collect = node => { if (!node.outside && !changes.some(item => item.stop === node.stop && item.of === node.of)) changes.push(node); node.children.forEach(collect); };
   collect(tree);
@@ -592,7 +593,10 @@ function expressionPane(tree, hasValues = true) {
   const inputs = [];
   const leaves = node => { if (node.outside && !inputs.some(item => item.of === node.of)) inputs.push(node); node.children.forEach(leaves); };
   leaves(tree);
-  if (tree.outside) return `<p class="edge">${escape(tree.of)} was not ${hasValues ? "changed" : "written"} in the record.</p>`;
+  if (tree.outside) {
+    const message = `<p class="edge">${escape(tree.of)} was not ${hasValues ? "changed" : "written"} in the record.</p>`;
+    return { expression: message, derivation: message };
+  }
   const steps = changes.map(node => `<li><code>${named(node.of, node.value, hasValues, node)} ${equals(node)} ${node.rhs ? stepText({ ...node, children: [] }, false) : sourceText(node.text)}</code> <span class="edge">${escape(where(node))}</span></li>`).join("");
   const given = inputs.map(node => hasValues ? `<li><code>${escape(node.of.toLowerCase())} = ${escape(node.value === "" ? "(empty)" : node.value)}</code> <span class="edge">${escape(where(node))}</span></li>`
     : `<li><code>${escape(node.of.toLowerCase())}</code> <span class="edge">not written in the record</span></li>`).join("");
@@ -614,12 +618,14 @@ function expressionPane(tree, hasValues = true) {
   // or the whole derivation as one line.
   const inlineNames = [], inline = inlineText(tree, hasValues, num, inlineNames);
   const inlineDecoded = decoding(inlineNames, hasValues, new Set([keyOf(tree)]), num);
-  return num.fill(`<div class="rf-step"><p><code>${head} ${equals(tree)} ${top}</code></p>` + (decoded ? `<p class="edge">where</p>${decoded}` : "") + product
+  const calculation = `<p><code>${head} ${equals(tree)} ${top}</code></p>` + (decoded ? `<p class="edge">where</p>${decoded}` : "");
+  const expression = num.fill(`<div class="rf-step">${calculation}` + product
     + (productDecoded ? `<p class="edge">where</p>${productDecoded}` : "") + result + "</div>"
     + `<div class="rf-inline"><p><code>${head} ${equals(tree)} ${inline}</code></p>`
     + (inlineDecoded ? `<p class="edge">where</p>${inlineDecoded}` : "") + result + `</div>`)
     + (given ? `<p class="edge">Where the values come from</p><ul class="expression-where">${given}</ul>` : "")
     + (steps ? `<p class="edge">The statements, in the order they ran</p><ol class="expression-steps">${steps}</ol>` : "");
+  return { expression, derivation: num.fill(calculation) };
 }
 
 module.exports = { build, statementAt, parsedSource };

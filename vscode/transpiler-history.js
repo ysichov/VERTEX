@@ -35,11 +35,11 @@ const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /* A run kept on disk is one folder: vertex-run.json with the record, the output and the meta, and sources/ with a copy
    of every source the record steps through. Paths in the file are relative to the folder, so a folder copied elsewhere
    or handed to someone else opens the same. */
-function store(root, run_id, records, meta, extra) {
+function store(root, run_id, records, meta, extra, existing) {
   const safe = value => String(value || "").replace(/[^A-Za-z0-9_-]/g, "_");
   const now = new Date(), p = n => String(n).padStart(2, "0");
   const stamp = now.getFullYear() + p(now.getMonth() + 1) + p(now.getDate()) + "_" + p(now.getHours()) + p(now.getMinutes()) + p(now.getSeconds());
-  const folder = path.join(root, stamp + "_" + safe(meta.object_name) + "_" + run_id);
+  const folder = existing?.folder || path.join(root, stamp + "_" + safe(meta.object_name) + "_" + run_id);
   fs.mkdirSync(path.join(folder, "sources"), { recursive: true });
   const copies = new Map();
   const copy = file => {
@@ -47,16 +47,21 @@ function store(root, run_id, records, meta, extra) {
     if (!copies.has(key)) {
       // Each in a folder of its own, under its own name: the name is the program's or the class's.
       const name = copies.size + "/" + path.basename(file);
-      fs.mkdirSync(path.join(folder, "sources", String(copies.size)));
-      fs.copyFileSync(file, path.join(folder, "sources", name));
+      const target = path.join(folder, "sources", name);
+      if (!fs.existsSync(target)) {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(file, target);
+      }
       copies.set(key, "sources/" + name);
     }
     return copies.get(key);
   };
   const main = copy(extra.main);
   const kept = records.map(record => record.file ? { ...record, file: copy(record.file) } : record);
-  fs.writeFileSync(path.join(folder, RUN_FILE), JSON.stringify({ format: 1, session_id: run_id, run_id, created: now.toISOString(),
+  const target = path.join(folder, RUN_FILE), temporary = target + ".tmp";
+  fs.writeFileSync(temporary, JSON.stringify({ format: 1, session_id: run_id, run_id, created: existing?.created || now.toISOString(),
     meta, output: String(extra.output || ""), main, records: kept }));
+  fs.renameSync(temporary, target);
   return folder;
 }
 
@@ -79,10 +84,17 @@ function create(root = () => "") {
   function save(records, meta = {}, extra = null) {
     const run_id = randomUUID();
     const folder = root() && extra ? store(root(), run_id, records, meta, extra) : null;
-    runs.set(run_id, { session_id: run_id, created: new Date().toISOString(), records, meta, folder, output: extra?.output || "", main: extra?.main || "" });
+    runs.set(run_id, { session_id: run_id, created: new Date().toISOString(), records: records.slice(), meta, folder, output: extra?.output || "", main: extra?.main || "" });
     while (runs.size > 20) runs.delete(runs.keys().next().value);
     numbers.set(run_id, numbers.size + 1);
     return run_id;
+  }
+  function update(run_id, records, output, main) {
+    const prior = runs.get(run_id) || get(run_id);
+    const next = { ...prior, records: records.slice(), output, main: main || prior.main };
+    if (next.folder) store("", run_id, next.records, next.meta, next, next);
+    runs.set(run_id, next);
+    while (runs.size > 20) runs.delete(runs.keys().next().value);
   }
   const kept = () => {
     const dir = root();
@@ -197,7 +209,7 @@ function create(root = () => "") {
   }
   // A new conversation numbers its runs from 1 again.
   const resetNumbers = () => { numbers = new Map(); };
-  return { save, read, find, get, known, resolve, number, resetNumbers, list, remove };
+  return { save, update, read, find, get, known, resolve, number, resetNumbers, list, remove };
 }
 
 module.exports = { schema, findSchema, create, load };

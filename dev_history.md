@@ -1,3 +1,15 @@
+## Update a saved transpiler trace after stepping
+
+Both debugger entry points persist the current trace and output under the original run ID after a live step advances the recording. The history manifest is replaced atomically and existing source snapshots are reused.
+
+## Use the recorded dependency tree for finished transpiler runs
+
+Smart Debugger selects the recorded tree and diagram for Derivation after a local run finishes. Formula keeps the Analyze and Recorded modes. The regression test supplies both trees and checks that Derivation selects the recorded one.
+
+## Use the default replay position for transpiler history
+
+The history list no longer passes step 1 to openTranspilerRun. The command defaults to the last recorded step and still honors the step supplied by a citation.
+
 ## Annotate Derivation at the statement stop
 
 Derivation reuses the With values toggle and uses the recording at the matching routine and line. Operands use the snapshot before the statement and the result uses the next snapshot in the same frame when available.

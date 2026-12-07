@@ -90,7 +90,7 @@ test("an unchanged recording keeps the precalculated Expression", async () => {
   assert.equal(context.mode, "analysis");
 });
 
-test("a recorded zero shows Analyze's full formula without recorded values", async () => {
+test("a finished transpiler run uses recorded Derivation alongside Analyze Formula", async () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
   const source = html.slice(html.indexOf("function withRecordFormula(data){"), html.indexOf('$("fvalues").onclick=', html.indexOf("function withRecordFormula(data){")));
   const modes = html.slice(html.indexOf("function expressionModes("), html.indexOf("// Analyze or Recorded:"));
@@ -98,16 +98,17 @@ test("a recorded zero shows Analyze's full formula without recorded values", asy
   const context = { $: id => controls[id],
     chosenValue: { name: "LS_RESULT-AMOUNT" }, flow: { timeline: [{}] }, sdeOrigin() {},
     recordSteps: () => [{ url: "z.abap", line: 2, location: "Z" }], texts: {}, norm: x => x,
-    INITIAL: { local: true }, localEnded: false, picture: {}, replayAt: null,
+    INITIAL: { local: true }, localEnded: true, picture: {}, replayAt: null,
     askOrigin: () => Promise.resolve({ tree: { value: "0", outside: false }, formula: { nodes: [{ id: "record" }], edges: [] },
-      panes: { formula: "recorded formula", expression: "ls_result-amount = ls_result-amount" }, hasValues: true }) };
+      panes: { formula: "recorded tree", derivation: "recorded calculation", expression: "ls_result-amount = ls_result-amount" }, hasValues: true }) };
   context.setExpressionMode = mode => { context.mode = mode; };
   vm.runInNewContext(source + modes, context);
   context.staticFlow = { panes: { formula: "full formula", expression: "full Analyze expression" } };
   const data = { formula: { nodes: [{ id: "analysis" }], edges: [] }, panes: { formula: "full formula", expression: "full Analyze expression" } };
   const result = await context.withRecordFormula(data);
   assert.match(result.panes.expression, /<div class="rf-analysis">full Analyze expression<\/div><div class="rf-record">ls_result-amount = ls_result-amount<\/div>/);
-  assert.equal(result.formula.nodes[0].id, "analysis");
+  assert.equal(result.panes.formula, "recorded calculation");
+  assert.equal(result.formula.nodes[0].id, "record");
   assert.equal(controls.fexpressionmodes.hidden, false);
   assert.equal(controls.fanalysis.disabled, false);
 });
@@ -440,4 +441,23 @@ test("with no path analysed Analyze has nothing: the record's drawing does not s
   assert.equal(result.panes.expression, "recorded expression");
   assert.equal(controls.fanalysis.disabled, true);
   assert.equal(context.mode, "recorded");
+});
+
+test("With values updates annotations without replacing the current view", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
+  const handler = html.split("\n").find(line => line.startsWith('$("fvalues").onclick='));
+  const button = { classList: new Set(["on"]) };
+  const states = [];
+  const context = {
+    $: () => button,
+    document: { body: { classList: { toggle: (name, on) => states.push(on) } } },
+    annotateValues: () => states.push("annotations"),
+    window: { vertexFlow: { refreshFormulaDiagram: () => states.push("diagram") } }
+  };
+  button.classList.toggle = name => button.classList.has(name) ? button.classList.delete(name) : button.classList.add(name);
+  button.classList.contains = name => button.classList.has(name);
+  vm.runInNewContext(handler, context);
+  button.onclick();
+  button.onclick();
+  assert.deepEqual(states, [false, "annotations", "diagram", true, "annotations", "diagram"]);
 });

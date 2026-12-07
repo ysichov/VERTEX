@@ -113,6 +113,9 @@ button.x{background:transparent;border:0}
 #dumppagebody td,#dumppagebody th{border:1px solid var(--vscode-panel-border,GrayText);padding:2px 6px;vertical-align:top}
 #dumppagebody h1,#dumppagebody h2,#dumppagebody h3{font-size:13px;margin:10px 0 4px}
 body:not(.vx-with-values) .rf-value{display:none}
+#bse-formula-pane .formula-node>summary{list-style-position:outside;margin-inline-start:1em}
+#bse-formula-pane .formula-leaf{margin-inline-start:1em}
+#bse-formula-pane button.data-composed:has(>.formula-expression){max-width:100%!important;text-align:start;overflow-wrap:anywhere}
 /* Optimized, on or off, for both readings: a recorded Expression is its last step, where and rule, or the whole line; the
    analysis's is each value by its name, opened under where, or the derivation written out. */
 body.rf-optimized .rf-inline,body:not(.rf-optimized) .rf-step{display:none}
@@ -2119,21 +2122,22 @@ function withRecordFormula(data){
     if(!rf||!rf.formula||!rf.formula.nodes.length){expressionModes(false,!!(staticPanes&&staticPanes.expression));return data;}
     // A record of steps alone gives the formula without values: there is nothing for the toggle to show.
     $("fvalues").hidden=!rf.hasValues;
-    var on=rf.hasValues&&$("fvalues").classList.contains("on");
     var recorded=!(rf.tree&&rf.tree.outside),full=!!(staticPanes&&staticPanes.expression);
-    if(recorded&&!full){
-      data.formula={nodes:rf.formula.nodes.map(function(n){return Object.assign({},n,{label:on?n.label:n.text,dataText:on?n.label:n.text});}),edges:rf.formula.edges};
+    // A finished transpiler run has its own dependency tree, even when Analyze is available.
+    var useRecordedDerivation=INITIAL.local&&finished;
+    if(useRecordedDerivation||(recorded&&!full)){
+      data.formula={nodes:rf.formula.nodes.map(function(n){return Object.assign({},n,{dataText:n.label,withoutValues:n.text});}),edges:rf.formula.edges};
       data.maxLevel=rf.formula.maxLevel;
     }
     // Analyze is the complete formula for every result. Optimized reveals the recorded one-line substitution.
-    data.panes={formula:full?staticPanes.formula:run&&run.panes&&run.panes.formula||rf.panes.formula,
+    data.panes={formula:useRecordedDerivation?rf.panes.derivation||rf.panes.formula:full?staticPanes.formula:run&&run.panes&&run.panes.formula||rf.panes.formula,
       expression:full&&recorded?'<div class="rf-analysis">'+staticPanes.expression+'</div><div class="rf-record">'+rf.panes.expression+'</div>'
         :full?staticPanes.expression:rf.panes.expression};
     expressionModes(recorded,full);
     return data;
   });}).catch(function(error){notice("Formula from the run: "+(error&&error.message||error));return data;});
 }
-$("fvalues").onclick=function(){$("fvalues").classList.toggle("on");document.body.classList.toggle("vx-with-values",$("fvalues").classList.contains("on"));showFlow();};
+$("fvalues").onclick=function(){$("fvalues").classList.toggle("on");document.body.classList.toggle("vx-with-values",$("fvalues").classList.contains("on"));annotateValues();window.vertexFlow?.refreshFormulaDiagram?.();};
 document.body.classList.add("vx-with-values");
 /* The three readings stand whenever there is one to choose: a reading the run has nothing for yet is off, and says so -
    Recorded and Optimized before the run has set the value, Analyze before a path is analysed. */

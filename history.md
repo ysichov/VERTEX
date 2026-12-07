@@ -1,3 +1,15 @@
+## Save all transpiler debugger steps
+
+Continue and step commands update the same entry in SAP & Transpiler Logs with the steps collected so far.
+
+## Show the executed derivation for transpiler runs
+
+After a transpiler run finishes, Derivation follows the dependencies from that recording, including when opened from history.
+
+## Open transpiler history at the final step
+
+Opening a saved transpiler run from SAP & Transpiler Logs now shows its final recorded state, including the values in Formula.
+
 ## Show recorded values in Derivation
 
 In VERTEX Smart Debugger, With values shows the operands and results recorded for each step in the Derivation tree.

@@ -10,7 +10,10 @@ test("a transpiler run kept in the run folder opens again from a new session", (
   const records = [{ file: main, line: 1, owner: "ZLAB", routine: "ZLAB", changed: { a: 1 } },
     { file: cls, line: 7, owner: "ZCL_A", routine: "RUN", changed: { b: 2 } }];
   const first = history.create(() => root);
-  const run_id = first.save(records, { object_name: "ZLAB", object_type: "PROG" }, { output: "out", main });
+  const run_id = first.save(records.slice(0, 1), { object_name: "ZLAB", object_type: "PROG" }, { output: "", main });
+  first.update(run_id, records, "out", main);
+  assert.equal(first.list()[0].steps, 2);
+  assert.equal(fs.readdirSync(root).length, 1);
   assert.equal(first.number(run_id), 1);
   assert.equal(first.get(run_id).session_id, run_id);
   assert.equal(first.number(first.save(records, { object_name: "ZLAB" })), 2);

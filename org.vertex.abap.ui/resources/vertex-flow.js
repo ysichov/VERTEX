@@ -100,7 +100,7 @@ svg.querySelectorAll('g.cluster text, g.cluster tspan, g.subgraph text, g.subgra
       const flowEdges=(drawing.diagramEdges||drawing.edges).map(edge=>{if(!flowMode)return edge;let from=edge.from;const visited=new Set();while(!ids.has(from)&&!visited.has(from)){visited.add(from);const node=drawing.nodes.find(item=>item.id===from);if(!node||node.type!=='parameter')break;const incoming=drawing.edges.find(item=>item.to===from);if(!incoming)break;from=incoming.from;}return from===edge.from?edge:Object.assign({},edge,{from});}).filter(edge=>ids.has(edge.from)&&ids.has(edge.to));
       host.style.display='inline-block';if(!nodes.length){host.textContent='No visible flow nodes.';return;}if(typeof mermaid==='undefined')return;
       /* A < goes in as U+E000, or Mermaid takes <fs> for a tag and drops it; it is put back after drawing. */const quote=value=>String(value||'').replaceAll('"',"'").replaceAll('<','\uE000'),dataMode=document.body.classList.contains('data-mode');
-      const nodeText=node=>node.id+'["'+quote(formulaMode?node.location+'\n'+(dataMode?node.dataText:(node.label||node.text)):(dataMode?node.dataText:node.text))+'"]',edgeText=edge=>{const target=drawing.nodes.find(node=>node.id===edge.to),label=formulaMode?edge.label:(dataMode?'':edge.label);return edge.from+' -->'+(label?'|'+quote(label).replaceAll('|','/')+'|':'')+' '+edge.to;};const declarations=[],headers=new Map(),layout=[];
+      const nodeText=node=>node.id+'["'+quote(formulaMode?node.location+'\n'+(node.withoutValues!==undefined&&!document.body.classList.contains("vx-with-values")?node.withoutValues:dataMode?node.dataText:(node.label||node.text)):(dataMode?node.dataText:node.text))+'"]',edgeText=edge=>{const target=drawing.nodes.find(node=>node.id===edge.to),label=formulaMode?edge.label:(dataMode?'':edge.label);return edge.from+' -->'+(label?'|'+quote(label).replaceAll('|','/')+'|':'')+' '+edge.to;};const declarations=[],headers=new Map(),layout=[];
       if(flowMode&&drawing.grouped){
         const groups=new Map();nodes.forEach(node=>{if(!node.group){declarations.push(nodeText(node));return;}if(!groups.has(node.group))groups.set(node.group,[]);groups.get(node.group).push(node);});
         let groupIndex=0;groups.forEach(members=>{
@@ -199,7 +199,7 @@ depthLabel.textContent=formulaAxis()?'Depth: derivation':'Depth: calls';};if(dep
       const g=host.querySelector('[data-bse-node="'+marked+'"]');if(g)g.classList.add('vx-now');
     };
     document.addEventListener('bse:mermaid-rendered',paintMark);
-    window.vertexFlow={depth:function(){return depthLimit===Infinity?null:depthLimit;},mark:function(id){marked=id?String(id):'';paintMark();},redraw:function(next){
+    window.vertexFlow={refreshFormulaDiagram:function(){if(!diagramPane.hidden&&document.body.classList.contains("formula-mode")){keepView=true;rebuild();}},depth:function(){return depthLimit===Infinity?null:depthLimit;},mark:function(id){marked=id?String(id):'';paintMark();},redraw:function(next){
       graph=typeof next==='string'?JSON.parse(next):next;focusPath=[];
       // The panes that are HTML are the host's: a new analysis brings new ones.
       if(graph.panes){formulaPane.innerHTML=graph.panes.formula||'';expressionPane.innerHTML=graph.panes.expression||'';}

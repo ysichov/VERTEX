@@ -877,6 +877,19 @@ function activate(context) {
     source.transpilerRun = { run_id, recorded_steps: records.length };
     return source.transpilerRun;
   };
+  const stepLocalDebug = async (adapter, source, command, args) => {
+    const activeRun = source?.transpilerRun;
+    const answer = await adapter.command(command, args);
+    if (command === "step" && args?.live && source?.transpilerRun === activeRun && (answer.records?.length || answer.ended)) {
+      const snapshot = await adapter.command("restore");
+      if (source.transpilerRun !== activeRun || !snapshot.trace.length) return answer;
+      if (activeRun) {
+        transpilerHistory.update(activeRun.run_id, snapshot.trace, snapshot.output, snapshot.url);
+        activeRun.recorded_steps = snapshot.trace.length;
+      } else rememberTranspilerRun(source, snapshot);
+    }
+    return answer;
+  };
   const agentSourceQueue = require("./transpiler-tool").createRunQueue();
   const agentBuilds = new Map();
   const ownChatTools = withDebugger(sapCode, debugTools, async args => {
@@ -1326,7 +1339,7 @@ function activate(context) {
           if (dockedDebugSource?.local && localDebugAdapter) {
             if (["run", "step", "stop", "detach", "terminate"].includes(command)) clearLocalHistoryMark();
             if (command === "run") { dockedDebugSource.transpilerRun = null; latestDebugContext = null; }
-            const answer = await localDebugAdapter.command(command, commandArgs);
+            const answer = await stepLocalDebug(localDebugAdapter, dockedDebugSource, command, commandArgs);
             if (command === "run") rememberTranspilerRun(dockedDebugSource, answer);
             // The program is over: no line of it is running, so the editor shows none.
             if (["run", "step"].includes(command) && answer && answer.ended) clearLocalHistoryMark();
@@ -1443,7 +1456,7 @@ function activate(context) {
       dockedDebugSource.runOnly = false;
       require("./program-window").open(vscode, { name: source.object_name, host: {
         selection: () => localDebugAdapter.command("selection"),
-        adapter: (command, args) => localDebugAdapter.command(command, args),
+        adapter: (command, args) => stepLocalDebug(localDebugAdapter, dockedDebugSource, command, args),
         run: async selection => {
           clearLocalHistoryMark();
           dockedDebugSource.transpilerRun = null;
@@ -1754,7 +1767,7 @@ function activate(context) {
               const item = recordings().find(run => run.key === message.key);
               if (!item) throw new Error("The selected execution recording is no longer available.");
               if (item.kind === "transpiler") {
-                await vscode.commands.executeCommand("vertex.openTranspilerRun", { run_id: item.run_id, step: 1 });
+                await vscode.commands.executeCommand("vertex.openTranspilerRun", { run_id: item.run_id });
               } else {
                 const record = history.load(item.file);
                 await openVisualDebug(false, { object_name: record.meta.name, object_type: record.meta.type,
