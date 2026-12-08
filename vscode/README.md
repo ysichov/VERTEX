@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.132**
+**Version: 0.9.133**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -117,7 +117,7 @@ In **Uncommitted changes**, **Commit…** appears while there are changes to com
 
 **Git review.** A commit or the uncommitted changes open as a file tree beside the diff of the selected file, in **Compact** (changed blocks) or **Full** view. **Open** on a block, or a line number in the diff, opens the file at that line: the working file for uncommitted changes, the file as the commit has it (read-only) for a commit. **ASK AI** asks about a block, a file or the whole change. **ASK Jev** assesses a block, file or the whole visible text diff. It finds each file's latest Edit, Write or approved Review in saved logs, reads the topic recorded there, and sends all user requests in that topic, including earlier refinements. A whole-diff assessment includes the topics linked to all its files. This also works when the current chat is empty. Files hidden by `vertex.git.hiddenExtensions` (by default `.md`, `.log`) and files marked `linguist-generated` in `.gitattributes` are kept out of the AI context.
 
-**Review prompts.** A dropdown above the blocks chooses what **ASK AI** and **Copy prompt** ask for: **Technical review** (bug hunt), **Business review** (against requirements pasted one per line), **Documentation**, **Test plan** or **Release notes**. A question typed in the chat refines the chosen prompt. With TypeSafe Jev set up, **Sort blocks with Jev** puts the most significant blocks first and, for a business review, points at the blocks that likely implement each requirement. Right-click **Copy prompt** and choose **Prompts…** to edit the prompt texts, including the commit message and pull request generators; user versions are saved in `~/.vertex/prompts/`.
+**Review prompts.** A dropdown above the blocks chooses what **ASK AI** and **Copy prompt** ask for: **Technical review** (bug hunt), **Business review** (against requirements pasted one per line), **Documentation**, **Test plan** or **Release notes**. A question typed in the chat refines the chosen prompt. With TypeSafe Jev set up, **Sort blocks with Jev** puts the most significant blocks first and, for a business review, points at the blocks that likely implement each requirement. Right-click **Copy prompt** and choose **Edit Prompts** to edit the prompt texts, including the commit message and pull request generators; user versions are saved in `~/.vertex/prompts/`.
 
 **Commit, Push, PR.** **Commit** opens Summary and Description fields; **Generate with AI** drafts them from the reviewed diff. The branch selector switches branches. Open the **Branch** menu to create a branch or delete a local branch already merged into the default branch. **Push** previews what it sends and sends committed changes only, never with force. **PR** (github.com remotes) opens GitHub's comparison page with a generated title and description; you publish it on GitHub.
 

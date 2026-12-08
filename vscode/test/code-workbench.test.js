@@ -1422,3 +1422,13 @@ for (const inferred of [false, true]) test(`interface invocation opens its quali
     assert.equal(target.range.start.line, 5);
   }
 });
+
+test('a recorded run fills the conditions of a logged SELECT before it opens',async()=>{
+ const h=host();
+ // The values of the stop the read ran at: Run Select puts them where the program's own names stand.
+ await h.commands.get('vertex.runSelect')({sql:"SELECT werks, name1 FROM t001w WHERE werks = @ls_key-werks",system:'DEV',
+   values:{LS_KEY:{WERKS:'1000'}},title:'session a1b2c3d4 step 7'});
+ const opened=h.diffs.find(args=>args[0]==='vertex.tools');
+ assert.ok(opened);assert.equal(opened[1].name,'T001W');
+ assert.deepEqual(opened[1].selectorPlan.filters,[{field:'werks',sign:'I',option:'EQ',low:'1000',high:''}]);
+});

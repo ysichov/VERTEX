@@ -1,3 +1,41 @@
+## VSIX 0.9.133
+
+The VS Code extension version is 0.9.133. The VSIX is built after the version changes are approved.
+
+## Run Select reads a recorded SELECT again with the values the run had
+
+**Run Select** takes the SELECT at the cursor to the database through ADT's data preview. A condition that reads a program value could not be run, so it was left out, and the rows came back wider than the read itself: `WHERE matnr = @lv_matnr` became no condition at all.
+
+Given a record of the run, those conditions are now filled with the values the run had at that stop - `matnr = '000000000000000042'` - and the rows page says which conditions were filled and with what, above the statement as it ran. A component of a structure (`@ls_key-werks`) is resolved like any other name. What the record is silent about is still left out and still named. The same values fill the selection lines when the read opens in **SelecTor**, so a read that was refused there before - an OR or a NOT holding a program value - now opens with its lines ready and can be read again from the window.
+
+The rows are the database as it is now, read again with the recorded inputs; they are not the rows the run saw.
+
+The recorded values reach Run Select from whoever holds a record of the run. VERTEX Smart Debugger does not offer the replay on a recorded SELECT of its own yet.
+
+## The assistant is given one trace of the run, with each value under its stop
+
+What **VERTEX Smart Debugger** hands the chat about a recording used to be two lists: the stops of the run, and the recorded values by stop. Nothing joined them - the steps carried no stop number - and a stop the depth control or the repeat collapse left out took the stop of its values with it, so a value could not be placed in the run at all.
+
+It is one `trace` now: the stops in order, oldest first, each with its number in the record and the values read at it listed under it. A stop something was recorded at is listed even where the window itself would not show it, and how to read the values is said with them rather than in a section of its own.
+
+## The recorded derivation names what a call passed, and says each step once
+
+In **VERTEX Smart Debugger**, the Formula and Expression read back from a recording:
+
+- A parameter is no longer derived from whatever else its call happens to read. Where a call names its arguments and the value is not among them, the line now says *the call brings nothing in for it: it came into scope here*, instead of pointing at an operand that never touched the value - a tax read before the tax step had run was traced back to the scenario that way. Where a call hands one value over by place, that one is followed, but only while the recorded value bears it out. A function module's `EXPORTING` arguments are followed into the caller too.
+- `MOVE-CORRESPONDING` is read as the write it is: the value is traced to that statement, and on into the component of the structure it was copied from. Before, a value set by it was reported as never written in the record, or the line ended at the whole structure.
+- A walk that stops because the same value is already being derived above it now says *being derived above this line*, instead of *not changed in the record*. The two were one note, and a value carried into a routine and read again inside it stood in one tree both as written at its line and as never written at all. Such a line is also no longer counted among the statements that ran, nor listed under *Where the values come from*: it names no statement of its own.
+- An argument of a call the walk went into is no longer read a second time on the call's own line. The value's path already runs through the parameter the call passed that argument to, and naming it again under the call drew a second, coarser line to the same place - the scenario hanging straight under every call that carried it. Where the record holds nothing for the value inside the call, the arguments are all there is and they stay.
+- A value that several statements read is derived once. The next line that comes to it keeps its name, its value and the link to its step, and says *derived above, not written out again*. A derivation of seventeen statements drew 3 193 lines and took over a minute; it now draws 31 and is there at once.
+
+## The context figure follows the turn as it runs
+
+The context size under the VS Code chat, and an open **Request context** window, now grow while VERTEX works: each step the agent takes is counted as it arrives, about once a second and a half, instead of appearing in one jump when the answer lands. The window keeps the tile you opened while it updates. What the latest reading added is shown on the theme's own inserted-text background, so the newest step stands out as it lands.
+
+## Commit, Push and PR sit beside ASK Jev in the Git review
+
+In the VS Code review of uncommitted changes, **Commit…**, **Push…** and **PR…** now follow **ASK AI** and **ASK Jev** in the row under the title, instead of the end of the top toolbar where a narrow panel cut them off.
+
 ## Project search covers the whole project
 
 A search of the project no longer stops part way through and no longer spends its budget on files it cannot read. The generated copy of the Eclipse pages under `vscode/resources` is left out, since the pages themselves are searched in their own bundle. When a search does have to stop early, it now reports where it stopped and what that leaves unsearched, instead of only saying that the result is incomplete.

@@ -9,8 +9,28 @@
 // or not at all.
 
 const { escapeHtml } = require("./html-escape");
+// Every value of a WHERE goes into the statement quoted, as SelecTor's own table service puts a selection line there.
+const { quote } = require("./selector-table");
 
 const DEFAULT_ROWS = 100;
+
+/* A value a recording holds for a host variable of the statement: LS_KEY-WERKS is WERKS of LS_KEY, the way a stop of
+   the record keeps a structure. The recorded formula resolves a name the same way, but against the steps it walks and
+   not as a function of its own, so the descent stands here too. A structure or a table as a whole is no value for a
+   WHERE, and nothing is returned for it. The value goes in as the record has it: a decimal the debugger wrote in the
+   user's comma format is quoted as written, and the database reports what it makes of it rather than this guessing. */
+const recordedValue = (values, name) => {
+  if (!values) { return undefined; }
+  const parts = String(name).toUpperCase().split("-");
+  const head = Object.keys(values).find(key => key.toUpperCase() === parts[0]);
+  let at = head === undefined ? undefined : values[head];
+  for (const part of parts.slice(1)) {
+    if (at === null || typeof at !== "object") { return undefined; }
+    const key = Object.keys(at).find(item => item.toUpperCase() === part);
+    at = key === undefined ? undefined : at[key];
+  }
+  return at === null || typeof at === "object" ? undefined : at;
+};
 
 function loggedSource(sql) {
   if (typeof sql !== "string" || sql.length > 100000 || !/^\s*SELECT\b/i.test(sql)) throw new Error("The log does not contain a SELECT.");
@@ -19,7 +39,7 @@ function loggedSource(sql) {
   return "REPORT vertex_log.\n" + statement + (/\bINTO\b/i.test(tokens) ? "" : " INTO TABLE @DATA(vertex_log_result)") + ".";
 }
 
-function prepare(text, offset) {
+function prepare(text, offset, values) {
   const lint = require("@abaplint/core");
   const E = lint.Expressions;
   const registry = new lint.Registry().addFile(new lint.MemoryFile("vertex.prog.abap", text));
@@ -46,8 +66,37 @@ function prepare(text, offset) {
   const kind = node => node.get().constructor.name;
   const hostValue = node => !!node.findFirstExpression(E.FieldChain);
   const dropped = [];
+  // The WHERE is read twice - once for SelecTor, once for the statement - and a condition filled in is one condition
+  // either way: kept by what it says, so it is named once.
+  const filled = new Map();
   let rows = DEFAULT_ROWS;
   const parts = [];
+  /* A host variable the recording holds a value for is not unknown: the value the run had goes in where the name
+     stands, so the read is replayed as it ran instead of being widened by dropping the condition. FILL gives the
+     condition with those values in it, or nothing where the record is silent about one of its names. abaplint reads
+     @structure-component as the structure, a dash and a field name, so a component is three children and not one. */
+  const fill = node => {
+    if (node instanceof lint.Nodes.TokenNode) { return node.concatTokens(); }
+    const kids = node.getChildren(), out = [];
+    for (let i = 0; i < kids.length; i++) {
+      const kid = kids[i];
+      if (kind(kid) === "SQLSource" && kid.findFirstExpression(E.FieldChain)) {
+        let name = kid.findFirstExpression(E.FieldChain).concatTokens();
+        if (kids[i + 1] && kind(kids[i + 1]) === "Dash" && kids[i + 2] && kind(kids[i + 2]) === "SQLFieldName") {
+          name += "-" + kids[i + 2].concatTokens();
+          i += 2;
+        }
+        const value = recordedValue(values, name);
+        if (value === undefined) { return null; }
+        out.push(quote(value));
+        continue;
+      }
+      const text = fill(kid);
+      if (text === null) { return null; }
+      out.push(text);
+    }
+    return out.join(" ");
+  };
 
   // SQLCond is flat: operands (SQLCompare, or SQLCond between brackets) joined by AND / OR / NOT tokens.
   const condition = node => {
@@ -61,18 +110,24 @@ function prepare(text, offset) {
       if (word() === "NOT") { i++; return { not: operand() }; }
       const item = items[i++];
       if (!item) { throw new Error("abaplint returned an incomplete WHERE condition."); }
-      return kind(item) === "SQLCond" ? condition(item) : { leaf: item };
+      if (kind(item) === "SQLCond") { return condition(item); }
+      const node = { leaf: item };
+      if (hostValue(item)) {
+        const run = fill(item);
+        if (run !== null) { node.filled = run; filled.set(item.concatTokens(), { written: item.concatTokens(), ran: run }); }
+      }
+      return node;
     };
     const and = () => { const list = [operand()]; while (word() === "AND") { i++; list.push(operand()); } return list.length > 1 ? { and: list } : list[0]; };
     const list = [and()];
     while (word() === "OR") { i++; list.push(and()); }
     return list.length > 1 ? { or: list } : list[0];
   };
-  const source = tree => tree.leaf ? tree.leaf.concatTokens()
+  const source = tree => tree.leaf ? tree.filled || tree.leaf.concatTokens()
     : tree.not ? "NOT " + bracket(tree.not)
     : (tree.and || tree.or).map(bracket).join(tree.and ? " AND " : " OR ");
   const bracket = tree => tree.leaf || tree.not ? source(tree) : "( " + source(tree) + " )";
-  const unknown = tree => tree.leaf ? hostValue(tree.leaf) : tree.not ? unknown(tree.not) : (tree.and || tree.or).some(unknown);
+  const unknown = tree => tree.leaf ? hostValue(tree.leaf) && !tree.filled : tree.not ? unknown(tree.not) : (tree.and || tree.or).some(unknown);
   // The condition with every unknown comparison as TRUE: null is TRUE.
   const known = tree => {
     if (!unknown(tree)) { return tree; }
@@ -87,14 +142,14 @@ function prepare(text, offset) {
 
   // SelecTor takes the SELECT when it can say the same thing; otherwise the reason is kept for the plain window.
   let selector = null, notSelector = "";
-  try { selector = toSelector(lint, select, condition); } catch (reason) { notSelector = reason.message; }
+  try { selector = toSelector(lint, select, condition, name => recordedValue(values, name)); } catch (reason) { notSelector = reason.message; }
   const line = statement.getFirstToken().getRow();
   try {
     return Object.assign(runnable(), { selector, notSelector, line });
   } catch (error) {
     // A statement SelecTor holds is opened there even when it could not run as written: an unknown value under NOT
     // is one empty line of the selection, which restricts nothing until it is filled.
-    if (selector) { return { selector, notSelector, line, dropped: [] }; }
+    if (selector) { return { selector, notSelector, line, dropped: [], filled: [...filled.values()] }; }
     throw error;
   }
 
@@ -131,15 +186,16 @@ function prepare(text, offset) {
     }
     parts.push(child.concatTokens());
   }
-  return { sql: parts.join(" "), rows, dropped };
+  return { sql: parts.join(" "), rows, dropped, filled: [...filled.values()] };
   }
 }
 
 const OPERATORS = { "=": "EQ", EQ: "EQ", "<>": "NE", "><": "NE", NE: "NE", ">": "GT", GT: "GT", ">=": "GE", GE: "GE", "<": "LT", LT: "LT", "<=": "LE", LE: "LE" };
 
 // The SELECT as SelecTor's state: one table, its WHERE as select-option lines. Throws, with the reason, what SelecTor
-// cannot say. A program value becomes a line with no value, which restricts nothing until the reader fills it in.
-function toSelector(lint, select, condition) {
+// cannot say. A program value becomes a line with no value, which restricts nothing until the reader fills it in -
+// unless RECORDED names the value the run had for it, and then the line is filled in with that.
+function toSelector(lint, select, condition, recorded) {
   const E = lint.Expressions, kind = node => node.get().constructor.name;
   const words = node => node instanceof lint.Nodes.TokenNode ? node.getFirstToken().getStr().toUpperCase() : "";
   const body = select.findDirectExpression(E.SQLFrom)?.findDirectExpression(E.SQLFromBody);
@@ -310,8 +366,21 @@ function toSelector(lint, select, condition) {
     let rest = parts.slice(1);
     if (words(rest[0]) === "NOT") { negated = !negated; rest = rest.slice(1); }
     const sign = negated ? "E" : "I";
-    const value = source => {
-      if (source.findFirstExpression(lint.Expressions.FieldChain)) { return null; }
+    // abaplint reads @structure-component as the structure, a dash and a field name: the name is the three together.
+    const hostName = (source, siblings) => {
+      const chain = source.findFirstExpression(lint.Expressions.FieldChain);
+      if (!chain) { return ""; }
+      const at = siblings.indexOf(source);
+      const part = at >= 0 && siblings[at + 1] && kind(siblings[at + 1]) === "Dash" && siblings[at + 2] && kind(siblings[at + 2]) === "SQLFieldName"
+        ? "-" + siblings[at + 2].concatTokens() : "";
+      return chain.concatTokens() + part;
+    };
+    const value = (source, siblings = rest) => {
+      const name = hostName(source, siblings);
+      if (name) {
+        const held = recorded ? recorded(name) : undefined;
+        return held === undefined ? null : String(held);
+      }
       const constant = source.findFirstExpression(lint.Expressions.Constant);
       if (!constant || constant.concatTokens() !== source.concatTokens().replace(/^@\s*/, "")) { throw new Error("\"" + text + "\" compares with something other than a value."); }
       const raw = constant.concatTokens();
@@ -330,8 +399,8 @@ function toSelector(lint, select, condition) {
       return [line("CP", pattern === null ? null : pattern.replace(/%/g, "*").replace(/_/g, "+"))];
     }
     if (kind(rest[0]) === "SQLIn") {
-      const sources = rest[0].getChildren().filter(child => /^SQLSource/.test(kind(child)));
-      return sources.map(source => line("EQ", value(source)));
+      const kids = rest[0].getChildren(), sources = kids.filter(child => /^SQLSource/.test(kind(child)));
+      return sources.map(source => line("EQ", value(source, kids)));
     }
     throw new Error("\"" + text + "\" is a condition select-options cannot say.");
   }
@@ -341,8 +410,8 @@ function toSelector(lint, select, condition) {
    SelecTor - answered as { open: what VERTEX Tools opens on }, its conditions as selection lines; SelecTor reads tables,
    not views, and a grouped SELECT opens in its pivot. Anything else runs through ADT's data preview and is answered as
    { line, html }, the page of its rows. API is the host's ADT reader (query). */
-async function run(api, text, offset) {
-  const prepared = prepare(text, offset);
+async function run(api, text, offset, values) {
+  const prepared = prepare(text, offset, values);
   // SelecTor's join takes any table with the ON it is given; what fails, fails there, where it can be seen.
   if (prepared.selector && prepared.selector.join && (prepared.selector.join.length || prepared.selector.pivot)) {
     return { open: { type: "TABL", name: prepared.selector.table, action: prepared.selector.pivot ? "pivot" : "join", selectorPlan: prepared.selector } };
@@ -359,6 +428,10 @@ function page(prepared, result) {
   const body = result.values.map(row => "<tr>" + result.columns.map(column => "<td>" + escapeHtml(row[column.name]) + "</td>").join("") + "</tr>").join("");
   const dropped = prepared.dropped.length ? "<div class=\"dropped\">Left out, not known without running the program: "
     + prepared.dropped.map(text => "<code>" + escapeHtml(text) + "</code>").join(", ") + "</div>" : "";
+  // Said where it is read: these rows are the database as it is now, read again with the values the run had.
+  const filled = (prepared.filled || []).length ? "<div class=\"count\">Read again with the values of the recording: "
+    + prepared.filled.map(item => "<code>" + escapeHtml(item.written) + "</code> as <code>" + escapeHtml(item.ran) + "</code>").join(", ")
+    + "</div>" : "";
   const why = prepared.notSelector ? "<div class=\"count\">Not opened in SelecTor: " + escapeHtml(prepared.notSelector) + "</div>" : "";
   return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>"
     + "body{background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);padding:8px}"
@@ -366,7 +439,7 @@ function page(prepared, result) {
     + ".dropped{color:var(--vscode-editorWarning-foreground);margin:0 0 6px}.count{color:var(--vscode-descriptionForeground);margin:0 0 6px}"
     + "table{border-collapse:collapse}th,td{border:1px solid var(--vscode-panel-border);padding:2px 6px;text-align:left;white-space:nowrap}"
     + "th{background:var(--vscode-editorWidget-background);position:sticky;top:0}"
-    + "</style></head><body>" + why + "<pre>" + escapeHtml(prepared.sql) + "</pre>" + dropped
+    + "</style></head><body>" + why + "<pre>" + escapeHtml(prepared.sql) + "</pre>" + filled + dropped
     + "<div class=\"count\">" + result.values.length + " rows" + (result.values.length >= prepared.rows ? " (limit " + prepared.rows + ")" : "") + "</div>"
     + "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table></body></html>";
 }

@@ -104,9 +104,7 @@ test('review tree nests folders and binary files have no text counters',()=>{
  const html=review.filesReviewHtml(files,{readonly:{title:'Changes',commit:true,refresh:true,subtitle:'C:/repos/project',hidden:{count:2,exts:['md','log']}}});
  assert.match(html,/<div class="review-heading"><span class="muted">C:\/repos\/project<\/span><\/div>/);
  assert.match(html,/id="branch-menu"[^>]*role="menu"[^>]* hidden><button[^>]*id="branch-new"[^>]*>New branch…<\/button><button[^>]*id="branch-delete" role="menuitem" disabled hidden/);
- assert.match(html,/<div class="review-ai-actions"><button id="askall"[^>]*>ASK AI<\/button><button[^>]*>ASK Jev<\/button><\/div>/);
- assert.ok(html.indexOf('id="commit-open"')<html.indexOf('id="push-open"'));
- assert.ok(html.indexOf('id="pr-open"')<html.indexOf('class="review-ai-actions"'));
+ assert.match(html,/<div class="review-ai-actions"><button id="askall"[^>]*>ASK AI<\/button><button[^>]*>ASK Jev<\/button><button id="commit-open"[^>]*>Commit…<\/button><button id="push-open"[^>]*>Push…<\/button><button id="pr-open"[^>]*>PR…<\/button><\/div>/);
  assert.match(html,/data-view="full"[^>]*>Full<\/button><\/span><span class="file-view-status[^>]*><\/span><button[^>]*data-review-wrap/);
  assert.match(html,/<nav class="review-tree"[^>]*><div class="tree-total"[^>]*>[^]*?<\/div><button[^>]*id="hidden-files"/);
  assert.match(html,/<nav class="review-tree"/);assert.doesNotMatch(html,/<table class="ave groups"/);assert.match(html,/<summary>docs<\/summary>[\s\S]*?<summary>nested<\/summary>/);

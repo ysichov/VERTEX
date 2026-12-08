@@ -45,6 +45,12 @@ function statementAt(statements, line) {
     const field = inline && inline.findFirstExpression(lint.Expressions.TargetField);
     return upper((field || item).concatTokens());
   });
+  const kindName = node.get().constructor.name;
+  // MOVE-CORRESPONDING names what it writes through SimpleTarget, not Target. Left out, the statement looks as if it
+  // wrote nothing: a record of steps alone never traces the value to it, and the component it carried - ls_b-amount
+  // from ls_a-amount - is not followed into the structure it was copied from, which stops the walk at the structure.
+  if (kindName === "MoveCorresponding") node.findAllExpressionsRecursive(lint.Expressions.SimpleTarget)
+    .forEach(item => { const name = upper(item.concatTokens()); if (!targets.includes(name)) targets.push(name); });
   // What is read is told from what is written by place, not by name: in x = x + y the x on the right is read.
   const at = token => token.getRow() + ":" + token.getCol();
   const inTargets = new Set(node.findAllExpressionsRecursive(lint.Expressions.Target).flatMap(item => item.getTokens().map(at)));
@@ -59,14 +65,18 @@ function statementAt(statements, line) {
   const rhs = source ? pieces(source, lint) : null;
   // A call's parameters and what it passes them: CHANGING cs_context = ls_context binds CS_CONTEXT to LS_CONTEXT.
   const bindings = {};
-  for (const kind of [lint.Expressions.ParameterS, lint.Expressions.ParameterT]) {
+  // A function module's EXPORTING arguments are FunctionExportingParameter, not ParameterS: left out, the call looks
+  // as if it passed nothing in for them, while its IMPORTING ones are bound.
+  for (const kind of [lint.Expressions.ParameterS, lint.Expressions.ParameterT, lint.Expressions.FunctionExportingParameter]) {
     for (const parameter of node.findAllExpressionsRecursive(kind)) {
       const formal = parameter.findDirectExpression(lint.Expressions.ParameterName);
       const actual = parameter.findDirectExpression(lint.Expressions.Source) || parameter.findDirectExpression(lint.Expressions.Target);
       if (formal && actual) bindings[upper(formal.concatTokens())] = upper(actual.concatTokens());
     }
   }
-  return { text: node.concatTokens(), targets, reads, rhs, bindings, line: node.getStart().getRow() };
+  // A call hands values over to a routine: named in BINDINGS, or - passed by place - standing in READS alone.
+  const call = ["CallFunction", "Perform", "Call"].includes(kindName) || !!node.findFirstExpression(lint.Expressions.MethodCall);
+  return { text: node.concatTokens(), targets, reads, rhs, bindings, call, line: node.getStart().getRow() };
 }
 function pieces(expression, lint) {
   const out = [];
@@ -212,18 +222,40 @@ function build(request) {
     const found = same[0] && changeOf(same[0], inside);
     return found ? { name: same[0], made: found.made } : null;
   };
+  /* The record is fixed, so a name and the change that made its value have one derivation. Each answered question is
+     kept against the node that answers it, and a later reader is given that node's line marked as a repeat instead of
+     the walk going over the same ground: every statement that reads a value had it derived afresh, so one derivation
+     came out once per reader and a value read in several places multiplied the whole tree, stop by stop.
+     The key is the change, not the stop the question was asked at: two statements that read one value ask from
+     different stops and are answered by the same assignment. Everything the node holds, its children included, is
+     read from the name and that change, so one answer stands for both.
+     A node the walk cut short - the same question is being answered higher up the path - is not kept: it says where
+     the walk stood, not what the record holds, and another path would be given that halt as the answer. */
+  const memo = new Map();
   // forced: the stop whose statement made the value, and the value it made, when the caller already knows them.
   const derive = (name, upto, level, walked, forced = null) => {
+    const asked = Math.min(upto, steps.length - 1);
     const id = "rf" + count++;
-    const value = valueAt(name, Math.min(upto, steps.length - 1));
+    const value = valueAt(name, asked);
     maxLevel = Math.max(maxLevel, level);
-    const found = forced ? { made: forced.made, seen: forced.made + 1 } : changeOf(name, Math.min(upto, steps.length - 1));
+    const found = forced ? { made: forced.made, seen: forced.made + 1 } : changeOf(name, asked);
     // The guard is the name at a stop, not the name: x = x + y reads the x of an earlier stop, which is derived too.
     const change = found && !walked.has(name + "@" + found.made) ? found : null;
-    if (!change) {
-      const node = { id, level, of: name, value: shown(value), text: name, outside: true, source: "", line: 0, location: "", children: [] };
-      return node;
-    }
+    /* Two different things, and only the first is the recording speaking: the name was never written up to this stop,
+       or the same question is being answered higher up this very path. They were one flag, and the pane called both
+       "not changed in the record" - true of the first alone. The second came out under a value carried through a call
+       and read again inside it, where one name stood in the same tree as written at its line and as never written.
+       UNSETTLED travels up from it: a line the walk stopped at is where the walk stood, not what the recording says,
+       so neither it nor anything above it is another reader's answer. */
+    if (!change) return { id, level, of: name, value: shown(value), text: name, source: "", line: 0, location: "",
+      children: [], ...(found ? { halt: "above", unsettled: true } : { outside: true }) };
+    const key = upper(name) + "@" + change.made + "@" + change.seen + "@" + (change.after || "") + "@" + (forced ? forced.made + "=" + forced.value : "");
+    const answered = memo.get(key);
+    // PASSED and RETURNED say how the first reader reached that node, not what the node answers: the reader that is
+    // given it now sets its own, or none.
+    if (answered) { const { passed, returned, ...answer } = answered; return { ...answer, id, level, repeat: true, sameAs: answered.id }; }
+    // A question kept is one the record answers: a node whose own walk, or a walk under it, was cut short is not.
+    const settle = node => { if (node.children.some(child => child.unsettled)) node.unsettled = true; else memo.set(key, node); return node; };
     const made = change.made, step = steps[made];
     const statements = statementsOf(step.url);
     const statement = statements ? statementAt(statements, step.line) : null;
@@ -241,33 +273,75 @@ function build(request) {
     if (returned) { const child = derive(returned.name, returned.made, level + 1, path, { made: returned.made, value: node.value }); child.returned = true; node.children.push(child); }
     // A parameter set on entering the call came from the argument the call passed it, in the caller.
     const component = upper(name).split("-").slice(1).join("-"), base = upper(name).split("-")[0];
-    if (node.parameter && statement && statement.bindings[base]) {
-      const actual = statement.bindings[base], carried = component && !actual.includes("-") ? actual + "-" + component : actual;
-      const child = derive(carried, made, level + 1, path); child.passed = true; node.children.push(child);
-      return node;
+    if (node.parameter && statement) {
+      let carried = statement.bindings[base] || "", guessed = false;
+      // An argument passed by place binds no name: the text says what is handed over, not what the routine calls it -
+      // get_shipment( iv_scenario ) names the argument, not the parameter that takes it. The one operand of a call is
+      // the only thing it hands over, so it is taken as a guess, to be borne out by the record below. With two or more
+      // operands the text cannot say which parameter takes which, and the step is left as it stands.
+      if (!carried && statement.call && statement.reads.length === 1) { carried = statement.reads[0]; guessed = true; }
+      if (carried && component && !carried.includes("-")) carried += "-" + component;
+      // A guessed name has to be borne out by the record: a parameter brought in by an argument holds what the
+      // argument held, so a different value says the guess is wrong - the one operand is not this name. A name the
+      // record does not carry at all - a component of a field that has none - says the same.
+      if (guessed && (!hasValues || !known(carried) || shown(valueAt(carried, made)) !== node.value)) carried = "";
+      // Nothing the call passes can be put against this name: either its arguments are named and this one is not
+      // among them, or the only operand holds something else. So the call brought no value in for it - the name came
+      // into scope inside the routine, and the row the record holds for it is that, not a write. What the call reads
+      // besides is no source for it either: following those derives the value from a statement that never touched the
+      // name, and a tax read before the tax step had run came out of the scenario that way.
+      if (!carried && (Object.keys(statement.bindings).length || guessed)) {
+        node.outside = true;
+        node.why = "the call brings nothing in for " + name.toLowerCase() + ": it came into scope here";
+        return settle(node);
+      }
+      if (carried) {
+        const child = derive(carried, made, level + 1, path); child.passed = true; node.children.push(child);
+        return settle(node);
+      }
     }
     // A whole structure copied (rs_result = ls_context) carries the component the value is: LS_CONTEXT-AMOUNT is read.
     const whole = component && statement && statement.targets.includes(base);
+    /* The value came back from the call on this line and the walk went in after it: an argument of that call is an
+       input through the call, and the step inside that used it is the one that says which step that was. Read here as
+       well, it draws a second and coarser line to the same place - the scenario named under the call that carried it,
+       beside the statement inside that read it. Named arguments are the actuals the call binds; with nothing named,
+       the one operand of the call is the one argument. Where the walk could not follow the value inside, the
+       arguments are all there is: they stay. */
+    const intoCall = returned && statement && statement.call
+      ? new Set(Object.keys(statement.bindings).length ? Object.values(statement.bindings)
+        : statement.reads.length === 1 ? statement.reads : [])
+      : null;
     for (const read of statement ? statement.reads : []) {
+      if (intoCall && intoCall.has(read)) continue;
       const carried = whole && !read.includes("-") && !read.includes("(") ? read + "-" + component : read;
       if (!known(carried)) continue;
       node.children.push(derive(carried, made, level + 1, path));
     }
-    return node;
+    return settle(node);
   };
   // The formula is the one the whole record gives; at an earlier stop the part computed by then has its values, a
   // statement still to run has none.
   const tree = derive(variable, steps.length - 1, 0, new Set());
   // A value is there from the stop it is seen at - a call's result only once the call returns.
-  const mark = node => { if (node.seen !== undefined && node.seen > at) node.pending = true; node.children.forEach(mark); };
+  // A node several readers were given answers for all of them, so it is marked once.
+  const marked = new Set();
+  const mark = node => {
+    if (marked.has(node)) return;
+    marked.add(node);
+    if (node.seen !== undefined && node.seen > at) node.pending = true;
+    node.children.forEach(mark);
+  };
   mark(tree);
   // What the tree shows: a node that leads to the same code as its only child says nothing the child does not - the
   // parameter a call passed, over that call - and gives way to it. Expression is written from the whole tree.
   const sameCode = (a, b) => !!a.source && a.source === b.source && a.line === b.line;
   // So does a parameter whose code - the call that passed it - is already shown above it.
+  // A repeat is its head alone: what it rests on is written out where it was first derived.
   const shownTree = (node, level = 0, above = []) => {
     let kept = node;
-    while (kept.children.length === 1 && (sameCode(kept, kept.children[0]) || kept.parameter && above.some(item => sameCode(item, kept)))) kept = kept.children[0];
+    while (!kept.repeat && kept.children.length === 1 && (sameCode(kept, kept.children[0]) || kept.parameter && above.some(item => sameCode(item, kept)))) kept = kept.children[0];
+    if (kept.repeat) return { ...kept, level, children: [] };
     const path = above.concat(kept);
     return { ...kept, level, children: kept.children.map(child => shownTree(child, level + 1, path)) };
   };
@@ -277,16 +351,20 @@ function build(request) {
     maxLevel = Math.max(maxLevel, node.level);
     // A diagram node says it briefly; the whole statement is in the tree and behind the link.
     const brief = text => String(text).length > 100 ? String(text).slice(0, 97) + "…" : String(text);
-    nodes.push({ id: node.id, level: node.level, text: brief(node.text), label: hasValues ? node.of + " = " + (node.pending ? "not computed yet" : node.value === "" ? "(empty)" : node.value) + (node.outside ? "" : "  ·  " + brief(node.text)) : brief(node.text),
+    nodes.push({ id: node.id, level: node.level, text: brief(node.text), label: hasValues ? node.of + " = " + (node.pending ? "not computed yet" : node.value === "" ? "(empty)" : node.value) + (node.outside || node.halt ? "" : "  ·  " + brief(node.text)) : brief(node.text),
       dataText: brief(node.text), location: node.location || node.source, source: node.source, line: node.line, stack: 0, variables: [] });
     node.children.forEach(child => { edges.push({ from: node.id, to: child.id, label: child.of }); walk(child); });
   };
   walk(display);
   const panes = expressionPanes(tree, hasValues);
-  return { formula: { nodes, edges, maxLevel }, tree, hasValues, panes: { ...panes, formula: formulaPane(display, said, hasValues) } };
+  // The panes are written from the whole tree; what leaves here is sent as JSON, where a repeat that carried the
+  // derivation under it would write that derivation out again for every reader. It points at the line instead.
+  const cut = node => ({ ...node, children: node.repeat ? [] : node.children.map(cut) });
+  return { formula: { nodes, edges, maxLevel }, tree: cut(tree), hasValues, panes: { ...panes, formula: formulaPane(display, said, hasValues) } };
 }
 
-const where = node => node.outside ? "not changed in the record" : (String(node.location || "").split("->")[0] || node.source) + ":" + node.line + " · stop " + (node.stop + 1);
+const where = node => node.why ? node.why : node.halt === "above" ? "being derived above this line"
+  : node.outside ? "not changed in the record" : (String(node.location || "").split("->")[0] || node.source) + ":" + node.line + " · stop " + (node.stop + 1);
 // Every name of the formula and of the tree is the link to the statement that set its value; with no statement in
 // the record it is plain text.
 // The link carries the stop the statement ran at too, so a click shows the step as well as the code.
@@ -294,8 +372,12 @@ const link = (node, label) => node && node.source ? `<button class="data-compose
 
 function formulaPane(tree, said, hasValues = true) {
   const html = (node, root) => {
-    const caption = `<span class="formula-expression">${link(node, "<b>" + escape(node.of) + "</b>")}${hasValues ? `<span class="rf-value"> ${equals(node)} ${node.pending ? "not computed yet" : escape(node.value)}</span>` : ""}</span>`
-      + (node.outside ? ` <span class="edge">${escape(hasValues ? where(node) : "not written in the record")}</span>` : ` <code>${escape(node.text)}</code> <span class="edge">${escape(where(node))}${hasValues && node.before !== undefined ? `<span class="rf-value"> · before this assignment: ${node.before === "" ? "empty" : escape(node.before)}</span>` : ""}</span>`);
+    const name = `<span class="formula-expression">${link(node, "<b>" + escape(node.of) + "</b>")}${hasValues ? `<span class="rf-value"> ${equals(node)} ${node.pending ? "not computed yet" : escape(node.value)}</span>` : ""}</span>`;
+    // Said once: the statement and what it read stand written out above, under the reader that came to it first. The
+    // name keeps its link, so the step is still a click away from here.
+    if (node.repeat) return `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${name} <span class="edge">derived above, not written out again</span></div>`;
+    const caption = name
+      + (node.outside || node.halt ? ` <span class="edge">${escape(hasValues || node.why || node.halt ? where(node) : "not written in the record")}</span>` : ` <code>${escape(node.text)}</code> <span class="edge">${escape(where(node))}${hasValues && node.before !== undefined ? `<span class="rf-value"> · before this assignment: ${node.before === "" ? "empty" : escape(node.before)}</span>` : ""}</span>`);
     const children = node.children.map(child => html(child, false)).join("");
     return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? " open" : ""}><summary>${caption}</summary><div class="formula-children">${children}</div></details>`
       : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}</div>`;
@@ -378,8 +460,8 @@ const tail = name => upper(name).split("-").slice(1).join("-");
 const plainText = html => html.replace(/<span class="rf-value"[^>]*>[^<]*<\/span>/g, "").replace(/<[^>]*>/g, "").trim();
 const carrierOf = node => {
   const reads = new Set((node.rhs || []).filter(piece => piece.chain).map(piece => piece.chain));
-  return node.children.find(item => (item.returned || item.passed) && !item.outside)
-    || (tail(node.of) && node.children.find(item => !item.outside && !reads.has(item.of) && tail(item.of) === tail(node.of)));
+  return node.children.find(item => (item.returned || item.passed) && !item.outside && !item.halt)
+    || (tail(node.of) && node.children.find(item => !item.outside && !item.halt && !reads.has(item.of) && tail(item.of) === tail(node.of)));
 };
 const made = node => {
   const seen = new Set();
@@ -405,7 +487,18 @@ function stepText(node, hasValues, names = [], num = null) {
     return named(piece.chain, child && child.value, hasValues, soon ? readHere(at) : child && made(child), mark(piece.chain, child), soon ? made(child) : null);
   }).join(" ");
 }
-const compound = node => { const at = made(node); return !at.outside && !!at.rhs && plainText(stepText(at, false)).includes(" "); };
+/* Whether a step reads more than one thing is answered by writing the step out and looking at it, and writing a step
+   out asks the same of every name it reads: stepText - early - compound - stepText. Each answer is kept for the node
+   it is about, for as long as WRITTEN_LATER stands, since that is all it is read from besides the node. Asked afresh
+   every time, the chain walked the whole derivation under a step for each name on it, and the derivations of one run
+   took minutes where the pane it produced is pages. */
+let compounds = new WeakMap();
+const compound = node => {
+  if (compounds.has(node)) return compounds.get(node);
+  const at = made(node), is = !at.outside && !!at.rhs && plainText(stepText(at, false)).includes(" ");
+  compounds.set(node, is);
+  return is;
+};
 /* What the computed names of a step stand for, level by level. The first level is the names of the formula, in its
    order and side by side - amount4 and tax_amount2 of amount4 + tax_amount2. A line that reads computed names of its
    own opens them one level down, under an arrow, folded: the next level of the explanation is a click away and does
@@ -453,10 +546,11 @@ function numbering() {
     mark(name, node, reader) {
       if (!node) return "";
       const at = made(node), lower = String(name).toLowerCase();
-      const group = lower.includes("-") ? lower : lower + "|" + routineOf(at.outside ? reader : at);
-      const key = at.outside ? "given" : keyOf(at);
+      const given = at.outside || !!at.halt;
+      const group = lower.includes("-") ? lower : lower + "|" + routineOf(given ? reader : at);
+      const key = given ? "given" : keyOf(at);
       if (!versions.has(group)) versions.set(group, new Map());
-      versions.get(group).set(key, at.outside ? -1 : at.stop);
+      versions.get(group).set(key, given ? -1 : at.stop);
       marks.push({ group, key });
       return "\u0001" + (marks.length - 1) + "\u0002";
     },
@@ -587,14 +681,28 @@ function inlineText(node, hasValues, num, names = [], seen = new Set(), written 
 // statements in the order they ran.
 function expressionPanes(tree, hasValues = true) {
   const changes = [];
-  const collect = node => { if (!node.outside && !changes.some(item => item.stop === node.stop && item.of === node.of)) changes.push(node); node.children.forEach(collect); };
+  // A node several readers were given stands once in each list, and is walked once.
+  const walked = new Set();
+  const collect = node => {
+    if (walked.has(node)) return;
+    walked.add(node);
+    // A line the walk stopped at stands for a question answered elsewhere, and that answer is in this list already.
+    if (!node.outside && !node.halt && !changes.some(item => item.stop === node.stop && item.of === node.of)) changes.push(node);
+    node.children.forEach(collect);
+  };
   collect(tree);
   changes.sort((a, b) => a.stop - b.stop);
   const inputs = [];
-  const leaves = node => { if (node.outside && !inputs.some(item => item.of === node.of)) inputs.push(node); node.children.forEach(leaves); };
+  const seen = new Set();
+  const leaves = node => {
+    if (seen.has(node)) return;
+    seen.add(node);
+    if (node.outside && !inputs.some(item => item.of === node.of)) inputs.push(node);
+    node.children.forEach(leaves);
+  };
   leaves(tree);
   if (tree.outside) {
-    const message = `<p class="edge">${escape(tree.of)} was not ${hasValues ? "changed" : "written"} in the record.</p>`;
+    const message = `<p class="edge">${escape(tree.why || tree.of + " was not " + (hasValues ? "changed" : "written") + " in the record.")}</p>`;
     return { expression: message, derivation: message };
   }
   const steps = changes.map(node => `<li><code>${named(node.of, node.value, hasValues, node)} ${equals(node)} ${node.rhs ? stepText({ ...node, children: [] }, false) : sourceText(node.text)}</code> <span class="edge">${escape(where(node))}</span></li>`).join("");
@@ -603,6 +711,7 @@ function expressionPanes(tree, hasValues = true) {
   // The formula is the last step alone; what its computed names stand for is opened under it, level by level.
   // What the run writes, by name, for readBeforeSet: the first stop of each.
   writtenLater = new Map();
+  compounds = new WeakMap();
   // Only a write of a value counts: a structure filled with the field empty does not set it.
   changes.filter(node => !isEmpty(node.value)).forEach(node => [upper(node.of), tail(node.of) ? "~" + tail(node.of) : ""].filter(Boolean).forEach(key => {
     if (!writtenLater.has(key) || writtenLater.get(key).stop > node.stop) writtenLater.set(key, node);

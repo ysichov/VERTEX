@@ -2574,13 +2574,15 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
   }
   // Run Select: the SELECT at the cursor through ADT's data preview. The editor's text is parsed, saved or not; what the
   // program would supply is left out as select-query.js decides, and every condition left out is shown above the rows.
+  // VALUES, where a caller holds a record of the run, fills the conditions that read a program value with what the run
+  // had for them instead of leaving them out, and the rows page says which were filled and with what.
   command("vertex.runSelect", async (options = {}) => {
     if (options.sql !== undefined) {
       const text = require("./select-query").loggedSource(options.sql);
       const api = (await repository(options.system ? { name: options.system } : undefined)).api;
-      const answer = await require("./select-query").run(api, text, text.indexOf("\n") + 1);
+      const answer = await require("./select-query").run(api, text, text.indexOf("\n") + 1, options.values);
       if (answer.open) return options.system && pin ? pin(options.system, () => vscode.commands.executeCommand("vertex.tools", answer.open)) : vscode.commands.executeCommand("vertex.tools", answer.open);
-      const panel = vscode.window.createWebviewPanel("vertex.runSelect", "Select · Session Logs", vscode.ViewColumn.Beside, {});
+      const panel = vscode.window.createWebviewPanel("vertex.runSelect", "Select · " + (options.title || "Session Logs"), vscode.ViewColumn.Beside, {});
       panel.webview.html = answer.html;
       return;
     }

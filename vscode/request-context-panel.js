@@ -23,6 +23,20 @@ function historyExcludedSize(text, excludedHistory) {
   }, 0);
 }
 
+// A measurement taken while a turn runs. Only the history block can still change, and the
+// other blocks read project rules, open tabs and logs from disk, so they are kept as measured.
+function liveSnapshot(ask, previous, {edits, topicView, checks}) {
+  if (!Array.isArray(previous) || !previous.length) return null;
+  return previous.map(row => {
+    if (row.key !== "history" || typeof edits?.history === "string") return row;
+    let text;
+    try { text = ask.previewRequestContext("history", {}, topicView); }
+    catch (error) { return {...row, size:0, text:"", error:error.message}; }
+    return { ...row, size: text.length, text, edited:false,
+      excludedSize: historyExcludedSize(text, checks?.__excludedHistory) };
+  });
+}
+
 async function snapshot(ask, toolContext, {edits, topicView, checks}) {
   const state = await Promise.resolve().then(() => toolContext()).catch(() => ({}));
   return Object.entries(BLOCKS).map(([key, label]) => {
@@ -305,6 +319,7 @@ function browser(layout, number, excludedSizeOfHistory) {
         button.append(itemName,itemSize);
         button.title=(item.sectionLabel ? item.sectionLabel+" / " : "")+item.label+" · "+number(item.size);
         button.onclick=()=>openNode(item);
+        button.classList.toggle("arrived",justArrived(item));
         if (item.exclusionId || item.key) {
           button.setAttribute("aria-pressed",String(itemEnabled(item)));
           button.oncontextmenu=event=>{event.preventDefault();setItem(item,!itemEnabled(item));};
@@ -331,6 +346,7 @@ function browser(layout, number, excludedSizeOfHistory) {
           Object.assign(tile.style,{left:rect.x+"px",top:rect.y+"px",width:rect.w+"px",height:rect.h+"px"});
           if(item.sectionColor)tile.style.setProperty("--section-border","var(--vscode-charts-"+item.sectionColor+", var(--vscode-panel-border))");
           tile.onclick=()=>openNode(item);tile.classList.toggle("excluded",!itemEnabled(item));
+          tile.classList.toggle("arrived",justArrived(item));
           if(item.exclusionId || item.key)tile.oncontextmenu=event=>{event.preventDefault();setItem(item,!itemEnabled(item));};
           inner.appendChild(tile);fitTileText(tile,item);
         }
@@ -376,6 +392,7 @@ function browser(layout, number, excludedSizeOfHistory) {
       if (item.sectionColor) tile.style.setProperty("--section-border", "var(--vscode-charts-" + item.sectionColor + ", var(--vscode-panel-border))");
       if (box) Object.assign(tile.style,{left:box.x+"px",top:box.y+"px",width:box.w+"px",height:box.h+"px"});
       tile.onclick = () => openNode(item);
+      tile.classList.toggle("arrived",justArrived(item));
       if (item.exclusionId || item.key) {
         tile.classList.toggle("excluded",!itemEnabled(item));
         tile.oncontextmenu=event=>{event.preventDefault();setItem(item,!itemEnabled(item));};
@@ -401,8 +418,19 @@ function browser(layout, number, excludedSizeOfHistory) {
     if(!event.data.rows)return;
     ({rows, checks = {}} = event.data);
     excludedHistory = new Set(Array.isArray(checks.__excludedHistory) ? checks.__excludedHistory : []);
+    markArrivals();
     trail = restoreTrail(trail.map(item=>item.label));renderToggles();render();
   });
+  // With a live reading arriving every second and a half, what the turn has just added is
+  // worth seeing: the items whose identity was not in the measurement before this one.
+  let seenItems = null, arrived = new Set();
+  function markArrivals(){
+    const history = rows.find(row => row.key === "history");
+    const current = new Set(children(history || {}).map(item => item.exclusionId).filter(Boolean));
+    arrived = seenItems ? new Set([...current].filter(id => !seenItems.has(id))) : new Set();
+    seenItems = current;
+  }
+  const justArrived = item => !!item.exclusionId && arrived.has(item.exclusionId);
   function contextGroups(){
     const systemRows=rows.filter(row=>row.key!=="history");
     const history=rows.find(row=>row.key==="history");
@@ -487,6 +515,7 @@ button:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:
 #map{position:relative;height:clamp(250px,48vh,600px)}
 #map button{position:absolute;box-sizing:border-box;border-color:var(--section-border,var(--vscode-panel-border));overflow:hidden;white-space:normal;overflow-wrap:anywhere;text-align:left}
 #map button.excluded,#context-list button[aria-pressed="false"]{opacity:.4;text-decoration:line-through}
+#map button.arrived,#context-list button.arrived{background:var(--vscode-diffEditor-insertedTextBackground,var(--vscode-diffEditor-insertedLineBackground,var(--vscode-editor-background)))}
 #map .group{position:absolute;box-sizing:border-box;border:1px solid var(--vscode-panel-border);display:flex;flex-direction:column;overflow:hidden}
 #map .group-header{flex:none;width:100%;height:26px;overflow:hidden;white-space:nowrap} #map .group-header label{display:flex;height:100%;gap:4px;overflow:hidden} #map .group-header button{position:static;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border:0;background:transparent;padding:0} #map .group-header span{white-space:nowrap}
 #map .group-inner{position:relative;flex:1;min-height:0;overflow:hidden}
@@ -499,4 +528,4 @@ button:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:
 <script nonce="${nonce}">(${browser.toString()})(${metricTreemap.toString()},${formatContextSize.toString()},${historyExcludedSize.toString()});</script></body></html>`;
 }
 
-module.exports = {snapshot, open, formatContextSize};
+module.exports = {snapshot, liveSnapshot, open, formatContextSize};

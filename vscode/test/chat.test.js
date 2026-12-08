@@ -844,7 +844,7 @@ test("the VERTEX chat routes a key provider through its API with SAP tools", asy
 test("debug secrets are removed from model prompts and tool results while live values stay intact",async t=>{
   const secret='live-context-fixture-secret';let received;
   t.mock.method(compatible,'ask',async options=>{received=options;return{plan:{answer:'Done',navigation:null},model:options.model};});
-  const live={session_id:'fixture',recorded:{stops:1,steps:[],value_history:{stops:[{values:[{name:'I_APIKEY',value:secret}]}]}},alias:secret};
+  const live={session_id:'fixture',recorded:{stops:1,trace:[{stop:1,at:'ZX:1',values:[{name:'I_APIKEY',value:secret}]}]},alias:secret};
   const tools={schemas:[{name:'read_sap_object',inputSchema:{}}],instructions:'SAP',editorContext:()=>null,
     execute:async()=>({variables:[{name:'PASSWORD',value:'tool-password-fixture'}],source:'DATA lv_text TYPE string.'})};
   const ask=chat.create(fakeVscode({provider:'groq-api',model:'test'}),tools,{}, {get:async()=>''},()=>live);
@@ -1871,4 +1871,21 @@ test('host edit completion and a subsequent Bash command clear the edit scene',a
  assert.equal(updates[edit+1].kind,null,'edit result clears the helix');
  assert.equal(updates.find(update=>/— Bash/.test(update.status||'')).kind,'tooling','Bash uses the local tool scene');
  assert.equal(fs.readFileSync(path.join(root,'a.txt'),'utf8'),'after');
+});
+
+test('a context measurement taken during a turn counts the question in flight once', async t => {
+ const vscode = fakeVscode({ provider: 'openai-api', model: 'fixture', contextMode: 'zero' });
+ t.mock.method(require('../review-jev'), 'enabled', () => false);
+ let during;
+ t.mock.method(compatible, 'ask', async () => {
+  during = ask.previewRequestContext('history', {}, 'all');
+  return { plan: { answer: 'Done' }, model: 'fixture' };
+ });
+ const ask = chat.create(vscode, { schemas: [], instructions: '', editorContext: () => null }, null, { get: async () => null });
+ t.after(() => ask.dispose());
+ assert.doesNotMatch(ask.previewRequestContext('history', {}, 'all'), /IN_FLIGHT_QUESTION/);
+ await ask('IN_FLIGHT_QUESTION', { contextMode: 'zero' });
+ assert.match(during, /IN_FLIGHT_QUESTION/);
+ const after = ask.previewRequestContext('history', {}, 'all');
+ assert.equal(after.split('IN_FLIGHT_QUESTION').length - 1, 1);
 });

@@ -743,24 +743,41 @@ test("the chat is given what the window shows in two labelled parts: what ran, w
   const timeline = [stop(["ZREP"], "ZREP", 10), stop(["ZREP"], "ZREP", 15), stop(["ZCL_X=>RUN", "ZREP"], "ZCL_X=>RUN", 30), stop(["ZCL_X=>RUN", "ZREP"], "ZCL_X=>RUN", 30),
     stop(["ZCL_Y=>M", "ZCL_X=>RUN", "ZREP"], "ZCL_Y=>M", 7), stop(["ZCL_X=>RUN", "ZREP"], "ZCL_X=>RUN", 31)];
   const row = (name, line, text, included) => ({ name, type: "PROG", line, aceLine: line, text, scope: name + arrow + "RUN", source: "s", location: name + "->RUN", included: !!included });
+  // What the record read, by the stop it was read at: the deep stop the depth control would otherwise drop.
+  const recordedAt = new Map([[4, [{ name: "LS_X", value: "7" }]]]);
   const context = vm.createContext({ flow: { timeline }, chosenValue: { name: "LS_X" }, slicePoints: { "ZCL_X:30": {} }, inSlice: (o, l) => o === "ZCL_X" && l === 30,
     INITIAL: { local: false }, sessionId: "a1b2c3d4-0000-4000-8000-000000000000",
     picture: { stopped: { at: "ZCL_X:31" } }, object: { name: "ZREP", type: "PROG" }, window: { vertexFlow: { depth: () => context.depth } }, depth: null,
     staticFlow: { formula: { nodes: [], edges: [], maxLevel: 0 }, panes: { formula: "", expression: "" }, rows: [row("ZREP", 10, "a = 1."), row("ZREP", 15, "b = 2.", true)], sites: [], point: { url: "u" }, name: "ZREP", from: 10, stopAt: { name: "ZREP", line: 15 } },
     staticFlowGraph: () => ({ sequence: [row("ZREP", 10, "a = 1."), row("ZREP", 15, "b = 2.", true)] }), MAX_CONTEXT: 150, redSuspects: () => [], shownFormula: () => null, texts: {}, norm: u => String(u).toLowerCase(),
-    debugHistorySlice: () => ({ note: "Recorded values", totalStops: timeline.length, stopsWithWatch: 0, stops: [] }) });
+    debugHistorySlice: () => ({ note: "Recorded values", totalStops: timeline.length, stopsWithWatch: recordedAt.size,
+      stops: timeline.map((_, index) => ({ stop: index + 1, watch: { status: recordedAt.has(index) ? "read" : "not_recorded", values: recordedAt.get(index) || [] }, snapshots: [] })) }) });
   vm.runInContext(part("function debugContext(){", "var contextTimer=null;"), context);
   const read = () => JSON.parse(JSON.stringify(vm.runInContext("debugContext()", context)));
   let got = read();
   assert.equal(got.session_id, "a1b2c3d4-0000-4000-8000-000000000000", "the live recording carries its ID before it is saved");
-  assert.deepEqual(got.recorded.steps.map(s => s.depth + ":" + s.at), ["0:ZREP:10", "0:ZREP:15", "1:ZCL_X=>RUN:30", "2:ZCL_Y=>M:7", "1:ZCL_X=>RUN:31"], "consecutive repeats once, with the depth below the first stop");
-  assert.equal(got.recorded.steps[2].slice, true, "a statement of the slice is marked");
+  assert.deepEqual(got.recorded.trace.map(s => s.depth + ":" + s.at), ["0:ZREP:10", "0:ZREP:15", "1:ZCL_X=>RUN:30", "2:ZCL_Y=>M:7", "1:ZCL_X=>RUN:31"], "consecutive repeats once, with the depth below the first stop");
+  assert.equal(got.recorded.trace[2].slice, true, "a statement of the slice is marked");
+  // One trace: a value is listed under the stop it was read at, and that stop carries its number in the record.
+  assert.deepEqual(got.recorded.trace.map(s => s.stop), [1, 2, 3, 5, 6], "every step says which stop of the record it is");
+  assert.deepEqual(got.recorded.trace[3].values, [{ name: "LS_X", value: "7" }]);
+  assert.equal(got.recorded.value_history, undefined, "the values are no longer a list of their own");
+  assert.match(got.recorded.note, /Recorded values/, "how to read the values is said with them");
   assert.match(got.recorded.note, /actually did/);
   assert.match(got.analysis.note, /NOT what ran/, "the analysis says it is not what ran");
   assert.deepEqual([got.analysis.from, got.analysis.to, got.analysis.statements.length, got.analysis.statements[1].slice], ["ZREP:10", "ZREP:15", 2, true]);
   context.depth = 2;
   got = read();
-  assert.deepEqual(got.recorded.steps.map(s => s.at), ["ZREP:10", "ZREP:15", "ZCL_X=>RUN:30", "ZCL_X=>RUN:31"], "only as deep as the depth control shows");
+  assert.deepEqual(got.recorded.trace.map(s => s.at), ["ZREP:10", "ZREP:15", "ZCL_X=>RUN:30", "ZCL_Y=>M:7", "ZCL_X=>RUN:31"],
+    "only as deep as the depth control shows - and a deeper stop a value was read at, which would otherwise lose its stop");
+  recordedAt.delete(4);
+  assert.deepEqual(read().recorded.trace.map(s => s.at), ["ZREP:10", "ZREP:15", "ZCL_X=>RUN:30", "ZCL_X=>RUN:31"], "nothing recorded that deep: the stop stays out");
+  // The same for a stop the repeat collapse leaves out.
+  recordedAt.set(3, [{ name: "LS_X", value: "3" }]);
+  const repeated = read().recorded.trace;
+  assert.deepEqual(repeated.map(s => s.stop), [1, 2, 3, 4, 6]);
+  assert.deepEqual(repeated[3].values, [{ name: "LS_X", value: "3" }]);
+  recordedAt.clear();
   context.flow = { timeline: [] }; context.staticFlow = null;
   assert.equal(vm.runInContext("debugContext()", context), null, "neither a record nor an analysis: nothing to give");
 });

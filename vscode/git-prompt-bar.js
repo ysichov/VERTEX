@@ -29,7 +29,7 @@ function html(escape) {
     `<option value="${id}">${escape(label)}</option>`).join("")}</select>`
     + `<label class="jev-sort" hidden title="Before sending, Jev assesses every block: the most significant go first, formatting-only ones last; for a business review it also points at the blocks that likely implement each requirement. One Jev request per block."><input type="checkbox" id="prompt-jev"> Sort blocks with Jev</label>`
     + `<div class="review-context-control"><button type="button" id="prompt-copy" class="neutral" aria-haspopup="menu" aria-controls="prompt-copy-menu" aria-expanded="false" title="Copy the selected prompt. Right-click for prompt settings.">Copy prompt</button>`
-    + `<div id="prompt-copy-menu" class="review-context-menu" role="menu" aria-label="Copy prompt" hidden><button type="button" id="prompt-edit" role="menuitem">Prompts…</button></div></div></div>`
+    + `<div id="prompt-copy-menu" class="review-context-menu" role="menu" aria-label="Copy prompt" hidden><button type="button" id="prompt-edit" role="menuitem">Edit Prompts</button></div></div></div>`
     + `<label class="prompt-requirements" id="prompt-requirements" hidden>Requirements (one per line)<textarea id="prompt-requirements-text" spellcheck="false" placeholder="Paste the business requirements here"></textarea></label>`;
 }
 

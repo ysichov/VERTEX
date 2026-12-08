@@ -288,7 +288,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
       const nonce = require("crypto").randomBytes(24).toString("hex");
       view.webview.options = { enableScripts: true, localResourceRoots: [] };
       view.webview.html = html(nonce);
-      let refreshSerial = 0, contextSnapshotSerial = 0;
+      let refreshSerial = 0, contextSnapshotSerial = 0, measuredContextRows = null;
       const refresh = async (fresh = false) => {
         const chosen = active();
         const serial = ++refreshSerial;
@@ -425,8 +425,12 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
         if (message.action === "inspectRequestContext" || message.action === "measureRequestContext" || message.action === "syncRequestContext") {
           const serial = ++contextSnapshotSerial;
           try {
-            const rows = await contextInspector.snapshot(ask, toolContext, message);
-            if (serial !== contextSnapshotSerial) return;
+            // A live measurement runs while the turn does: it re-reads only the history block
+            // and keeps the rest of the last full snapshot, which costs no disk work.
+            const rows = message.live ? contextInspector.liveSnapshot(ask, measuredContextRows, message)
+              : await contextInspector.snapshot(ask, toolContext, message);
+            if (serial !== contextSnapshotSerial || !rows) return;
+            measuredContextRows = rows;
             await view.webview.postMessage({contextMeasurement: rows.map(({key, size, excludedSize, error}) => ({key, size: Math.max(0, size - (excludedSize || 0)), ...(error ? {error} : {})})), contextMeasurementId: message.measurementId});
             // Any measurement refreshes an open Request context window; it keeps its open tile.
             if (contextPanel) await contextPanel.webview.postMessage({rows,checks:message.checks,settings:ask.state()});
@@ -1195,10 +1199,18 @@ const formatContextSize = ${require(require("path").join(__dirname,"request-cont
 let contextSizes = null;
 let contextMeasurementId = 0;
 let measureTimer;
-function requestContextMap(action){
+function requestContextMap(action,live){
  const checks = {...Object.fromEntries(requestContextChecks.map(input=>[input.dataset.requestContext,input.checked])),__excludedHistory:excludedHistory};
- api.postMessage({action,checks,edits:requestContextEdits,topicView:selectedContextTopic(),measurementId:++contextMeasurementId});
+ api.postMessage({action,checks,edits:requestContextEdits,topicView:selectedContextTopic(),measurementId:++contextMeasurementId,...(live?{live:true}:{})});
 }
+// While a turn runs its steps arrive continuously, so the measurement they trigger is
+// coalesced: one live reading per interval, and none at all once the turn is over.
+let liveContextTimer;
+function scheduleLiveContext(){
+ if(liveContextTimer)return;
+ liveContextTimer=setTimeout(()=>{liveContextTimer=null;requestContextMap('measureRequestContext',true);},1500);
+}
+function stopLiveContext(){clearTimeout(liveContextTimer);liveContextTimer=null;}
 function drawContextBar(){
  const max = 1048576;
  const enabled = row => requestContextChecks.some(input=>input.dataset.requestContext===row.key&&input.checked);
@@ -1215,8 +1227,9 @@ function drawContextBar(){
 smartBar.onclick=()=>requestContextMap('inspectRequestContext');
 window.addEventListener('message',event=>{
  const data=event.data||{};
- if(data.cleared){contextMeasurementId++;contextSizes=null;excludedHistory=[];drawContextLevel();}
- if((data.historyContinued&&data.topicList)||data.contextTurnCompleted)drawContextLevel();
+ if(data.cleared){contextMeasurementId++;contextSizes=null;excludedHistory=[];stopLiveContext();drawContextLevel();}
+ if(data.progress&&!data.progress.auxiliary&&!data.progress.done&&!data.progress.remove)scheduleLiveContext();
+ if((data.historyContinued&&data.topicList)||data.contextTurnCompleted){stopLiveContext();drawContextLevel();}
  if(data.contextMeasurement&&data.contextMeasurementId===contextMeasurementId){contextSizes=data.contextMeasurement.length?data.contextMeasurement:null;drawContextBar();}
  if(data.contextPanelUpdate){
    const update=data.contextPanelUpdate;

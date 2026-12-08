@@ -389,3 +389,128 @@ test("a field left empty when its structure was filled, and set later, is read b
   const html = build({ variable: "LV_R", steps, sources: { "zx.prog.abap": text } }).panes.expression;
   assert.match(html, /<span class="rf-empty" title="Read before it was set: the run sets ls_c-t later, at stop 3"><button[^>]*>ls_c-t₁<\/button><span class="rf-value"> \(0\)<\/span><\/span>/);
 });
+
+test("a call that brings nothing in for a name does not derive it from what the call reads besides", () => {
+  const text = ["REPORT zx.", "lv_rate = 3.", "lv_scen = 'CLEAN'.", "CALL FUNCTION 'Z_CALC' EXPORTING iv_rate = lv_rate iv_scen = lv_scen.", "WRITE lv_rate.", "FORM dummy.", "ENDFORM."].join("\n");
+  const at = (line, depth, values, where) => ({ url: "zx.prog.abap", line, depth, location: where || "ZX", values });
+  const steps = [at(2, 1, { LV_RATE: 0, LV_SCEN: "" }), at(3, 1, { LV_RATE: 3, LV_SCEN: "" }), at(4, 1, { LV_RATE: 3, LV_SCEN: "CLEAN" }),
+    at(7, 2, { LV_RATE: 3, LV_SCEN: "CLEAN", IV_TAX: 7 }, "Z_CALC=>Z_CALC")];
+  const result = build({ variable: "IV_TAX", steps, sources: { "zx.prog.abap": text } });
+  // The name came into scope inside the routine: the call names its arguments and this is not one of them. Deriving it
+  // from the operands the call does read gave it a statement that never touched it.
+  assert.equal(result.tree.outside, true);
+  assert.deepEqual(result.tree.children, []);
+  assert.equal(result.tree.why, "the call brings nothing in for iv_tax: it came into scope here");
+  assert.match(result.panes.formula, /the call brings nothing in for iv_tax/);
+  assert.doesNotMatch(result.panes.formula, /lv_scen/i);
+});
+
+test("a function module's EXPORTING argument is where the parameter's value came from", () => {
+  const text = ["REPORT zx.", "lv_rate = 3.", "CALL FUNCTION 'Z_CALC' EXPORTING iv_rate = lv_rate.", "WRITE lv_rate.", "FORM dummy.", "ENDFORM."].join("\n");
+  const at = (line, depth, values, where) => ({ url: "zx.prog.abap", line, depth, location: where || "ZX", values });
+  const steps = [at(2, 1, { LV_RATE: 0 }), at(3, 1, { LV_RATE: 3 }), at(6, 2, { LV_RATE: 3, IV_RATE: 3 }, "Z_CALC=>Z_CALC")];
+  const passed = build({ variable: "IV_RATE", steps, sources: { "zx.prog.abap": text } }).tree.children.find(child => child.passed);
+  assert.ok(passed, "the argument the call passed it");
+  assert.equal(passed.of, "LV_RATE");
+  assert.equal(passed.line, 2);
+});
+
+test("an argument passed by place is the parameter's source only where the record bears it out", () => {
+  const text = ["REPORT zx.", "lv_rate = 3.", "PERFORM calc USING lv_rate.", "WRITE lv_rate.", "FORM calc USING pv_rate.", "WRITE pv_rate.", "ENDFORM."].join("\n");
+  const at = (line, depth, values, where) => ({ url: "zx.prog.abap", line, depth, location: where || "ZX", values });
+  const borne = build({ variable: "PV_RATE", sources: { "zx.prog.abap": text },
+    steps: [at(2, 1, { LV_RATE: 0 }), at(3, 1, { LV_RATE: 3 }), at(6, 2, { LV_RATE: 3, PV_RATE: 3 }, "ZX=>CALC")] });
+  const passed = borne.tree.children.find(child => child.passed);
+  assert.ok(passed, "the one operand the call hands over");
+  assert.equal(passed.of, "LV_RATE");
+  // The text does not say which parameter takes that operand: one holding another value is not it.
+  const other = build({ variable: "PV_TAX", sources: { "zx.prog.abap": text },
+    steps: [at(2, 1, { LV_RATE: 0 }), at(3, 1, { LV_RATE: 3 }), at(6, 2, { LV_RATE: 3, PV_TAX: 9 }, "ZX=>CALC")] });
+  assert.equal(other.tree.outside, true);
+  assert.deepEqual(other.tree.children, []);
+});
+
+test("MOVE-CORRESPONDING writes its target: the value is traced to it and on into the structure it copied", () => {
+  const text = ["REPORT zx.", "ls_a-amount = 10.", "MOVE-CORRESPONDING ls_a TO ls_b.", "WRITE ls_b-amount."].join("\n");
+  const at = (line, values) => ({ url: "zx.prog.abap", line, depth: 1, location: "ZX", values });
+  const result = build({ variable: "LS_B-AMOUNT", sources: { "zx.prog.abap": text },
+    steps: [at(2, { LS_A: { AMOUNT: 0 }, LS_B: { AMOUNT: 0 } }), at(3, { LS_A: { AMOUNT: 10 }, LS_B: { AMOUNT: 0 } }),
+      at(4, { LS_A: { AMOUNT: 10 }, LS_B: { AMOUNT: 10 } })] });
+  assert.equal(result.tree.line, 3);
+  assert.match(result.tree.text, /MOVE-CORRESPONDING/);
+  // The structure was copied whole, so what is read is the component it carried, not the structure.
+  assert.deepEqual(result.tree.children.map(child => child.of), ["LS_A-AMOUNT"]);
+  assert.equal(result.tree.children[0].line, 2);
+  // A record of steps alone has only the statements: the target has to be read off this one too.
+  const stepsOnly = build({ variable: "LS_B-AMOUNT", sources: { "zx.prog.abap": text },
+    steps: [2, 3, 4].map(line => ({ url: "zx.prog.abap", line, depth: 1, location: "ZX", values: {} })) });
+  assert.equal(stepsOnly.tree.outside, undefined);
+  assert.equal(stepsOnly.tree.line, 3);
+});
+
+test("one derivation is written out once: the second statement that reads a value points at the first", () => {
+  const text = ["REPORT zx.", "lv_base = 2.", "lv_rate = 5.", "lv_a = lv_base * lv_rate.", "lv_b = lv_a * 3.", "lv_c = lv_a + lv_b.", "WRITE lv_c."].join("\n");
+  const at = (line, values) => ({ url: "zx.prog.abap", line, depth: 1, location: "ZX", values });
+  const result = build({ variable: "LV_C", sources: { "zx.prog.abap": text }, steps: [
+    at(2, { LV_BASE: 0, LV_RATE: 0, LV_A: 0, LV_B: 0, LV_C: 0 }), at(3, { LV_BASE: 2, LV_RATE: 0, LV_A: 0, LV_B: 0, LV_C: 0 }),
+    at(4, { LV_BASE: 2, LV_RATE: 5, LV_A: 0, LV_B: 0, LV_C: 0 }), at(5, { LV_BASE: 2, LV_RATE: 5, LV_A: 10, LV_B: 0, LV_C: 0 }),
+    at(6, { LV_BASE: 2, LV_RATE: 5, LV_A: 10, LV_B: 30, LV_C: 0 }), at(7, { LV_BASE: 2, LV_RATE: 5, LV_A: 10, LV_B: 30, LV_C: 40 })] });
+  const first = result.tree.children.find(child => child.of === "LV_A");
+  const second = result.tree.children.find(child => child.of === "LV_B").children[0];
+  assert.equal(first.repeat, undefined);
+  assert.deepEqual(first.children.map(child => child.of), ["LV_BASE", "LV_RATE"]);
+  assert.equal(second.of, "LV_A");
+  assert.equal(second.repeat, true);
+  assert.equal(second.sameAs, first.id);
+  assert.deepEqual(second.children, []);
+  // The statement and what it read stand once; the repeat keeps the name, its value and the link to the step.
+  assert.equal(result.panes.formula.split("lv_base * lv_rate").length - 1, 1);
+  assert.equal(result.panes.formula.split("derived above, not written out again").length - 1, 1);
+  assert.match(result.panes.formula, /data-stop="2"[^>]*><b>LV_A<\/b>/);
+});
+
+test("a walk that stops because the answer is being derived above says so, and is no step and no input of its own", () => {
+  // A structure handed to a routine, copied whole inside it, and the component asked for: the walk comes back to the
+  // name it started from, at the stop it started from. That is where the walk stood, not what the record holds.
+  const text = ["REPORT zx.", "lv_v = 1.", "PERFORM add CHANGING ls_r.", "WRITE ls_r-amount.", "FORM add CHANGING ls_r.", "  ls_t = ls_r.", "ENDFORM."].join("\n");
+  const at = (line, depth) => ({ url: "zx.prog.abap", line, depth, location: depth === 1 ? "ZX" : "ZX=>ADD" });
+  const result = build({ variable: "LS_R-AMOUNT", sources: { "zx.prog.abap": text },
+    steps: [at(2, 1), at(3, 1), at(6, 2), at(7, 2), at(4, 1)] });
+  const stopped = result.tree.children[0].children[0];
+  assert.equal(stopped.of, "LS_R-AMOUNT");
+  assert.equal(stopped.halt, "above");
+  // Not the same thing as a name the record never wrote: this one is written at the line the root carries.
+  assert.equal(stopped.outside, undefined);
+  assert.equal(result.tree.line, 3);
+  assert.match(result.panes.formula, /being derived above this line/);
+  assert.doesNotMatch(result.panes.formula, /not written in the record|not changed in the record/);
+  // It names no statement of its own, so it is not among the statements that ran and is no value to start from.
+  assert.equal((result.panes.expression.match(/<li>/g) || []).length, 2);
+  assert.doesNotMatch(result.panes.expression, /Where the values come from/);
+});
+
+test("an argument of a call the walk went into is not read a second time on the call's own line", () => {
+  const report = ["REPORT zx.", "DATA ls_r TYPE i.", "lv_in = 7.", "ls_r = zcl_calc=>run( lv_in ).", "WRITE ls_r."].join("\n");
+  const method = ["CLASS zcl_calc IMPLEMENTATION.", "METHOD run.", "rv = iv * 2.", "WRITE rv.", "ENDMETHOD.", "ENDCLASS."].join("\n");
+  const sources = { "zx.prog.abap": report, "zcl_calc.clas.abap": method };
+  const steps = [
+    { url: "zx.prog.abap", line: 3, depth: 1, location: "ZX", values: { LV_IN: 0, LS_R: 0 } },
+    { url: "zx.prog.abap", line: 4, depth: 1, location: "ZX", values: { LV_IN: 7, LS_R: 0 } },
+    { url: "zcl_calc.clas.abap", line: 3, depth: 2, location: "ZCL_CALC=>RUN", values: { LV_IN: 7, LS_R: 0, IV: 7 } },
+    { url: "zcl_calc.clas.abap", line: 4, depth: 2, location: "ZCL_CALC=>RUN", values: { LV_IN: 7, LS_R: 0, IV: 7, RV: 14 } },
+    { url: "zx.prog.abap", line: 5, depth: 1, location: "ZX", values: { LV_IN: 7, LS_R: 14 } }];
+  const result = build({ variable: "LS_R", steps, sources });
+  // One line to LV_IN, through the parameter the call passed it to - not a second, coarser one from the call itself.
+  assert.deepEqual(result.tree.children.map(child => child.of), ["RV"]);
+  const parameter = result.tree.children[0].children[0];
+  assert.equal(parameter.of, "IV");
+  assert.deepEqual(parameter.children.map(child => child.of), ["LV_IN"]);
+  // Named arguments are read off the bindings, by the actual the call passes.
+  const named = build({ variable: "LS_R", steps,
+    sources: { ...sources, "zx.prog.abap": report.replace("run( lv_in )", "run( iv = lv_in )") } });
+  assert.deepEqual(named.tree.children.map(child => child.of), ["RV"]);
+  // Where the record holds nothing for the value inside the call, the arguments are all there is: they stay.
+  const blind = build({ variable: "LS_R", sources, steps: [steps[0], steps[1],
+    { url: "zcl_calc.clas.abap", line: 3, depth: 2, location: "ZCL_CALC=>RUN", values: { LV_IN: 7, LS_R: 0 } }, steps[4]] });
+  assert.deepEqual(blind.tree.children.map(child => child.of), ["LV_IN"]);
+});

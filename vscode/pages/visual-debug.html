@@ -3098,18 +3098,30 @@ function debugContext(){
   var tl=flow.timeline||[],limit=(window.vertexFlow&&window.vertexFlow.depth)?window.vertexFlow.depth():null;
   var recorded=null,analysis=null;
   if(tl.length){
-    var base=(tl[0].stack||[]).length,steps=[],last="",cut=false;
-    tl.forEach(function(t){
+    /* One trace, not a list of steps beside a list of values. A value was read at a stop, and that stop is what says
+       which statement stood to run next; kept in two lists there was no number to join them on, and a stop the depth
+       control or a repeat left out took the stop of its values away with it. So the values of a stop are listed under
+       it, and a stop something was recorded at is listed whether or not the window would show it. */
+    var base=(tl[0].stack||[]).length,trace=[],last="",cut=false,history=debugHistorySlice(),rows=history.stops||[];
+    tl.forEach(function(t,index){
       var f=t.stack&&t.stack[0];if(!f)return;
-      var depth=t.stack.length-base;if(limit!==null&&depth>=limit)return;
-      var at=(t.cur?t.cur.name:String(f.label||""))+":"+f.line;if(at===last)return;last=at;
-      if(steps.length>=MAX_CONTEXT){cut=true;return;}
-      var step={depth:Math.max(0,depth),at:at},line=t.at&&t.at.line||f.line,lines=texts[norm(t.at&&t.at.url||f.url||"")],code=lines&&lines[line-1];if(code&&code.trim())step.code=code.trim().slice(0,160);if(chosenValue&&inSlice(t.cur?t.cur.owner:String(f.program||""),f.line))step.slice=true;
-      steps.push(step);
+      var row=rows[index],read=row&&row.watch||null,values=read&&read.values||[],snaps=row&&row.snapshots||[];
+      var failed=!!read&&(read.status==="missing"||read.status==="error"),held=!!(values.length||snaps.length||failed||row&&row.snapshotError);
+      var depth=t.stack.length-base,deep=limit!==null&&depth>=limit;
+      var at=(t.cur?t.cur.name:String(f.label||""))+":"+f.line,again=!deep&&at===last;
+      if(!deep&&!again)last=at;
+      if((deep||again)&&!held)return;
+      if(trace.length>=MAX_CONTEXT){cut=true;return;}
+      var step={stop:index+1,depth:Math.max(0,depth),at:at},line=t.at&&t.at.line||f.line,lines=texts[norm(t.at&&t.at.url||f.url||"")],code=lines&&lines[line-1];if(code&&code.trim())step.code=code.trim().slice(0,160);if(chosenValue&&inSlice(t.cur?t.cur.owner:String(f.program||""),f.line))step.slice=true;
+      if(values.length)step.values=values;
+      if(snaps.length)step.snapshots=snaps;
+      if(failed)step.read=read.status;
+      if(read&&read.error)step.read_error=read.error;
+      if(row&&row.snapshotError)step.snapshot_error=row.snapshotError;
+      trace.push(step);
     });
-    recorded={note:"What the program actually did: the stops of the run in order, depth = calls below the first stop"+(limit!==null?" (only down to the depth the window shows)":"")+"; slice:true where the chosen value's slice reaches the statement.",stops:tl.length,steps:steps,truncated:cut};
-    var history=debugHistorySlice();
-    recorded.value_history={note:history.note,total_stops:history.totalStops,stops_with_reads:history.stopsWithWatch,stops:history.stops.slice(0,MAX_CONTEXT),truncated:history.stops.length>MAX_CONTEXT};
+    recorded={note:"What the program actually did: the stops of the run in order, oldest first, with the values recorded at a stop listed under it. stop = its number in the record, depth = calls below the first stop"+(limit!==null?"; a stop deeper than the depth the window shows is listed only where something was recorded at it":"")+"; slice:true where the chosen value's slice reaches the statement. "+history.note,
+      stops:tl.length,stops_with_reads:history.stopsWithWatch,trace:trace,truncated:cut};
   }
   if(staticFlow&&staticFlow.rows){
     var seq=staticFlowGraph("steps",true).sequence,shown=seq.slice(0,MAX_CONTEXT);

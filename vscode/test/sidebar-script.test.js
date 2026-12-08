@@ -533,3 +533,31 @@ test("Jev has its own webview and the sidebar keeps folder controls together", (
     for(const script of html.matchAll(/<script nonce="test">([\s\S]*?)<\/script>/g))new vm.Script(script[1]);
   }
 });
+
+test("live context measurements are coalesced while a turn runs", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../sidebar.js"), "utf8");
+  const start = source.indexOf("function requestContextMap(action,live){");
+  const code = source.slice(start, source.indexOf("function drawContextBar(){", start));
+  let sent = null, calls = 0, scheduled = null;
+  const context = { requestContextChecks: [], excludedHistory: [], requestContextEdits: {}, contextMeasurementId: 0,
+    selectedContextTopic: () => "all", api: { postMessage: message => { sent = message; } },
+    setTimeout: callback => { calls++; scheduled = callback; return calls; }, clearTimeout() {} };
+  vm.runInNewContext(code, context);
+  context.scheduleLiveContext();
+  context.scheduleLiveContext();
+  context.scheduleLiveContext();
+  assert.equal(calls, 1);
+  assert.equal(sent, null);
+  scheduled();
+  assert.equal(sent.action, "measureRequestContext");
+  assert.equal(sent.live, true);
+  // The reading that fired does not block the next one.
+  context.scheduleLiveContext();
+  assert.equal(calls, 2);
+  // A finished turn drops the pending reading and leaves the next turn free to start one.
+  context.stopLiveContext();
+  context.scheduleLiveContext();
+  assert.equal(calls, 3);
+  context.requestContextMap("measureRequestContext");
+  assert.equal(sent.live, undefined);
+});

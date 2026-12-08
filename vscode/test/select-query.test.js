@@ -142,3 +142,55 @@ test("WHERE host structure components are values, never result columns", () => {
   assert.ok(result.selector.filters.every(f => f.low === ""));
   assert.equal(result.rows, 1);
 });
+
+// A recording of the run: the values a stop held, a structure by its components, as record-formula keeps them.
+const held = (statement, values) => { const text = "REPORT z.\n" + statement + "\n"; return prepare(text, at(text, 2), values); };
+
+test("a host variable the recording holds a value for is read again with that value, not left out", () => {
+  const values = { LV_M: "000000000000000042", LS_KEY: { WERKS: "1000" } };
+  const one = held("SELECT SINGLE maktx FROM makt WHERE matnr = @lv_m.", values);
+  assert.strictEqual(one.sql, "SELECT maktx FROM makt WHERE matnr = '000000000000000042'");
+  assert.deepStrictEqual(one.dropped, []);
+  assert.deepStrictEqual(one.filled, [{ written: "matnr = @lv_m", ran: "matnr = '000000000000000042'" }]);
+  // abaplint reads @structure-component as the structure, a dash and a field name: the three are one name.
+  const part = held("SELECT SINGLE name1 FROM t001w WHERE werks = @ls_key-werks.", values);
+  assert.strictEqual(part.sql, "SELECT name1 FROM t001w WHERE werks = '1000'");
+  // The same SELECT without the recording is the statement as it was: the condition left out.
+  const blind = held("SELECT SINGLE maktx FROM makt WHERE matnr = @lv_m.", {});
+  assert.strictEqual(blind.sql, "SELECT maktx FROM makt");
+  assert.deepStrictEqual(blind.dropped, ["matnr = @lv_m"]);
+  assert.deepStrictEqual(blind.filled, []);
+});
+
+test("what the recording is silent about is still left out, beside what it filled", () => {
+  const result = held("SELECT SINGLE maktx FROM makt WHERE matnr = @lv_m AND spras = @lv_spras.", { LV_M: "42" });
+  assert.strictEqual(result.sql, "SELECT maktx FROM makt WHERE matnr = '42'");
+  assert.deepStrictEqual(result.dropped, ["spras = @lv_spras"]);
+  assert.deepStrictEqual(result.filled.map(item => item.ran), ["matnr = '42'"]);
+  // A structure or a table as a whole is no value for a WHERE, so the condition is left out as before.
+  const whole = held("SELECT * FROM t001w WHERE werks = @ls_key.", { LS_KEY: { WERKS: "1000" } });
+  assert.deepStrictEqual(whole.dropped, ["werks = @ls_key"]);
+});
+
+test("with the value in hand a condition under NOT runs, and a quote in it is doubled", () => {
+  // Without the value this SELECT cannot run as written - dropping a NOT would narrow the result rather than widen
+  // it - and only SelecTor holds it, with an excluding line the reader has to fill in.
+  const blind = held("SELECT * FROM mara WHERE NOT ( matnr = @lv_m ).", {});
+  assert.strictEqual(blind.sql, undefined);
+  assert.deepStrictEqual(blind.selector.filters, [{ field: "matnr", sign: "E", option: "EQ", low: "", high: "" }]);
+  const result = held("SELECT * FROM mara WHERE NOT ( matnr = @lv_m ).", { LV_M: "O'Brien" });
+  assert.strictEqual(result.sql, "SELECT * FROM mara WHERE NOT matnr = 'O''Brien'");
+  assert.deepStrictEqual(result.selector.filters, [{ field: "matnr", sign: "E", option: "EQ", low: "O'Brien", high: "" }]);
+});
+
+test("a recorded value fills the SelecTor line the reader would otherwise have to type", () => {
+  const result = held("SELECT * FROM t001w WHERE werks = @ls_key-werks OR werks = '2000'.", { LS_KEY: { WERKS: "1000" } });
+  assert.strictEqual(result.selector.table, "T001W");
+  assert.deepStrictEqual(result.selector.filters.map(line => line.field + " " + line.sign + " " + line.option + " " + line.low),
+    ["werks I EQ 1000", "werks I EQ 2000"]);
+  // Without it, an OR holding a program value is not SelecTor's: an empty line would narrow the OR.
+  const blind = held("SELECT * FROM t001w WHERE werks = @ls_key-werks OR werks = '2000'.", {});
+  assert.match(blind.notSelector, /program value/);
+  const between = held("SELECT * FROM mara WHERE ersda BETWEEN @lv_from AND @lv_to.", { LV_FROM: "20260101", LV_TO: "20261231" });
+  assert.deepStrictEqual(between.selector.filters, [{ field: "ersda", sign: "I", option: "BT", low: "20260101", high: "20261231" }]);
+});

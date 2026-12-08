@@ -1823,13 +1823,26 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
     await memory?.update?.(referenceKey(),references);
     return ask.state();
   };
+  // A turn reaches `conversation` only when it ends, so a context measurement taken while its
+  // tools are running would report the sizes from before the request. The preview adds the turn
+  // in flight in the shape the conversation will store, which is what the request already carries.
+  const inFlightHistory = () => {
+    const turn = activeRequest;
+    if (!turn || typeof turn.prompt !== "string" || !turn.prompt) return [];
+    return [{ role: "user", content: turn.prompt,
+        ...(turn.screenshotReferences?.length ? { images: turn.screenshotReferences } : {}) },
+      ...(turn.acceptedInterjections || []).map(item => ({ role: "user", content: item.text })),
+      ...(turn.toolHistory?.length ? [{ role: "assistant", content: "",
+        tool_history: require("./context-protection").protect(turn.toolHistory) }] : [])];
+  };
   ask.previewRequestContext = (key, state, topicView) => {
     state = state ?? {};
     const config = vscode.workspace.getConfiguration("vertex.ai");
     const mode = ask.state().contextMode;
     const workDir = mode === "folder" || mode === "both" ? ask.state().contextFolder : "";
     const previews = {
-      history: () => JSON.stringify(conversation.filter(message => topicView === "unassigned" ? !require("./topic-routing").topicOf(message.topic) : /^topic_\d{4,8}$/.test(topicView || "") ? message.topic?.id === topicView : true).map(sourceHistory),null,2),
+      // The turn in flight is not filtered by topic: its own topic is not decided yet.
+      history: () => JSON.stringify([...conversation.filter(message => topicView === "unassigned" ? !require("./topic-routing").topicOf(message.topic) : /^topic_\d{4,8}$/.test(topicView || "") ? message.topic?.id === topicView : true), ...inFlightHistory()].map(sourceHistory),null,2),
       workspace: () => JSON.stringify(mode==="sap" ? null : state.workspace || null,null,2),
       rules: () => JSON.stringify(workDir ? folderTools.projectRules(workDir,workDir) : [],null,2),
       logs: () => JSON.stringify(requestLogContext(config),null,2),

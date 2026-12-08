@@ -136,7 +136,7 @@ test("the read-only review page carries the prompt bar", () => {
   assert.match(html, /id="prompt-bar"/);
   assert.match(html, /<select id="prompt-kind"[^>]*>[\s\S]*?<option value="git-business">Business review<\/option>/);
   assert.match(html, /id="prompt-copy"[^>]*aria-haspopup="menu"/);
-  assert.match(html, /id="prompt-copy-menu"[^>]*role="menu"[^>]* hidden><button[^>]*id="prompt-edit" role="menuitem">Prompts…/);
+  assert.match(html, /id="prompt-copy-menu"[^>]*role="menu"[^>]* hidden><button[^>]*id="prompt-edit" role="menuitem">Edit Prompts</);
   assert.match(html, /class="jev-sort" hidden/);
   assert.doesNotMatch(review.filesReviewHtml([{ id: "f1", path: "a.js", label: "a.js", kind: "changed", parts: review.hunks("a\n", "b\n"), before: "a\n", after: "b\n" }]), /id="prompt-bar"/);
 });
