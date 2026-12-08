@@ -504,7 +504,7 @@ test("matched VSIX version stages review and builds only after every file is app
   t.mock.method(require("../agent-worktree"), "repositoryOf", async () => root);
   t.mock.method(require("../review-jev"), "enabled", () => true);
   t.mock.method(require("../skill-match"), "match", async () => ({ matched: true, skill: { name: "build-vertex-vsix", content: "VSIX" }, versionChoice: "increment", usage: {} }));
-  t.mock.method(require("../vsix-workflow"), "prepare", () => ({ action: "version", current: "0.9.104", version: "0.9.105", command: ".\\vscode\\package.ps1" }));
+  t.mock.method(require("../vsix-workflow"), "prepare", () => ({ action: "version", current: "0.9.104", version: "0.9.105", command: "node vscode/package.js" }));
   let staged = false, onDone, built = 0;
   const changes = [{ file: "vscode/package.json", path: path.join(root, "vscode/package.json"), before: "old", after: "new" }];
   const copy = { folder: root, cwd: root, top: root, refresh: async () => [], remove: async () => {}, changes: async () => staged ? changes : [] };

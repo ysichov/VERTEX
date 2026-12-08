@@ -7,7 +7,7 @@ const path = require("node:path");
 
 const files = ["vscode/package.json", "vscode/package-lock.json", "org.vertex.abap.feature/feature.xml",
   "org.vertex.abap.ui/META-INF/MANIFEST.MF"];
-const buildCommand = process.platform === "win32" ? ".\\vscode\\package.ps1" : "./vscode/package.sh";
+const buildCommand = "node vscode/package.js";
 const exactVersion = request => {
   const matches = [...String(request).matchAll(/(?<![\d.])(?:\d+\.){2}\d+(?![\d.])/g)].map(match => match[0]);
   if (new Set(matches).size > 1) throw new Error("More than one VSIX version was specified.");

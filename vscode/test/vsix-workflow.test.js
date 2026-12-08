@@ -23,7 +23,7 @@ function fixture(t) {
 test("plain build keeps the current version and writes nothing", t => {
   const root = fixture(t), plan = workflow.prepare(root, "собери всикс", "current");
   assert.equal(plan.action, "current"); assert.equal(plan.version, "0.9.104"); assert.deepEqual(plan.edits, []);
-  assert.equal(plan.command, process.platform === "win32" ? ".\\vscode\\package.ps1" : "./vscode/package.sh");
+  assert.equal(plan.command, "node vscode/package.js");
 });
 test("+1 is calculated locally and staged in all version files", t => {
   const root = fixture(t), plan = workflow.prepare(root, "VSIX +1", "current");

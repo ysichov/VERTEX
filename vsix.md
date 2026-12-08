@@ -10,10 +10,9 @@ Run from the repository root, in the real project folder (not a temporary copy: 
 
 | Host | Command |
 |---|---|
-| Windows | `./vscode/package.ps1` |
-| macOS / Linux (no `pwsh`) | `./vscode/package.sh` or `node vscode/package.js` |
+| Windows, macOS and Linux | `node vscode/package.js` |
 
-All three run `vscode/package.js`. Optional arguments: `--target universal|win32-x64|darwin-arm64` (default `universal`) and `--keep-node-modules`.
+Optional arguments: `--target universal|win32-x64|darwin-arm64` (default `universal`) and `--keep-node-modules`.
 
 Never call `vsce` directly and never pass `--no-dependencies`: the extension installs but cannot load `abap-adt-api`. Do not upload a hand-built `.vsix`.
 

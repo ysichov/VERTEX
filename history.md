@@ -1,3 +1,7 @@
+## Fix VSIX skill startup on Windows
+
+The VSIX skill can start packaging when PowerShell script execution is disabled.
+
 ## VSIX 0.9.132
 
 The VS Code extension version is 0.9.132. The VSIX is built after the version changes are approved.

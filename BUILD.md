@@ -161,11 +161,11 @@ it.
 operations. Install the lockfile with `npm ci` from `vscode/` before testing or
 packaging. Do not call `vsce` directly and never pass `--no-dependencies`: the
 ADT client and its runtime dependencies must travel in the VSIX. Use the checked
-release wrapper; it verifies the dependency and pages inside the candidate ZIP
+release packager, which verifies the dependency and pages inside the candidate ZIP
 before replacing the release artifact:
 
 ```bash
-./vscode/package.ps1
+node vscode/package.js
 ```
 
 The one thing that is not obvious: **the pages live in the Eclipse plugin's bundle**, and a vsix

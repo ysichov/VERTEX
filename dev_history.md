@@ -1,3 +1,7 @@
+## Run the VSIX packager through Node.js
+
+The VSIX skill uses the existing Node.js entry point on every platform. This avoids loading a PowerShell script when Windows script execution is disabled and retains the archive verification in `vscode/package.js`.
+
 ## Prepare VSIX 0.9.132
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
