@@ -10,8 +10,17 @@ const approval = require("./folder-approval");
 const commandOutput = require("./command-output");
 const MAX_FILE = 2 * 1024 * 1024;
 const MAX_TEXT = 16000;
+const BINARY_PROBE = 8 * 1024;
 const SKIP = new Set([".git", "node_modules", ".next", "dist", "build", "target"]);
 const str = description => ({ type: "string", description });
+
+// What a bounded Glob or Grep result leaves out, in the terms the next call needs.
+function truncationNote(reason, stopped) {
+  const rest = "The listing is sorted, so files after that name were not examined: ";
+  if (reason === "size_budget") return "Stopped at " + stopped + " after reading 32 MB of text. " + rest + "narrow path or glob and search again.";
+  if (reason === "result_limit") return "Stopped at " + stopped + " on the result limit. " + rest + "narrow the pattern, or give path or glob.";
+  return "This folder holds more entries than one listing covers, so part of it was never listed. Give path to search a subdirectory.";
+}
 
 function compactVerifiedVsix(result, project) {
   if (result.purpose !== "build" || result.code !== 0 || typeof result.verified_vsix_line !== "string") return result;
@@ -144,7 +153,7 @@ function create(vscode, options) {
     const relative = path.relative(base,file);
     return relative !== ".." && !relative.startsWith(".."+path.sep) && !path.isAbsolute(relative);
   };
-  function resolve(given = ".", reading = false) {
+  function resolve(given = ".", reading = false, checked = null) {
     if (typeof given !== "string" || given.includes("\0")) throw new Error("Invalid project path.");
     const requested = path.resolve(project,given);
     const reference = readOnlyFolders.find(folder=>folder!==project && contains(folder,requested) && !contains(folder,project));
@@ -154,15 +163,35 @@ function create(vscode, options) {
     const file = reference ? requested : path.resolve(base, relative);
     within(file, base);
     // Check every ancestor, including dangling links. New files must not escape through a symlink.
+    // A directory walk passes `checked`, a memo of the ancestors it already verified in this one
+    // call, so a scan of thousands of files does not lstat the same folders over and over.
     let current = base;
-    for (const part of path.relative(base, file).split(path.sep).filter(Boolean)) {
+    const parts = path.relative(base, file).split(path.sep).filter(Boolean);
+    for (const [index, part] of parts.entries()) {
       current = path.join(current, part);
+      const ancestor = index < parts.length - 1;
+      if (ancestor && checked?.has(current)) continue;
       let stat;
       try { stat = fs.lstatSync(current); } catch (error) { if (error.code === "ENOENT") continue; throw error; }
       if (stat.isSymbolicLink()) throw new Error("Symbolic links are unavailable to local tools.");
       within(current, base);
+      if (ancestor) checked?.add(current);
     }
     return file;
+  }
+  // A search reads every file it lists. Reading a whole binary only to reject it on its first
+  // NUL byte cost more than the text scan itself, so the check runs on a prefix first.
+  function readSearchable(file) {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > MAX_FILE) throw new Error("Only text files up to 2 MB are supported.");
+    if (stat.size > BINARY_PROBE) {
+      const probe = Buffer.alloc(BINARY_PROBE);
+      let descriptor, count = 0;
+      try { descriptor = fs.openSync(file, "r"); count = fs.readSync(descriptor, probe, 0, BINARY_PROBE, 0); }
+      finally { if (descriptor !== undefined) try { fs.closeSync(descriptor); } catch (_) {} }
+      if (probe.subarray(0, count).includes(0)) throw new Error("Binary files are not supported.");
+    }
+    return read(file);
   }
   function read(file) {
     const stat = fs.statSync(file);
@@ -171,6 +200,12 @@ function create(vscode, options) {
     if (bytes.includes(0)) throw new Error("Binary files are not supported.");
     return bytes.toString("utf8");
   }
+  // vscode/resources is a generated copy of the Eclipse bundle's resources, as relativeToProject
+  // records. Listing both scans the same content twice and spends the search budget on the copy.
+  const samePath = (one, other) => process.platform === "win32"
+    ? one.toLowerCase() === other.toLowerCase() : one === other;
+  const generatedCopy = fs.existsSync(path.join(project, "org.vertex.abap.ui", "resources"))
+    ? path.join(project, "vscode", "resources") : "";
   function listing(start) {
     const files = [], dirs = [], pending = [start];
     let visited = 0;
@@ -182,7 +217,10 @@ function create(vscode, options) {
       if (stat.isDirectory()) {
         if (file !== start) dirs.push(file);
         for (const item of fs.readdirSync(file, { withFileTypes: true })) {
-          if (!SKIP.has(item.name.toLowerCase()) && !item.isSymbolicLink()) pending.push(path.join(file, item.name));
+          const child = path.join(file, item.name);
+          if (SKIP.has(item.name.toLowerCase()) || item.isSymbolicLink()) continue;
+          if (generatedCopy && item.isDirectory() && samePath(child, generatedCopy)) continue;
+          pending.push(child);
         }
       } else if (stat.isFile()) files.push(file);
     }
@@ -224,7 +262,7 @@ function create(vscode, options) {
       const start = resolve(args.path || ".", true);
       // A Glob pattern ending in / asks for directories: */ the top-level folders, **/ all of them.
       const folders = name === "Glob" && typeof args.pattern === "string" && /[\\/]$/.test(args.pattern);
-      const listed = listing(start), matches = [];
+      const listed = listing(start), matches = [], checked = new Set();
       if(root!==project){
         for(const relative of changedFiles.values()){
           const virtual=path.join(project,relative), actual=path.join(root,relative);
@@ -233,7 +271,9 @@ function create(vscode, options) {
         }
       }
       const filter = glob(name === "Glob" ? (folders ? args.pattern.replace(/[\\/]+$/, "") : args.pattern) : args.glob || "**");
-      let truncated = listed.truncated, scanned = 0, size = 0;
+      // A bounded result is useless without its boundary: say why the scan stopped and where,
+      // since the listing is sorted and everything after that name went unexamined.
+      let truncated = listed.truncated, scanned = 0, size = 0, stopped = null, reason = null;
       const base = fs.statSync(start).isDirectory() ? start : path.dirname(start);
       if (name === "Grep" && (typeof args.pattern !== "string" || !args.pattern)) throw new Error("Grep needs nonempty literal text.");
       for (const file of folders ? listed.dirs : listed.files) {
@@ -242,9 +282,9 @@ function create(vscode, options) {
         if (name === "Glob") matches.push(displayPath(file).replace(/\\/g, "/") + (folders ? "/" : ""));
         else {
           let text;
-          try { text = read(resolve(file,true)); } catch (_) { continue; }
+          try { text = readSearchable(resolve(file,true,checked)); } catch (_) { continue; }
           scanned += Buffer.byteLength(text);
-          if (scanned > 32 * 1024 * 1024) { truncated = true; break; }
+          if (scanned > 32 * 1024 * 1024) { truncated = true; stopped = displayPath(file); reason = "size_budget"; break; }
           const needle = args.ignore_case ? args.pattern.toLowerCase() : args.pattern;
           const lines = text.split(/\r?\n/);
           for (let i = 0; i < lines.length; i++) {
@@ -254,9 +294,14 @@ function create(vscode, options) {
             if (matches.length >= 100 || size >= 12000) { truncated = true; break; }
           }
         }
-        if (matches.length >= 100 || size >= 12000) { truncated = true; break; }
+        if (matches.length >= 100 || size >= 12000) {
+          truncated = true;
+          if (!reason) { stopped = displayPath(file); reason = "result_limit"; }
+          break;
+        }
       }
-      return { matches, truncated };
+      if (!reason && listed.truncated) reason = "listing_limit";
+      return { matches, truncated, ...(truncated ? { truncated_note: truncationNote(reason, stopped) } : {}) };
     }
     if (name === "Edit" || name === "Write") {
       await switchToReview();

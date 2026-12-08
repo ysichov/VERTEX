@@ -1,3 +1,27 @@
+## Keep the project search inside its budget
+
+A `Grep` without `path` or `glob` read every listed file whole, including binaries, and rejected them only after the full read found a NUL byte. Those bytes never counted against the 32 MB text budget, so a search of this repository read about 70 MB, exhausted the budget two thirds of the way through and returned `truncated: true` with the rest of the project unsearched; the measured call in the session log took 48 s and missed a match. `readSearchable` now tests a bounded 8 KB prefix before the full read, so a large binary costs the probe instead of up to 2 MB. Behaviour is unchanged: a NUL that appears after the prefix is still caught by the full read.
+
+`listing` leaves out `vscode/resources` when `org.vertex.abap.ui/resources` exists. It is the generated, Git-ignored copy that `relativeToProject` already redirects reads to, so searching both scanned the same content twice. This also removes the copy from `Glob` results, which name the tracked originals instead.
+
+`resolve` takes an optional memo of the ancestors it has already verified in one call, and the search passes one. The symlink check still runs on every file itself and on each directory once per call, rather than on every segment of every path: 14 577 `lstat` calls became 3 637 for 3 046 files.
+
+A bounded result now carries its boundary. `truncated: true` alone told the caller nothing about which of the three limits it hit or how much of the project went unexamined, so `truncated_note` names the reason and the file: the 32 MB text budget, the 100-match / 12 KB result limit, or a listing that ran past its 10 000 entries. The listing is sorted, so the file that stopped the scan also marks what follows it. Only the first two are covered by tests; a listing large enough to exercise the third is too slow to build in the suite.
+
+Measured on this repository, old against new in one process: 70.4 MB read, truncated at `vscode/topic-routing.js` with 9 matches, against 39.3 MB read, no truncation and 10 matches. Wall time on a warm cache is within noise either way; the cost that produced the 48 s was cold reads.
+
+## Refresh the request context measurement on every turn exit
+
+`contextTurnCompleted` was posted in `vscode/sidebar.js` only on the successful path: after the early returns for a cancelled, stopped or superseded reply, and outside the error handler. A stopped turn still pushes its question and answer onto the conversation, so the bar kept showing the pre-request size until the next successful turn. The post now happens in the request handler's `finally`, so every exit path re-measures.
+
+An open Request context window used to receive rows only from the `syncRequestContext` action, so it never refreshed after the measurement that opened it. The host now posts to it whenever it exists, for any of the three actions; the webview needs no flag of its own. Because every incoming `rows` message reset `trail` to the overview, more frequent refreshes would have thrown the user out of an open tile, so `request-context-panel.js` resolves the trail again by label against the new rows and cuts it where a label is gone. The group construction shared by that resolution and the toggles is factored into `contextGroups`.
+
+Measurement stays at turn boundaries. `conversation.push` records a turn only once it ends, so a measurement taken while tools are running would return the same sizes it returned before the request.
+
+## Move the Jev launcher into the chat actions
+
+The VS Code sidebar places the existing Jev launcher after the history controls and keeps its open-editor action. The footer can wrap in narrow panels, and the launcher tooltip opens upward. The sidebar markup test checks the new button order.
+
 ## Run the VSIX packager through Node.js
 
 The VSIX skill uses the existing Node.js entry point on every platform. This avoids loading a PowerShell script when Windows script execution is disabled and retains the archive verification in `vscode/package.js`.

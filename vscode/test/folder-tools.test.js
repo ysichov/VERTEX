@@ -427,3 +427,50 @@ test('project rules are supplied in full with inherited rules before nearer rule
  const large=tools.projectRules(sub,root)[0];assert.equal(large.complete,false);assert.equal(large.text,undefined);assert.match(large.error,/complete file in pages/);
  assert.throws(()=>tools.projectRules(path.dirname(root),root),/outside/);
 });
+test("Grep rejects binaries whatever their first bytes and leaves the generated resources copy out", async t => {
+  const project=fs.mkdtempSync(path.join(os.tmpdir(),"vertex-grep-scan-"));
+  t.after(()=>fs.rmSync(project,{recursive:true,force:true}));
+  fs.mkdirSync(path.join(project,"org.vertex.abap.ui","resources"),{recursive:true});
+  fs.mkdirSync(path.join(project,"vscode","resources"),{recursive:true});
+  fs.writeFileSync(path.join(project,"org.vertex.abap.ui","resources","page.html"),"<p>needle</p>\n");
+  fs.writeFileSync(path.join(project,"vscode","resources","page.html"),"<p>needle</p>\n");
+  fs.writeFileSync(path.join(project,"source.txt"),"needle\n");
+  // Caught by the 8 KB prefix probe, and caught only by the full read: both stay out of the result.
+  fs.writeFileSync(path.join(project,"early.bin"),Buffer.concat([Buffer.from([0]),Buffer.from("needle\n".repeat(2000))]));
+  fs.writeFileSync(path.join(project,"late.bin"),Buffer.concat([Buffer.from("text\n".repeat(3000)),Buffer.from([0]),Buffer.from("needle\n")]));
+  const agent=tools.create({workspace:{getConfiguration:()=>({get:(_key,fallback)=>fallback})}},{cwd:project,projectFolder:project});
+  t.after(()=>agent.dispose());
+  const grep=await agent.call("Grep",{pattern:"needle"});
+  assert.deepEqual(grep.matches.map(item=>item.file.split(path.sep).join("/")).sort(),
+    ["org.vertex.abap.ui/resources/page.html","source.txt"]);
+  assert.equal(grep.truncated,false);
+  const listed=await agent.call("Glob",{pattern:"**/page.html"});
+  assert.deepEqual(listed.matches,["org.vertex.abap.ui/resources/page.html"]);
+});
+
+test("a search stopped by the result limit names the file it reached", async t => {
+  const project=fs.mkdtempSync(path.join(os.tmpdir(),"vertex-grep-bound-"));
+  t.after(()=>fs.rmSync(project,{recursive:true,force:true}));
+  for(let index=0;index<120;index++) fs.writeFileSync(path.join(project,"file-"+String(index).padStart(3,"0")+".txt"),"needle one");
+  const agent=tools.create({workspace:{getConfiguration:()=>({get:(_key,fallback)=>fallback})}},{cwd:project,projectFolder:project});
+  t.after(()=>agent.dispose());
+  const grep=await agent.call("Grep",{pattern:"needle"});
+  assert.equal(grep.truncated,true);
+  assert.equal(grep.matches.length,100);
+  assert.ok(grep.truncated_note.startsWith("Stopped at file-099.txt on the result limit."),grep.truncated_note);
+  assert.ok(grep.truncated_note.includes("were not examined"),grep.truncated_note);
+});
+
+test("a search that spends its byte budget says the rest of the project is unsearched", async t => {
+  const project=fs.mkdtempSync(path.join(os.tmpdir(),"vertex-grep-budget-"));
+  t.after(()=>fs.rmSync(project,{recursive:true,force:true}));
+  const bulk=Buffer.alloc(2*1000*1000,0x61);
+  for(let index=0;index<17;index++) fs.writeFileSync(path.join(project,"bulk-"+String(index).padStart(2,"0")+".txt"),bulk);
+  fs.writeFileSync(path.join(project,"zz-last.txt"),"needle");
+  const agent=tools.create({workspace:{getConfiguration:()=>({get:(_key,fallback)=>fallback})}},{cwd:project,projectFolder:project});
+  t.after(()=>agent.dispose());
+  const grep=await agent.call("Grep",{pattern:"needle"});
+  assert.equal(grep.truncated,true);
+  assert.deepEqual(grep.matches,[]);
+  assert.ok(grep.truncated_note.startsWith("Stopped at bulk-16.txt after reading 32 MB of text."),grep.truncated_note);
+});

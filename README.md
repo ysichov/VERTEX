@@ -391,7 +391,7 @@ Enable question logging to retain the explicit Jev context and questions. Use **
 
 **ASK Jev** beside ASK AI (when TypeSafe Jev is set up) gives a quick advisory assessment of a review block. It never approves, declines or applies anything.
 
-In VS Code, select **Jev Decisions** at the top right of the VERTEX panel to open the **VERTEX Jev** editor tab. Choose an enabled decision model, enter context and questions, and select **Run Jev**. Switching back to the chat keeps your draft while the Jev tab is open. See the [VS Code guide](vscode/README.md#decision-models-typesafe-jev-gemini-and-opencode) for provider setup and saved requests.
+In VS Code, select **Jev Decisions** beside the Auto (Jev) model at the bottom of the chat to open the **VERTEX Jev** editor tab. Choose an enabled decision model, enter context and questions, and select **Run Jev**. Switching back to the chat keeps your draft while the Jev tab is open. See the [VS Code guide](vscode/README.md#decision-models-typesafe-jev-gemini-and-opencode) for provider setup and saved requests.
 
 #### OpenCode Console
 

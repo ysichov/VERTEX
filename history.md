@@ -1,3 +1,15 @@
+## Project search covers the whole project
+
+A search of the project no longer stops part way through and no longer spends its budget on files it cannot read. The generated copy of the Eclipse pages under `vscode/resources` is left out, since the pages themselves are searched in their own bundle. When a search does have to stop early, it now reports where it stopped and what that leaves unsearched, instead of only saying that the result is incomplete.
+
+## Keep the context size current after a turn
+
+The context size under the VS Code chat is measured again when a turn ends, including a turn you stop and a turn that fails. An open **Request context** window is refreshed with every measurement and keeps the tile you opened.
+
+## Move Jev Decisions to the chat footer
+
+**Jev Decisions** is now beside the Auto (Jev) model at the bottom of the VS Code chat.
+
 ## Fix VSIX skill startup on Windows
 
 The VSIX skill can start packaging when PowerShell script execution is disabled.

@@ -401,10 +401,9 @@ function browser(layout, number, excludedSizeOfHistory) {
     if(!event.data.rows)return;
     ({rows, checks = {}} = event.data);
     excludedHistory = new Set(Array.isArray(checks.__excludedHistory) ? checks.__excludedHistory : []);
-    trail = [];renderToggles();render();
+    trail = restoreTrail(trail.map(item=>item.label));renderToggles();render();
   });
-  function renderToggles(){
-    toggles.replaceChildren();
+  function contextGroups(){
     const systemRows=rows.filter(row=>row.key!=="history");
     const history=rows.find(row=>row.key==="history");
     const entries=history ? children(history) : [];
@@ -415,6 +414,27 @@ function browser(layout, number, excludedSizeOfHistory) {
     ];
     for(const group of groups) if(group.size===undefined) group.size=group.items.reduce((sum,item)=>sum+item.size,0);
     groups.sort((a,b)=>b.size-a.size);
+    return groups;
+  }
+  // A measurement arrives whenever this window is open, so the open tile is kept:
+  // the trail is resolved again by label against the new rows and cut where a label is gone.
+  function restoreTrail(labels){
+    if(!labels.length) return [];
+    const groups=contextGroups().map(group=>
+      ({label:group.name,size:group.size,children:group.items,isSystemContext:true,isOthers:true}));
+    let available=[...groups,...(groups.find(group=>group.label===selectedGroup)?.children||[])];
+    const restored=[];
+    for(const label of labels){
+      const found=available.find(item=>item.label===label);
+      if(!found) break;
+      restored.push(found);
+      available=found.key ? sectionTiles(found).filter(item=>item.key!==found.key) : children(found);
+    }
+    return restored;
+  }
+  function renderToggles(){
+    toggles.replaceChildren();
+    const groups=contextGroups();
     for(const group of groups){
       const label=document.createElement("label"), input=document.createElement("input"), button=document.createElement("button"), size=document.createElement("span");
       input.type="checkbox";input.disabled=settings.contextMode==="zero" || !group.items.length;

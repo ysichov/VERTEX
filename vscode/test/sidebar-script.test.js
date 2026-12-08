@@ -480,6 +480,22 @@ test("context bar measures enabled blocks before the first message and after cle
   assert.equal(get('context-smart-label').textContent, 'Context unavailable');
 });
 
+test("an open Request context window is refreshed by any measurement", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../sidebar.js"), "utf8");
+  const handler = source.slice(source.indexOf('if (message.action === "inspectRequestContext"'), source.indexOf('if (message.action === "inspectRequestContext")', source.indexOf('const serial = ++contextSnapshotSerial;')));
+  assert.match(handler, /if \(contextPanel\) await contextPanel\.webview\.postMessage/);
+  assert.ok(!handler.includes('message.action === "syncRequestContext" && contextPanel'));
+});
+
+test("a stopped or failed chat turn still refreshes the context measurement", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../sidebar.js"), "utf8");
+  const handler = source.slice(source.indexOf('if (message.action === "chat")'), source.indexOf('finally { if(pendingChat===pending)pendingChat=null;'));
+  // The stopped and superseded returns must not sit between the reply and the refresh.
+  assert.ok(!handler.includes("contextTurnCompleted"));
+  const close = source.slice(source.indexOf('finally { if(pendingChat===pending)pendingChat=null;'));
+  assert.match(close.slice(0, 200), /contextTurnCompleted:true/);
+});
+
 test("Void unchecks context sources and restores the previous selection", () => {
   const source=fs.readFileSync(path.join(__dirname,"../sidebar.js"),"utf8");
   const apply=source.slice(source.indexOf("function applyContextMode("),source.indexOf("${historyScript(false)}",source.indexOf("function applyContextMode(")));
@@ -507,12 +523,12 @@ test("Jev has its own webview and the sidebar keeps folder controls together", (
   const chat=sandbox.module.exports.render("test");
   const jev=sandbox.module.exports.render("test",true);
   assert.doesNotMatch(chat,/<form id="jev-panel"/);
-  assert.match(chat,/id="jev-mode"[^\n]*Jev Decisions<\/button><div class="line sap-launcher-row">/);
+  assert.match(chat,/<div class="chat-actions">[^\n]*id="history-mode"[^\n]*id="jev-mode"[^\n]*Jev Decisions<\/button>[^\n]*id="new-conversation"/);
   assert.match(chat,/<div class="line window-launchers">[^\n]*id="tools" hidden/);
   assert.match(jev,/<form id="jev-panel"/);
   assert.match(jev,/Previous Jev requests/);
   assert.doesNotMatch(jev,/<form id="chat"/);
-  assert.match(chat,/<div class="line folder-context-controls">[^\n]*id="folder-name"[^\n]*id="git-history"[^\n]*id="jev-mode"[^\n]*<div class="line" id="sap-context-controls"/);
+  assert.match(chat,/<div class="line folder-context-controls">[^\n]*id="folder-name"[^\n]*id="git-history"[^\n]*<div class="line" id="sap-context-controls"/);
   for(const html of [chat,jev]){
     for(const script of html.matchAll(/<script nonce="test">([\s\S]*?)<\/script>/g))new vm.Script(script[1]);
   }
