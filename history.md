@@ -1,3 +1,25 @@
+## VSIX 0.9.132
+
+The VS Code extension version is 0.9.132. The VSIX is built after the version changes are approved.
+
+## Manage local branches from the Git review
+
+The Branch menu creates branches and offers deletion of local branches already merged into the default branch. The current and default branches are protected.
+
+## Hide unavailable Git actions in Git History and Uncommitted changes
+
+Commit, Push and PR appear only when applicable. A PR draft uses the published branch, so local edits and unpushed commits stay out of its description. Git History highlights the Uncommitted changes row in green.
+
+## Exclude objects from package metrics
+
+Clear an object's checkbox in the Metrics table for a local folder or SAP package to update the totals and Visual map. All objects start checked.
+The Metrics table and Visual object filter list objects by name.
+
+## Jump to ABAP class boundaries in VS Code
+
+Use Ctrl+Shift+O, Outline or the breadcrumbs to jump to the implementation and to either ENDCLASS, including in standalone ABAP files.
+Standalone ABAP files also support direct editor navigation to methods and matching blocks, navigation back, and local implementation, type and reference lookups.
+
 ## Open the VERTEX panel without waiting for SAP
 
 The chat panel appears as soon as the window loads, including the folder name and the GIT button, instead of waiting for the SAP connection layer. A window used for folder work only never loads it at all; the first SAP request loads it then.

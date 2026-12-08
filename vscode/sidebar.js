@@ -1127,7 +1127,7 @@ const reviewHost=api;let reviewPageId='',reviewObject='',reviewBusy=false,review
 const reviewBox=document.getElementById('ai-review-box');
 const reviewSend=message=>{if(reviewPageId)reviewHost.postMessage({action:'aiReviewMessage',id:reviewPageId,message});};
 function reviewStatus(text,state){const node=document.getElementById('ai-review-status');node.textContent=text||'';node.dataset.state=state||'info';}
-function reviewKind(){return document.querySelector('#prompt-bar [data-kind].active')?.textContent||'Technical review';}
+function reviewKind(){return document.getElementById('prompt-kind').selectedOptions[0]?.textContent||'Technical review';}
 function reviewIdle(){reviewBusy=false;document.getElementById('ai-review-restart').disabled=false;document.getElementById('ai-review-settings').inert=false;}
 {const api={postMessage:reviewSend,getState:()=>reviewHost.getState?.()||{},setState:value=>reviewHost.setState?.(value)};const operationStatus=(node,text,state)=>reviewStatus(text,state);
 ${require(require("path").join(__dirname,"git-prompt-bar")).SCRIPT}}
@@ -1138,7 +1138,7 @@ function loadReviewPrompt(){
   if(field.value===previous&&typeof m.draftPrompt.text==='string'){field.value=m.draftPrompt.text;fitPrompt();}if(m.draftPrompt.error)reviewStatus(m.draftPrompt.error,'error');};
  window.addEventListener('message',receive);reviewSend({action:'draftPrompt',kind:window.promptOptions().kind,id});
 }
-document.getElementById('prompt-bar').addEventListener('click',e=>{if(e.target.closest('[data-kind]'))loadReviewPrompt();});
+document.getElementById('prompt-kind').addEventListener('change',loadReviewPrompt);
 document.getElementById('prompt-copy').onclick=()=>reviewSend({action:'copyPrompt',text:document.getElementById('prompt').value,task:document.getElementById('ai-review-task').value,...window.promptOptions()});
 document.getElementById('ai-review-restart').onclick=()=>{if(reviewBusy||chatRunning)return;reviewBusy=true;document.getElementById('ai-review-restart').disabled=true;reviewStatus('Reading the current changes…');reviewSend({action:'restart'});};
 document.getElementById('ai-review-close').onclick=()=>{if(reviewPageId)reviewHost.postMessage({action:'closeAiReview',id:reviewPageId});};

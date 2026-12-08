@@ -116,6 +116,8 @@
   details.class-group summary { cursor: pointer; padding: 6px 8px; color: var(--fg); }
   details.class-group summary:hover { background: var(--hover); }
   details.class-group .class-caption { color: var(--muted); margin-left: 10px; }
+  .package-object-checkbox { margin: 0 6px 0 2px; vertical-align: middle; cursor: pointer; }
+  .metric-map-filter input[type=checkbox], .package-object-checkbox { accent-color: var(--vscode-focusBorder, #0a66c2); }
 
   /* One row of panes. In flow mode the unit list shrinks to its names and
      the diagram takes the rest; otherwise the list is the whole window. */
@@ -309,7 +311,7 @@ td.metric-bad{background:color-mix(in srgb,var(--vscode-errorForeground,#c72e0f)
 .metric-map-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--surface);color:var(--fg)}
 .metric-map-controls[hidden]{display:none}.metric-map-controls select,.metric-map-controls button{font:inherit;color:var(--fg);background:var(--field-bg);border:1px solid var(--field-border);border-radius:4px;padding:2px 7px}.metric-map-controls button{cursor:pointer}.metric-map-controls button:hover{background:var(--hover)}.metric-map-controls button.active{border-color:var(--vscode-focusBorder,#0a66c2);font-weight:bold}
 .metric-map-zoom{display:inline-flex;align-items:center;gap:5px;margin-left:4px}.metric-map-zoom[hidden]{display:none}.metric-map-zoom input{appearance:none;width:94px;height:4px;padding:0;border:1px solid var(--vscode-input-border,var(--line));border-radius:3px;background:var(--vscode-input-background,var(--bg));cursor:pointer}.metric-map-zoom input::-webkit-slider-runnable-track{height:4px;background:var(--vscode-input-background,var(--bg));border-radius:3px}.metric-map-zoom input::-webkit-slider-thumb{appearance:none;width:12px;height:12px;margin-top:-4px;border-radius:50%;background:var(--vscode-focusBorder,#0a66c2);border:1px solid var(--vscode-editor-background,var(--bg))}.metric-map-zoom input::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--vscode-focusBorder,#0a66c2);border:1px solid var(--vscode-editor-background,var(--bg))}.metric-map-zoom output{min-width:3em;text-align:right;font-size:12px;color:var(--muted)}
-.metric-map-filter{position:relative}.metric-map-filter[hidden]{display:none}.metric-map-filter>summary{list-style:none;cursor:pointer;border:1px solid var(--field-border);border-radius:4px;padding:3px 7px;white-space:nowrap;background:var(--field-bg);color:var(--fg)}.metric-map-filter>summary:hover{background:var(--hover)}.metric-map-filter>summary::-webkit-details-marker{display:none}.metric-map-filter-panel{position:absolute;z-index:5;top:calc(100% + 3px);left:0;width:280px;max-width:min(320px,90vw);padding:9px;background:var(--vscode-editorWidget-background,var(--bg));border:1px solid var(--line);box-shadow:0 5px 16px #0003}.metric-map-filter-types{display:flex;gap:9px;flex-wrap:wrap;margin-bottom:7px}.metric-map-filter label{display:flex;gap:5px;align-items:center;cursor:pointer}.metric-map-filter input[type=checkbox]{accent-color:var(--vscode-focusBorder,#0a66c2)}.metric-map-filter-search{box-sizing:border-box;width:100%;margin-bottom:5px;padding:4px;color:var(--fg);background:var(--vscode-input-background,var(--bg));border:1px solid var(--line)}.metric-map-filter-objects{max-height:220px;overflow:auto}.metric-map-filter-objects label{padding:2px 0;overflow-wrap:anywhere}.metric-map-filter-actions{display:flex;justify-content:flex-end;margin-top:7px}
+.metric-map-filter{position:relative}.metric-map-filter[hidden]{display:none}.metric-map-filter>summary{list-style:none;cursor:pointer;border:1px solid var(--field-border);border-radius:4px;padding:3px 7px;white-space:nowrap;background:var(--field-bg);color:var(--fg)}.metric-map-filter>summary:hover{background:var(--hover)}.metric-map-filter>summary::-webkit-details-marker{display:none}.metric-map-filter-panel{position:absolute;z-index:5;top:calc(100% + 3px);left:0;width:280px;max-width:min(320px,90vw);padding:9px;background:var(--vscode-editorWidget-background,var(--bg));border:1px solid var(--line);box-shadow:0 5px 16px #0003}.metric-map-filter-types{display:flex;gap:9px;flex-wrap:wrap;margin-bottom:7px}.metric-map-filter label{display:flex;gap:5px;align-items:center;cursor:pointer}.metric-map-filter-search{box-sizing:border-box;width:100%;margin-bottom:5px;padding:4px;color:var(--fg);background:var(--vscode-input-background,var(--bg));border:1px solid var(--line)}.metric-map-filter-objects{max-height:220px;overflow:auto}.metric-map-filter-objects label{padding:2px 0;overflow-wrap:anywhere}.metric-map-filter-actions{display:flex;justify-content:flex-end;margin-top:7px}
 .metric-map-legend{display:flex;align-items:center;gap:5px;margin-left:auto;font-size:12px;color:var(--muted)}.metric-map-ramp{width:100px;height:9px;border-radius:3px;background:linear-gradient(90deg,var(--vscode-testing-iconPassed,var(--vscode-terminal-ansiGreen,#388a34)) 0 25%,var(--vscode-editorWarning-foreground,#bf8803) 25% 50%,var(--vscode-terminal-ansiRed,#e55320) 50% 75%,var(--vscode-errorForeground,#c72e0f) 75%)}
 .metric-map{position:relative;min-height:100%;background:var(--bg);font-size:12px}.metric-map canvas{position:absolute;inset:0;pointer-events:none}.metric-map-tile{position:absolute;z-index:1;display:flex;flex-direction:column;justify-content:space-between;gap:8px;padding:var(--map-tile-pad,8px);text-align:left;cursor:pointer;border:var(--map-line-width,1px) solid var(--line);border-radius:5px;color:var(--fg);font:inherit;overflow:hidden}.metric-map-tile:hover,.metric-map-tile:focus-visible{outline:var(--map-focus-width,2px) solid var(--vscode-focusBorder,#0a66c2);outline-offset:-2px}.metric-map-tile.sel{border:var(--map-focus-width,2px) solid var(--vscode-focusBorder,#0a66c2)}.metric-map-name{font-weight:600;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}.metric-map-number{font:700 1.4167em Consolas,monospace;align-self:flex-end}
 .metric-map-tile.compact{gap:2px;padding:var(--map-compact-pad,3px)}.metric-map-tile.compact .metric-map-name{display:block;white-space:nowrap;text-overflow:ellipsis}.metric-map-tile.micro .metric-map-name,.metric-map-tile.micro .metric-map-number{display:none}
@@ -909,26 +911,41 @@ function metricGrade(key,value){
 var metricView="table",metricMapKey="cyclomatic",metricMapZoom=1,metricMapZoomFrame=0,threeRequested=false,threeRenderer=null,packageMetrics=null;
 var metricMapTypes={CLAS:true,PROG:true,INTF:true},metricMapExcluded=new Set();
 function zoomFactorForWheel(deltaY){return deltaY<0?1.1:1/1.1;}
-function visiblePackageMetricRows(){
- return packageMetricRows().filter(function(row){return metricMapTypes[String(row.object_type||"").toUpperCase()]!==false&&!metricMapExcluded.has(String(row.object||""));});
+function visiblePackageMetricRows(applyTypeFilter=true){
+ return packageMetricRows().filter(function(row){return (!applyTypeFilter||metricMapTypes[String(row.object_type||"").toUpperCase()]!==false)&&!metricMapExcluded.has(String(row.object||""));});
 }
-function visiblePackageMetricTotals(){
- var rows=visiblePackageMetricRows(),all=(packageMetrics?.objects||[]).length;
+function visiblePackageMetricTotals(applyTypeFilter){
+ var rows=visiblePackageMetricRows(applyTypeFilter),all=(packageMetrics?.objects||[]).length;
  if(rows.length===all)return totals;
  var result={};["cyclomatic","loc","lloc","cloc","volume","effort","time_t","bugs"].forEach(function(key){
   result[key]=rows.reduce(function(sum,row){return sum+Number(row[key]||0);},0);
  });
  return result;
 }
+function packageObjectCheckbox(name,onChange){
+ var input=document.createElement("input");
+ input.type="checkbox";input.checked=!metricMapExcluded.has(name);
+ input.setAttribute("aria-label","Include "+name+" in metrics");
+ input.addEventListener("change",function(){
+  if(input.checked)metricMapExcluded.delete(name);else metricMapExcluded.add(name);
+  onChange();
+ });
+ return input;
+}
+function packageObjectsByName(data){
+ return [...(data?.objects||[])].sort(function(a,b){
+  return String(a.object||"").localeCompare(String(b.object||""),undefined,{sensitivity:"base"});
+ });
+}
 function updateMetricMapFilter(){
- var objects=packageMetrics?.objects||[],visible=visiblePackageMetricRows().length;
+ var objects=packageObjectsByName(packageMetrics),visible=visiblePackageMetricRows().length;
  document.getElementById("metric-map-filter-summary").textContent="Objects "+visible+"/"+objects.length;
  document.querySelectorAll("#metric-map-filter [data-metric-type]").forEach(function(input){input.checked=metricMapTypes[input.dataset.metricType]!==false;});
  var search=document.getElementById("metric-map-filter-search").value.trim().toUpperCase(),list=document.getElementById("metric-map-filter-objects");list.replaceChildren();
  objects.filter(function(object){return String(object.object||"").toUpperCase().includes(search);}).forEach(function(object){
-  var name=String(object.object||""),label=document.createElement("label"),input=document.createElement("input"),title=document.createElement("span");
-  input.type="checkbox";input.checked=!metricMapExcluded.has(name);input.setAttribute("aria-label","Show "+name);title.textContent=name+" · "+String(object.object_type||"").toUpperCase();
-  input.addEventListener("change",function(){if(input.checked)metricMapExcluded.delete(name);else metricMapExcluded.add(name);updateMetricMapFilter();if(metricView==="map")renderMetricMap();});
+  var name=String(object.object||""),label=document.createElement("label"),title=document.createElement("span");
+  var input=packageObjectCheckbox(name,function(){updateMetricMapFilter();if(metricView==="map")renderMetricMap();});
+  title.textContent=name+" · "+String(object.object_type||"").toUpperCase();
   label.append(input,title);list.appendChild(label);
  });
 }
@@ -1082,7 +1099,7 @@ function refreshMetricMapChoices(){
 }
 function updateMetricView(){
  var showing=mode==="metrics"&&(units.length>0||!!packageMetrics);
- if(packageMetrics&&metricView==="table")renderTotals(totals);
+ if(packageMetrics&&metricView==="table")renderTotals(visiblePackageMetricTotals(false));
  if((!showing||metricView!=="map")&&threeRenderer){threeRenderer.dispose();threeRenderer.forceContextLoss();threeRenderer=null;}
  document.getElementById("metric-map-controls").hidden=!showing;
  document.getElementById("metric-table").classList.toggle("active",metricView==="table");
@@ -1203,7 +1220,12 @@ function renderPackageTable(data) {
   var root = document.getElementById("root"); root.className = ""; root.innerHTML = "";
   var section = document.createElement("section"); section.className = "section";
   var heading = document.createElement("h3"); heading.className = "package-heading";
-  var label = document.createElement("span"); label.textContent = "Objects (" + (data.objects || []).length + ")"; heading.appendChild(label);
+  var objects = packageObjectsByName(data), label = document.createElement("span");
+  function updateObjectCount() {
+    var included = objects.filter(function (object) { return !metricMapExcluded.has(String(object.object || "")); }).length;
+    label.textContent = "Objects (" + (included === objects.length ? included : included + "/" + objects.length) + ")";
+  }
+  updateObjectCount(); heading.appendChild(label);
   var toggle = document.createElement("button"); toggle.type = "button"; toggle.textContent = "Expand all";
   toggle.setAttribute("aria-label", "Expand all objects"); heading.appendChild(toggle); section.appendChild(heading);
   var scroll = document.createElement("div"); scroll.className = "scroll";
@@ -1220,12 +1242,19 @@ function renderPackageTable(data) {
     blocks.forEach(function (block) { block.open = open; });
     updateToggle();
   };
-  (data.objects || []).forEach(function (object) {
+  objects.forEach(function (object) {
     var block = document.createElement("details"); block.className = "class-group";
     block.dataset.object=String(object.object||"");
     blocks.push(block); block.addEventListener("toggle", updateToggle);
     var summary = document.createElement("summary");
-    summary.textContent = String(object.object || "") + " · " + String(object.object_type || "").toUpperCase();
+    var input = packageObjectCheckbox(block.dataset.object, function () {
+      updateObjectCount();
+      renderTotals(visiblePackageMetricTotals(false));
+      updateMetricMapFilter();
+    });
+    input.className = "package-object-checkbox";
+    summary.appendChild(input);
+    summary.appendChild(document.createTextNode(block.dataset.object + " · " + String(object.object_type || "").toUpperCase()));
     var caption = document.createElement("span"); caption.className = "class-caption";
     caption.textContent = "CC " + object.cyclomatic + " · LOC " + object.loc;
     summary.appendChild(caption); block.appendChild(summary);

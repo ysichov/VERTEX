@@ -28,12 +28,21 @@ function fixture(){
   setAttribute(){}
   querySelector(){return body;}
  }
- const body=new Element(),table=new Element(),ids=Object.fromEntries(['from','to','month','author','error','folder','filters','refresh','current-branch','push-open'].map(k=>[k,new Element()]));
+ const body=new Element(),table=new Element(),ids=Object.fromEntries(['from','to','month','author','error','folder','filters','refresh','current-branch','push-open','pr-open'].map(k=>[k,new Element()]));
  const listeners=[];receive=e=>listeners.forEach(fn=>fn(e));
   vm.runInNewContext(html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1],{document:{getElementById:id=>ids[id],querySelector:()=>table,createElement:()=>new Element()},window:{addEventListener(name,fn){listeners.push(fn);}},setTimeout:()=>0,clearTimeout(){},acquireVsCodeApi:()=>({postMessage(){}}),Option:function(text,value){this.text=text;this.value=value;}});
  receive({data:{folder:'.',commits:[{short:'c',date:'2024-03-01T00:00:00+02:00'},{short:'b',date:'2024-02-29T23:59:59-08:00'},{short:'a',date:'2024-02-01T00:00:00Z'}]}});
  close();return {ids,body,receive};
 }
+test('history hides Push and shows PR when branch availability changes',()=>{
+ const {ids,receive}=fixture();
+ receive({data:{folder:'.',commits:[],reviewActions:{push:true,pr:false}}});
+ assert.equal(ids['push-open'].hidden,false);
+ assert.equal(ids['pr-open'].hidden,true);
+ receive({data:{folder:'.',commits:[],reviewActions:{push:false,pr:true}}});
+ assert.equal(ids['push-open'].hidden,true);
+ assert.equal(ids['pr-open'].hidden,false);
+});
 test('history numbers, inclusive dates, leap month and validation',()=>{
  const {ids,body}=fixture();
  assert.deepEqual(body.children.slice(1).map(r=>r.children[0].textContent),[3,2,1]);
@@ -177,6 +186,16 @@ test('Git History offers the Uncommitted changes row only when the folder has ch
  fs.writeFileSync(path.join(folder,'a.txt'),'changed');receive({action:'ready'});assert.equal((await next()).dirty,true);
  assert.match(html,/if\(dirty\)\{/);assert.match(html,/<button id="refresh" title="Refresh Git history"[^>]*>↻<\/button>/);
  fs.writeFileSync(path.join(folder,'a.txt'),'base');receive({action:'refresh'});assert.equal((await next()).dirty,false);
+ const remote=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-history-remote-'));
+ t.after(()=>fs.rmSync(remote,{recursive:true,force:true}));
+ git('init','--bare',remote);git('remote','add','origin',remote);
+ receive({action:'refresh'});
+ assert.deepEqual((await next()).reviewActions,{push:true,pr:false});
+ git('push','--set-upstream','origin','HEAD');
+ receive({action:'refresh'});
+ assert.deepEqual((await next()).reviewActions,{push:false,pr:false});
+ assert.match(html,/if\(m\.pushDone\)vscode\.postMessage\(\{action:"refresh"\}\)/);
+ assert.match(html,/getElementById\("push-open"\)\.hidden=!m\.reviewActions\?\.push/);
 });
 
 test("review snapshot names generated files and leaves their diff out", () => {

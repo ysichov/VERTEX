@@ -25,7 +25,7 @@
     "codex",
     "reviewer"
   ],
-  "version": "0.9.131",
+  "version": "0.9.132",
   "publisher": "YuriiSychov",
   "engines": {
     "vscode": "^1.85.0"
@@ -1455,7 +1455,7 @@
         },
         {
           "command": "vertex.goToClassMethod",
-          "when": "resourceScheme == vertex-sap && editorLangId == abap"
+          "when": "editorLangId == abap && (resourceScheme == vertex-sap || resourceScheme == file || resourceScheme == untitled)"
         },
         {
           "command": "vertex.abapDocumentation",
@@ -1546,12 +1546,12 @@
       {
         "command": "vertex.goToClassMethod",
         "key": "f12",
-        "when": "resourceScheme == vertex-sap && editorLangId == abap"
+        "when": "editorLangId == abap && (resourceScheme == vertex-sap || resourceScheme == file || resourceScheme == untitled)"
       },
       {
         "command": "vertex.navigateBack",
         "key": "alt+left",
-        "when": "resourceScheme == vertex-sap"
+        "when": "editorLangId == abap && (resourceScheme == vertex-sap || resourceScheme == file || resourceScheme == untitled)"
       },
       {
         "command": "vertex.debugInto",

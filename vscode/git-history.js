@@ -230,7 +230,7 @@ async function openCommitReview(vscode, folder, commit) {
     if (event.webviewPanel.active) { reviewSnapshots.delete(panel); if(snapshot)reviewSnapshots.set(panel, snapshot); }
   });
   const render = () => { panel.webview.html = review.filesReviewHtml(files, { readonly: { title: title + (working ? "" : " · " + (commit.subject || "")),
-    commit: working && changes.length > 0, refresh: working, hidden: working ? { exts: hiddenExts(), count: hiddenCount(), shown: showHidden.get(folder) === true } : null, subtitle: working ? folder + " · HEAD → working folder (including staged and untracked files)" : [commit.author, formatDate(commit.date), commit.hash].filter(Boolean).join(" · ") } }); };
+    commit: working && changes.length > 0, refresh: working, hidden: working ? { exts: hiddenExts(), count: hiddenCount(), shown: showHidden.get(folder) === true } : null, subtitle: working ? folder : [commit.author, formatDate(commit.date), commit.hash].filter(Boolean).join(" · ") } }); };
   render();
   const name = working ? "uncommitted changes" : "commit " + commit.short;
   let commitBusy=false, committed=false;
@@ -257,13 +257,19 @@ async function openCommitReview(vscode, folder, commit) {
       return;
     }
     if(message?.action==="fileView"){await review.sendFileView(panel,message,files.find(f=>f.id===message.file),true);return;}
-    if(working && ["loadBranches","switchBranch","preparePR","openPR","generatePR"].includes(message?.action)){
-      const kind=message.action==="loadBranches"||message.action==="switchBranch"?"branchError":"prError";
+    if(working && ["loadBranches","switchBranch","deleteBranch","preparePR","openPR","generatePR"].includes(message?.action)){
+      const kind=message.action.endsWith("PR")?"prError":"branchError";
       if(commitBusy){await panel.webview.postMessage({[kind]:"Another Git operation is running. Try again when it finishes."});return;}
       commitBusy=true;
       try{
         const helper=require("./git-branches");
-        if(message.action==="loadBranches")await panel.webview.postMessage({branchInfo:await helper.info(folder)});
+        if(message.action==="loadBranches"){
+          const [branchInfo,reviewActions]=await Promise.all([helper.info(folder),helper.reviewActions(folder)]);
+          await panel.webview.postMessage({branchInfo,reviewActions});
+        }
+        else if(message.action==="deleteBranch"){
+          await panel.webview.postMessage({branchInfo:await helper.deleteBranch(folder,message),branchDeleted:message.branch});
+        }
         else if(message.action==="switchBranch"){
           await helper.switchBranch(folder,message);
           changes=await readWorkingChanges(folder);expectedHead=(await git(folder,["rev-parse","HEAD"])).trim();files=makeFiles(visible());snapshot=visible().length?reviewSnapshot(visible(),title,folder):null;
@@ -378,6 +384,7 @@ th,td{text-align:left;padding:3px 8px;border-bottom:1px solid var(--vscode-panel
 th{position:sticky;top:0;background:var(--vscode-editor-background);color:var(--vscode-descriptionForeground);font-weight:600}
 tr:hover td{background:var(--vscode-list-hoverBackground)}
 td.hash{font-family:var(--vscode-editor-font-family);white-space:nowrap}td.hash a{color:var(--vscode-textLink-foreground);cursor:pointer;text-decoration:none}td.hash a:hover{color:var(--vscode-textLink-activeForeground);text-decoration:underline}td.date{white-space:nowrap}
+td.hash.uncommitted a,td.hash.uncommitted a:hover{color:var(--vscode-gitDecoration-addedResourceForeground,var(--vscode-charts-green,var(--vscode-foreground)));font-weight:600}
 .unpushed-marker{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--vscode-charts-blue);margin-right:6px;vertical-align:middle}
 .branch-label{display:inline-block;margin-left:6px;padding:1px 5px;border:1px solid var(--vscode-panel-border);border-radius:5px;color:var(--vscode-descriptionForeground);font-family:var(--vscode-font-family);font-size:.85em}
 .branch-label.current{color:var(--vscode-charts-blue);border-color:var(--vscode-charts-blue)}
@@ -386,7 +393,7 @@ ${require("./code-review").OPERATION_STATUS_CSS}
 ${gitDialogs.css}
 ${require("./task-visual").css}
 </style></head><body>
-<header class="history-head"><h1>Git History</h1><span id="current-branch"></span><button id="refresh" title="Refresh Git history" aria-label="Refresh Git history">↻</button><button id="push-open" class="neutral" title="Push committed changes to a remote">Push…</button><button id="pr-open" class="neutral" title="Open GitHub pull request creation">PR…</button></header><div id="folder"></div><div id="error" role="alert"></div>
+<header class="history-head"><h1>Git History</h1><span id="current-branch"></span><button id="refresh" title="Refresh Git history" aria-label="Refresh Git history">↻</button><button id="push-open" class="neutral" hidden title="Push committed changes to a remote">Push…</button><button id="pr-open" class="neutral" hidden title="Open GitHub pull request creation">PR…</button></header><div id="folder"></div><div id="error" role="alert"></div>
 <div id="filters" hidden><label>From <input id="from" placeholder="dd-mm-yyyy" aria-label="From date, dd-mm-yyyy" maxlength="10"></label><label>To <input id="to" placeholder="dd-mm-yyyy" aria-label="To date, dd-mm-yyyy" maxlength="10"></label><label>Month <select id="month"><option value="">Last 10 commits</option></select></label><label>Author <select id="author"><option value="">All authors</option></select></label></div>
 <table hidden><thead><tr><th>#</th><th>Commit</th><th>Date</th><th>Author</th><th>Message</th></tr></thead><tbody></tbody></table>
 ${gitDialogs.html}
@@ -407,7 +414,7 @@ function parseDate(input){
 function render(){
   const table=document.querySelector("table"),body=table.querySelector("tbody");body.replaceChildren();
   if(dirty){const row=document.createElement("tr"),cell=document.createElement("td"),link=document.createElement("a");
-  cell.colSpan=5;cell.className="hash";link.textContent="Uncommitted changes";link.tabIndex=0;link.title="Review staged, unstaged and untracked changes";
+  cell.colSpan=5;cell.className="hash uncommitted";link.textContent="Uncommitted changes";link.tabIndex=0;link.title="Review staged, unstaged and untracked changes";
   const go=()=>vscode.postMessage({action:"commit",commit:{working:true}});
   link.onclick=go;link.onkeydown=e=>{if(e.key==="Enter")go();};cell.appendChild(link);row.appendChild(cell);body.appendChild(row);}
   const start=parseDate(from),end=parseDate(to);
@@ -462,6 +469,8 @@ window.addEventListener("message",e=>{
   dirty=m.dirty!==false;
   currentBranch=m.branch||"";
   document.getElementById("current-branch").textContent=currentBranch?"Branch: "+currentBranch:"Detached HEAD";
+  document.getElementById("push-open").hidden=!m.reviewActions?.push;
+  document.getElementById("pr-open").hidden=!m.reviewActions?.pr;
   document.getElementById("push-open").title=currentBranch?"Push branch "+currentBranch+" to a remote":"Push requires a named branch";
   commits=(m.commits||[]).map((c,i)=>({...c,number:c.number ?? m.commits.length-i}));
   document.querySelector("table").hidden=!m.commits;
@@ -518,13 +527,14 @@ function open(vscode, folder) {
     lastFilter = filter;
     const id = ++refreshId, folder = shown;
     try {
-      const commits = await readCommits(folder, filter);
-      // The Uncommitted changes row is offered only when the folder has some.
-      let dirty = true;
-      try { dirty = (await git(folder, ["status", "--porcelain", "--untracked-files=normal", "--", "."])).trim() !== ""; } catch (_) {}
-      if (id === refreshId && folder === shown) await panel?.webview.postMessage({ folder, commits, dirty, branch: commits.branch, months: commits.months, authors: commits.authors });
+      const [commits, dirty, reviewActions] = await Promise.all([
+        readCommits(folder, filter),
+        git(folder, ["status", "--porcelain", "--untracked-files=normal", "--", "."]).then(status => Boolean(status.trim()), () => true),
+        require("./git-branches").reviewActions(folder)
+      ]);
+      if (id === refreshId && folder === shown) await panel?.webview.postMessage({ folder, commits, dirty, reviewActions, branch: commits.branch, months: commits.months, authors: commits.authors });
     }
-    catch (error) { await panel?.webview.postMessage({ folder: shown, error: error.message }); }
+    catch (error) { if (id === refreshId && folder === shown) await panel?.webview.postMessage({ folder, error: error.message }); }
   };
   if (panel) { panel.reveal(vscode.ViewColumn.Beside, false); return refresh(); }
   panel = vscode.window.createWebviewPanel("vertex.gitHistory", "VERTEX: Git History", vscode.ViewColumn.Beside,

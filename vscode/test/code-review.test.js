@@ -101,8 +101,14 @@ test('commit header preserves small charges, zero and unavailable prices',()=>{
 test('review tree nests folders and binary files have no text counters',()=>{
  const review=require('../code-review');const files=['README.md','INSTALL.md','docs/nested/index.html'].map((path,i)=>({id:'f'+i,path,label:path.split('/').at(-1),kind:'new',after:'x',parts:review.hunks('','x')}));
  files.push({id:'b',path:'docs/file.jar',label:'file.jar',binary:true,parts:[],after:''});
- const html=review.filesReviewHtml(files,{readonly:{title:'Changes',commit:true,refresh:true}});
- assert.ok(html.indexOf('id="askall"')<html.indexOf('id="commit-open"'));assert.ok(html.indexOf('id="commit-open"')<html.indexOf('id="push-open"'));
+ const html=review.filesReviewHtml(files,{readonly:{title:'Changes',commit:true,refresh:true,subtitle:'C:/repos/project',hidden:{count:2,exts:['md','log']}}});
+ assert.match(html,/<div class="review-heading"><span class="muted">C:\/repos\/project<\/span><\/div>/);
+ assert.match(html,/id="branch-menu"[^>]*role="menu"[^>]* hidden><button[^>]*id="branch-new"[^>]*>New branch…<\/button><button[^>]*id="branch-delete" role="menuitem" disabled hidden/);
+ assert.match(html,/<div class="review-ai-actions"><button id="askall"[^>]*>ASK AI<\/button><button[^>]*>ASK Jev<\/button><\/div>/);
+ assert.ok(html.indexOf('id="commit-open"')<html.indexOf('id="push-open"'));
+ assert.ok(html.indexOf('id="pr-open"')<html.indexOf('class="review-ai-actions"'));
+ assert.match(html,/data-view="full"[^>]*>Full<\/button><\/span><span class="file-view-status[^>]*><\/span><button[^>]*data-review-wrap/);
+ assert.match(html,/<nav class="review-tree"[^>]*><div class="tree-total"[^>]*>[^]*?<\/div><button[^>]*id="hidden-files"/);
  assert.match(html,/<nav class="review-tree"/);assert.doesNotMatch(html,/<table class="ave groups"/);assert.match(html,/<summary>docs<\/summary>[\s\S]*?<summary>nested<\/summary>/);
  const row=html.match(/<div class="tree-file">(?:<input[^>]*>)?<button[^>]*data-open="b"[\s\S]*?<\/div>/)[0];assert.match(row,/>Binary<\/span>/);assert.doesNotMatch(row,/tree-count/);
  assert.match(html,/function selectFile/);assert.match(html,/grid-template-columns:var\(--tree-width,minmax/);assert.match(html,/id="tree-split"/);assert.match(html,/border-radius:3px;color:white;cursor:pointer/);

@@ -1,3 +1,25 @@
+## Prepare VSIX 0.9.132
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
+## Restore sidebar startup after the review prompt menu change
+
+The shared prompt bar now carries its own context-menu initializer. The sidebar embeds it before sending its ready message, so depending on a Git Review global prevented the project name and Git button from loading. Embedded review drafts now listen to the dropdown's change event.
+
+## Track Git action availability in the working changes review
+
+The review checks local remote-tracking refs after loading, switching branches, committing and pushing. PR drafts compare the published source and base refs, and opening the GitHub comparison verifies that the source branch still exists remotely.
+
+## Add object checkboxes to package metrics
+
+Table and Visual share the existing object exclusion set. The table keeps excluded rows available for re-selection and recalculates its totals from the included objects. Visual retains its own object-type filters. The regression test covers excluding, restoring and clearing every object.
+
+## Add class boundaries to the VS Code symbol tree
+
+The existing document symbol provider emits a jump target for the implementation header and labels each ENDCLASS by the block it closes. The outline test checks the new line targets and the existing method jumps.
+
+Local editor navigation now shares the SAP editor's structural jumps and same-file declaration lookup. The local resolver decodes abapGit namespace filenames before opening the abaplint registry and uses the available source files for symbol lookups. A standalone namespaced class test covers the editor command, native definition, implementation, type, references and navigation back.
+
 ## Build the SAP authentication layer on first use, and register the panel before the rest
 
 The chat panel was registered at the end of activate(), roughly 880 lines after the point where all of its arguments existed, and VS Code resolves no webview until activate() returns. Everything registered in between was a wait before the folder name and the GIT button appeared. The register call now sits immediately after tools = mcp.create(...), the first point where active, chatTools, tools, toolsContextState, debugContextForChat and chatMcp are all defined; the debug, run and window registrations follow it.

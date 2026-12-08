@@ -7,6 +7,7 @@ function host(savedState = {}, authOverride, repositoryRead) {
   const clients = [], explained = [], repositoryApis = [];
   class ADTClient { async dispose() { this.disposed = (this.disposed || 0) + 1; } }
   const commands = new Map(), documents = [], writes = [], diffs = [], prompts = [], errors = [], panels = [], definitions = [], hovers = [], typeDefinitions = [], selectionListeners = [], symbols = [], breakpointListeners = [];
+  const implementations = [];
   const nativePoints = [], removedNative = [];
   let pointSequence = 0;
   const unitRuns = [], testRuns = [], testItems = new Map();
@@ -41,7 +42,11 @@ function host(savedState = {}, authOverride, repositoryRead) {
     FileType: { File: 1 }, FileChangeType: { Changed: 1 },
     FileSystemError: { FileNotFound: () => Error('not found'), Unavailable: text => Object.assign(Error(text), { code: "Unavailable" }), NoPermissions: text => Error(text) },
     Hover: class { constructor(contents, range) { this.contents = contents; this.range = range; } },
-    Range: class { constructor(start, end) { if (!start || start.line === undefined || !end || end.line === undefined) { throw new Error("Invalid arguments"); } this.start = start; this.end = end; } },
+    Range: class { constructor(start, end, endLine, endColumn) {
+      this.start = typeof start === "number" ? { line: start, character: end } : start;
+      this.end = typeof start === "number" ? { line: endLine, character: endColumn } : end;
+      if (this.start?.line === undefined || this.end?.line === undefined) throw new Error("Invalid arguments");
+    } },
     WorkspaceEdit: class { constructor() { this.replaced = []; } replace(uri, range, text) { this.replaced.push({ uri, text }); } },
     ConfigurationTarget: { Global: 1 },
     Location: class { constructor(uri, at) { this.uri = uri; this.range = at.start ? at : new vscode.Range(at, at); } },
@@ -98,6 +103,7 @@ function host(savedState = {}, authOverride, repositoryRead) {
     },
     languages: { setTextDocumentLanguage: async doc => doc,
       registerDefinitionProvider: (selector, provider) => { definitions.push({ selector, provider }); return { dispose() {} }; },
+      registerImplementationProvider: (selector, provider) => { implementations.push({ selector, provider }); return { dispose() {} }; },
       registerHoverProvider: (selector, provider) => { hovers.push({ selector, provider }); return { dispose() {} }; },
       registerTypeDefinitionProvider: (selector, provider) => { typeDefinitions.push({ selector, provider }); return { dispose() {} }; },
       createDiagnosticCollection: () => ({ set: (uri, items) => problems.set(uri.toString(), items), delete: uri => problems.delete(uri.toString()), dispose() {} }),
@@ -136,7 +142,7 @@ function host(savedState = {}, authOverride, repositoryRead) {
       explain: (system, error) => { explained.push({ system, error }); return error.message === "401" ? "401 ? Password refused. Forget credentials and try again." : error.message; } }
   });
   return { tools, commands, usedAsks, docAsks, references, warnings, setUsedResult: value => { usedResult = value; }, setActive: editor => { vscode.window.activeTextEditor = editor; }, atcRuns, problems, infos, setAtcResult: value => { atcResult = value; }, unitRuns, testRuns, setUnitResult: value => { unitResult = value; }, documents, writes, diffs, prompts, errors, api, panels, definitions, hovers, typeDefinitions, selectionListeners, symbols,
-    clients, explained, repositoryApis, context, baseSystem, setSystems: value => { current = value; },
+    implementations, clients, explained, repositoryApis, context, baseSystem, setSystems: value => { current = value; },
     switchSystem: value => { selectedSystem = value; if (!current.some(s => s.name === value)) current.push({ ...baseSystem, name: value }); }, mutate: () => { mutateDuringConfirmation = true; },
     fireBreakpoints: change => breakpointListeners.forEach(fn => fn(change)), nativePoints, removedNative, savedState,
     writeFile: (uri, source) => fileProvider.writeFile(uri, Buffer.from(source)),
@@ -655,6 +661,42 @@ test("NEW on a class opens its constructor", async () => {
   assert.match(h.documents.at(-1).uri.toString(), /\/CLAS\/ZCL_OTHER\.abap$/);
   assert.equal(h.documents.at(-1).selection.start.line, 7);
 });
+test("a standalone namespaced ABAP class uses SAP-style method and block navigation", async () => {
+  const h = host();
+  const source = ["CLASS /clin/cl_request DEFINITION", "  PUBLIC.", "  PUBLIC SECTION.",
+    "    TYPES ty_count TYPE i.", "    CLASS-METHODS parse_filters IMPORTING iv_count TYPE ty_count.", "ENDCLASS.",
+    "CLASS /clin/cl_request IMPLEMENTATION.", "  METHOD parse_filters.", "    DATA lv_count TYPE ty_count.",
+    "    lv_count = iv_count.", "  ENDMETHOD.", "ENDCLASS."].join("\n");
+  const document = { languageId: "abap", getText: () => source, uri: { scheme: "file",
+    fsPath: "C:/standalone/#clin#cl_request.clas.abap", toString: () => "file:///C:/standalone/%23clin%23cl_request.clas.abap" } };
+  const editor = { document, selection: { active: { line: 4, character: 20 } } };
+  h.setActive(editor);
+  const definition = h.definitions[0].provider.provideDefinition;
+  const targetLine = async (line, character) => (await definition(document, { line, character })).range.start.line;
+  assert.equal(await targetLine(4, 20), 7);
+  assert.equal(await targetLine(7, 10), 4);
+  assert.equal(await targetLine(0, 10), 6);
+  assert.equal(await targetLine(6, 2), 11);
+  const implementation = await h.implementations[0].provider.provideImplementation(document, { line: 4, character: 20 });
+  assert.equal(implementation.range.start.line, 7);
+  const type = await h.typeDefinitions[0].provider.provideTypeDefinition(document, { line: 9, character: 6 });
+  assert.equal(type?.range.start.line, 3);
+  const references = await h.references[0].provideReferences(document, { line: 9, character: 6 });
+  assert.ok(references.some(result => result.range.start.line === 9));
+  await h.commands.get("vertex.goToClassMethod")();
+  assert.equal(editor.selection.start.line, 7);
+  await h.commands.get("vertex.navigateBack")();
+  assert.equal(editor.selection.start.line, 4);
+  const [onSelection] = h.selectionListeners;
+  const mouse = selection => onSelection({ textEditor: editor, selections: [selection], kind: 2 });
+  mouse({ isEmpty: true, active: { line: 4, character: 20 } });
+  document.getText = selection => selection ? "parse_filters" : source;
+  mouse({ isEmpty: false, active: { line: 4, character: 31 } });
+  for (let wait = 0; editor.selection.start.line !== 7 && wait < 20; wait++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(editor.selection.start.line, 7);
+});
 test("outline: a class is its sections and methods, each method at its implementation", async () => {
   const h = host();
   const source = ["CLASS zcl_popup DEFINITION PUBLIC.", "  PUBLIC SECTION.", "    METHODS: constructor IMPORTING iv TYPE i,",
@@ -664,7 +706,10 @@ test("outline: a class is its sections and methods, each method at its implement
   const flat = items => items.map(item => [item.name, item.selectionRange.start.line, flat(item.children)]);
   assert.equal(JSON.stringify(flat(tree)), JSON.stringify([["zcl_popup", 0, [
     ["PUBLIC SECTION", 1, [["constructor", 8, []], ["show", 10, []]]],
-    ["PRIVATE SECTION", 4, [["build", 12, []]]]]]]));
+    ["PRIVATE SECTION", 4, [["build", 12, []]]],
+    ["ENDCLASS (definition)", 6, []],
+    ["IMPLEMENTATION", 7, []],
+    ["ENDCLASS (implementation)", 14, []]]]]));
   assert.equal(tree[0].range.end.line, 14);
 });
 test("outline: a program is its events, forms, modules and local classes", async () => {

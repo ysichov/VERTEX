@@ -1721,13 +1721,14 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       if (hit && !noBlock.test(lines[index])) owner = hit[1].replace(/\.$/, "").toUpperCase();
     }
     if (!owner) return undefined;
-    const kind = anchor.implementation ? "DEFINITION" : "IMPLEMENTATION";
+    const wantedImplementation = anchor.call || !anchor.implementation;
+    const kind = wantedImplementation ? "IMPLEMENTATION" : "DEFINITION";
     const start = lines.findIndex(text => new RegExp("^\\s*CLASS\\s+" + owner.replace(/[/$]/g, "\\$&") + "\\s+" + kind + "\\b", "i").test(text) && !noBlock.test(text));
     if (start < 0) return undefined;
     let end = start;
     while (end < lines.length && !/^\s*ENDCLASS\b/i.test(lines[end])) end++;
-    const found = require("./value-origin-open").methodLine(lines.slice(start, end + 1).join("\n"), anchor.name, !anchor.implementation);
-    if (found < 0) return undefined;
+    const found = require("./value-origin-open").methodLine(lines.slice(start, end + 1).join("\n"), anchor.name, wantedImplementation);
+    if (found < 0 || start + found === at.line) return undefined;
     const line = start + found, column = lines[line].toUpperCase().indexOf(anchor.name);
     return { document, target: location(document.uri, line, Math.max(0, column), anchor.name.length) };
   }
@@ -1852,12 +1853,21 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
   }
   // QUIET is a double-click: a word SAP knows nothing about - a keyword - is
   // simply selected, not answered with a message.
+  async function localNavigation(document, at, branches) {
+    const anchor = methodAnchor(document, at);
+    return await structuralTarget(document, at, branches)
+      || ownDeclaration(document, at)
+      || (anchor && localMethodCounterpart(document, at, anchor))
+      || await require("./local-navigation").resolve(vscode, document, at);
+  }
+  const navigationDocuments = [{ scheme: "vertex-sap", language: "abap" }, { scheme: "vertex-source", language: "abap" },
+    { scheme: "file", language: "abap" }, { scheme: "untitled", language: "abap" }];
   async function goToClassMethod(chosenEditor, chosenPosition, quiet) {
     const editor = chosenEditor || vscode.window.activeTextEditor;
     const at = chosenPosition || (editor && editor.selection && editor.selection.active);
     if (!editor || !at) { return; }
     if (require("./local-analysis").isLocalAbap(editor.document)) {
-      const result = await require("./local-navigation").resolve(vscode, editor.document, at);
+      const result = await localNavigation(editor.document, at, !quiet);
       if (result) await moveTo(editor, result);
       else if (!quiet) vscode.window.showInformationMessage("VERTEX: no local definition found at the cursor.");
       return;
@@ -1955,7 +1965,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     // A plain tree first; VS Code's ranges are immutable, so they are made last.
     const node = (name, detail, kind, start, end) => ({ name, detail, kind, start, end, at: start, children: [] });
     const result = [], classes = new Map();
-    let owner, section, block, event;
+    let owner, section, block, event, inImplementation;
     const closeEvent = line => { if (event) { event.end = Math.max(event.start, line - 1); event = undefined; } };
     for (const statement of abapStatements(source)) {
       const text = statement.text.replace(/\.$/, "");
@@ -1966,6 +1976,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         const key = hit[1].toUpperCase();
         owner = classes.get(key);
         if (!owner) { owner = { item: node(hit[1], "", kinds.Class, statement.start, statement.end), methods: new Map() }; classes.set(key, owner); result.push(owner.item); }
+        inImplementation = false;
         section = undefined; continue;
       }
       if ((hit = /^INTERFACE\s+([\w/]+)(.*)$/i.exec(text))) {
@@ -1979,9 +1990,15 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         const key = hit[1].toUpperCase();
         owner = classes.get(key);
         if (!owner) { owner = { item: node(hit[1], "", kinds.Class, statement.start, statement.end), methods: new Map() }; classes.set(key, owner); result.push(owner.item); }
+        inImplementation = true;
+        owner.item.children.push(node("IMPLEMENTATION", "", kinds.Namespace, statement.start, statement.end));
         section = undefined; continue;
       }
       if (owner && /^END(?:CLASS|INTERFACE)$/i.test(text)) {
+        if (/^ENDCLASS$/i.test(text)) {
+          const label = inImplementation ? "ENDCLASS (implementation)" : "ENDCLASS (definition)";
+          owner.item.children.push(node(label, "", kinds.Namespace, statement.start, statement.end));
+        }
         owner.item.end = Math.max(owner.item.end, statement.end); owner = undefined; section = undefined; continue;
       }
       if (owner && (hit = /^(PUBLIC|PROTECTED|PRIVATE)\s+SECTION$/i.exec(text))) {
@@ -2038,14 +2055,16 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
   }
   if (vscode.languages && typeof vscode.languages.registerDocumentSymbolProvider === "function") {
     context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider(
-      [{ scheme: "vertex-sap", language: "abap" }, { scheme: "vertex-source", language: "abap" },
-        { scheme: "file", language: "abap" }, { scheme: "untitled", language: "abap" }],
+      navigationDocuments,
       { provideDocumentSymbols: document => outline(document.getText()) }));
   }
   if (vscode.languages && typeof vscode.languages.registerDefinitionProvider === "function") {
     context.subscriptions.push(vscode.languages.registerDefinitionProvider(
-      [{ scheme: "vertex-sap", language: "abap" }, { scheme: "vertex-source", language: "abap" }], {
+      navigationDocuments, {
         async provideDefinition(document, at) {
+          if (require("./local-analysis").isLocalAbap(document)) {
+            return (await localNavigation(document, at, true))?.target;
+          }
           const result = await structuralTarget(document, at, true) || await methodCounterpart(document, at)
             || await externalCallTarget(document, at);
           const resolved = result?.interfaceDispatch ? await adtImplementation(document, at)
@@ -2053,6 +2072,20 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
           return resolved && resolved.target;
         }
       }));
+  }
+  if (vscode.languages?.registerImplementationProvider) {
+    context.subscriptions.push(vscode.languages.registerImplementationProvider(navigationDocuments, {
+      async provideImplementation(document, at) {
+        const anchor = methodAnchor(document, at);
+        if (require("./local-analysis").isLocalAbap(document)) {
+          const sameFile = anchor && (!anchor.implementation || anchor.call) && localMethodCounterpart(document, at, anchor);
+          return sameFile?.target || await require("./local-navigation").locations(vscode, document, at, "implementation");
+        }
+        const sameFile = anchor && (!anchor.implementation || anchor.call) && await methodCounterpart(document, at);
+        const external = sameFile || await externalCallTarget(document, at);
+        return (external?.interfaceDispatch ? await adtImplementation(document, at) : external)?.target;
+      }
+    }));
   }
   // Go to Type Definition: the type SAP's element info names for the value (abapType), opened where it is declared.
   // The owner of a type written OWNER=>TYPE is read through ADT; the TYPES statement in it is found by abaplint's
@@ -2085,9 +2118,14 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
   }
   if (vscode.languages && typeof vscode.languages.registerTypeDefinitionProvider === "function") {
     context.subscriptions.push(vscode.languages.registerTypeDefinitionProvider(
-      [{ scheme: "vertex-sap", language: "abap" }, { scheme: "vertex-source", language: "abap" }], {
+      navigationDocuments, {
         async provideTypeDefinition(document, at) {
-          try { return await typeDefinition(document, at); }
+          try {
+            if (require("./local-analysis").isLocalAbap(document)) {
+              return await require("./local-navigation").typeLocation(vscode, document, at, wordAt(document, at));
+            }
+            return await typeDefinition(document, at);
+          }
           catch (error) {
             if (error && error.err === 400) { return undefined; }
             // VS Code drops a provider's error in silence: said in a message instead.
@@ -2524,8 +2562,11 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
   }
   if (vscode.languages && typeof vscode.languages.registerReferenceProvider === "function") {
     context.subscriptions.push(vscode.languages.registerReferenceProvider(
-      [{ scheme: "vertex-sap", language: "abap" }, { scheme: "vertex-source", language: "abap" }], {
+      navigationDocuments, {
         async provideReferences(document, at) {
+          if (require("./local-analysis").isLocalAbap(document)) {
+            return require("./local-navigation").locations(vscode, document, at, "references");
+          }
           try { return await referencesAt(document, at); }
           catch (error) { vscode.window.showErrorMessage("VERTEX: where-used: " + String(error.message || error).slice(0, 3000)); throw error; }
         }

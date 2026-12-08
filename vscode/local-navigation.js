@@ -28,7 +28,9 @@ async function sourcesFor(vscode, document) {
   // A file outside the workspace: its neighbours on disk.
   if (document.uri.scheme === "file" && document.uri.fsPath && fs.existsSync(document.uri.fsPath)) {
     const dir = path.dirname(document.uri.fsPath);
-    for (const item of fs.readdirSync(dir)) await add({ scheme: "file", fsPath: path.join(dir, item), toString: () => "file:///" + path.join(dir, item) });
+    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (item.isFile() && /\.(?:abap|xml)$/i.test(item.name)) await add(vscode.Uri.file(path.join(dir, item.name)));
+    }
   }
   return found;
 }
@@ -123,11 +125,41 @@ async function resolveSource(vscode, document, position, objectType, objectName)
   return { document, target: new vscode.Location(document.uri, range) };
 }
 
-function register(vscode, context) {
-  if (!vscode.languages?.registerDefinitionProvider) { return; }
-  context.subscriptions.push(vscode.languages.registerDefinitionProvider(
-    [{ scheme: "file", language: "abap" }, { scheme: "untitled", language: "abap" }],
-    { provideDefinition: async (document, position) => (await resolve(vscode, document, position))?.target }));
+async function locations(vscode, document, position, kind) {
+  if (!local.sourceObject(document)) return [];
+  const sources = await sourcesFor(vscode, document);
+  const server = new (require("@abaplint/core").LanguageServer)(registryFor(sources));
+  const name = path.basename(document.uri.fsPath || document.uri.path || "").toLowerCase();
+  return server[kind]({ textDocument: { uri: name }, position: { line: position.line, character: position.character } })
+    .flatMap(({ uri, range: { start, end } }) => {
+      const target = sources.get(String(uri).toLowerCase());
+      return target ? [new vscode.Location(target.uri,
+        new vscode.Range(start.line, start.character, end.line, end.character))] : [];
+    });
 }
 
-module.exports = { resolve, resolveSource, register };
+async function typeLocation(vscode, document, position, word) {
+  if (!word || !local.sourceObject(document)) return undefined;
+  const abaplint = require("@abaplint/core");
+  const sources = await sourcesFor(vscode, document);
+  const registry = registryFor(sources);
+  const name = path.basename(document.uri.fsPath || document.uri.path || "").toLowerCase();
+  const file = registry.getFileByName(name);
+  const object = file && registry.findObjectForFile(file);
+  if (!object) return undefined;
+  const scope = new abaplint.SyntaxLogic(registry, object).run().spaghetti
+    .lookupPosition(new abaplint.Position(position.line + 1, word.from + 1), name);
+  const type = scope?.findVariable(word.name)?.getType();
+  const qualified = type?.getQualifiedName();
+  const [owner, member] = (qualified || "").split("=>");
+  const definition = member
+    ? (scope.findInterfaceDefinition(owner) || scope.findClassDefinition(owner))?.getTypeDefinitions().getByName(member)
+    : (qualified && scope.findType(qualified)) || type?.getIdentifier?.();
+  const target = definition && sources.get(definition.getFilename().toLowerCase());
+  if (!target) return undefined;
+  const start = definition.getStart(), end = definition.getEnd();
+  return new vscode.Location(target.uri,
+    new vscode.Range(start.getRow() - 1, start.getCol() - 1, end.getRow() - 1, end.getCol() - 1));
+}
+
+module.exports = { resolve, resolveSource, locations, typeLocation };

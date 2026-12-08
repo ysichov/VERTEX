@@ -866,7 +866,6 @@ function activate(context) {
   makeAuth = () => require("./auth/clients").createAuth({ vscode, context, logger: outputLogger });
   const sapCode = require("./code-workbench").register(vscode, context, { active, auth: authFacade, pin: pinTo,
     pinned: () => pinnedSystem.getStore() || "", systems });
-  require("./local-navigation").register(vscode, context);
   require("./reach-path").register(vscode, context);
   require("./abap-folding").register(vscode, context);
   frontendAnalysisRequest = sapCode.frontendRequest;

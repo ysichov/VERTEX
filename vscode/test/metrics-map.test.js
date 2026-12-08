@@ -137,6 +137,46 @@ test("package indicator selector and totals omit derived counts and averages",()
  assert.ok(!totals.children.some(item=>/units|avg CC/.test(item.children[0].textContent)));
 });
 
+test("package table checkboxes share exclusions with Visual and recalculate totals",()=>{
+ const element=tag=>({tag,children:[],dataset:{},style:{},textContent:"",
+  appendChild(child){this.children.push(child);},setAttribute(){},addEventListener(event,handler){this[event]=handler;}});
+ const root=element("div"),shownTotals=[];
+ const objects=[
+  {object:"ZPROG",object_type:"PROG",cyclomatic:5,loc:13,unit_rows:[{lloc:8,volume:20,time_t:7}]},
+  {object:"ZCL_A",object_type:"CLAS",cyclomatic:2,loc:7,unit_rows:[{lloc:4,volume:10,time_t:3}]}
+ ];
+ const totals={cyclomatic:7,loc:20,lloc:12,volume:30,time_t:10};
+ const data={objects};
+ const context=vm.createContext({packageMetrics:data,totals,metricMapTypes:{},metricMapExcluded:new Set(),
+  renderTotals:value=>shownTotals.push(value),makeTable:()=>element("table"),updateMetricMapFilter:()=>{},
+  status:()=>{},CLASS_COLUMNS:[],COLUMNS:[],
+  document:{getElementById:()=>root,createElement:element,createTextNode:text=>({textContent:text})}});
+ vm.runInContext(page.slice(page.indexOf("function unitTotal("),page.indexOf("function labelForUnitType(")),context);
+ vm.runInContext(page.slice(page.indexOf("function visiblePackageMetricRows("),page.indexOf("function updateMetricMapFilter(")),context);
+ vm.runInContext(page.slice(page.indexOf("function packageMetricRows("),page.indexOf("function openPackageMethods(")),context);
+ vm.runInContext(page.slice(page.indexOf("function renderPackageTable("),page.indexOf("function render(data)")),context);
+ context.renderPackageTable(data);
+ const [heading,scroll]=root.children[0].children;
+ assert.deepEqual(scroll.children.map(block=>block.dataset.object),["ZCL_A","ZPROG"]);
+ assert.deepEqual(objects.map(object=>object.object),["ZPROG","ZCL_A"]);
+ const [first,second]=scroll.children.map(block=>block.children[0].children[0]);
+ assert.equal(heading.children[0].textContent,"Objects (2)");
+ assert.ok(first.checked&&second.checked);
+ second.checked=false;second.change();
+ assert.equal(heading.children[0].textContent,"Objects (1/2)");
+ assert.equal(scroll.children.length,2,"the excluded object's checkbox remains available");
+ assert.deepEqual(scroll.children.map(block=>block.dataset.object),["ZCL_A","ZPROG"]);
+ assert.deepEqual(Array.from(context.visiblePackageMetricRows(),row=>row.object),["ZCL_A"]);
+ assert.equal(shownTotals.at(-1).loc,7);
+ assert.equal(shownTotals.at(-1).lloc,4);
+ assert.equal(shownTotals.at(-1).time_t,3);
+ first.checked=false;first.change();
+ assert.equal(shownTotals.at(-1).loc,0);
+ first.checked=true;first.change();
+ second.checked=true;second.change();
+ assert.equal(shownTotals.at(-1),totals);
+});
+
 test("Visual Fit scales the whole map to the pane without changing its layout",()=>{
  const root={className:"metric-map",style:{width:"600px",height:"1200px"}},list={clientWidth:600,clientHeight:600,scrollTop:80,scrollLeft:20};
  const input={value:"100"},output={textContent:"100%"};

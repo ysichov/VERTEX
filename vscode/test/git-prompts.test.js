@@ -9,8 +9,25 @@ const prompts = require("../git-prompts");
 const bar = require("../git-prompt-bar");
 const review = require("../code-review");
 const commit = require("../git-commit");
+const vm = require("node:vm");
 
 const block = (n, file) => ({ block: n, unit: "", line: n, file, before: [], after: ["x" + n], context_before: [], context_after: [] });
+
+test("the shared prompt bar starts outside Git Review and opens its copy context menu",()=>{
+  const listeners={},sent=[],nodes=new Map();
+  const element=()=>({hidden:true,handlers:{},addEventListener(name,fn){this.handlers[name]=fn;},setAttribute(){},
+    querySelector:()=>({}),querySelectorAll:()=>[get("prompt-edit")],focus(){}});
+  const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+  const context={document:{getElementById:get,addEventListener(){}},window:{addEventListener(name,fn){listeners[name]=fn;}},
+    api:{getState:()=>({}),setState(){},postMessage:message=>sent.push(message)}};
+  vm.runInNewContext(bar.SCRIPT,context);
+  assert.equal(get("prompt-kind").value,"git-review");
+  get("prompt-copy").handlers.contextmenu({preventDefault(){}});
+  assert.equal(get("prompt-copy-menu").hidden,false);
+  get("prompt-copy").onclick();
+  assert.equal(get("prompt-copy-menu").hidden,true);
+  assert.equal(sent[0].kind,"git-review");
+});
 
 test("built-in Git prompts do not call the change ABAP", () => {
   for (const kind of prompts.KINDS) assert.doesNotMatch(prompts.BUILT_IN[kind], /ABAP/);
@@ -117,7 +134,9 @@ test("the read-only review page carries the prompt bar", () => {
   const html = review.filesReviewHtml([{ id: "f1", path: "a.js", label: "a.js", kind: "changed", parts: review.hunks("a\n", "b\n"), before: "a\n", after: "b\n" }],
     { readonly: { title: "Commit x", subtitle: "" } });
   assert.match(html, /id="prompt-bar"/);
-  assert.match(html, /data-kind="git-business"/);
+  assert.match(html, /<select id="prompt-kind"[^>]*>[\s\S]*?<option value="git-business">Business review<\/option>/);
+  assert.match(html, /id="prompt-copy"[^>]*aria-haspopup="menu"/);
+  assert.match(html, /id="prompt-copy-menu"[^>]*role="menu"[^>]* hidden><button[^>]*id="prompt-edit" role="menuitem">Prompts…/);
   assert.match(html, /class="jev-sort" hidden/);
   assert.doesNotMatch(review.filesReviewHtml([{ id: "f1", path: "a.js", label: "a.js", kind: "changed", parts: review.hunks("a\n", "b\n"), before: "a\n", after: "b\n" }]), /id="prompt-bar"/);
 });

@@ -40,7 +40,7 @@ function sourceObject(document) {
   if (group) return /^[A-Z0-9_/$]+$/i.test(group[2]) ? { object_name: group[2].toUpperCase(), object_type: "FUNC", group: group[1].toUpperCase() } : null;
   const suffix = /\.(clas|intf|prog|incl)\.abap$/i.exec(filename)?.[1]?.toUpperCase();
   const base = filename.replace(/\.(?:clas|intf|prog|incl)\.abap$/i, "").replace(/\.abap$/i, "");
-  const name = (suffix ? base : declaration?.[1] || base).toUpperCase();
+  const name = (suffix ? base.replace(/#/g, "/") : declaration?.[1] || base).toUpperCase();
   const type = suffix ? ({ CLAS: "CLAS", INTF: "INTF" }[suffix] || "PROG")
     : kind === "CLASS" ? "CLAS" : kind === "INTERFACE" ? "INTF" : "PROG";
   return /^[A-Z0-9_/$]+$/.test(name) ? { object_name: name, object_type: type } : null;

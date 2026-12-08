@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.131**
+**Version: 0.9.132**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -113,12 +113,13 @@ For project linters and tests, add `vertex.ai.verification.commands` to the proj
 Each matching command runs once per verification pass in the agent's working folder, with a two-minute timeout and the existing shell permission setting. In Git projects with review, the assistant can run Bash commands and builds. Host checks run in its copy; Bash changes in the real project open a read-only Git diff immediately, while changes in the copy go through Apply. Globs match repository-relative paths; commands in a selected subfolder run from that subfolder. Dependencies ignored by Git are absent from the copy: install them there when needed, or the check cannot pass. A declined command is **UNVERIFIED**. Choose commands that check rather than rewrite source. Runtime behavior, data contracts and generated code require suitable tests; a successful static check or VSIX build does not establish those. Checks describe the working copy before Apply, including any pending changes from earlier turns.
 
 **Git History** (VERTEX panel, beside **Folder**) lists the folder's commits with date, author and message, filtered by date range, month or author. **Uncommitted changes** at the top opens the working changes against HEAD. **Push…** in the header pushes the current branch to a remote; **PR…** opens GitHub's pull request page for a pushed branch. Commits not yet pushed are marked with a dot before the hash.
+In **Uncommitted changes**, **Commit…** appears while there are changes to commit. Both Git views show **Push…** when the current branch can be sent to its default destination and **PR…** when the published branch has commits ahead of the default GitHub base. These checks use the last known remote branch state.
 
 **Git review.** A commit or the uncommitted changes open as a file tree beside the diff of the selected file, in **Compact** (changed blocks) or **Full** view. **Open** on a block, or a line number in the diff, opens the file at that line: the working file for uncommitted changes, the file as the commit has it (read-only) for a commit. **ASK AI** asks about a block, a file or the whole change. **ASK Jev** assesses a block, file or the whole visible text diff. It finds each file's latest Edit, Write or approved Review in saved logs, reads the topic recorded there, and sends all user requests in that topic, including earlier refinements. A whole-diff assessment includes the topics linked to all its files. This also works when the current chat is empty. Files hidden by `vertex.git.hiddenExtensions` (by default `.md`, `.log`) and files marked `linguist-generated` in `.gitattributes` are kept out of the AI context.
 
-**Review prompts.** A prompt bar above the blocks chooses what **ASK AI** and **Copy prompt** ask for: **Technical review** (bug hunt), **Business review** (against requirements pasted one per line), **Documentation**, **Test plan** or **Release notes**. A question typed in the chat refines the chosen prompt. With TypeSafe Jev set up, **Sort blocks with Jev** puts the most significant blocks first and, for a business review, points at the blocks that likely implement each requirement. **Prompts…** edits all prompt texts, including the commit message and pull request generators; user versions are saved in `~/.vertex/prompts/`.
+**Review prompts.** A dropdown above the blocks chooses what **ASK AI** and **Copy prompt** ask for: **Technical review** (bug hunt), **Business review** (against requirements pasted one per line), **Documentation**, **Test plan** or **Release notes**. A question typed in the chat refines the chosen prompt. With TypeSafe Jev set up, **Sort blocks with Jev** puts the most significant blocks first and, for a business review, points at the blocks that likely implement each requirement. Right-click **Copy prompt** and choose **Prompts…** to edit the prompt texts, including the commit message and pull request generators; user versions are saved in `~/.vertex/prompts/`.
 
-**Commit, Push, PR.** **Commit** opens Summary and Description fields; **Generate with AI** drafts them from the reviewed diff. The branch selector creates or switches branches. **Push** previews what it sends and sends committed changes only, never with force. **PR** (github.com remotes) opens GitHub's comparison page with a generated title and description; you publish it on GitHub.
+**Commit, Push, PR.** **Commit** opens Summary and Description fields; **Generate with AI** drafts them from the reviewed diff. The branch selector switches branches. Open the **Branch** menu to create a branch or delete a local branch already merged into the default branch. **Push** previews what it sends and sends committed changes only, never with force. **PR** (github.com remotes) opens GitHub's comparison page with a generated title and description; you publish it on GitHub.
 
 **Web search:** in any context mode, including **Void**, Jev decides whether the request needs fresh public information before the model starts. Claude Code and CodeMie use their built-in `WebSearch` and `WebFetch` tools, Codex uses native live search, Gemini API uses Google Search grounding, and OpenAI API uses Responses API `web_search`. Other API providers report that Web search is unavailable. Search may incur charges and does not accept screenshots.
 
@@ -375,7 +376,11 @@ or meaningless actions out of the toolbar.
 **There is no View source function.** The source is the editor: choosing an object to read opens its
 VERTEX tab (ask the chat to open it, as below), and the structure of that tab - a class's
 sections and methods, a program's forms, events and local classes - is VS Code's **Outline**, Ctrl+Shift+O and
-the breadcrumbs, with a click to go to the line. In Tools an object starts on its first function: UML for a
+the breadcrumbs, with a click to go to the line. In a class, choose `IMPLEMENTATION`, `ENDCLASS (definition)`
+or `ENDCLASS (implementation)` to jump to that line. These entries also work in a standalone ABAP file.
+In standalone ABAP files, F12, Ctrl+click, and double-click use the same class and block targets as the SAP editor.
+Go to Implementation, Go to Type Definition and Find All References can resolve targets in available local sources.
+In Tools an object starts on its first function: UML for a
 class, Metrics for a program. The Parts list at the left of Tools stays for the functions that follow one
 part: the Logic and Calls diagrams. Metrics and UML draw the whole object and have none.
 
@@ -501,6 +506,7 @@ to pick a folder directly. The selected folder stays visible beside a **Browse..
 switch between UML diagram and Metrics in the function list.
 Both views show analysis progress, the object count and elapsed time. Switching views reuses parsed local source until a file changes.
 In package Metrics, **Expand all / Collapse all** above Objects opens or closes every object's unit table.
+In **Metrics → Table** for a local folder or SAP package, objects are listed by name. Clear an object's checkbox to exclude it from the totals and the Visual map. Check it again to restore it. All objects start checked.
 Package Metrics includes classes, interfaces and programs. **Visual** sizes each object by the selected metric and subdivides it into methods, forms and events. Double-click a unit or press Enter to open its source; click the object header to open its unit table. A program's forms and events, including those in its INCLUDEs, count toward its program. Indicators without fixed risk thresholds use one relative colour scale for all visible units in the package. The Visual Objects filter can hide classes, programs, interfaces or individual objects without rerunning analysis. The map heading shows the sum of the selected indicator for visible objects, such as total LOC.
 Click a method in UML to open its source, whether the object is in SAP or a local ABAP folder.
 The source opens beside UML while focus stays on the diagram.
