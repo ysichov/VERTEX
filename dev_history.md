@@ -1,3 +1,15 @@
+## Switch the source of Smart Debugger views
+
+The shared debugger toolbar selects static analysis or recorded history before building the graph and formula panes. A redraw retains the selected Tree or Diagram view and replaces both formula panes from the same source.
+
+## Preview SELECT rows in the Formula tree
+
+The analyzed and recorded Formula renderers mark SELECT nodes with their statement and source coordinates. Smart Debugger uses the existing ABAP SELECT parser and ADT query in both hosts. A sixth row signals that the preview has more results. Static lists omitted conditions. History replays scoped snapshots and watched fields up to the SELECT, so a parameter captured at routine entry can bind its WHERE filter. Both modes report unsupported FOR ALL ENTRIES queries at the node.
+
+## Expand the selected FLOW reading
+
+The VS Code and Eclipse debugger pages and Value Origin use the shared `vertex-flow.js` view. Its reading selector applies the existing Expand all behavior at the current depth. Tree and Diagram use the same initial set of expanded nodes after the switch.
+
 ## Replay a recorded SELECT with the values of its stop
 
 Smart-Debugger's `1a6fd11` added `zcl_smd_sql` (842 lines) and `zcl_smd_sql_viewer`: a SELECT taken apart, a typed result table built from DDIC, the database read again with a dynamic WHERE, and a viewer whose selector is pre-filled with the conditions of the read. Searched first, as the rules ask: `vscode/select-query.js` already does the reading - "Run Select", the SELECT at the cursor through ADT's freestyle data preview, parsed by abaplint - and `selector-table.js` / `selector-join.js` already turn conditions into SelecTor's selection lines and read them back typed. None of that had to be written again. What was missing is the one thing a recording adds: `select-query.js` dropped every condition that reads a program value, because at the cursor there is no value to put there. With a record of the run there is.

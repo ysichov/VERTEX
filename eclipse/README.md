@@ -257,9 +257,8 @@ run is one - and redraws it each time, whatever VERTEX hides.
   stopped in ADT, or keep the window; meanwhile its tab shows a `*`.
 - Right-click a node or a routine frame of the diagram for *Show from here*, *Expand this branch*
   and *Collapse this branch*.
-- With a value chosen in Variables, Formula and Expression after a run keep only the path the run
-  took. Expression has **Analyze** (the default: the complete formula without recorded values for any result) and
-  **Recorded** (how the run computed the value), and the **Optimized** toggle for both: off, the derivation written
+- In the Formula tree, each supported SELECT shows up to five rows from SAP beneath its node. Static lists any omitted filters. History resolves WHERE values from the recording up to the SELECT, including parameters saved at routine entry.
+- **Static / History** selects the source for FLOW, Formula and Expression. Static shows the full analyzed path, including alternatives. History follows the recorded stops and derives the chosen value from the run. Expression has the **Optimized** toggle for both: off, the derivation written
   out as one line; on, the formula reads its values by their names (`CS_CONTEXT-AMOUNT₁`, `CS_CONTEXT-AMOUNT₂`) and
   *where* gives each by its statement, the next level under an arrow. With values switches the recorded values in brackets; with no path analysed they
   come from the record: Expression is the statement that made the value; right under it, after

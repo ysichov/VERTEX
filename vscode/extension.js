@@ -1228,7 +1228,9 @@ function activate(context) {
             // error included: it is the analysis's, not the next debugger answer's.
             const request = JSON.parse(String((message.args || [])[0] || "{}"));
             let reply;
-            try { reply = { id: request.id, answer: request.pathFormula ? sapCode.originPath(request.pathFormula)
+            try { reply = { id: request.id, answer: request.selectPreview
+              ? await pinTo(dockedDebugSource?.system_name, () => require("./select-query").preview({ query: sapCode.selectorQuery }, request.selectPreview))
+              : request.pathFormula ? sapCode.originPath(request.pathFormula)
               : request.recordFormula ? require("./record-formula").build(request.recordFormula)
               : dockedDebugSource?.local && request.variables
               ? await require("./local-analysis").declaredVariables(dockedDebugSource.document, request.variables, vscode)

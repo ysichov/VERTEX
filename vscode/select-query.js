@@ -21,10 +21,13 @@ const DEFAULT_ROWS = 100;
    user's comma format is quoted as written, and the database reports what it makes of it rather than this guessing. */
 const recordedValue = (values, name) => {
   if (!values) { return undefined; }
-  const parts = String(name).toUpperCase().split("-");
-  const head = Object.keys(values).find(key => key.toUpperCase() === parts[0]);
+  const upper = String(name).toUpperCase();
+  const keys = Object.keys(values);
+  const exact = keys.find(key => key.toUpperCase() === upper);
+  const parts = upper.split("-");
+  const head = exact ?? keys.find(key => key.toUpperCase() === parts[0]);
   let at = head === undefined ? undefined : values[head];
-  for (const part of parts.slice(1)) {
+  for (const part of exact === undefined ? parts.slice(1) : []) {
     if (at === null || typeof at !== "object") { return undefined; }
     const key = Object.keys(at).find(item => item.toUpperCase() === part);
     at = key === undefined ? undefined : at[key];
@@ -154,6 +157,7 @@ function prepare(text, offset, values) {
   }
 
   function runnable() {
+  let usesForAllEntries = false;
   const children = select.getChildren();
   for (let i = 0; i < children.length; i++) {
     const child = children[i], name = kind(child);
@@ -168,7 +172,8 @@ function prepare(text, offset, values) {
       parts.push(child.concatTokens());
       continue;
     }
-    if (/^SQLInto/.test(name) || name === "SQLForAllEntries") { continue; }
+    if (/^SQLInto/.test(name)) { continue; }
+    if (name === "SQLForAllEntries") { usesForAllEntries = true; continue; }
     if (name === "SQLUpTo") {
       const count = child.findFirstExpression(E.Integer);
       if (count && !hostValue(child)) { rows = Number(count.concatTokens()); }
@@ -186,7 +191,7 @@ function prepare(text, offset, values) {
     }
     parts.push(child.concatTokens());
   }
-  return { sql: parts.join(" "), rows, dropped, filled: [...filled.values()] };
+  return { sql: parts.join(" "), rows, dropped, filled: [...filled.values()], ...(usesForAllEntries ? { usesForAllEntries } : {}) };
   }
 }
 
@@ -444,4 +449,14 @@ function page(prepared, result) {
     + "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table></body></html>";
 }
 
-module.exports = { prepare, run, page, DEFAULT_ROWS, loggedSource };
+async function preview(api, { text, values, mode }) {
+  const source = loggedSource(text);
+  const prepared = prepare(source, source.indexOf('\n') + 1, values);
+  if (prepared.usesForAllEntries) throw new Error("Preview requires the FOR ALL ENTRIES input table.");
+  if (mode !== "static" && prepared.dropped.length) throw new Error("Preview needs the recorded values for " + prepared.dropped.join(", ") + ".");
+  if (!prepared.sql) throw new Error("This SELECT cannot be replayed with the available inputs.");
+  const result = await api.query(prepared.sql, Math.min(6, prepared.rows || 6));
+  return { sql: prepared.sql, columns: result.columns.map(column => column.name), rows: result.values.slice(0, 5), more: result.values.length > 5, dropped: prepared.dropped };
+}
+
+module.exports = { prepare, run, page, preview, DEFAULT_ROWS, loggedSource };

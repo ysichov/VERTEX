@@ -1,10 +1,59 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const { prepare, DEFAULT_ROWS } = require("../select-query");
+const { prepare, preview, DEFAULT_ROWS } = require("../select-query");
 
 const at = (text, line) => text.split("\n").slice(0, line - 1).join("\n").length + 3;
 const run = (statement) => { const text = "REPORT z.\n" + statement + "\n"; return prepare(text, at(text, 2)); };
+
+test("SELECT preview reads at most six rows with the recorded WHERE values and displays five", async () => {
+  const values = Array.from({ length: 6 }, (_, index) => ({ MATNR: String(index) }));
+  const result = await preview({ query(sql, rows) {
+    assert.match(sql, /WHERE werks = '1000'/);
+    assert.equal(rows, 6);
+    return { columns: [{ name: "MATNR" }], values };
+  } }, {
+    text: "SELECT matnr FROM marc WHERE werks = @ls_key-werks INTO TABLE @DATA(rows).",
+    values: { LS_KEY: { WERKS: "1000" } },
+  });
+  assert.deepStrictEqual(result.columns, ["MATNR"]);
+  assert.deepStrictEqual(result.rows, values.slice(0, 5));
+  assert.equal(result.more, true);
+});
+
+test("SELECT preview never reads rows with missing WHERE inputs or FOR ALL ENTRIES", async () => {
+  const api = { query() { assert.fail("must not run a broader SELECT"); } };
+  await assert.rejects(preview(api, { mode: "history", text: "SELECT matnr FROM marc WHERE werks = @lv_werks INTO TABLE @DATA(rows)." }), /lv_werks/);
+  await assert.rejects(preview(api, {
+    mode: "static",
+    text: "SELECT matnr FROM marc FOR ALL ENTRIES IN @lt_keys WHERE matnr = @lt_keys-matnr INTO TABLE @DATA(rows).",
+  }), /FOR ALL ENTRIES/);
+});
+
+test("Static SELECT preview keeps known filters and reports omitted conditions", async () => {
+  const result = await preview({ query(sql, count) {
+    assert.strictEqual(sql, "SELECT matnr FROM marc WHERE werks = '1000' AND dismm = 'PD'");
+    assert.strictEqual(count, 6);
+    return { columns: [{ name: "MATNR" }], values: [{ MATNR: "123" }] };
+  } }, {
+    mode: "static",
+    text: "SELECT matnr FROM marc WHERE werks = @ls_key-werks AND matnr = @iv_material AND dismm = 'PD' INTO TABLE @DATA(rows).",
+    values: { LS_KEY: { WERKS: "1000" } },
+  });
+  assert.deepStrictEqual(result.dropped, ["matnr = @iv_material"]);
+  assert.deepStrictEqual(result.rows, [{ MATNR: "123" }]);
+});
+
+test("History SELECT preview accepts a structure component recorded as a watched field", async () => {
+  await preview({ query(sql) {
+    assert.match(sql, /valid_from <= '20260901'/);
+    return { columns: [], values: [] };
+  } }, {
+    mode: "history",
+    text: "SELECT price_per_unit FROM zlog_base_tariff WHERE valid_from <= @cs_context-pricing_date INTO TABLE @DATA(rows).",
+    values: { "CS_CONTEXT-PRICING_DATE": "20260901" },
+  });
+});
 
 test('a logged join SELECT reuses the SelecTor parser with its ON and filters',()=>{
  const {loggedSource}=require('../select-query');

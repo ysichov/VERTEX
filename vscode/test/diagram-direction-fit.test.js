@@ -46,3 +46,33 @@ test("switching Classes, Methods or Statements fits the replacement diagram", ()
   frames.forEach(fn => fn());
   assert.deepEqual(fits, ['replacement SVG']);
 });
+
+test("switching FLOW readings opens branches to the selected depth", () => {
+  const source = read("vertex-flow.js");
+  const start = source.indexOf("flowReading.querySelectorAll('[data-flow-reading]').forEach(button=>button.addEventListener('click'");
+  const end = source.indexOf("if(graph.hasSelectedValue===false)", start);
+  const expansion = source.slice(source.indexOf("const openToDepth="), source.indexOf("const applyDepth="));
+  const readings = ["classes", "methods", "logic", "steps"].map(mode => ({
+    mode, maxStack: 3, bseFlow: { nodes: [{ id: mode, stack: 1 }, { id: mode + "Nested", stack: 2 }, { id: mode + "Deep", stack: 3 }] },
+  }));
+  const buttons = readings.map(({ mode }) => ({
+    dataset: { flowReading: mode }, classList: { toggle() {} },
+    addEventListener(_event, fn) { this.click = fn; },
+  }));
+  const context = vm.createContext({
+    graph: { flowReadings: { items: readings, baseStack: 0 } },
+    flowReading: { querySelectorAll: () => buttons },
+    document: { body: { classList: { contains: name => name === "flow-mode" } }, dispatchEvent() {} },
+    CustomEvent: function () {},
+    formulaAxis: () => false, flowExpanded: new Set(), depthLimit: 2,
+    carryFocus: () => [], focusPath: [], syncDepth() {},
+    renderFlowTree() {}, bulkBranches: false, renderedOnce: true, keepView: true,
+  });
+  vm.runInContext(`let branchMode = 'collapse'; ${expansion} const applyBranchChoice = openToDepth; ${source.slice(start, end)}`, context);
+  for (const button of buttons) {
+    vm.runInContext("branchMode = 'collapse'", context);
+    button.click();
+    const mode = button.dataset.flowReading;
+    assert.deepEqual([...context.flowExpanded], ["bseroot", mode, mode + "Nested"]);
+  }
+});

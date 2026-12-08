@@ -108056,8 +108056,31 @@ var require=__vertexRequire;
 // or not at all.
 
 const { escapeHtml } = __vertexRequire(1558);
+// Every value of a WHERE goes into the statement quoted, as SelecTor's own table service puts a selection line there.
+const { quote } = __vertexRequire(1543);
 
 const DEFAULT_ROWS = 100;
+
+/* A value a recording holds for a host variable of the statement: LS_KEY-WERKS is WERKS of LS_KEY, the way a stop of
+   the record keeps a structure. The recorded formula resolves a name the same way, but against the steps it walks and
+   not as a function of its own, so the descent stands here too. A structure or a table as a whole is no value for a
+   WHERE, and nothing is returned for it. The value goes in as the record has it: a decimal the debugger wrote in the
+   user's comma format is quoted as written, and the database reports what it makes of it rather than this guessing. */
+const recordedValue = (values, name) => {
+  if (!values) { return undefined; }
+  const upper = String(name).toUpperCase();
+  const keys = Object.keys(values);
+  const exact = keys.find(key => key.toUpperCase() === upper);
+  const parts = upper.split("-");
+  const head = exact ?? keys.find(key => key.toUpperCase() === parts[0]);
+  let at = head === undefined ? undefined : values[head];
+  for (const part of exact === undefined ? parts.slice(1) : []) {
+    if (at === null || typeof at !== "object") { return undefined; }
+    const key = Object.keys(at).find(item => item.toUpperCase() === part);
+    at = key === undefined ? undefined : at[key];
+  }
+  return at === null || typeof at === "object" ? undefined : at;
+};
 
 function loggedSource(sql) {
   if (typeof sql !== "string" || sql.length > 100000 || !/^\s*SELECT\b/i.test(sql)) throw new Error("The log does not contain a SELECT.");
@@ -108066,7 +108089,7 @@ function loggedSource(sql) {
   return "REPORT vertex_log.\n" + statement + (/\bINTO\b/i.test(tokens) ? "" : " INTO TABLE @DATA(vertex_log_result)") + ".";
 }
 
-function prepare(text, offset) {
+function prepare(text, offset, values) {
   const lint = __vertexRequire(24);
   const E = lint.Expressions;
   const registry = new lint.Registry().addFile(new lint.MemoryFile("vertex.prog.abap", text));
@@ -108093,8 +108116,37 @@ function prepare(text, offset) {
   const kind = node => node.get().constructor.name;
   const hostValue = node => !!node.findFirstExpression(E.FieldChain);
   const dropped = [];
+  // The WHERE is read twice - once for SelecTor, once for the statement - and a condition filled in is one condition
+  // either way: kept by what it says, so it is named once.
+  const filled = new Map();
   let rows = DEFAULT_ROWS;
   const parts = [];
+  /* A host variable the recording holds a value for is not unknown: the value the run had goes in where the name
+     stands, so the read is replayed as it ran instead of being widened by dropping the condition. FILL gives the
+     condition with those values in it, or nothing where the record is silent about one of its names. abaplint reads
+     @structure-component as the structure, a dash and a field name, so a component is three children and not one. */
+  const fill = node => {
+    if (node instanceof lint.Nodes.TokenNode) { return node.concatTokens(); }
+    const kids = node.getChildren(), out = [];
+    for (let i = 0; i < kids.length; i++) {
+      const kid = kids[i];
+      if (kind(kid) === "SQLSource" && kid.findFirstExpression(E.FieldChain)) {
+        let name = kid.findFirstExpression(E.FieldChain).concatTokens();
+        if (kids[i + 1] && kind(kids[i + 1]) === "Dash" && kids[i + 2] && kind(kids[i + 2]) === "SQLFieldName") {
+          name += "-" + kids[i + 2].concatTokens();
+          i += 2;
+        }
+        const value = recordedValue(values, name);
+        if (value === undefined) { return null; }
+        out.push(quote(value));
+        continue;
+      }
+      const text = fill(kid);
+      if (text === null) { return null; }
+      out.push(text);
+    }
+    return out.join(" ");
+  };
 
   // SQLCond is flat: operands (SQLCompare, or SQLCond between brackets) joined by AND / OR / NOT tokens.
   const condition = node => {
@@ -108108,18 +108160,24 @@ function prepare(text, offset) {
       if (word() === "NOT") { i++; return { not: operand() }; }
       const item = items[i++];
       if (!item) { throw new Error("abaplint returned an incomplete WHERE condition."); }
-      return kind(item) === "SQLCond" ? condition(item) : { leaf: item };
+      if (kind(item) === "SQLCond") { return condition(item); }
+      const node = { leaf: item };
+      if (hostValue(item)) {
+        const run = fill(item);
+        if (run !== null) { node.filled = run; filled.set(item.concatTokens(), { written: item.concatTokens(), ran: run }); }
+      }
+      return node;
     };
     const and = () => { const list = [operand()]; while (word() === "AND") { i++; list.push(operand()); } return list.length > 1 ? { and: list } : list[0]; };
     const list = [and()];
     while (word() === "OR") { i++; list.push(and()); }
     return list.length > 1 ? { or: list } : list[0];
   };
-  const source = tree => tree.leaf ? tree.leaf.concatTokens()
+  const source = tree => tree.leaf ? tree.filled || tree.leaf.concatTokens()
     : tree.not ? "NOT " + bracket(tree.not)
     : (tree.and || tree.or).map(bracket).join(tree.and ? " AND " : " OR ");
   const bracket = tree => tree.leaf || tree.not ? source(tree) : "( " + source(tree) + " )";
-  const unknown = tree => tree.leaf ? hostValue(tree.leaf) : tree.not ? unknown(tree.not) : (tree.and || tree.or).some(unknown);
+  const unknown = tree => tree.leaf ? hostValue(tree.leaf) && !tree.filled : tree.not ? unknown(tree.not) : (tree.and || tree.or).some(unknown);
   // The condition with every unknown comparison as TRUE: null is TRUE.
   const known = tree => {
     if (!unknown(tree)) { return tree; }
@@ -108134,18 +108192,19 @@ function prepare(text, offset) {
 
   // SelecTor takes the SELECT when it can say the same thing; otherwise the reason is kept for the plain window.
   let selector = null, notSelector = "";
-  try { selector = toSelector(lint, select, condition); } catch (reason) { notSelector = reason.message; }
+  try { selector = toSelector(lint, select, condition, name => recordedValue(values, name)); } catch (reason) { notSelector = reason.message; }
   const line = statement.getFirstToken().getRow();
   try {
     return Object.assign(runnable(), { selector, notSelector, line });
   } catch (error) {
     // A statement SelecTor holds is opened there even when it could not run as written: an unknown value under NOT
     // is one empty line of the selection, which restricts nothing until it is filled.
-    if (selector) { return { selector, notSelector, line, dropped: [] }; }
+    if (selector) { return { selector, notSelector, line, dropped: [], filled: [...filled.values()] }; }
     throw error;
   }
 
   function runnable() {
+  let usesForAllEntries = false;
   const children = select.getChildren();
   for (let i = 0; i < children.length; i++) {
     const child = children[i], name = kind(child);
@@ -108160,7 +108219,8 @@ function prepare(text, offset) {
       parts.push(child.concatTokens());
       continue;
     }
-    if (/^SQLInto/.test(name) || name === "SQLForAllEntries") { continue; }
+    if (/^SQLInto/.test(name)) { continue; }
+    if (name === "SQLForAllEntries") { usesForAllEntries = true; continue; }
     if (name === "SQLUpTo") {
       const count = child.findFirstExpression(E.Integer);
       if (count && !hostValue(child)) { rows = Number(count.concatTokens()); }
@@ -108178,15 +108238,16 @@ function prepare(text, offset) {
     }
     parts.push(child.concatTokens());
   }
-  return { sql: parts.join(" "), rows, dropped };
+  return { sql: parts.join(" "), rows, dropped, filled: [...filled.values()], ...(usesForAllEntries ? { usesForAllEntries } : {}) };
   }
 }
 
 const OPERATORS = { "=": "EQ", EQ: "EQ", "<>": "NE", "><": "NE", NE: "NE", ">": "GT", GT: "GT", ">=": "GE", GE: "GE", "<": "LT", LT: "LT", "<=": "LE", LE: "LE" };
 
 // The SELECT as SelecTor's state: one table, its WHERE as select-option lines. Throws, with the reason, what SelecTor
-// cannot say. A program value becomes a line with no value, which restricts nothing until the reader fills it in.
-function toSelector(lint, select, condition) {
+// cannot say. A program value becomes a line with no value, which restricts nothing until the reader fills it in -
+// unless RECORDED names the value the run had for it, and then the line is filled in with that.
+function toSelector(lint, select, condition, recorded) {
   const E = lint.Expressions, kind = node => node.get().constructor.name;
   const words = node => node instanceof lint.Nodes.TokenNode ? node.getFirstToken().getStr().toUpperCase() : "";
   const body = select.findDirectExpression(E.SQLFrom)?.findDirectExpression(E.SQLFromBody);
@@ -108357,8 +108418,21 @@ function toSelector(lint, select, condition) {
     let rest = parts.slice(1);
     if (words(rest[0]) === "NOT") { negated = !negated; rest = rest.slice(1); }
     const sign = negated ? "E" : "I";
-    const value = source => {
-      if (source.findFirstExpression(lint.Expressions.FieldChain)) { return null; }
+    // abaplint reads @structure-component as the structure, a dash and a field name: the name is the three together.
+    const hostName = (source, siblings) => {
+      const chain = source.findFirstExpression(lint.Expressions.FieldChain);
+      if (!chain) { return ""; }
+      const at = siblings.indexOf(source);
+      const part = at >= 0 && siblings[at + 1] && kind(siblings[at + 1]) === "Dash" && siblings[at + 2] && kind(siblings[at + 2]) === "SQLFieldName"
+        ? "-" + siblings[at + 2].concatTokens() : "";
+      return chain.concatTokens() + part;
+    };
+    const value = (source, siblings = rest) => {
+      const name = hostName(source, siblings);
+      if (name) {
+        const held = recorded ? recorded(name) : undefined;
+        return held === undefined ? null : String(held);
+      }
       const constant = source.findFirstExpression(lint.Expressions.Constant);
       if (!constant || constant.concatTokens() !== source.concatTokens().replace(/^@\s*/, "")) { throw new Error("\"" + text + "\" compares with something other than a value."); }
       const raw = constant.concatTokens();
@@ -108377,8 +108451,8 @@ function toSelector(lint, select, condition) {
       return [line("CP", pattern === null ? null : pattern.replace(/%/g, "*").replace(/_/g, "+"))];
     }
     if (kind(rest[0]) === "SQLIn") {
-      const sources = rest[0].getChildren().filter(child => /^SQLSource/.test(kind(child)));
-      return sources.map(source => line("EQ", value(source)));
+      const kids = rest[0].getChildren(), sources = kids.filter(child => /^SQLSource/.test(kind(child)));
+      return sources.map(source => line("EQ", value(source, kids)));
     }
     throw new Error("\"" + text + "\" is a condition select-options cannot say.");
   }
@@ -108388,8 +108462,8 @@ function toSelector(lint, select, condition) {
    SelecTor - answered as { open: what VERTEX Tools opens on }, its conditions as selection lines; SelecTor reads tables,
    not views, and a grouped SELECT opens in its pivot. Anything else runs through ADT's data preview and is answered as
    { line, html }, the page of its rows. API is the host's ADT reader (query). */
-async function run(api, text, offset) {
-  const prepared = prepare(text, offset);
+async function run(api, text, offset, values) {
+  const prepared = prepare(text, offset, values);
   // SelecTor's join takes any table with the ON it is given; what fails, fails there, where it can be seen.
   if (prepared.selector && prepared.selector.join && (prepared.selector.join.length || prepared.selector.pivot)) {
     return { open: { type: "TABL", name: prepared.selector.table, action: prepared.selector.pivot ? "pivot" : "join", selectorPlan: prepared.selector } };
@@ -108406,6 +108480,10 @@ function page(prepared, result) {
   const body = result.values.map(row => "<tr>" + result.columns.map(column => "<td>" + escapeHtml(row[column.name]) + "</td>").join("") + "</tr>").join("");
   const dropped = prepared.dropped.length ? "<div class=\"dropped\">Left out, not known without running the program: "
     + prepared.dropped.map(text => "<code>" + escapeHtml(text) + "</code>").join(", ") + "</div>" : "";
+  // Said where it is read: these rows are the database as it is now, read again with the values the run had.
+  const filled = (prepared.filled || []).length ? "<div class=\"count\">Read again with the values of the recording: "
+    + prepared.filled.map(item => "<code>" + escapeHtml(item.written) + "</code> as <code>" + escapeHtml(item.ran) + "</code>").join(", ")
+    + "</div>" : "";
   const why = prepared.notSelector ? "<div class=\"count\">Not opened in SelecTor: " + escapeHtml(prepared.notSelector) + "</div>" : "";
   return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>"
     + "body{background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);padding:8px}"
@@ -108413,12 +108491,22 @@ function page(prepared, result) {
     + ".dropped{color:var(--vscode-editorWarning-foreground);margin:0 0 6px}.count{color:var(--vscode-descriptionForeground);margin:0 0 6px}"
     + "table{border-collapse:collapse}th,td{border:1px solid var(--vscode-panel-border);padding:2px 6px;text-align:left;white-space:nowrap}"
     + "th{background:var(--vscode-editorWidget-background);position:sticky;top:0}"
-    + "</style></head><body>" + why + "<pre>" + escapeHtml(prepared.sql) + "</pre>" + dropped
+    + "</style></head><body>" + why + "<pre>" + escapeHtml(prepared.sql) + "</pre>" + filled + dropped
     + "<div class=\"count\">" + result.values.length + " rows" + (result.values.length >= prepared.rows ? " (limit " + prepared.rows + ")" : "") + "</div>"
     + "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table></body></html>";
 }
 
-module.exports = { prepare, run, page, DEFAULT_ROWS, loggedSource };
+async function preview(api, { text, values, mode }) {
+  const source = loggedSource(text);
+  const prepared = prepare(source, source.indexOf('\n') + 1, values);
+  if (prepared.usesForAllEntries) throw new Error("Preview requires the FOR ALL ENTRIES input table.");
+  if (mode !== "static" && prepared.dropped.length) throw new Error("Preview needs the recorded values for " + prepared.dropped.join(", ") + ".");
+  if (!prepared.sql) throw new Error("This SELECT cannot be replayed with the available inputs.");
+  const result = await api.query(prepared.sql, Math.min(6, prepared.rows || 6));
+  return { sql: prepared.sql, columns: result.columns.map(column => column.name), rows: result.values.slice(0, 5), more: result.values.length > 5, dropped: prepared.dropped };
+}
+
+module.exports = { prepare, run, page, preview, DEFAULT_ROWS, loggedSource };
 
 },
 function(module,exports,__vertexRequire){
@@ -108435,6 +108523,7 @@ let lastSources = [], lastGraph = null;
 const upper = value => String(value || '').toUpperCase();
 
 async function request(api, request, progress = () => {}) {
+  if (request.selectPreview) return __vertexRequire(1562).preview(api, request.selectPreview);
   // Formula and Expression of a recorded run, and the analysed path as that run took it: the same readings VS Code uses.
   if (request.recordFormula) return __vertexRequire(1569).build(request.recordFormula);
   if (request.pathFormula) return __vertexRequire(1570).pathFormula(lastGraph, request.pathFormula.executed);
@@ -109131,7 +109220,7 @@ function oneFormula(tree, inline = true) {
   function body(node, context) {
     const all = parsedTokens(node.raw), ts = all.length && all[all.length - 1].value === '.' ? all.slice(0, -1) : all;
     const a = assignment(ts);
-    if (!a || !a.expression.length) { const name = label(node); where.set(name, { text: selectOf(node.raw, node.of) || node.text, id: node.id, source: node.source, line: node.line, location: node.location, full: node.of }); return name; }
+    if (!a || !a.expression.length) { const name = label(node); where.set(name, { text: selectOf(node.raw, node.of) || node.text, select: /^SELECT\b/i.test(node.raw || "") ? node.raw : undefined, id: node.id, source: node.source, line: node.line, location: node.location, full: node.of }); return name; }
     // A step that has the value before it as a child: its own statements all read that, wherever they stand under it.
     const previous = node.children.filter(child => child.previous);
     if (previous.length) { context = { name: canonical(a.name), kids: previous }; }
@@ -109267,12 +109356,18 @@ function symbolic(graph) {
     return output + escape(text.slice(offset));
   };
   const symbolicExpression = (step, removeData = false) => {
-    const text = removeData ? dataText(step) : String(step.text || step.caller), names = dataNames(step), token = /\b[a-z][a-z0-9_]*(?:-[a-z][a-z0-9_]*)?\b/ig;
+    const text = removeData ? dataText(step) : String(step.text || step.caller), names = dataNames(step), token = /'(?:''|[^'])*'|\b[a-z][a-z0-9_]*(?:-[a-z][a-z0-9_]*)*\b/ig;
     let output = '', offset = 0, match;
     while ((match = token.exec(text))) {
       output += syntaxCode(text.slice(offset, match.index));
       const name = match[0], key = canonical(name), definition = dataDefinitions.get(key)?.definition;
-      if (step.colors?.has(key)) output += `<span style="color:var(--vscode-charts-${step.colors.get(key)},currentColor)">${escape(name)}</span>`;
+      if (name.startsWith("'")) output += syntaxCode(name);
+      else if (step.derivation && match.index === 0 && /^\s*(?:=|←|<[-])/.test(text.slice(token.lastIndex))) {
+        output += `<span class="data-calculated" data-derived-name="${escape(key)}" data-derived-result>${escape(name)}</span>`;
+      } else if (step.derivation && !/\s\u2190\s/.test(text)) {
+        const color = step.colors?.get(key);
+        output += `<span class="data-composed"${color ? ` style="color:var(--vscode-charts-${color},currentColor)"` : ''} data-derived-name="${escape(key)}">${escape(name)}</span>`;
+      } else if (step.colors?.has(key)) output += `<span style="color:var(--vscode-charts-${step.colors.get(key)},currentColor)">${escape(name)}</span>`;
       else if (names.calculated.has(key)) output += `<span class="data-calculated">${escape(name)}</span>`;
       else if (names.composed.has(key)) output += definition ? `<button class="data-composed" title="Open the definition of ${escape(name)}" data-node="${escape(definition.id)}" data-source="${escape(definition.source)}" data-line="${definition.line}">${escape(name)}</button>` : `<span class="data-composed">${escape(name)}</span>`;
       else output += syntaxCode(name);
@@ -109283,6 +109378,11 @@ function symbolic(graph) {
   const dataFormula = step => symbolicExpression(step, true);
   const codeFormula = step => symbolicExpression(step, true);
   return { bseById, canonical, stripData, dataNames, dataText, syntaxCode, symbolicExpression, dataFormula, codeFormula };
+}
+
+function selectPreview(text, node) {
+  if (!/^\s*SELECT\b/i.test(text || '')) return '';
+  return `<div class="formula-select-preview" hidden data-select-preview="${escape(text)}" data-source="${escape(node.source)}" data-location="${escape(node.location)}" data-line="${node.line}"${Number.isInteger(node.stop) ? ` data-stop="${node.stop}"` : ''}></div>`;
 }
 
 function formulaPane(graph, derivation, sourceOf = node => node.source) {
@@ -109297,11 +109397,12 @@ function formulaPane(graph, derivation, sourceOf = node => node.source) {
   const formulaHtml = (node, root = false) => {
     const children = node.children.map(child => formulaHtml(child)).join('');
     // The formula itself is the link to its statement; no separate </> beside it.
-    const text = root ? escape(node.text) : dataFormula({ text: node.text, calculated: [], composed: [], colors });
+    const text = root ? `<span data-full="${escape(node.text)}">${escape(node.text)}</span>` : dataFormula({ text: node.text, calculated: [], composed: [], colors, derivation: node });
     // A recorded run marks what it made of each definition: ran, not run, a SELECT that found nothing.
     const run = node.run ? node.run.state : '', said = run === 'not-run' ? ' - not run in this run' : run === 'empty' ? ' - SELECT found nothing (sy-subrc ' + node.run.subrc + ')' : run === 'ran' ? ' - ran' : '';
-    const caption = `<button class="data-composed${run ? ' vx-' + run : ''}" title="${root ? 'Open the selected value in source' : 'Open this formula in source'}${escape(said)}; Ctrl+Click opens beside" data-node="${escape(node.id)}" data-source="${escape(sourceOf(node))}" data-line="${node.line}"><span class="formula-expression">${text}</span></button>`;
-    return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? ' open' : ''}><summary>${caption}</summary><div class="formula-children">${children}</div></details>` : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}</div>`;
+    const caption = `<button class="data-composed${run ? ' vx-' + run : ''}" title="${root ? 'Open the selected value in source' : 'Open this formula in source'}${escape(said)}; Ctrl+Click opens beside" data-node="${escape(node.id)}" data-source="${escape(sourceOf(node))}" data-line="${node.line}"><span class="formula-expression" data-derived-location="${escape(node.location)}" data-derived-line="${node.line}">${text}</span></button>`;
+    const preview = selectPreview(node.raw, node);
+    return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? ' open' : ''}><summary>${caption}</summary>${preview}<div class="formula-children">${children}</div></details>` : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}${preview}</div>`;
   };
   // What the loaded pipeline took out is said above the tree, never left out without a word.
   const pipelineNote = derivation.byRun || derivation.pipeline !== '' || derivation.skipped.length
@@ -109334,6 +109435,23 @@ function layoutAlternatives(text) {
 
 // The derivation as the one expression it comes to (see oneFormula): the steps in the order they run, then where its
 // named values come from.
+function sourceRows(items, link) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = item.select ? JSON.stringify([item.source, item.line, item.select]) : item;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  return [...groups.values()].map(group => {
+    const item = group[0];
+    const table = item.select && /\bFROM\s+([\w/]+)/i.exec(item.select);
+    const caption = item.select ? 'SELECT' + (table ? ' · ' + table[1] : '') : item.text;
+    const title = item.select ? ' title="' + escape(item.select) + '"' : '';
+    const names = group.map(link).join(', ');
+    return `<li><code>${names}</code> &larr; <code${title}>${escape(caption)}</code> <span class="edge">${escape(String(item.location).split('->')[0])}</span>${selectPreview(item.select,item)}</li>`;
+  }).join('');
+}
+
 function expressionPane(derivation, sourceOf = node => node.source) {
   const expression = derivation.expression;
   if (!expression) { return '<p class="edge">No symbolic formula was resolved for this value.</p>'; }
@@ -109343,7 +109461,7 @@ function expressionPane(derivation, sourceOf = node => node.source) {
   const known = new Map(expression.where.map(item => [item.name, item]));
   const names = [...known.keys()].sort((a, b) => b.length - a.length);
   const isName = character => /[A-Za-z0-9_\-\[\]\/]/.test(character || '');
-  const link = item => `<button class="data-composed" title="${escape(item.full)} · ${escape(String(item.location).split('->')[0])} · ${escape(item.text)}" data-node="${escape(item.id)}" data-source="${escape(sourceOf(item))}" data-line="${item.line}" data-full="${escape(item.full)}" data-location="${escape(item.location)}">${escape(item.name)}</button>`;
+  const link = item => `<button class="data-composed" title="${escape(item.full)} · ${escape(String(item.location).split('->')[0])} · ${escape(item.select || item.text)}" data-node="${escape(item.id)}" data-source="${escape(sourceOf(item))}" data-line="${item.line}" ${item.select ? `data-preview-field="${escape(/^SELECT\s+(?:[\w/]+~)?([\w/]+)\s+FROM\b/i.exec(item.text)?.[1] || String(item.full).split("-").pop())}"` : ""} data-full="${escape(item.full)}" data-location="${escape(item.location)}">${escape(item.name)}</button>`;
   const write = text => {
     let out = '', at = 0;
     while (at < text.length) {
@@ -109353,7 +109471,7 @@ function expressionPane(derivation, sourceOf = node => node.source) {
     return out;
   };
   const steps = expression.steps.slice().reverse().map(step => `<li><code>${escape(step.name)} = ${write(step.text)}</code></li>`).join('');
-  const where = expression.where.map(item => `<li><code>${link(item)}</code> &larr; <code>${escape(item.text)}</code> <span class="edge">${escape(String(item.location).split('->')[0])}</span></li>`).join('');
+  const where = sourceRows(expression.where, link);
   const whole = `<p class="edge">Expression - the derivation written out, nothing simplified</p>${note}<p><code>${write(layoutAlternatives(expression.text))}</code></p>`
     + (steps ? `<p class="edge">Values read more than once, from the last</p><ol class="expression-steps">${steps}</ol>` : '')
     + (where ? `<p class="edge">Where the values come from</p><ul class="expression-where">${where}</ul>` : '');
@@ -109408,7 +109526,7 @@ function optimizedPane(optimized, note, link, sourceOf) {
     const line = `<code>${known.get(entry.name)} = ${write(steps.get(entry.name).text)}</code>`;
     return entry.parts.length ? `<li class="more"><details><summary>${line}</summary>${list(entry.parts)}</details></li>` : `<li>${line}</li>`;
   }).join('')}</ul>`;
-  const where = optimized.where.map(item => `<li><code>${link(item)}</code> &larr; <code>${escape(item.text)}</code> <span class="edge">${escape(String(item.location).split('->')[0])}</span></li>`).join('');
+  const where = sourceRows(optimized.where, link);
   const alternatives = /^(.+?) = \{([^{}]+)\}$/.exec(optimized.text);
   const alternativesView = alternatives ? `<p class="edge">Statically possible definitions of <code>${escape(alternatives[1])}</code>; the executed path is known only after a run.</p><ol class="expression-alternatives">${alternatives[2].split(' | ').map(part => {
     const match = /^(.*?)(?: when (.+)| otherwise)$/.exec(part);
@@ -109429,7 +109547,7 @@ function optimizedPane(optimized, note, link, sourceOf) {
     + (where ? `<p class="edge">Where the values come from</p><ul class="expression-where">${where}</ul>` : '');
 }
 
-module.exports = { symbolic, formulaPane, expressionPane, layoutAlternatives, escape };
+module.exports = { symbolic, formulaPane, expressionPane, layoutAlternatives, escape, selectPreview };
 
 },
 function(module,exports,__vertexRequire){
@@ -109441,7 +109559,7 @@ var require=__vertexRequire;
    field chains of its sources, and each of those is derived the same way, back through the record. The result has the
    shape of the analysis's formula - nodes and edges for the diagram, a tree for the panes - so the view draws either. */
 
-const { escape } = __vertexRequire(1568);
+const { escape, selectPreview } = __vertexRequire(1568);
 
 const upper = value => String(value || "").toUpperCase();
 const signature = value => value === undefined ? undefined : JSON.stringify(value);
@@ -109481,6 +109599,12 @@ function statementAt(statements, line) {
     const field = inline && inline.findFirstExpression(lint.Expressions.TargetField);
     return upper((field || item).concatTokens());
   });
+  const kindName = node.get().constructor.name;
+  // MOVE-CORRESPONDING names what it writes through SimpleTarget, not Target. Left out, the statement looks as if it
+  // wrote nothing: a record of steps alone never traces the value to it, and the component it carried - ls_b-amount
+  // from ls_a-amount - is not followed into the structure it was copied from, which stops the walk at the structure.
+  if (kindName === "MoveCorresponding") node.findAllExpressionsRecursive(lint.Expressions.SimpleTarget)
+    .forEach(item => { const name = upper(item.concatTokens()); if (!targets.includes(name)) targets.push(name); });
   // What is read is told from what is written by place, not by name: in x = x + y the x on the right is read.
   const at = token => token.getRow() + ":" + token.getCol();
   const inTargets = new Set(node.findAllExpressionsRecursive(lint.Expressions.Target).flatMap(item => item.getTokens().map(at)));
@@ -109495,14 +109619,18 @@ function statementAt(statements, line) {
   const rhs = source ? pieces(source, lint) : null;
   // A call's parameters and what it passes them: CHANGING cs_context = ls_context binds CS_CONTEXT to LS_CONTEXT.
   const bindings = {};
-  for (const kind of [lint.Expressions.ParameterS, lint.Expressions.ParameterT]) {
+  // A function module's EXPORTING arguments are FunctionExportingParameter, not ParameterS: left out, the call looks
+  // as if it passed nothing in for them, while its IMPORTING ones are bound.
+  for (const kind of [lint.Expressions.ParameterS, lint.Expressions.ParameterT, lint.Expressions.FunctionExportingParameter]) {
     for (const parameter of node.findAllExpressionsRecursive(kind)) {
       const formal = parameter.findDirectExpression(lint.Expressions.ParameterName);
       const actual = parameter.findDirectExpression(lint.Expressions.Source) || parameter.findDirectExpression(lint.Expressions.Target);
       if (formal && actual) bindings[upper(formal.concatTokens())] = upper(actual.concatTokens());
     }
   }
-  return { text: node.concatTokens(), targets, reads, rhs, bindings, line: node.getStart().getRow() };
+  // A call hands values over to a routine: named in BINDINGS, or - passed by place - standing in READS alone.
+  const call = ["CallFunction", "Perform", "Call"].includes(kindName) || !!node.findFirstExpression(lint.Expressions.MethodCall);
+  return { text: node.concatTokens(), targets, reads, rhs, bindings, call, line: node.getStart().getRow() };
 }
 function pieces(expression, lint) {
   const out = [];
@@ -109648,18 +109776,40 @@ function build(request) {
     const found = same[0] && changeOf(same[0], inside);
     return found ? { name: same[0], made: found.made } : null;
   };
+  /* The record is fixed, so a name and the change that made its value have one derivation. Each answered question is
+     kept against the node that answers it, and a later reader is given that node's line marked as a repeat instead of
+     the walk going over the same ground: every statement that reads a value had it derived afresh, so one derivation
+     came out once per reader and a value read in several places multiplied the whole tree, stop by stop.
+     The key is the change, not the stop the question was asked at: two statements that read one value ask from
+     different stops and are answered by the same assignment. Everything the node holds, its children included, is
+     read from the name and that change, so one answer stands for both.
+     A node the walk cut short - the same question is being answered higher up the path - is not kept: it says where
+     the walk stood, not what the record holds, and another path would be given that halt as the answer. */
+  const memo = new Map();
   // forced: the stop whose statement made the value, and the value it made, when the caller already knows them.
   const derive = (name, upto, level, walked, forced = null) => {
+    const asked = Math.min(upto, steps.length - 1);
     const id = "rf" + count++;
-    const value = valueAt(name, Math.min(upto, steps.length - 1));
+    const value = valueAt(name, asked);
     maxLevel = Math.max(maxLevel, level);
-    const found = forced ? { made: forced.made, seen: forced.made + 1 } : changeOf(name, Math.min(upto, steps.length - 1));
+    const found = forced ? { made: forced.made, seen: forced.made + 1 } : changeOf(name, asked);
     // The guard is the name at a stop, not the name: x = x + y reads the x of an earlier stop, which is derived too.
     const change = found && !walked.has(name + "@" + found.made) ? found : null;
-    if (!change) {
-      const node = { id, level, of: name, value: shown(value), text: name, outside: true, source: "", line: 0, location: "", children: [] };
-      return node;
-    }
+    /* Two different things, and only the first is the recording speaking: the name was never written up to this stop,
+       or the same question is being answered higher up this very path. They were one flag, and the pane called both
+       "not changed in the record" - true of the first alone. The second came out under a value carried through a call
+       and read again inside it, where one name stood in the same tree as written at its line and as never written.
+       UNSETTLED travels up from it: a line the walk stopped at is where the walk stood, not what the recording says,
+       so neither it nor anything above it is another reader's answer. */
+    if (!change) return { id, level, of: name, value: shown(value), text: name, source: "", line: 0, location: "",
+      children: [], ...(found ? { halt: "above", unsettled: true } : { outside: true }) };
+    const key = upper(name) + "@" + change.made + "@" + change.seen + "@" + (change.after || "") + "@" + (forced ? forced.made + "=" + forced.value : "");
+    const answered = memo.get(key);
+    // PASSED and RETURNED say how the first reader reached that node, not what the node answers: the reader that is
+    // given it now sets its own, or none.
+    if (answered) { const { passed, returned, ...answer } = answered; return { ...answer, id, level, repeat: true, sameAs: answered.id }; }
+    // A question kept is one the record answers: a node whose own walk, or a walk under it, was cut short is not.
+    const settle = node => { if (node.children.some(child => child.unsettled)) node.unsettled = true; else memo.set(key, node); return node; };
     const made = change.made, step = steps[made];
     const statements = statementsOf(step.url);
     const statement = statements ? statementAt(statements, step.line) : null;
@@ -109677,33 +109827,75 @@ function build(request) {
     if (returned) { const child = derive(returned.name, returned.made, level + 1, path, { made: returned.made, value: node.value }); child.returned = true; node.children.push(child); }
     // A parameter set on entering the call came from the argument the call passed it, in the caller.
     const component = upper(name).split("-").slice(1).join("-"), base = upper(name).split("-")[0];
-    if (node.parameter && statement && statement.bindings[base]) {
-      const actual = statement.bindings[base], carried = component && !actual.includes("-") ? actual + "-" + component : actual;
-      const child = derive(carried, made, level + 1, path); child.passed = true; node.children.push(child);
-      return node;
+    if (node.parameter && statement) {
+      let carried = statement.bindings[base] || "", guessed = false;
+      // An argument passed by place binds no name: the text says what is handed over, not what the routine calls it -
+      // get_shipment( iv_scenario ) names the argument, not the parameter that takes it. The one operand of a call is
+      // the only thing it hands over, so it is taken as a guess, to be borne out by the record below. With two or more
+      // operands the text cannot say which parameter takes which, and the step is left as it stands.
+      if (!carried && statement.call && statement.reads.length === 1) { carried = statement.reads[0]; guessed = true; }
+      if (carried && component && !carried.includes("-")) carried += "-" + component;
+      // A guessed name has to be borne out by the record: a parameter brought in by an argument holds what the
+      // argument held, so a different value says the guess is wrong - the one operand is not this name. A name the
+      // record does not carry at all - a component of a field that has none - says the same.
+      if (guessed && (!hasValues || !known(carried) || shown(valueAt(carried, made)) !== node.value)) carried = "";
+      // Nothing the call passes can be put against this name: either its arguments are named and this one is not
+      // among them, or the only operand holds something else. So the call brought no value in for it - the name came
+      // into scope inside the routine, and the row the record holds for it is that, not a write. What the call reads
+      // besides is no source for it either: following those derives the value from a statement that never touched the
+      // name, and a tax read before the tax step had run came out of the scenario that way.
+      if (!carried && (Object.keys(statement.bindings).length || guessed)) {
+        node.outside = true;
+        node.why = "the call brings nothing in for " + name.toLowerCase() + ": it came into scope here";
+        return settle(node);
+      }
+      if (carried) {
+        const child = derive(carried, made, level + 1, path); child.passed = true; node.children.push(child);
+        return settle(node);
+      }
     }
     // A whole structure copied (rs_result = ls_context) carries the component the value is: LS_CONTEXT-AMOUNT is read.
     const whole = component && statement && statement.targets.includes(base);
+    /* The value came back from the call on this line and the walk went in after it: an argument of that call is an
+       input through the call, and the step inside that used it is the one that says which step that was. Read here as
+       well, it draws a second and coarser line to the same place - the scenario named under the call that carried it,
+       beside the statement inside that read it. Named arguments are the actuals the call binds; with nothing named,
+       the one operand of the call is the one argument. Where the walk could not follow the value inside, the
+       arguments are all there is: they stay. */
+    const intoCall = returned && statement && statement.call
+      ? new Set(Object.keys(statement.bindings).length ? Object.values(statement.bindings)
+        : statement.reads.length === 1 ? statement.reads : [])
+      : null;
     for (const read of statement ? statement.reads : []) {
+      if (intoCall && intoCall.has(read)) continue;
       const carried = whole && !read.includes("-") && !read.includes("(") ? read + "-" + component : read;
       if (!known(carried)) continue;
       node.children.push(derive(carried, made, level + 1, path));
     }
-    return node;
+    return settle(node);
   };
   // The formula is the one the whole record gives; at an earlier stop the part computed by then has its values, a
   // statement still to run has none.
   const tree = derive(variable, steps.length - 1, 0, new Set());
   // A value is there from the stop it is seen at - a call's result only once the call returns.
-  const mark = node => { if (node.seen !== undefined && node.seen > at) node.pending = true; node.children.forEach(mark); };
+  // A node several readers were given answers for all of them, so it is marked once.
+  const marked = new Set();
+  const mark = node => {
+    if (marked.has(node)) return;
+    marked.add(node);
+    if (node.seen !== undefined && node.seen > at) node.pending = true;
+    node.children.forEach(mark);
+  };
   mark(tree);
   // What the tree shows: a node that leads to the same code as its only child says nothing the child does not - the
   // parameter a call passed, over that call - and gives way to it. Expression is written from the whole tree.
   const sameCode = (a, b) => !!a.source && a.source === b.source && a.line === b.line;
   // So does a parameter whose code - the call that passed it - is already shown above it.
+  // A repeat is its head alone: what it rests on is written out where it was first derived.
   const shownTree = (node, level = 0, above = []) => {
     let kept = node;
-    while (kept.children.length === 1 && (sameCode(kept, kept.children[0]) || kept.parameter && above.some(item => sameCode(item, kept)))) kept = kept.children[0];
+    while (!kept.repeat && kept.children.length === 1 && (sameCode(kept, kept.children[0]) || kept.parameter && above.some(item => sameCode(item, kept)))) kept = kept.children[0];
+    if (kept.repeat) return { ...kept, level, children: [] };
     const path = above.concat(kept);
     return { ...kept, level, children: kept.children.map(child => shownTree(child, level + 1, path)) };
   };
@@ -109713,15 +109905,20 @@ function build(request) {
     maxLevel = Math.max(maxLevel, node.level);
     // A diagram node says it briefly; the whole statement is in the tree and behind the link.
     const brief = text => String(text).length > 100 ? String(text).slice(0, 97) + "…" : String(text);
-    nodes.push({ id: node.id, level: node.level, text: brief(node.text), label: hasValues ? node.of + " = " + (node.pending ? "not computed yet" : node.value === "" ? "(empty)" : node.value) + (node.outside ? "" : "  ·  " + brief(node.text)) : brief(node.text),
+    nodes.push({ id: node.id, level: node.level, text: brief(node.text), label: hasValues ? node.of + " = " + (node.pending ? "not computed yet" : node.value === "" ? "(empty)" : node.value) + (node.outside || node.halt ? "" : "  ·  " + brief(node.text)) : brief(node.text),
       dataText: brief(node.text), location: node.location || node.source, source: node.source, line: node.line, stack: 0, variables: [] });
     node.children.forEach(child => { edges.push({ from: node.id, to: child.id, label: child.of }); walk(child); });
   };
   walk(display);
-  return { formula: { nodes, edges, maxLevel }, tree, hasValues, panes: { formula: formulaPane(display, said, hasValues), expression: expressionPane(tree, hasValues) } };
+  const panes = expressionPanes(tree, hasValues);
+  // The panes are written from the whole tree; what leaves here is sent as JSON, where a repeat that carried the
+  // derivation under it would write that derivation out again for every reader. It points at the line instead.
+  const cut = node => ({ ...node, children: node.repeat ? [] : node.children.map(cut) });
+  return { formula: { nodes, edges, maxLevel }, tree: cut(tree), hasValues, panes: { ...panes, formula: formulaPane(display, said, hasValues) } };
 }
 
-const where = node => node.outside ? "not changed in the record" : (String(node.location || "").split("->")[0] || node.source) + ":" + node.line + " · stop " + (node.stop + 1);
+const where = node => node.why ? node.why : node.halt === "above" ? "being derived above this line"
+  : node.outside ? "not changed in the record" : (String(node.location || "").split("->")[0] || node.source) + ":" + node.line + " · stop " + (node.stop + 1);
 // Every name of the formula and of the tree is the link to the statement that set its value; with no statement in
 // the record it is plain text.
 // The link carries the stop the statement ran at too, so a click shows the step as well as the code.
@@ -109729,11 +109926,16 @@ const link = (node, label) => node && node.source ? `<button class="data-compose
 
 function formulaPane(tree, said, hasValues = true) {
   const html = (node, root) => {
-    const caption = `<span class="formula-expression">${link(node, "<b>" + escape(node.of) + "</b>")}${hasValues ? " " + equals(node) + " " + (node.pending ? "not computed yet" : escape(node.value)) : ""}</span>`
-      + (node.outside ? ` <span class="edge">${escape(hasValues ? where(node) : "not written in the record")}</span>` : ` <code>${escape(node.text)}</code> <span class="edge">${escape(where(node))}${hasValues && node.before !== undefined ? " · before this assignment: " + (node.before === "" ? "empty" : escape(node.before)) : ""}</span>`);
+    const name = `<span class="formula-expression">${link(node, "<b>" + escape(node.of) + "</b>")}${hasValues ? `<span class="rf-value"> ${equals(node)} ${node.pending ? "not computed yet" : escape(node.value)}</span>` : ""}</span>`;
+    // Said once: the statement and what it read stand written out above, under the reader that came to it first. The
+    // name keeps its link, so the step is still a click away from here.
+    if (node.repeat) return `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${name} <span class="edge">derived above, not written out again</span></div>`;
+    const caption = name
+      + (node.outside || node.halt ? ` <span class="edge">${escape(hasValues || node.why || node.halt ? where(node) : "not written in the record")}</span>` : ` <code>${escape(node.text)}</code> <span class="edge">${escape(where(node))}${hasValues && node.before !== undefined ? `<span class="rf-value"> · before this assignment: ${node.before === "" ? "empty" : escape(node.before)}</span>` : ""}</span>`);
     const children = node.children.map(child => html(child, false)).join("");
-    return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? " open" : ""}><summary>${caption}</summary><div class="formula-children">${children}</div></details>`
-      : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}</div>`;
+    const preview = selectPreview(node.text, node);
+    return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? " open" : ""}><summary>${caption}</summary>${preview}<div class="formula-children">${children}</div></details>`
+      : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}${preview}</div>`;
   };
   const missing = said.length ? `<p class="edge">No source for ${escape(said.join(", "))}: its statements are shown by line.</p>` : "";
   return `<p class="edge">From the run - each value, the statement that set it, and what that statement read${hasValues ? ", with the values the record holds" : "; recorded without values (Rec steps)"}</p>${missing}` + html(tree, true);
@@ -109813,8 +110015,8 @@ const tail = name => upper(name).split("-").slice(1).join("-");
 const plainText = html => html.replace(/<span class="rf-value"[^>]*>[^<]*<\/span>/g, "").replace(/<[^>]*>/g, "").trim();
 const carrierOf = node => {
   const reads = new Set((node.rhs || []).filter(piece => piece.chain).map(piece => piece.chain));
-  return node.children.find(item => (item.returned || item.passed) && !item.outside)
-    || (tail(node.of) && node.children.find(item => !item.outside && !reads.has(item.of) && tail(item.of) === tail(node.of)));
+  return node.children.find(item => (item.returned || item.passed) && !item.outside && !item.halt)
+    || (tail(node.of) && node.children.find(item => !item.outside && !item.halt && !reads.has(item.of) && tail(item.of) === tail(node.of)));
 };
 const made = node => {
   const seen = new Set();
@@ -109840,7 +110042,18 @@ function stepText(node, hasValues, names = [], num = null) {
     return named(piece.chain, child && child.value, hasValues, soon ? readHere(at) : child && made(child), mark(piece.chain, child), soon ? made(child) : null);
   }).join(" ");
 }
-const compound = node => { const at = made(node); return !at.outside && !!at.rhs && plainText(stepText(at, false)).includes(" "); };
+/* Whether a step reads more than one thing is answered by writing the step out and looking at it, and writing a step
+   out asks the same of every name it reads: stepText - early - compound - stepText. Each answer is kept for the node
+   it is about, for as long as WRITTEN_LATER stands, since that is all it is read from besides the node. Asked afresh
+   every time, the chain walked the whole derivation under a step for each name on it, and the derivations of one run
+   took minutes where the pane it produced is pages. */
+let compounds = new WeakMap();
+const compound = node => {
+  if (compounds.has(node)) return compounds.get(node);
+  const at = made(node), is = !at.outside && !!at.rhs && plainText(stepText(at, false)).includes(" ");
+  compounds.set(node, is);
+  return is;
+};
 /* What the computed names of a step stand for, level by level. The first level is the names of the formula, in its
    order and side by side - amount4 and tax_amount2 of amount4 + tax_amount2. A line that reads computed names of its
    own opens them one level down, under an arrow, folded: the next level of the explanation is a click away and does
@@ -109888,10 +110101,11 @@ function numbering() {
     mark(name, node, reader) {
       if (!node) return "";
       const at = made(node), lower = String(name).toLowerCase();
-      const group = lower.includes("-") ? lower : lower + "|" + routineOf(at.outside ? reader : at);
-      const key = at.outside ? "given" : keyOf(at);
+      const given = at.outside || !!at.halt;
+      const group = lower.includes("-") ? lower : lower + "|" + routineOf(given ? reader : at);
+      const key = given ? "given" : keyOf(at);
       if (!versions.has(group)) versions.set(group, new Map());
-      versions.get(group).set(key, at.outside ? -1 : at.stop);
+      versions.get(group).set(key, given ? -1 : at.stop);
       marks.push({ group, key });
       return "\u0001" + (marks.length - 1) + "\u0002";
     },
@@ -110020,21 +110234,39 @@ function inlineText(node, hasValues, num, names = [], seen = new Set(), written 
 }
 // The formula first and its where right under it, then the product, the result, the values it started from and the
 // statements in the order they ran.
-function expressionPane(tree, hasValues = true) {
+function expressionPanes(tree, hasValues = true) {
   const changes = [];
-  const collect = node => { if (!node.outside && !changes.some(item => item.stop === node.stop && item.of === node.of)) changes.push(node); node.children.forEach(collect); };
+  // A node several readers were given stands once in each list, and is walked once.
+  const walked = new Set();
+  const collect = node => {
+    if (walked.has(node)) return;
+    walked.add(node);
+    // A line the walk stopped at stands for a question answered elsewhere, and that answer is in this list already.
+    if (!node.outside && !node.halt && !changes.some(item => item.stop === node.stop && item.of === node.of)) changes.push(node);
+    node.children.forEach(collect);
+  };
   collect(tree);
   changes.sort((a, b) => a.stop - b.stop);
   const inputs = [];
-  const leaves = node => { if (node.outside && !inputs.some(item => item.of === node.of)) inputs.push(node); node.children.forEach(leaves); };
+  const seen = new Set();
+  const leaves = node => {
+    if (seen.has(node)) return;
+    seen.add(node);
+    if (node.outside && !inputs.some(item => item.of === node.of)) inputs.push(node);
+    node.children.forEach(leaves);
+  };
   leaves(tree);
-  if (tree.outside) return `<p class="edge">${escape(tree.of)} was not ${hasValues ? "changed" : "written"} in the record.</p>`;
+  if (tree.outside) {
+    const message = `<p class="edge">${escape(tree.why || tree.of + " was not " + (hasValues ? "changed" : "written") + " in the record.")}</p>`;
+    return { expression: message, derivation: message };
+  }
   const steps = changes.map(node => `<li><code>${named(node.of, node.value, hasValues, node)} ${equals(node)} ${node.rhs ? stepText({ ...node, children: [] }, false) : sourceText(node.text)}</code> <span class="edge">${escape(where(node))}</span></li>`).join("");
   const given = inputs.map(node => hasValues ? `<li><code>${escape(node.of.toLowerCase())} = ${escape(node.value === "" ? "(empty)" : node.value)}</code> <span class="edge">${escape(where(node))}</span></li>`
     : `<li><code>${escape(node.of.toLowerCase())}</code> <span class="edge">not written in the record</span></li>`).join("");
   // The formula is the last step alone; what its computed names stand for is opened under it, level by level.
   // What the run writes, by name, for readBeforeSet: the first stop of each.
   writtenLater = new Map();
+  compounds = new WeakMap();
   // Only a write of a value counts: a structure filled with the field empty does not set it.
   changes.filter(node => !isEmpty(node.value)).forEach(node => [upper(node.of), tail(node.of) ? "~" + tail(node.of) : ""].filter(Boolean).forEach(key => {
     if (!writtenLater.has(key) || writtenLater.get(key).stop > node.stop) writtenLater.set(key, node);
@@ -110050,12 +110282,14 @@ function expressionPane(tree, hasValues = true) {
   // or the whole derivation as one line.
   const inlineNames = [], inline = inlineText(tree, hasValues, num, inlineNames);
   const inlineDecoded = decoding(inlineNames, hasValues, new Set([keyOf(tree)]), num);
-  return num.fill(`<div class="rf-step"><p><code>${head} ${equals(tree)} ${top}</code></p>` + (decoded ? `<p class="edge">where</p>${decoded}` : "") + product
+  const calculation = `<p><code>${head} ${equals(tree)} ${top}</code></p>` + (decoded ? `<p class="edge">where</p>${decoded}` : "");
+  const expression = num.fill(`<div class="rf-step">${calculation}` + product
     + (productDecoded ? `<p class="edge">where</p>${productDecoded}` : "") + result + "</div>"
     + `<div class="rf-inline"><p><code>${head} ${equals(tree)} ${inline}</code></p>`
     + (inlineDecoded ? `<p class="edge">where</p>${inlineDecoded}` : "") + result + `</div>`)
     + (given ? `<p class="edge">Where the values come from</p><ul class="expression-where">${given}</ul>` : "")
     + (steps ? `<p class="edge">The statements, in the order they ran</p><ol class="expression-steps">${steps}</ol>` : "");
+  return { expression, derivation: num.fill(calculation) };
 }
 
 module.exports = { build, statementAt, parsedSource };

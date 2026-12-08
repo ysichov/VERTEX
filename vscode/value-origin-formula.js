@@ -299,7 +299,7 @@ function oneFormula(tree, inline = true) {
   function body(node, context) {
     const all = parsedTokens(node.raw), ts = all.length && all[all.length - 1].value === '.' ? all.slice(0, -1) : all;
     const a = assignment(ts);
-    if (!a || !a.expression.length) { const name = label(node); where.set(name, { text: selectOf(node.raw, node.of) || node.text, id: node.id, source: node.source, line: node.line, location: node.location, full: node.of }); return name; }
+    if (!a || !a.expression.length) { const name = label(node); where.set(name, { text: selectOf(node.raw, node.of) || node.text, select: /^SELECT\b/i.test(node.raw || "") ? node.raw : undefined, id: node.id, source: node.source, line: node.line, location: node.location, full: node.of }); return name; }
     // A step that has the value before it as a child: its own statements all read that, wherever they stand under it.
     const previous = node.children.filter(child => child.previous);
     if (previous.length) { context = { name: canonical(a.name), kids: previous }; }

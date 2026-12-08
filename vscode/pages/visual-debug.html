@@ -113,6 +113,11 @@ button.x{background:transparent;border:0}
 #dumppagebody td,#dumppagebody th{border:1px solid var(--vscode-panel-border,GrayText);padding:2px 6px;vertical-align:top}
 #dumppagebody h1,#dumppagebody h2,#dumppagebody h3{font-size:13px;margin:10px 0 4px}
 body:not(.vx-with-values) .rf-value{display:none}
+.formula-select-preview{margin:4px 0 6px 18px;overflow:auto;color:var(--vscode-descriptionForeground)}
+.formula-select-preview table{border-collapse:collapse;color:var(--vscode-editor-foreground)}
+[data-preview-label]::after{content:attr(data-preview-label);color:var(--vscode-debugTokenExpression-number,var(--vscode-descriptionForeground));text-decoration:none}
+.formula-select-preview th,.formula-select-preview td{border:1px solid var(--vscode-panel-border);padding:2px 6px;text-align:left;white-space:nowrap}
+.formula-select-preview th{background:var(--vscode-editorWidget-background)}
 #bse-formula-pane .formula-node>summary{list-style-position:outside;margin-inline-start:1em}
 #bse-formula-pane .formula-leaf{margin-inline-start:1em}
 #bse-formula-pane button.data-composed:has(>.formula-expression){max-width:100%!important;text-align:start;overflow-wrap:anywhere}
@@ -128,9 +133,7 @@ body.rf-optimized .vx-analysis-whole,body:not(.rf-optimized) .vx-analysis-optimi
 .rf-keyword{color:var(--vscode-symbolIcon-keywordForeground,var(--vscode-debugTokenExpression-name,var(--vscode-foreground)))}
 .rf-number{color:var(--vscode-debugTokenExpression-number,var(--vscode-charts-blue,var(--vscode-foreground)))}
 .rf-string{color:var(--vscode-debugTokenExpression-string,var(--vscode-charts-orange,var(--vscode-foreground)))}
-body:not(.rf-recorded) .rf-record,body.rf-recorded .rf-analysis{display:none}
-.rf-analysis .vx-value{display:none}
-#fexpressionmodes[hidden],body:not(.expression-mode) #fexpressionmodes,#foptimized[hidden],body:not(.expression-mode) #foptimized{display:none}
+#fexpressionmodes[hidden],#foptimized[hidden],body:not(.expression-mode) #foptimized{display:none}
 /* What a recorded run made of a formula's parts: ran, not run, a SELECT that found nothing or gave an empty value. */
 /* The shared view paints every source link with !important; these colours say more, so they hold over it. */
 button.data-composed.vx-ran{color:var(--vscode-testing-iconPassed,var(--vscode-charts-green))!important}
@@ -365,7 +368,7 @@ body.vertex-docked-debug #right{width:100%}
       <div class="list" id="dumpbox"></div></section>
     <section id="runscreen" hidden><h3><span id="runscreentitle">Selection screen</span><span class="grow"></span><button id="runexecute" class="primary">Execute (F8)</button></h3><div id="runscreenbody"></div></section>
     <section id="outsec" hidden><h3><span>Output</span><span class="grow"></span><button id="runback" hidden title="Back to the selection screen, to run again (F3)">Back (F3)</button></h3><pre id="outbox" class="list"></pre></section>
-    <div id="flowpane" hidden><div id="flowbar"><button id="fvalues" class="vertex-toggle on" hidden title="Show the value a recorded run holds for each name of Formula and Expression, in brackets after it. The values come from a run recorded with Steps &amp; values (a transpiler run always has them); before a run there are none to show">With values</button><span id="fexpressionmodes" class="vertex-segment-toggle" role="group" aria-label="Expression mode" hidden><button id="fanalysis" class="active" title="Full formula from Analyze, without recorded values">Analyze</button><button id="frecorded" title="Expression from the recorded run: how the run computed the value">Recorded</button></span><button id="foptimized" class="vertex-toggle" hidden title="Optimized Expression, for Analyze and for Recorded: each value by its name, opened under where - for a recorded run its last step, where, and the same as one rule of the first value and the rates. Off: the derivation written out as one line">Optimized</button><span id="fstepnav" class="vertex-segment-toggle" role="group" aria-label="Formula steps" hidden><button id="fprevstep" title="The previous step of the run at which a value of this formula was made">&#9664;</button><button id="fnextstep" title="The next step of the run at which a value of this formula was made">&#9654;</button></span><button id="fclasses" class="active">Classes</button><button id="fmethods">Methods</button><button id="flogic" title="Branches, loops, calls and control transfers">Logic</button><button id="fsteps" hidden title="The recorded run as statements: one node per statement, however many times it ran">Statements</button><span id="fdepthbox" hidden><span class="vertex-segment-toggle" id="fexpand" role="group" aria-label="Branches"><button class="active" data-open="collapse">Collapse all</button><button data-open="expand">Expand all</button></span><label class="fdepth" title="How deep the statements are shown - the program is 0, a class 1, a routine 2">Depth <input type="range" id="fdepth" min="1" max="1" value="1" step="1" aria-label="Depth"><output id="fdepthvalue" class="dim">all</output></label></span><span class="grow"></span><button id="ffull" title="The whole window (Esc to leave)">&#10530;</button><button id="fclose" class="x" title="Hide the diagram">&#215;</button></div><div id="bse-workspace" class="bse-workspace"></div></div>
+    <div id="flowpane" hidden><div id="flowbar"><button id="fvalues" class="vertex-toggle on" hidden title="Show the value a recorded run holds for each name of Formula and Expression, in brackets after it. The values come from a run recorded with Steps &amp; values (a transpiler run always has them); before a run there are none to show">With values</button><span id="fexpressionmodes" class="vertex-segment-toggle" role="group" aria-label="Flow source" hidden><button id="fanalysis" class="active" title="Show the statically analysed path">Static</button><button id="frecorded" title="Show the path and formulas from the recorded run">History</button></span><button id="foptimized" class="vertex-toggle" hidden title="Optimized Expression, for Analyze and for Recorded: each value by its name, opened under where - for a recorded run its last step, where, and the same as one rule of the first value and the rates. Off: the derivation written out as one line">Optimized</button><span id="fstepnav" class="vertex-segment-toggle" role="group" aria-label="Formula steps" hidden><button id="fprevstep" title="The previous step of the run at which a value of this formula was made">&#9664;</button><button id="fnextstep" title="The next step of the run at which a value of this formula was made">&#9654;</button></span><button id="fclasses" class="active">Classes</button><button id="fmethods">Methods</button><button id="flogic" title="Branches, loops, calls and control transfers">Logic</button><button id="fsteps" hidden title="The recorded run as statements: one node per statement, however many times it ran">Statements</button><span id="fdepthbox" hidden><span class="vertex-segment-toggle" id="fexpand" role="group" aria-label="Branches"><button class="active" data-open="collapse">Collapse all</button><button data-open="expand">Expand all</button></span><label class="fdepth" title="How deep the statements are shown - the program is 0, a class 1, a routine 2">Depth <input type="range" id="fdepth" min="1" max="1" value="1" step="1" aria-label="Depth"><output id="fdepthvalue" class="dim">all</output></label></span><span class="grow"></span><button id="ffull" title="The whole window (Esc to leave)">&#10530;</button><button id="fclose" class="x" title="Hide the diagram">&#215;</button></div><div id="bse-workspace" class="bse-workspace"></div></div>
     <section id="logsec" hidden><h3><span>Log</span><span id="logtime" class="dim"></span></h3><div id="logbox" class="list"></div></section>
   </div>
 </main>
@@ -1737,8 +1740,110 @@ function openRecordFlow(){
   joinToolbars();
   watchScope();
   drawChosen();
-  // Reading switches retain the shared depth and expansion state.
+  loadSelectPreviews();
 }
+
+let selectPreviewRun, selectPreviewRequests=new Map();
+function selectPreviewValues(timeline,index){
+  const target=timeline[index];
+  if(!target)return undefined;
+  const owner=step=>step.cur?.owner||step.stack?.[0]?.program||"";
+  const unit=step=>step.cur?.name||step.stack?.[0]?.unit||"";
+  const depth=step=>step.stack?.length||0;
+  const own=step=>owner(step)===owner(target)&&unit(step)===unit(target)&&depth(step)===depth(target);
+  let activation=index;
+  while(activation>0){
+    const previous=timeline[activation-1];
+    if(depth(previous)<=depth(target)&&!own(previous))break;
+    activation--;
+  }
+  const globals=Object.create(null), scoped=Object.create(null);
+  const apply=(values,entries)=>{
+    for(const entry of entries||[]){
+      const name=String(entry.name||"").toUpperCase();
+      if(!name)continue;
+      for(const key of Object.keys(values))if(key.startsWith(name+"-"))delete values[key];
+      if(entry.deleted)delete values[name];
+      else values[name]=entry.value;
+    }
+  };
+  for(let stop=0;stop<=index;stop++){
+    const step=timeline[stop], sameScope=own(step);
+    if(Array.isArray(step.vars)&&owner(step)===owner(target)){
+      if(sameScope&&!step.varsDelta)for(const key of Object.keys(scoped))delete scoped[key];
+      for(const group of step.vars){
+        if(/^glob/i.test(group.name))apply(globals,group.children);
+        else if(sameScope)apply(scoped,group.children);
+      }
+    }
+    if(sameScope&&stop>=activation)apply(scoped,step.watch?.read);
+  }
+  return {...globals,...scoped};
+}
+
+function loadSelectPreviews(){
+  const formula=$("bse-formula-pane");
+  const pane=formula&&!formula.hidden?formula:$("bse-expression-pane");
+  if(!pane||pane.hidden||INITIAL?.local||typeof sdeOrigin!=="function")return;
+  const slots=[...pane.querySelectorAll('[data-select-preview][hidden]')];
+  if(!slots.length)return;
+  const steps=recordSteps(), last=replayAt==null?steps.length-1:Math.min(replayAt,steps.length-1);
+  const run=flow.timeline?.[0];
+  if(run!==selectPreviewRun||!run||selectPreviewRequests.size>100){selectPreviewRun=run;selectPreviewRequests=new Map();}
+  const requests=selectPreviewRequests;
+  const stepBySource=new Map(), stepByLocation=new Map();
+  const locationKey=(location,line)=>location.toUpperCase().replace(/->|→/g,"=>")+":"+line;
+  for(let index=0;index<=last;index++){
+    const step=steps[index];
+    stepBySource.set(norm(step.url)+":"+step.line,index);
+    if(step.location)stepByLocation.set(locationKey(step.location,step.line),index);
+  }
+  for(const slot of slots){
+    const {selectPreview:text,source,location,line,stop}=slot.dataset;
+    const index=stop===undefined
+      ? stepBySource.get(norm(source)+":"+line)??stepByLocation.get(locationKey(location,line))
+      : Number(stop);
+    const mode=stop===undefined?"static":"history";
+    const values=selectPreviewValues(flow.timeline||[],index), key=JSON.stringify([mode,text,values]);
+    slot.hidden=false;
+    slot.textContent="Reading SELECT preview…";
+    if(!requests.has(key))requests.set(key,askOrigin({selectPreview:{text,values,mode}}).catch(error=>{requests.delete(key);throw error;}));
+    requests.get(key).then(result=>{
+      slot.textContent="";
+      const note=document.createElement("div");
+      note.className="edge";
+      note.textContent=result.rows.length?"Current SAP data"+(result.more?" · first 5 rows":""):"Current SAP data · no rows";
+      note.title=result.sql;
+      slot.append(note);
+      if(result.dropped?.length){
+        const filters=document.createElement("div");
+        filters.className="edge";
+        filters.textContent="Static preview omitted filters with unknown values: "+result.dropped.join(", ");
+        slot.append(filters);
+      }
+      if(!result.rows.length)return;
+      const table=document.createElement("table"), header=table.createTHead().insertRow(), body=table.createTBody();
+      for(const column of result.columns){const th=document.createElement("th");th.scope="col";th.textContent=column;header.append(th);}
+      for(const values of result.rows){const row=body.insertRow();for(const column of result.columns)row.insertCell().textContent=values[column]??"";}
+      slot.append(table);
+      const expression=slot.closest?.('.vx-analysis-whole,.vx-analysis-optimized');
+      if(!steps.length&&expression&&result.rows.length===1&&!result.more){
+        const fields=slot.parentElement.querySelectorAll('button[data-preview-field]');
+        for(const field of fields){
+          const column=result.columns.find(name=>name.toUpperCase()===field.dataset.previewField.toUpperCase());
+          if(!column)continue;
+          const value=result.rows[0][column];
+          for(const link of expression.querySelectorAll('button[data-preview-field]')){
+            if(link.dataset.node!==field.dataset.node||link.dataset.full!==field.dataset.full)continue;
+            link.dataset.previewLabel=' (≈ '+(value==null?'NULL':String(value)||"''")+')';
+            link.title+='\nValue from current SAP preview'+(result.dropped?.length?' with omitted filters: '+result.dropped.join(', '):'');
+          }
+        }
+      }
+    }).catch(error=>{slot.textContent=error.message||String(error);});
+  }
+}
+document.addEventListener("bse:formula-visible",loadSelectPreviews);
 /* The record as the shared view reads a flow, in whichever of the three
    readings is chosen: classes, routines, or the statements themselves. The
    view is one; what changes is which nodes the record is folded into. */
@@ -1939,11 +2044,9 @@ function sharedFlowGraph(mode){
   }
   sharedIds=idOf;sharedNodes=nodes;
   var deepest=0;nodes.forEach(function(n){if(n.stack>deepest)deepest=n.stack;});
-  // Formula and Expression are the analysis's, not the record's: a recorded run keeps those of the analysed path.
-  var analysed=typeof staticFlow!=="undefined"?staticFlow:null,fm=analysed&&analysed.formula;
-  return {nodes:[],edges:[],formula:fm?{nodes:fm.nodes.map(function(n){return Object.assign({},n,{source:"origin:"+n.source+"|"+(n.location||"")});}),edges:fm.edges}:{nodes:[],edges:[]},
-    bseFlow:{nodes:nodes,edges:edges,diagramEdges:diagramEdges,grouped:detailed},panes:analysed&&analysed.panes||undefined,
-    originTitle:"",maxStack:deepest,maxLevel:fm?fm.maxLevel:0,bseFlowHtml:""};
+  return {nodes:[],edges:[],formula:{nodes:[],edges:[]},
+    bseFlow:{nodes:nodes,edges:edges,diagramEdges:diagramEdges,grouped:detailed},
+    originTitle:"",maxStack:deepest,maxLevel:0,bseFlowHtml:""};
 }
 function loadControls(){
   if(controlsReady)return controlsReady;
@@ -2058,13 +2161,12 @@ function renderFlow(){
     // The shown reading of the one record (or of the analysis) is built now; the shared view asks for another one
     // through vertexFlowReading when it is switched to, and keeps it until the record is drawn anew.
     var labels={classes:"Classes",methods:"Methods",logic:"Logic",steps:"Statements"};
-    var data=buildReading(flowMode);
-    return withRecordFormula(data).then(function(data){
+    var source=syncFlowSource(),data=buildReading(flowMode,false,source);
+    return withRecordFormula(data,source).then(function(data){
     data.flowReadings={active:flowMode,baseStack:0,items:["classes","methods","logic","steps"].map(function(m){return m===flowMode?{mode:m,label:labels[m],bseFlow:data.bseFlow,maxStack:data.maxStack}:{mode:m,label:labels[m]};})};
     // Built once, redrawn with a new graph afterwards: the view attaches its
     // listeners when it is built, and a record that has grown - or another
     // reading of it - is new data, not a new view.
-    document.body.classList.add("flow-mode");
     if(window.vertexFlow&&window.vertexFlow.redraw){window.vertexFlow.redraw(data);openRecordFlow();markNow();return;}
     var blob=$("mermaid-data");
     if(!blob){blob=document.createElement("script");blob.type="application/json";blob.id="mermaid-data";document.body.appendChild(blob);}
@@ -2075,9 +2177,7 @@ function renderFlow(){
     });
   });
 }
-/* Formula and Expression from the record: where the chosen value changed, the statement that changed it and what that
-   statement read, with the values the record holds. Built by the host (abaplint reads the statements); the analysis's,
-   when there is one, is kept beside it. The diagram shows the record's, with or without the values. */
+/* History derives the chosen value from the stops and values of the recorded run. */
 function recordSteps(){
   var tl=flow.timeline||[],values={},steps=[];
   tl.forEach(function(t){
@@ -2091,72 +2191,68 @@ function recordSteps(){
   });
   return steps;
 }
-function withRecordFormula(data){
-  // Only a calculation that recorded values has anything for this toggle to show.
+function withRecordFormula(data,source){
+  const steps=chosenValue?recordSteps():[];
   $("fvalues").hidden=true;
-  // Analyze, Recorded and Optimized are the three readings of Expression.
-  $("fexpressionmodes").hidden=true;$("foptimized").hidden=true;$("fstepnav").hidden=true;
-  // The analysis's formula stays as it was before the run; With values puts the final recorded values in brackets after
-  // its names. The formula built from the record is for a run with no analysed path.
-  // Analyze is the analysis of a path: its panes, never the record's drawing put in their place - with no path analysed
-  // that drawing has no formula, and Analyze showed "No symbolic formula was resolved" as if it were the analysis.
-  var analysed=data.panes,staticPanes=typeof staticFlow!=="undefined"&&staticFlow&&staticFlow.panes||null;
-  if(!chosenValue||!(flow.timeline||[]).length||typeof sdeOrigin!=="function"){expressionModes(false,!!(staticPanes&&staticPanes.expression));return Promise.resolve(data);}
-  var steps=recordSteps(),sources={};
-  // A run that never stopped - no breakpoint - showed no source: the record's are read first, once, or the formula has
-  // only "line 38" where a statement of a class should stand.
-  if(!data.sourcesRead&&typeof stepSources==="function"&&steps.some(function(s){return s.url&&!texts[norm(s.url)];})){
-    data.sourcesRead=true;return stepSources().then(function(){return withRecordFormula(data);});}
-  steps.forEach(function(s){var lines=texts[norm(s.url)];if(s.url&&lines&&!(s.url in sources))sources[s.url]=lines.join("\n");});
-  var at=replayAt!=null?replayAt:steps.length-1;
-  // The analysed path as this run took it: only the definitions whose line the run executed.
-  var executed=[],seen={};
-  steps.forEach(function(s){var object=String(s.location||"").split("=>")[0].toUpperCase(),key=object+":"+s.line;if(!s.line)return;
-    // A SELECT run more than once found something if any pass did.
-    if(seen[key]){if(s.subrc!=null&&Number(s.subrc)===0)seen[key].subrc="0";return;}
-    seen[key]={object:object,line:s.line,subrc:s.subrc};executed.push(seen[key]);});
-  // The branches the run did not take are known only when it is over: until then the analysis's formula stays whole.
-  var finished=INITIAL.local?localEnded:!picture.stopped;
-  var path=analysed&&finished?askOrigin({pathFormula:{executed:executed}}).catch(function(error){notice("The analysed path as run: "+(error&&error.message||error));return null;}):Promise.resolve(null);
-  return path.then(function(run){if(run&&run.panes)analysed=run.panes;return askOrigin({recordFormula:{variable:chosenValue.name,at:at,steps:steps,sources:sources}}).then(function(rf){
-    if(!rf||!rf.formula||!rf.formula.nodes.length){expressionModes(false,!!(staticPanes&&staticPanes.expression));return data;}
-    // A record of steps alone gives the formula without values: there is nothing for the toggle to show.
+  expressionModes(false,!!data.panes?.expression);
+  if(source==="analysis"){
+    $("fvalues").hidden=!steps.some(step=>Object.keys(step.values||{}).length);
+    return Promise.resolve(data);
+  }
+  if(!chosenValue||!steps.length||typeof sdeOrigin!=="function")return Promise.resolve(data);
+  const sources={};
+  if(!data.sourcesRead&&typeof stepSources==="function"&&steps.some(s=>s.url&&!texts[norm(s.url)])){
+    data.sourcesRead=true;
+    return stepSources().then(()=>withRecordFormula(data,source));
+  }
+  for(const step of steps){
+    const lines=texts[norm(step.url)];
+    if(step.url&&lines&&!(step.url in sources))sources[step.url]=lines.join("\n");
+  }
+  const at=replayAt??steps.length-1;
+  return askOrigin({recordFormula:{variable:chosenValue.name,at,steps,sources}}).then(rf=>{
+    if(!rf?.formula?.nodes.length)return data;
     $("fvalues").hidden=!rf.hasValues;
-    var recorded=!(rf.tree&&rf.tree.outside),full=!!(staticPanes&&staticPanes.expression);
-    // A finished transpiler run has its own dependency tree, even when Analyze is available.
-    var useRecordedDerivation=INITIAL.local&&finished;
-    if(useRecordedDerivation||(recorded&&!full)){
-      data.formula={nodes:rf.formula.nodes.map(function(n){return Object.assign({},n,{dataText:n.label,withoutValues:n.text});}),edges:rf.formula.edges};
-      data.maxLevel=rf.formula.maxLevel;
-    }
-    // Analyze is the complete formula for every result. Optimized reveals the recorded one-line substitution.
-    data.panes={formula:useRecordedDerivation?rf.panes.derivation||rf.panes.formula:full?staticPanes.formula:run&&run.panes&&run.panes.formula||rf.panes.formula,
-      expression:full&&recorded?'<div class="rf-analysis">'+staticPanes.expression+'</div><div class="rf-record">'+rf.panes.expression+'</div>'
-        :full?staticPanes.expression:rf.panes.expression};
-    expressionModes(recorded,full);
+    data.formula={nodes:rf.formula.nodes.map(n=>({...n,dataText:n.label,withoutValues:n.text})),edges:rf.formula.edges};
+    data.maxLevel=rf.formula.maxLevel;
+    data.panes={formula:INITIAL?.local&&localEnded?rf.panes.derivation||rf.panes.formula:rf.panes.formula,expression:rf.panes.expression};
+    expressionModes(!(rf.tree?.outside),!!rf.panes.expression);
     return data;
-  });}).catch(function(error){notice("Formula from the run: "+(error&&error.message||error));return data;});
+  }).catch(error=>{notice("Formula from the run: "+(error?.message||error));return data;});
 }
 $("fvalues").onclick=function(){$("fvalues").classList.toggle("on");document.body.classList.toggle("vx-with-values",$("fvalues").classList.contains("on"));annotateValues();window.vertexFlow?.refreshFormulaDiagram?.();};
 document.body.classList.add("vx-with-values");
-/* The three readings stand whenever there is one to choose: a reading the run has nothing for yet is off, and says so -
-   Recorded and Optimized before the run has set the value, Analyze before a path is analysed. */
-function expressionModes(recorded,full){
-  $("fexpressionmodes").hidden=$("foptimized").hidden=!(recorded||full);$("fstepnav").hidden=!recorded;
-  $("fanalysis").disabled=!full;$("frecorded").disabled=!recorded;
-  $("fexpressionmodes").title=recorded?(full?"":"Analyze: no path analysed for this value yet. "+TWO_POINTS):"Recorded: the run has not set this value so far";
-  if(!recorded&&full)setExpressionMode("analysis");
-  else if(!full&&expressionMode==="analysis")setExpressionMode("recorded");
+function expressionModes(hasSteps,hasExpression){
+  $("foptimized").hidden=!hasExpression;
+  $("fstepnav").hidden=!hasSteps;
 }
-// Analyze or Recorded: whose derivation Expression shows. Optimized is a toggle of its own, for both (see its CSS).
-var expressionMode="analysis";
+
+let flowSourceChoice=null;
+function flowSource(){
+  const hasStatic=!!staticFlow, hasHistory=!!flow.timeline?.length;
+  if(!hasStatic)return "recorded";
+  if(!hasHistory)return "analysis";
+  return flowSourceChoice||(INITIAL?.local&&localEnded?"recorded":"analysis");
+}
+function syncFlowSource(){
+  const source=flowSource();
+  $("fexpressionmodes").hidden=!staticFlow&&!flow.timeline?.length;
+  $("fanalysis").disabled=!staticFlow;
+  $("frecorded").disabled=!flow.timeline?.length;
+  setExpressionMode(source);
+  return source;
+}
+function chooseFlowSource(source){
+  flowSourceChoice=source;
+  syncFlowSource();
+  showFlow();
+}
 function setExpressionMode(mode){
-  expressionMode=mode;
   document.body.classList.toggle("rf-recorded",mode==="recorded");
   $("fanalysis").classList.toggle("active",mode==="analysis");
   $("frecorded").classList.toggle("active",mode==="recorded");
 }
-$("fanalysis").onclick=function(){setExpressionMode("analysis");};
+$("fanalysis").onclick=function(){chooseFlowSource("analysis");};
 /* Through the history by the formula: the stops at which the values of the formula shown were made - every name of it,
    folded ones too - and from the stop the player is at, the next or the previous of them. */
 function formulaStops(){
@@ -2175,7 +2271,7 @@ function formulaStep(direction){
 }
 $("fprevstep").onclick=function(){formulaStep(-1);};
 $("fnextstep").onclick=function(){formulaStep(1);};
-$("frecorded").onclick=function(){setExpressionMode("recorded");};
+$("frecorded").onclick=function(){chooseFlowSource("recorded");};
 $("foptimized").onclick=function(){var on=!this.classList.contains("on");this.classList.toggle("on",on);document.body.classList.toggle("rf-optimized",on);};
 /* With values, the names the analysis's Formula and Expression read are given the value the record holds for them: in
    the routine the analysis places them in, at its last stop there up to the stop shown. A name the record has no value
@@ -2264,7 +2360,6 @@ function annotateValues(){
 function shownFormula(){
   var pane=document.getElementById("bse-expression-pane");if(!pane||!String(pane.textContent||"").trim())return null;
   var text=function(drop){var copy=pane.cloneNode(true);copy.querySelectorAll(drop).forEach(function(e){e.remove();});
-    copy.querySelectorAll(document.body.classList.contains("rf-recorded")?".rf-analysis":".rf-record").forEach(function(e){e.remove();});
     return String(copy.textContent||"").replace(/[ \t]+/g," ").replace(/\s*\n\s*/g,"\n").trim().slice(0,20000);};
   var steps=(flow.timeline||[]).length;
   return {note:"The formula of the chosen value as VERTEX Smart Debugger shows it; values in brackets are those the record holds at the stop named.",
@@ -2302,9 +2397,8 @@ document.addEventListener("keydown",function(e){if(e.key==="Escape"&&$("flowpane
 /* One reading built at a time: the record when there is one, else the analysis. builtMode is the reading the ids
    that mark the current step belong to. */
 var builtMode="";
-// An analysed path is drawn whole, with every dependency of the chosen value, whatever part of it a run has passed so
-// far; with no path analysed the record is what there is.
-function buildReading(mode,quiet){var g=staticFlow?staticFlowGraph(mode,quiet):sharedFlowGraph(mode);builtMode=mode;return g;}
+// Classes, Methods, Logic and Statements all read from the selected source.
+function buildReading(mode,quiet,source=flowSource()){var g=source==="analysis"?staticFlowGraph(mode,quiet):sharedFlowGraph(mode);builtMode=mode;return g;}
 window.vertexFlowReading=function(mode){var g=buildReading(mode,true);return {bseFlow:g.bseFlow,maxStack:g.maxStack};};
 document.addEventListener("bse:reading",function(e){flowMode=e.detail;if(flowMode==="classes"||flowMode==="methods")flowGrouping=flowMode;if(builtMode!==flowMode){try{buildReading(flowMode,true);}catch(error){failed(error);return;}}markNow();});
 $("fclasses").onclick=function(){flowGrouping="classes";flowMode=flowDiagram==="logic"?"logic":flowGrouping;showFlow();};

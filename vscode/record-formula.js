@@ -5,7 +5,7 @@
    field chains of its sources, and each of those is derived the same way, back through the record. The result has the
    shape of the analysis's formula - nodes and edges for the diagram, a tree for the panes - so the view draws either. */
 
-const { escape } = require("./value-origin-formula-html");
+const { escape, selectPreview } = require("./value-origin-formula-html");
 
 const upper = value => String(value || "").toUpperCase();
 const signature = value => value === undefined ? undefined : JSON.stringify(value);
@@ -379,8 +379,9 @@ function formulaPane(tree, said, hasValues = true) {
     const caption = name
       + (node.outside || node.halt ? ` <span class="edge">${escape(hasValues || node.why || node.halt ? where(node) : "not written in the record")}</span>` : ` <code>${escape(node.text)}</code> <span class="edge">${escape(where(node))}${hasValues && node.before !== undefined ? `<span class="rf-value"> · before this assignment: ${node.before === "" ? "empty" : escape(node.before)}</span>` : ""}</span>`);
     const children = node.children.map(child => html(child, false)).join("");
-    return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? " open" : ""}><summary>${caption}</summary><div class="formula-children">${children}</div></details>`
-      : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}</div>`;
+    const preview = selectPreview(node.text, node);
+    return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? " open" : ""}><summary>${caption}</summary>${preview}<div class="formula-children">${children}</div></details>`
+      : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}${preview}</div>`;
   };
   const missing = said.length ? `<p class="edge">No source for ${escape(said.join(", "))}: its statements are shown by line.</p>` : "";
   return `<p class="edge">From the run - each value, the statement that set it, and what that statement read${hasValues ? ", with the values the record holds" : "; recorded without values (Rec steps)"}</p>${missing}` + html(tree, true);

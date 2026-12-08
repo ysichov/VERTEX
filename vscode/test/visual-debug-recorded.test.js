@@ -6,6 +6,61 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
+test("Formula previews use the values at the SELECT stop and render rows below its caption", async () => {
+  const page = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
+  const code = page.slice(page.indexOf("let selectPreviewRun"), page.indexOf('document.addEventListener("bse:formula-visible"'));
+  const element = () => ({ children: [], append(...children) { this.children.push(...children); } });
+  const row = () => ({ ...element(), insertCell() { const cell = element(); this.append(cell); return cell; } });
+  const header = row(), body = { ...element(), insertRow() { const child = row(); this.append(child); return child; } };
+  const table = { createTHead: () => ({ insertRow: () => header }), createTBody: () => body };
+  const slot = { ...element(), hidden: true, dataset: { selectPreview: "SELECT SINGLE * FROM t WHERE k = @key INTO @row.",
+    source: "vertex-source:/class", location: "ZCL_TEST→READ", line: "10" } };
+  const steps = [{ url: "/sap/class", location: "ZCL_TEST=>READ", line: 10 },
+    { url: "/sap/class", location: "ZCL_TEST=>READ", line: 10 }];
+  const timeline = ["one", "two"].map(value => ({ vars: [{ name: "Parameters", children: [{ name: "KEY", value }] }] }));
+  const context = { $: () => ({ querySelectorAll: () => [slot] }), INITIAL: {}, sdeOrigin() {},
+    recordSteps: () => steps, replayAt: 0, flow: { timeline }, norm: source => source,
+    document: { createElement: tag => tag === "table" ? table : element() },
+    askOrigin({ selectPreview }) {
+      assert.equal(selectPreview.mode, "static");
+      assert.equal(selectPreview.values.KEY, "one");
+      return Promise.resolve({ columns: ["K"], rows: [{ K: "one" }], sql: "SELECT * FROM t WHERE k = 'one'", dropped: ["region = @region"] });
+    },
+  };
+  vm.runInNewContext(code + "\nloadSelectPreviews();", context);
+  await new Promise(setImmediate);
+  assert.equal(slot.hidden, false);
+  assert.equal(slot.children[0].textContent, "Current SAP data");
+  assert.match(slot.children[1].textContent, /omitted filters.*region = @region/);
+  assert.equal(slot.children[2], table);
+  assert.equal(header.children[0].textContent, "K");
+  assert.equal(body.children[0].children[0].textContent, "one");
+});
+
+test("History SELECT takes the entry parameter and watched fields from earlier stops", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
+  const start = html.indexOf("function selectPreviewValues(");
+  const resolve = vm.runInNewContext(html.slice(start, html.indexOf("function loadSelectPreviews(", start)) + "\nselectPreviewValues");
+  const frame = { owner: "ZREPORT", name: "READ_SHIPMENT" };
+  const timeline = [
+    { cur: { owner: "ZREPORT", name: "START-OF-SELECTION" }, stack: [{}], vars: [
+      { name: "Globals", children: [{ name: "P_SCENARIO", value: "CLEAN" }] },
+    ] },
+    { cur: frame, stack: [{}, {}], vars: [
+      { name: "Parameters", children: [{ name: "IV_SCENARIO", value: "CLEAN" }] },
+    ], varsDelta: true },
+    { cur: frame, stack: [{}, {}], watch: { read: [{ name: "CS_CONTEXT-PRICING_DATE", value: "20260901" }] } },
+    { cur: { owner: "ZOTHER", name: "CALCULATE" }, stack: [{}, {}, {}], vars: [
+      { name: "Parameters", children: [{ name: "IV_SCENARIO", value: "OTHER" }] },
+    ] },
+    { cur: frame, stack: [{}, {}], vars: [], varsDelta: true },
+    { cur: { owner: "ZREPORT", name: "START-OF-SELECTION" }, stack: [{}] },
+    { cur: frame, stack: [{}, {}], vars: [], varsDelta: true },
+  ];
+  assert.deepEqual({ ...resolve(timeline, 4) }, { P_SCENARIO: "CLEAN", IV_SCENARIO: "CLEAN", "CS_CONTEXT-PRICING_DATE": "20260901" });
+  assert.equal(resolve(timeline, 6)["CS_CONTEXT-PRICING_DATE"], undefined);
+});
+
 test("recorded Expression keeps its view controls in the visible toolbar", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
   const join = html.slice(html.indexOf("function joinToolbars(){"), html.indexOf("function openRecordFlow(){"));
@@ -21,96 +76,75 @@ test("recorded Expression keeps its view controls in the visible toolbar", () =>
 
 test("With values appears only when a calculation recorded values", async () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
-  const source = html.slice(html.indexOf("function withRecordFormula(data){"), html.indexOf('$("fvalues").onclick=', html.indexOf("function withRecordFormula(data){")));
+  const source = html.slice(html.indexOf("function withRecordFormula(data,source){"), html.indexOf('$("fvalues").onclick=', html.indexOf("function withRecordFormula(data,source){")));
   const controls = { fvalues: { hidden: false, classList: { contains: () => true } }, fexpressionmodes: {}, foptimized: {}, fstepnav: {} };
   const context = { $: id => controls[id], chosenValue: { name: "A" }, flow: { timeline: [] }, staticFlow: null,
-    sdeOrigin() {}, expressionModes() {} };
+    sdeOrigin() {}, expressionModes() {}, recordSteps: () => [] };
   vm.runInNewContext(source, context);
-  await context.withRecordFormula({ panes: {} });
+  await context.withRecordFormula({ panes: {} }, "recorded");
   assert.equal(controls.fvalues.hidden, true, "analysis alone has no recorded values");
   context.flow.timeline = [{}];
   context.recordSteps = () => [{ url: "", line: 1, location: "Z" }];
   context.texts = {}; context.norm = x => x; context.INITIAL = { local: true };
   context.localEnded = false; context.replayAt = null;
   context.askOrigin = () => Promise.resolve({ formula: { nodes: [{ id: "n" }], edges: [] }, panes: { formula: "f", expression: "e" }, hasValues: false });
-  await context.withRecordFormula({ panes: {} });
+  await context.withRecordFormula({ panes: {} }, "recorded");
   assert.equal(controls.fvalues.hidden, true, "steps without values keep it hidden");
   context.askOrigin = () => Promise.resolve({ formula: { nodes: [{ id: "n" }], edges: [] }, panes: { formula: "f", expression: "e" }, hasValues: true });
-  await context.withRecordFormula({ panes: {} });
+  await context.withRecordFormula({ panes: {} }, "recorded");
   assert.equal(controls.fvalues.hidden, false, "recorded values reveal it");
 });
 
-test("Analyze and Recorded are one choice; Optimized is a toggle of its own for both", () => {
+test("Static and History switch FLOW, Formula and Expression together", async () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
-  // Optimized stands outside the Analyze | Recorded group, as an on/off toggle.
-  assert.match(html, /<button id="frecorded"[^>]*>Recorded<\/button><\/span><button id="foptimized" class="vertex-toggle"/);
-  const source = html.slice(html.indexOf("function setExpressionMode(mode){"), html.indexOf("/* With values,", html.indexOf("function setExpressionMode(mode){")));
-  const active = {}, body = {};
-  const classList = id => { const on = new Set(); return { toggle: (name, value) => { active[id] = value; if (value) on.add(name); else on.delete(name); }, contains: name => on.has(name) }; };
-  const controls = Object.fromEntries(["fanalysis", "frecorded", "foptimized", "fprevstep", "fnextstep"].map(id => [id, { classList: classList(id) }]));
-  const context = { $: id => controls[id], document: { body: { classList: { toggle: (name, on) => { body[name] = on; } } } } };
-  vm.runInNewContext(source, context);
-  controls.frecorded.onclick();
-  assert.equal(active.fanalysis, false);
-  assert.equal(active.frecorded, true);
-  assert.equal(body["rf-recorded"], true);
-  // Optimized on: Recorded stays chosen; turned on, it holds for Analyze too.
-  controls.foptimized.onclick();
-  assert.equal(body["rf-optimized"], true);
-  assert.equal(body["rf-recorded"], true);
+  assert.match(html, /<button id="frecorded"[^>]*>History<\/button><\/span><button id="foptimized" class="vertex-toggle"/);
+  const read = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
+  const classes = new Set(), draws = [];
+  const controls = Object.fromEntries(["fanalysis", "frecorded", "fexpressionmodes", "fstepnav", "fvalues", "foptimized"].map(id => [
+    id, { classList: { toggle(_name, active) { this.active = active; } } },
+  ]));
+  const context = {
+    $: id => controls[id], document: { body: { classList: { toggle(name, on) { on ? classes.add(name) : classes.delete(name); } } } },
+    staticFlow: {}, flow: { timeline: [{}] }, chosenValue: { name: "X" }, INITIAL: { local: false },
+    texts: {}, norm: value => value, replayAt: null, sdeOrigin() {},
+    recordSteps: () => [{ url: "", values: { X: 1 } }],
+    staticFlowGraph: mode => ({ mode, bseFlow: "static calls", formula: { nodes: [{ id: "static" }] }, panes: { formula: "static formula", expression: "static expression" } }),
+    sharedFlowGraph: mode => ({ mode, bseFlow: "recorded calls" }),
+    askOrigin: () => Promise.resolve({ hasValues: true, formula: { nodes: [{ id: "history" }], edges: [] },
+      panes: { formula: "recorded formula", expression: "recorded expression" } }),
+  };
+  vm.createContext(context);
+  vm.runInContext(read("function withRecordFormula", '$("fvalues").onclick=') +
+    read("function expressionModes", "/* Through the history by the formula:") +
+    read("function buildReading", "window.vertexFlowReading=") +
+    read('$("frecorded").onclick=', '$("foptimized").onclick='), context);
+  context.showFlow = () => {
+    const source = context.syncFlowSource();
+    draws.push(context.withRecordFormula(context.buildReading("methods", false, source), source));
+  };
   controls.fanalysis.onclick();
-  assert.equal(body["rf-recorded"], false);
-  assert.equal(body["rf-optimized"], true);
-  controls.foptimized.onclick();
-  assert.equal(body["rf-optimized"], false);
-});
-
-test("an unchanged recording keeps the precalculated Expression", async () => {
-  const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
-  const source = html.slice(html.indexOf("function withRecordFormula(data){"), html.indexOf('$("fvalues").onclick=', html.indexOf("function withRecordFormula(data){")));
-  const modes = html.slice(html.indexOf("function expressionModes("), html.indexOf("// Analyze or Recorded:"));
-  const controls = { fvalues: { hidden: false, classList: { contains: () => true } }, fexpressionmodes: { hidden: true }, fstepnav: { hidden: true }, fanalysis: { classList: { contains: () => true } }, frecorded: {}, foptimized: {} };
-  const context = { $: id => controls[id], chosenValue: { name: "LS_RESULT-AMOUNT" }, flow: { timeline: [{}] },
-    sdeOrigin() {}, recordSteps: () => [{ url: "z.abap", line: 2, location: "Z" }], texts: {}, norm: x => x,
-    INITIAL: { local: true }, localEnded: false, picture: {}, replayAt: null,
-    askOrigin: () => Promise.resolve({ tree: { outside: true }, formula: { nodes: [{ id: "missing" }], edges: [] },
-      panes: { formula: "not changed", expression: "not changed" }, hasValues: true }) };
-  context.setExpressionMode = mode => { context.mode = mode; };
-  vm.runInNewContext(source + modes, context);
-  context.staticFlow = { panes: { formula: "static formula", expression: "static expression" } };
-  const data = { formula: { nodes: [{ id: "static" }], edges: [] }, panes: { formula: "static formula", expression: "static expression" } };
-  const result = await context.withRecordFormula(data);
-  assert.equal(result.panes.expression, "static expression");
-  assert.equal(result.panes.formula, "static formula");
-  assert.equal(result.formula.nodes[0].id, "static");
-  // The readings stay in sight: Analyze chosen, Recorded and Optimized off until the run sets the value.
-  assert.equal(controls.fexpressionmodes.hidden, false);
+  const analysis = await draws.at(-1);
+  assert.equal(analysis.bseFlow, "static calls");
+  assert.equal(analysis.panes.formula, "static formula");
+  assert.equal(analysis.panes.expression, "static expression");
+  assert.equal(analysis.formula.nodes[0].id, "static");
+  controls.frecorded.onclick();
+  const history = await draws.at(-1);
+  assert.equal(history.bseFlow, "recorded calls");
+  assert.equal(history.panes.formula, "recorded formula");
+  assert.equal(history.panes.expression, "recorded expression");
+  assert.equal(history.formula.nodes[0].id, "history");
+  assert.equal(classes.has("rf-recorded"), true);
+  controls.fanalysis.onclick();
+  assert.equal((await draws.at(-1)).bseFlow, "static calls");
+  assert.equal(classes.has("rf-recorded"), false);
+  context.staticFlow = null;
+  assert.equal(context.syncFlowSource(), "recorded");
+  assert.equal(controls.fanalysis.disabled, true);
+  context.staticFlow = {};
+  context.flow.timeline = [];
+  assert.equal(context.syncFlowSource(), "analysis");
   assert.equal(controls.frecorded.disabled, true);
-  assert.equal(controls.foptimized.hidden, false);
-  assert.equal(context.mode, "analysis");
-});
-
-test("a finished transpiler run uses recorded Derivation alongside Analyze Formula", async () => {
-  const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
-  const source = html.slice(html.indexOf("function withRecordFormula(data){"), html.indexOf('$("fvalues").onclick=', html.indexOf("function withRecordFormula(data){")));
-  const modes = html.slice(html.indexOf("function expressionModes("), html.indexOf("// Analyze or Recorded:"));
-  const controls = { fvalues: { hidden: false, classList: { contains: () => true } }, fexpressionmodes: { hidden: false }, fstepnav: { hidden: false }, fanalysis: { classList: { contains: () => true } }, frecorded: {}, foptimized: {} };
-  const context = { $: id => controls[id],
-    chosenValue: { name: "LS_RESULT-AMOUNT" }, flow: { timeline: [{}] }, sdeOrigin() {},
-    recordSteps: () => [{ url: "z.abap", line: 2, location: "Z" }], texts: {}, norm: x => x,
-    INITIAL: { local: true }, localEnded: true, picture: {}, replayAt: null,
-    askOrigin: () => Promise.resolve({ tree: { value: "0", outside: false }, formula: { nodes: [{ id: "record" }], edges: [] },
-      panes: { formula: "recorded tree", derivation: "recorded calculation", expression: "ls_result-amount = ls_result-amount" }, hasValues: true }) };
-  context.setExpressionMode = mode => { context.mode = mode; };
-  vm.runInNewContext(source + modes, context);
-  context.staticFlow = { panes: { formula: "full formula", expression: "full Analyze expression" } };
-  const data = { formula: { nodes: [{ id: "analysis" }], edges: [] }, panes: { formula: "full formula", expression: "full Analyze expression" } };
-  const result = await context.withRecordFormula(data);
-  assert.match(result.panes.expression, /<div class="rf-analysis">full Analyze expression<\/div><div class="rf-record">ls_result-amount = ls_result-amount<\/div>/);
-  assert.equal(result.panes.formula, "recorded calculation");
-  assert.equal(result.formula.nodes[0].id, "record");
-  assert.equal(controls.fexpressionmodes.hidden, false);
-  assert.equal(controls.fanalysis.disabled, false);
 });
 
 const helpers = html => ["function poolName(program){", "function recordedUnitKey(owner,unit){"].map(start =>
@@ -221,13 +255,13 @@ test("fast replay reveals only the final source after the slider settles", () =>
 test("a completed value slice redraws BSE and formula after an earlier render", async () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "latin1");
   const start = html.indexOf("var flowBusy=false,flowAgain=false,flowDone=null;");
-  const end = html.indexOf("/* Formula and Expression from the record", start);
+  const end = html.indexOf("/* History derives", start);
   let version = 1, releaseFirst, active = 0, maxActive = 0;
   const drawn = [], element = () => ({ classList: { toggle() {} }, hidden: false });
   const context = { flow: { timeline: [{ at: { url: "report.abap" } }] }, staticFlow: null,
     texts: { "report.abap": ["REPORT zreport."] }, norm: value => value, paneOn: () => true,
     $: element, flowGrouping: "classes", flowMode: "logic", loadMermaid: () => Promise.resolve(),
-    mermaid: { initialize() {} }, darkPane: () => false, buildReading: () => ({ version, bseFlow: {}, maxStack: 1 }),
+    mermaid: { initialize() {} }, syncFlowSource: () => "recorded", darkPane: () => false, buildReading: () => ({ version, bseFlow: {}, maxStack: 1 }),
     withRecordFormula: data => { active++; maxActive = Math.max(maxActive, active);
       return (data.version === 1 ? new Promise(resolve => { releaseFirst = resolve; }) : Promise.resolve(data))
         .then(answer => { active--; return answer; }); },
@@ -274,10 +308,10 @@ test("Follow opens the completed BSE only after its flow has rendered", async ()
 
 test("a recorded result supplies Expression even when the static path has an empty one", async () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "latin1");
-  const start = html.indexOf("function withRecordFormula(data){");
+  const start = html.indexOf("function withRecordFormula(data,source){");
   const end = html.indexOf('$("fvalues").onclick=', start);
   const context = { chosenValue: { name: "LS_RESULT-AMOUNT" }, flow: { timeline: [{}] },
-    $: () => ({ hidden: false, classList: { contains: () => true } }), setExpressionMode() {}, sdeOrigin() {},
+    $: () => ({ hidden: false, classList: { contains: () => true } }), expressionModes() {}, sdeOrigin() {},
     recordSteps: () => [{ url: "report.abap", line: 15, location: "REPORT=>START", values: {} }],
     texts: { "report.abap": ["REPORT report."] }, norm: value => value, replayAt: null,
     INITIAL: { local: true }, localEnded: true, picture: {}, notice() {},
@@ -285,7 +319,7 @@ test("a recorded result supplies Expression even when the static path has an emp
       formula: { nodes: [{ id: "result", text: "amount", label: "amount = 42" }], edges: [], maxLevel: 0 },
       panes: { formula: "recorded formula", expression: "recorded expression" } } : { panes: { expression: "" } }) };
   vm.runInNewContext(html.slice(start, end), context);
-  const result = await context.withRecordFormula({ panes: { formula: "static formula", expression: "" } });
+  const result = await context.withRecordFormula({ panes: { formula: "static formula", expression: "" } }, "recorded");
   assert.equal(result.panes.formula, "recorded formula");
   assert.equal(result.panes.expression, "recorded expression");
 });
@@ -386,7 +420,7 @@ test("SY-SUBRC read after a SELECT is kept with the SELECT's stop and reaches th
   const part = (from, to) => { const text = html.replace(/\r\n/g, "\n"); return text.slice(text.indexOf(from), text.indexOf(to, text.indexOf(from))); };
   const context = { flow: { timeline: [{ at: { url: "z.abap", line: 2 }, stack: [{ program: "Z" }], cur: { owner: "Z", name: "RUN" } }, { at: { url: "z.abap", line: 3 }, stack: [{ program: "Z" }], cur: { owner: "Z", name: "RUN" } }] },
     asked: null, autoSaveRecord() {}, debug(command, args) { context.asked = [command, args]; return Promise.resolve({ variables: [{ name: "SY-SUBRC", value: "4 " }] }); } };
-  vm.runInNewContext(part("function readSubrc(index){", "\n}\n") + "\n}\n" + part("function recordSteps(){", "function withRecordFormula(data){"), context);
+  vm.runInNewContext(part("function readSubrc(index){", "\n}\n") + "\n}\n" + part("function recordSteps(){", "function withRecordFormula(data,source){"), context);
   await context.readSubrc(0);
   assert.equal(JSON.stringify(context.asked), JSON.stringify(["vars", { names: ["SY-SUBRC"] }]));
   assert.equal(context.flow.timeline[0].subrc, "4");
@@ -414,7 +448,7 @@ test("a name of the analysis's formula the record gives no value for, or only an
 
 test("a record whose sources were never shown has them read before its formula is built", async () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
-  const source = html.slice(html.indexOf("function withRecordFormula(data){"), html.indexOf('$("fvalues").onclick=', html.indexOf("function withRecordFormula(data){")));
+  const source = html.slice(html.indexOf("function withRecordFormula(data,source){"), html.indexOf('$("fvalues").onclick=', html.indexOf("function withRecordFormula(data,source){")));
   const texts = {}, asked = [];
   const controls = { fvalues: { hidden: false, classList: { contains: () => true } }, fexpressionmodes: { hidden: true }, fstepnav: { hidden: true }, fanalysis: { classList: { contains: () => false } }, frecorded: {}, foptimized: {} };
   const context = { $: id => controls[id], chosenValue: { name: "LV_X" }, flow: { timeline: [{}] }, sdeOrigin() {}, texts, norm: x => x,
@@ -422,25 +456,9 @@ test("a record whose sources were never shown has them read before its formula i
     stepSources: () => { texts["zcl_c.abap"] = ["CLASS zcl_c.", "", "lv_x = 1."]; return Promise.resolve(); }, expressionModes() {},
     askOrigin: request => { asked.push(request.recordFormula && request.recordFormula.sources); return Promise.resolve(null); } };
   vm.runInNewContext(source, context);
-  await context.withRecordFormula({ panes: {} });
+  await context.withRecordFormula({ panes: {} }, "recorded");
   assert.equal(asked.length, 1);
   assert.equal(asked[0]["zcl_c.abap"], "CLASS zcl_c.\n\nlv_x = 1.");
-});
-
-test("with no path analysed Analyze has nothing: the record's drawing does not stand in for the analysis", async () => {
-  const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
-  const source = html.slice(html.indexOf("function withRecordFormula(data){"), html.indexOf('$("fvalues").onclick=', html.indexOf("function withRecordFormula(data){")));
-  const modes = html.slice(html.indexOf("function expressionModes("), html.indexOf("// Analyze or Recorded:"));
-  const controls = { fvalues: { hidden: false, classList: { contains: () => true } }, fexpressionmodes: { hidden: true }, fstepnav: { hidden: true }, fanalysis: { classList: { contains: () => true } }, frecorded: {}, foptimized: {} };
-  const context = { $: id => controls[id], chosenValue: { name: "LS_RESULT-AMOUNT" }, flow: { timeline: [{}] }, staticFlow: null, sdeOrigin() {},
-    recordSteps: () => [{ url: "z.abap", line: 2, location: "Z" }], texts: { "z.abap": ["x"] }, norm: x => x, INITIAL: { local: true }, localEnded: false, picture: {}, replayAt: null,
-    askOrigin: () => Promise.resolve({ tree: { value: "1", outside: false }, formula: { nodes: [{ id: "record" }], edges: [] },
-      panes: { formula: "recorded formula", expression: "recorded expression" }, hasValues: true }), expressionMode: "analysis", setExpressionMode: mode => { context.mode = mode; }, notice: text => { context.said = text; }, TWO_POINTS: "" };
-  vm.runInNewContext(source + modes, context);
-  const result = await context.withRecordFormula({ formula: { nodes: [], edges: [] }, panes: { formula: "drawing", expression: "No symbolic formula was resolved for this value." } });
-  assert.equal(result.panes.expression, "recorded expression");
-  assert.equal(controls.fanalysis.disabled, true);
-  assert.equal(context.mode, "recorded");
 });
 
 test("With values updates annotations without replacing the current view", () => {

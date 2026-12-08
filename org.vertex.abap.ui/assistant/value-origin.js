@@ -7603,7 +7603,7 @@ function oneFormula(tree, inline = true) {
   function body(node, context) {
     const all = parsedTokens(node.raw), ts = all.length && all[all.length - 1].value === '.' ? all.slice(0, -1) : all;
     const a = assignment(ts);
-    if (!a || !a.expression.length) { const name = label(node); where.set(name, { text: selectOf(node.raw, node.of) || node.text, id: node.id, source: node.source, line: node.line, location: node.location, full: node.of }); return name; }
+    if (!a || !a.expression.length) { const name = label(node); where.set(name, { text: selectOf(node.raw, node.of) || node.text, select: /^SELECT\b/i.test(node.raw || "") ? node.raw : undefined, id: node.id, source: node.source, line: node.line, location: node.location, full: node.of }); return name; }
     // A step that has the value before it as a child: its own statements all read that, wherever they stand under it.
     const previous = node.children.filter(child => child.previous);
     if (previous.length) { context = { name: canonical(a.name), kids: previous }; }
@@ -7739,12 +7739,18 @@ function symbolic(graph) {
     return output + escape(text.slice(offset));
   };
   const symbolicExpression = (step, removeData = false) => {
-    const text = removeData ? dataText(step) : String(step.text || step.caller), names = dataNames(step), token = /\b[a-z][a-z0-9_]*(?:-[a-z][a-z0-9_]*)?\b/ig;
+    const text = removeData ? dataText(step) : String(step.text || step.caller), names = dataNames(step), token = /'(?:''|[^'])*'|\b[a-z][a-z0-9_]*(?:-[a-z][a-z0-9_]*)*\b/ig;
     let output = '', offset = 0, match;
     while ((match = token.exec(text))) {
       output += syntaxCode(text.slice(offset, match.index));
       const name = match[0], key = canonical(name), definition = dataDefinitions.get(key)?.definition;
-      if (step.colors?.has(key)) output += `<span style="color:var(--vscode-charts-${step.colors.get(key)},currentColor)">${escape(name)}</span>`;
+      if (name.startsWith("'")) output += syntaxCode(name);
+      else if (step.derivation && match.index === 0 && /^\s*(?:=|←|<[-])/.test(text.slice(token.lastIndex))) {
+        output += `<span class="data-calculated" data-derived-name="${escape(key)}" data-derived-result>${escape(name)}</span>`;
+      } else if (step.derivation && !/\s\u2190\s/.test(text)) {
+        const color = step.colors?.get(key);
+        output += `<span class="data-composed"${color ? ` style="color:var(--vscode-charts-${color},currentColor)"` : ''} data-derived-name="${escape(key)}">${escape(name)}</span>`;
+      } else if (step.colors?.has(key)) output += `<span style="color:var(--vscode-charts-${step.colors.get(key)},currentColor)">${escape(name)}</span>`;
       else if (names.calculated.has(key)) output += `<span class="data-calculated">${escape(name)}</span>`;
       else if (names.composed.has(key)) output += definition ? `<button class="data-composed" title="Open the definition of ${escape(name)}" data-node="${escape(definition.id)}" data-source="${escape(definition.source)}" data-line="${definition.line}">${escape(name)}</button>` : `<span class="data-composed">${escape(name)}</span>`;
       else output += syntaxCode(name);
@@ -7755,6 +7761,11 @@ function symbolic(graph) {
   const dataFormula = step => symbolicExpression(step, true);
   const codeFormula = step => symbolicExpression(step, true);
   return { bseById, canonical, stripData, dataNames, dataText, syntaxCode, symbolicExpression, dataFormula, codeFormula };
+}
+
+function selectPreview(text, node) {
+  if (!/^\s*SELECT\b/i.test(text || '')) return '';
+  return `<div class="formula-select-preview" hidden data-select-preview="${escape(text)}" data-source="${escape(node.source)}" data-location="${escape(node.location)}" data-line="${node.line}"${Number.isInteger(node.stop) ? ` data-stop="${node.stop}"` : ''}></div>`;
 }
 
 function formulaPane(graph, derivation, sourceOf = node => node.source) {
@@ -7769,11 +7780,12 @@ function formulaPane(graph, derivation, sourceOf = node => node.source) {
   const formulaHtml = (node, root = false) => {
     const children = node.children.map(child => formulaHtml(child)).join('');
     // The formula itself is the link to its statement; no separate </> beside it.
-    const text = root ? escape(node.text) : dataFormula({ text: node.text, calculated: [], composed: [], colors });
+    const text = root ? `<span data-full="${escape(node.text)}">${escape(node.text)}</span>` : dataFormula({ text: node.text, calculated: [], composed: [], colors, derivation: node });
     // A recorded run marks what it made of each definition: ran, not run, a SELECT that found nothing.
     const run = node.run ? node.run.state : '', said = run === 'not-run' ? ' - not run in this run' : run === 'empty' ? ' - SELECT found nothing (sy-subrc ' + node.run.subrc + ')' : run === 'ran' ? ' - ran' : '';
-    const caption = `<button class="data-composed${run ? ' vx-' + run : ''}" title="${root ? 'Open the selected value in source' : 'Open this formula in source'}${escape(said)}; Ctrl+Click opens beside" data-node="${escape(node.id)}" data-source="${escape(sourceOf(node))}" data-line="${node.line}"><span class="formula-expression">${text}</span></button>`;
-    return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? ' open' : ''}><summary>${caption}</summary><div class="formula-children">${children}</div></details>` : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}</div>`;
+    const caption = `<button class="data-composed${run ? ' vx-' + run : ''}" title="${root ? 'Open the selected value in source' : 'Open this formula in source'}${escape(said)}; Ctrl+Click opens beside" data-node="${escape(node.id)}" data-source="${escape(sourceOf(node))}" data-line="${node.line}"><span class="formula-expression" data-derived-location="${escape(node.location)}" data-derived-line="${node.line}">${text}</span></button>`;
+    const preview = selectPreview(node.raw, node);
+    return children ? `<details class="formula-node" data-formula-node="${escape(node.id)}" data-level="${node.level}"${root ? ' open' : ''}><summary>${caption}</summary>${preview}<div class="formula-children">${children}</div></details>` : `<div class="formula-leaf" data-formula-node="${escape(node.id)}" data-level="${node.level}">${caption}${preview}</div>`;
   };
   // What the loaded pipeline took out is said above the tree, never left out without a word.
   const pipelineNote = derivation.byRun || derivation.pipeline !== '' || derivation.skipped.length
@@ -7806,6 +7818,23 @@ function layoutAlternatives(text) {
 
 // The derivation as the one expression it comes to (see oneFormula): the steps in the order they run, then where its
 // named values come from.
+function sourceRows(items, link) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = item.select ? JSON.stringify([item.source, item.line, item.select]) : item;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  return [...groups.values()].map(group => {
+    const item = group[0];
+    const table = item.select && /\bFROM\s+([\w/]+)/i.exec(item.select);
+    const caption = item.select ? 'SELECT' + (table ? ' · ' + table[1] : '') : item.text;
+    const title = item.select ? ' title="' + escape(item.select) + '"' : '';
+    const names = group.map(link).join(', ');
+    return `<li><code>${names}</code> &larr; <code${title}>${escape(caption)}</code> <span class="edge">${escape(String(item.location).split('->')[0])}</span>${selectPreview(item.select,item)}</li>`;
+  }).join('');
+}
+
 function expressionPane(derivation, sourceOf = node => node.source) {
   const expression = derivation.expression;
   if (!expression) { return '<p class="edge">No symbolic formula was resolved for this value.</p>'; }
@@ -7815,7 +7844,7 @@ function expressionPane(derivation, sourceOf = node => node.source) {
   const known = new Map(expression.where.map(item => [item.name, item]));
   const names = [...known.keys()].sort((a, b) => b.length - a.length);
   const isName = character => /[A-Za-z0-9_\-\[\]\/]/.test(character || '');
-  const link = item => `<button class="data-composed" title="${escape(item.full)} · ${escape(String(item.location).split('->')[0])} · ${escape(item.text)}" data-node="${escape(item.id)}" data-source="${escape(sourceOf(item))}" data-line="${item.line}" data-full="${escape(item.full)}" data-location="${escape(item.location)}">${escape(item.name)}</button>`;
+  const link = item => `<button class="data-composed" title="${escape(item.full)} · ${escape(String(item.location).split('->')[0])} · ${escape(item.select || item.text)}" data-node="${escape(item.id)}" data-source="${escape(sourceOf(item))}" data-line="${item.line}" ${item.select ? `data-preview-field="${escape(/^SELECT\s+(?:[\w/]+~)?([\w/]+)\s+FROM\b/i.exec(item.text)?.[1] || String(item.full).split("-").pop())}"` : ""} data-full="${escape(item.full)}" data-location="${escape(item.location)}">${escape(item.name)}</button>`;
   const write = text => {
     let out = '', at = 0;
     while (at < text.length) {
@@ -7825,7 +7854,7 @@ function expressionPane(derivation, sourceOf = node => node.source) {
     return out;
   };
   const steps = expression.steps.slice().reverse().map(step => `<li><code>${escape(step.name)} = ${write(step.text)}</code></li>`).join('');
-  const where = expression.where.map(item => `<li><code>${link(item)}</code> &larr; <code>${escape(item.text)}</code> <span class="edge">${escape(String(item.location).split('->')[0])}</span></li>`).join('');
+  const where = sourceRows(expression.where, link);
   const whole = `<p class="edge">Expression - the derivation written out, nothing simplified</p>${note}<p><code>${write(layoutAlternatives(expression.text))}</code></p>`
     + (steps ? `<p class="edge">Values read more than once, from the last</p><ol class="expression-steps">${steps}</ol>` : '')
     + (where ? `<p class="edge">Where the values come from</p><ul class="expression-where">${where}</ul>` : '');
@@ -7880,7 +7909,7 @@ function optimizedPane(optimized, note, link, sourceOf) {
     const line = `<code>${known.get(entry.name)} = ${write(steps.get(entry.name).text)}</code>`;
     return entry.parts.length ? `<li class="more"><details><summary>${line}</summary>${list(entry.parts)}</details></li>` : `<li>${line}</li>`;
   }).join('')}</ul>`;
-  const where = optimized.where.map(item => `<li><code>${link(item)}</code> &larr; <code>${escape(item.text)}</code> <span class="edge">${escape(String(item.location).split('->')[0])}</span></li>`).join('');
+  const where = sourceRows(optimized.where, link);
   const alternatives = /^(.+?) = \{([^{}]+)\}$/.exec(optimized.text);
   const alternativesView = alternatives ? `<p class="edge">Statically possible definitions of <code>${escape(alternatives[1])}</code>; the executed path is known only after a run.</p><ol class="expression-alternatives">${alternatives[2].split(' | ').map(part => {
     const match = /^(.*?)(?: when (.+)| otherwise)$/.exec(part);
@@ -7901,7 +7930,7 @@ function optimizedPane(optimized, note, link, sourceOf) {
     + (where ? `<p class="edge">Where the values come from</p><ul class="expression-where">${where}</ul>` : '');
 }
 
-module.exports = { symbolic, formulaPane, expressionPane, layoutAlternatives, escape };
+module.exports = { symbolic, formulaPane, expressionPane, layoutAlternatives, escape, selectPreview };
 
 },
 function(module,exports,__vertexRequire){

@@ -2,6 +2,18 @@
 
 The VS Code extension version is 0.9.133. The VSIX is built after the version changes are approved.
 
+## Static and History in Smart Debugger
+
+The Static / History switch now changes the source of FLOW, Formula and Expression in VS Code and Eclipse.
+
+## SELECT previews in Smart Debugger
+
+The Formula tree in VS Code and Eclipse shows up to five rows from SAP under each supported SELECT. Static uses available filter values and names omitted filters. History uses recorded parameters and watched values from the SELECT stop and earlier stops in scope.
+
+## FLOW opens branches when switching readings
+
+Classes, Methods, Logic and Statements open their branches up to the selected Depth in Tree and Diagram.
+
 ## Run Select reads a recorded SELECT again with the values the run had
 
 **Run Select** takes the SELECT at the cursor to the database through ADT's data preview. A condition that reads a program value could not be run, so it was left out, and the rows came back wider than the read itself: `WHERE matnr = @lv_matnr` became no condition at all.

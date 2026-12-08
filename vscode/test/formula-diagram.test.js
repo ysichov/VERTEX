@@ -62,8 +62,9 @@ test('Formula keeps configuration out of the derivation and reduces a SELECT to 
 test('switching visualizers preserves Formula and displays its tree again', () => {
   const output = page();
   const source = flowView.slice(flowView.indexOf('const selectView='), flowView.indexOf("document.querySelectorAll('[data-view-choice]').forEach(button=>button.addEventListener"));
+  const events = [];
   const context = {
-    document: { body: { classList: { contains: name => name === 'formula-mode' } }, querySelectorAll: () => [] },
+    Event, document: { body: { classList: { contains: name => name === 'formula-mode' } }, querySelectorAll: () => [], dispatchEvent: event => events.push(event.type) },
     treePane: {}, flowPane: {}, formulaPane: {}, diagramPane: {}, rebuild: () => {}, placeDepth: () => {}, requestAnimationFrame: () => {}
   };
   vm.runInNewContext(source + ";selectView('diagram');", context);
@@ -73,6 +74,7 @@ test('switching visualizers preserves Formula and displays its tree again', () =
   assert.equal(context.formulaPane.hidden, false);
   assert.equal(context.treePane.hidden, true);
   assert.equal(context.diagramPane.hidden, true);
+  assert.deepEqual(events, ['bse:formula-visible']);
 });
 
 test('Formula is bounded by the breakpoint pair, as every other Type is', () => {
