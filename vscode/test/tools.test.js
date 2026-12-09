@@ -50,8 +50,10 @@ test("source search pages results and opens a class match at its method offset",
   const page=require("node:fs").readFileSync(path.resolve(__dirname,"../../org.vertex.abap.ui/resources/tools.html"),"utf8");
   const fragment=page.slice(page.indexOf("function searchSourceScanPage("),page.indexOf("function pick(name)"));
   const buttons=[],requests=[],opened=[];
-  const document={createElement(tag){return {tag,children:[],appendChild(child){this.children.push(child);},
-    append(...children){this.children.push(...children);},remove(){this.removed=true;}};}};
+  const document={createElement(tag){return {tag,children:[],appendChild(child){this.children.push(child);child.parent=this;},
+    append(...children){children.forEach(child=>typeof child==="string"?this.children.push(child):this.appendChild(child));},
+    replaceWith(row){this.parent.children[this.parent.children.indexOf(this)]=row;row.parent=this.parent;},
+    remove(){this.removed=true;}};}};
   const context={document,scanGroups:new Map(),scanHits:{appendChild(panel){buttons.push(panel);}},notice(){},
     requestSourceScan(input,waiting,render){requests.push({input,waiting,render});},
     sdeOpenToolSource(target){opened.push(JSON.parse(target));}};
@@ -67,18 +69,27 @@ test("source search pages results and opens a class match at its method offset",
   const [summary,hit]=buttons[0].children;
   assert.equal(buttons[0].tag,"details");
   assert.equal(summary.textContent,"CLAS ZCL_APP · Occurrences found: 2");
-  assert.equal(hit.textContent,"CLAS ZCL_APP · GET_ENTITYSET:5");
-  const rows=hit.children[0].children;
+  assert.equal(hit.children[0].textContent,"GET_ENTITYSET · Occurrences found: 2");
+  const rows=hit.children[1].children;
   assert.equal(rows.length,3);
   assert.equal(rows[1].className,"scan-line selected");
-  hit.onclick();
+  rows[1].onclick();
   assert.deepEqual(opened,[{name:"ZCL_APP",type:"CLAS",method:"GET_ENTITYSET",offset:4}]);
   assert.equal(requests[2].input.cursor,later);
   assert.equal(requests[2].input.max_hits,199);
   assert.match(requests[2].waiting,/2 batches scanned/);
   assert.match(requests[2].waiting,/Occurrences found: 2/);
-  requests[2].render({hits:[]});
+  requests[2].render({hits:[{object:"CLAS",name:"ZCL_APP",include:"ZCL_APP===CM001",line:7,
+    source:"EmployeeBasicInfoSet",editor_type:"CLAS",method:"GET_ENTITYSET",offset:6,
+    match_offset:0,match_length:20,occurrences:1,context_first_line:5,
+    context:["EmployeeBasicInfoSet EmployeeBasicInfoSet","after","EmployeeBasicInfoSet","end"]}]});
   assert.equal(buttons.length,1);
+  assert.equal(buttons[0].children.length,2);
+  assert.equal(summary.textContent,"CLAS ZCL_APP · Occurrences found: 3");
+  assert.deepEqual(rows.map(row=>row.children[0].textContent),[4,5,6,7,8]);
+  assert.equal(rows[3].className,"scan-line selected");
+  rows[3].onclick();
+  assert.equal(opened[1].offset,6);
 });
 test("VERTEX Smart Debugger is the docked panel beside the editor, not a view of the Tools window",()=>{
   assert.deepEqual(model.objects.find(o=>o[0]==="PROG")[2],["metrics","scheme","flow","diff"]);

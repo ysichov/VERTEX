@@ -38,8 +38,9 @@ dialog label{display:block;margin:8px 0}
 #results{flex:1;min-width:0;min-height:0;position:relative}
 #source-scan{min-height:0;overflow:auto;flex:1;padding:8px}
 #source-scan form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
-#source-scan .scan-hit{display:block;width:100%;text-align:left;margin-bottom:4px;cursor:pointer}
-#source-scan .scan-hit:hover{background:var(--vscode-list-hoverBackground,Field)}
+#source-scan .scan-hit{display:block;width:100%;text-align:left;margin-bottom:4px;padding:4px}
+#source-scan button.scan-line{width:100%;text-align:left;white-space:inherit;border:0;border-radius:0;padding:0;cursor:pointer}
+#source-scan button.scan-line:hover{background:var(--vscode-list-hoverBackground,Field)}
 #source-scan .scan-hit code{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
 #source-scan .scan-group{margin-bottom:8px;border:1px solid var(--vscode-panel-border,GrayText);border-radius:4px}
 #source-scan .scan-group summary{padding:6px;cursor:pointer;background:var(--vscode-sideBar-background,Canvas)}
@@ -857,50 +858,7 @@ function searchSourceScanPage(input,previous,shown=0,batches=0,pageHits=0){
     const next=result.next_cursor?.object ? {...input,cursor:result.next_cursor}
       : result.next_after>0 ? {...input,after:result.next_after} : null;
     if(previous)previous.remove();
-    for(const hit of hits){
-      const button=document.createElement("button"),code=document.createElement("code");
-      button.type="button";
-      button.className="scan-hit";
-      const classPart={definitions:"Local definitions",implementations:"Local implementations",macros:"Macros",testclasses:"Test classes"};
-      const location=hit.method ? hit.method+":"+(hit.offset+1)
-        : hit.object==="CLAS" ? (classPart[hit.editor_include]||"Class source")+":"+hit.line
-        : hit.include===hit.name ? "Line "+hit.line : hit.include+":"+hit.line;
-      button.textContent=hit.object+" "+hit.name+" · "+location;
-      button.title=hit.include+":"+hit.line;
-      const context=hit.context?.length?hit.context:[hit.source];
-      const first=hit.context?.length?hit.context_first_line:hit.line;
-      context.forEach((text,index)=>{
-        const row=document.createElement("span"),number=document.createElement("span");
-        const line=first+index,selected=line===hit.line;
-        row.className="scan-line"+(selected?" selected":"");
-        number.className="scan-gutter";
-        number.textContent=line;
-        row.appendChild(number);
-        const start=hit.match_offset,end=start+hit.match_length;
-        if(selected&&Number.isInteger(start)&&start>=0&&end>start&&end<=text.length){
-          const mark=document.createElement("mark");
-          mark.textContent=text.slice(start,end);
-          row.append(text.slice(0,start),mark,text.slice(end));
-        }else row.append(text);
-        code.appendChild(row);
-      });
-      button.appendChild(code);
-      button.onclick=()=>openSourceScanHit(hit);
-      const key=hit.object+":"+hit.name;
-      let group=scanGroups.get(key);
-      if(!group){
-        const panel=document.createElement("details"),summary=document.createElement("summary");
-        panel.className="scan-group";
-        panel.open=scanGroups.size===0;
-        panel.appendChild(summary);
-        scanHits.appendChild(panel);
-        group={panel,summary,count:0};
-        scanGroups.set(key,group);
-      }
-      group.count+=hit.occurrences||1;
-      group.summary.textContent=hit.object+" "+hit.name+" · Occurrences found: "+group.count;
-      group.panel.appendChild(button);
-    }
+    for(const hit of hits)addSourceScanHit(hit);
     if(next&&result.next_cursor?.object&&filled<200){
       searchSourceScanPage(next,null,total,batches+1,filled);
       return;
@@ -918,6 +876,65 @@ function searchSourceScanPage(input,previous,shown=0,batches=0,pageHits=0){
       scanHits.appendChild(more);
     }
   },()=>{if(previous)previous.disabled=false;});
+}
+function addSourceScanHit(hit){
+  const key=hit.object+":"+hit.name;
+  let group=scanGroups.get(key);
+  if(!group){
+    const panel=document.createElement("details"),summary=document.createElement("summary");
+    panel.className="scan-group";
+    panel.open=scanGroups.size===0;
+    panel.appendChild(summary);
+    scanHits.appendChild(panel);
+    group={panel,summary,count:0,fragment:null};
+    scanGroups.set(key,group);
+  }
+  group.count+=hit.occurrences||1;
+  group.summary.textContent=hit.object+" "+hit.name+" · Occurrences found: "+group.count;
+
+  const lines=hit.context?.length?hit.context:[hit.source];
+  const first=hit.context?.length?hit.context_first_line:hit.line;
+  const last=first+lines.length-1;
+  let fragment=group.fragment;
+  if(!fragment||fragment.include!==hit.include||first>fragment.last+1){
+    const panel=document.createElement("div"),heading=document.createElement("div"),code=document.createElement("code");
+    panel.className="scan-hit";
+    panel.append(heading,code);
+    group.panel.appendChild(panel);
+    fragment={include:hit.include,heading,code,rows:new Map(),last:first-1,count:0};
+    group.fragment=fragment;
+  }
+
+  fragment.count+=hit.occurrences||1;
+  const classParts={definitions:"Local definitions",implementations:"Local implementations",macros:"Macros",testclasses:"Test classes"};
+  const location=hit.method||(hit.object==="CLAS"?(classParts[hit.editor_include]||"Class source"):hit.include);
+  fragment.heading.textContent=location+" · Occurrences found: "+fragment.count;
+  fragment.heading.title=hit.include;
+  lines.forEach((text,index)=>{
+    const line=first+index;
+    const match=line===hit.line;
+    if(fragment.rows.has(line)&&!match)return;
+    const row=document.createElement(match?"button":"span"),number=document.createElement("span");
+    row.className="scan-line"+(match?" selected":"");
+    number.className="scan-gutter";
+    number.textContent=line;
+    row.appendChild(number);
+    const start=hit.match_offset,end=start+hit.match_length;
+    if(match&&Number.isInteger(start)&&start>=0&&end>start&&end<=text.length){
+      const mark=document.createElement("mark");
+      mark.textContent=text.slice(start,end);
+      row.append(text.slice(0,start),mark,text.slice(end));
+    }else row.append(text);
+    if(match){
+      row.type="button";
+      row.onclick=()=>openSourceScanHit(hit);
+    }
+    const existing=fragment.rows.get(line);
+    if(existing)existing.replaceWith(row);
+    else fragment.code.appendChild(row);
+    fragment.rows.set(line,row);
+  });
+  fragment.last=Math.max(fragment.last,last);
 }
 function openSourceScanHit(hit){
   if(hit.editor_type&&typeof sdeOpenToolSource==="function"){
