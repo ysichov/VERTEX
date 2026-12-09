@@ -36,7 +36,7 @@ const recordedValue = (values, name) => {
 };
 
 function loggedSource(sql) {
-  if (typeof sql !== "string" || sql.length > 100000 || !/^\s*SELECT\b/i.test(sql)) throw new Error("The log does not contain a SELECT.");
+  if (typeof sql !== "string" || sql.length > 100000 || !/^\s*(SELECT|WITH)\b/i.test(sql)) throw new Error("The log does not contain a SELECT or WITH query.");
   const statement = sql.trim().replace(/\.\s*$/, "");
   const tokens = statement.replace(/'(?:''|[^'])*'/g, "''");
   return "REPORT vertex_log.\n" + statement + (/\bINTO\b/i.test(tokens) ? "" : " INTO TABLE @DATA(vertex_log_result)") + ".";
@@ -58,8 +58,17 @@ function prepare(text, offset, values) {
     const last = node.getLastToken();
     return at(node.getFirstToken()) <= offset && offset <= at(last) + last.getStr().length;
   });
-  if (!statement) { throw new Error("There is no ABAP statement at the cursor. Place it on a SELECT."); }
+  if (!statement) { throw new Error("There is no ABAP statement at the cursor. Place it on a SELECT or WITH query."); }
   const select = statement.findFirstExpression(E.Select);
+  if (statement.get().constructor.name === "With" && select) {
+    const first = statement.getFirstToken(), last = statement.getLastToken();
+    const into = select.getChildren().find(node => /^SQLInto/.test(node.get().constructor.name));
+    const sql = into
+      ? text.slice(at(first), at(into.getFirstToken())) + " "
+        + text.slice(at(into.getLastToken()) + into.getLastToken().getStr().length, at(last))
+      : text.slice(at(first), at(last));
+    return { cte: true, sql: sql.trim(), line: first.getRow(), rows: DEFAULT_ROWS, dropped: [] };
+  }
   if (!select || statement.getFirstToken().getStr().toUpperCase() !== "SELECT") {
     throw new Error("The statement at the cursor is not a SELECT (abaplint reads it as " + statement.get().constructor.name + ").");
   }
@@ -417,6 +426,17 @@ function toSelector(lint, select, condition, recorded) {
    { line, html }, the page of its rows. API is the host's ADT reader (query). */
 async function run(api, text, offset, values) {
   const prepared = prepare(text, offset, values);
+  if (prepared.cte) {
+    if (!api.queryCte) throw new Error("This connection does not offer the VERTEX SQL pilot.");
+    const result = await api.queryCte(prepared.sql);
+    if (!Array.isArray(result.COLUMNS) || !Array.isArray(result.ROWS)) {
+      throw new Error("The VERTEX SQL pilot returned an invalid result.");
+    }
+    return { line: prepared.line, html: page(prepared, {
+      columns: result.COLUMNS.map(name => ({ name })),
+      values: result.ROWS
+    }) };
+  }
   // SelecTor's join takes any table with the ON it is given; what fails, fails there, where it can be seen.
   if (prepared.selector && prepared.selector.join && (prepared.selector.join.length || prepared.selector.pivot)) {
     return { open: { type: "TABL", name: prepared.selector.table, action: prepared.selector.pivot ? "pivot" : "join", selectorPlan: prepared.selector } };
@@ -452,6 +472,7 @@ function page(prepared, result) {
 async function preview(api, { text, values, mode }) {
   const source = loggedSource(text);
   const prepared = prepare(source, source.indexOf('\n') + 1, values);
+  if (prepared.cte) throw new Error("Use Run Select to execute a WITH query.");
   if (prepared.usesForAllEntries) throw new Error("Preview requires the FOR ALL ENTRIES input table.");
   if (mode !== "static" && prepared.dropped.length) throw new Error("Preview needs the recorded values for " + prepared.dropped.join(", ") + ".");
   if (!prepared.sql) throw new Error("This SELECT cannot be replayed with the available inputs.");

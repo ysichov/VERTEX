@@ -21,6 +21,10 @@ Eclipse plugin (Java)  ──ADT session──>  /sap/bc/adt/vertex/table/{name}
         └── hands the JSON to the page for that service, which renders it
 ```
 
+The SQL pilot accepts a plain-text `WITH … SELECT` via `POST /sap/bc/adt/vertex/sql` and returns JSON with `COLUMNS` and `ROWS`. Clients discover the route as `sql` in `/vertex/about`. The runner in `ZCL_VX_SQL_RUNNER` checks the sources against the pilot allowlist, requires `S_TABU_NAM` display access for `T002`, and appends its own result target and 100-row limit before compiling a temporary subroutine pool. The request runs under the ADT session's identity.
+
+`POST /sap/bc/adt/vertex/source-scan` accepts JSON with `package`, `pattern`, optional `object_mask`, and the `regex`, `subpackages` and `skip_comments` flags. Results include `hits`, `next_after` for another page and `limited` if the scan reached its scope limit. To view the physical include around a hit, send `object`, `name`, `include` and `line` to the same endpoint. The resource rechecks object display authorization and include ownership before returning source.
+
 Every service registers under the one `/vertex/` prefix, because that prefix is where the ADT node
 is claimed and not the identity of the service: a second one would mean a second BAdI
 implementation and a second filter to get wrong.

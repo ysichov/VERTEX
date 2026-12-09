@@ -61,6 +61,8 @@ a grouped SELECT in SelecTor's join or pivot); any other runs through ADT's data
 with the statement as run. What only the running program knows - INTO, FOR ALL ENTRIES, conditions on program
 values - is left out and named above the rows. SelecTor results show the SELECT fields plus fields used by WHERE, JOIN ON and ORDER BY, without duplicates. ABAP structure components on the value side of WHERE are not result columns. The selection panel starts folded; grouped queries retain their pivot shape.
 
+With the VERTEX SQL pilot installed on the SAP system, use **Run Select** on a `WITH … SELECT` statement to show up to 100 rows. The pilot supports `T002` and CTEs, requires display authorization for `T002`, and expects SQL literals in place of ABAP host variables.
+
 ## VERTEX Assistant
 
 **VERTEX Assistant** opens the chat beside the editor, on the system of the object selected in Project
@@ -91,6 +93,8 @@ To see streamed Claude Code/CodeMie reasoning and reply parts, set the log folde
 Tool calls are numbered; tabular results appear as tables. Click a SELECT in the log to reopen its joins and filters in SelecTor and read current data. Older clipped results show only complete surviving rows with a partial-result warning.
 
 ## Versions and code review
+
+Choose **Search ABAP Source** in the VERTEX Tools object-type dropdown to search active ABAP source by package or package mask. Select a hit to open its line in ADT or see the surrounding physical include in Tools. The SAP system needs the VERTEX source search resource.
 
 **Versions** in VERTEX Tools lists an object's parts and their versions from ADT's revision feed and
 shows the change a version made; a part opens on its newest change, the latest version against the one

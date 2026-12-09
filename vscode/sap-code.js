@@ -803,6 +803,13 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
   const aboutServices = () => about || (about = client.httpClient.request("/sap/bc/adt/vertex/about", { method: "GET", headers: { Accept: "application/json" } })
     .then(response => JSON.parse(response.body).services || []));
   const offers = name => aboutServices().then(services => services.some(s => s.name === name && serviceActive(s)), () => false);
+  const queryCte = async sql => {
+    if (!await offers("sql")) throw new Error("Install the VERTEX SQL pilot on this SAP system to run WITH queries.");
+    const response = await client.httpClient.request("/sap/bc/adt/vertex/sql", {
+      method: "POST", headers: { "Content-Type": "text/plain", Accept: "application/json" }, body: sql
+    });
+    return JSON.parse(response.body);
+  };
   let storing;
   const canStore = () => storing || (storing = offers("store"));
   // Whether VERTEX's ABAP reads dictionary versions here (ZCL_VX_ADT_RES_DDIC), as /vertex/about reports it.
@@ -819,7 +826,7 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
   const classComponents = url => client.classComponents(adtPath(url));
   // ADT's object types with their descriptions, as the New Object wizard lists them: [{ name: "CLAS/OC", description }].
   const objectTypes = () => client.objectTypes();
-  return { classComponents, objectTypes, ddicVersions, ddicVersion, execute, apply, query, ui5Resource, cdsSource, publishBinding, bindingState, revisions, revisionSource, currentSource, canStore, storeReview, language: () => client.language, user: () => client.username, draft, analysisReader, packageObjects, objectNavigator, unitTests, atcCheck, whereUsed, documentation, elementInfo, elementDetails, definition, implementation, sourceAt, textElements, dataElement, discard: id => drafts.delete(id),
+  return { classComponents, objectTypes, ddicVersions, ddicVersion, execute, apply, query, queryCte, ui5Resource, cdsSource, publishBinding, bindingState, revisions, revisionSource, currentSource, canStore, storeReview, language: () => client.language, user: () => client.username, draft, analysisReader, packageObjects, objectNavigator, unitTests, atcCheck, whereUsed, documentation, elementInfo, elementDetails, definition, implementation, sourceAt, textElements, dataElement, discard: id => drafts.delete(id),
     dispose: async () => { drafts.clear(); await client.logout(); } };
 }
 module.exports = { createRepository, TYPES, revision, adtPath, sourcePath, dataPreviewLines };

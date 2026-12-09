@@ -1,10 +1,23 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const { prepare, preview, DEFAULT_ROWS } = require("../select-query");
+const { prepare, preview, run: runSelect, DEFAULT_ROWS } = require("../select-query");
 
 const at = (text, line) => text.split("\n").slice(0, line - 1).join("\n").length + 3;
 const run = (statement) => { const text = "REPORT z.\n" + statement + "\n"; return prepare(text, at(text, 2)); };
+
+test("Run Select sends the complete WITH query without its ABAP target to the SQL pilot", async () => {
+  const query = "WITH +langs AS ( SELECT spras FROM t002 WHERE spras = 'E' )\nSELECT spras FROM +langs";
+  const source = "REPORT z.\n" + query + " INTO TABLE @DATA(rows).";
+  const result = await runSelect({
+    queryCte(sql) {
+      assert.equal(sql, query);
+      return { COLUMNS: ["SPRAS"], ROWS: [{ SPRAS: "E" }] };
+    }
+  }, source, source.indexOf("FROM +langs"));
+  assert.equal(result.line, 2);
+  assert.match(result.html, /<td>E<\/td>/);
+});
 
 test("SELECT preview reads at most six rows with the recorded WHERE values and displays five", async () => {
   const values = Array.from({ length: 6 }, (_, index) => ({ MATNR: String(index) }));

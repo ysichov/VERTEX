@@ -1,3 +1,11 @@
+## Search active ABAP source through the ADT router
+
+The Tools dropdown opens the shared source search view in VS Code and Eclipse. The resource follows ZCODE_SEARCH for package resolution, include discovery and line matching. It checks display authorization per repository owner, deduplicates includes, limits the search scope and pages matching lines. Known editor targets reuse source navigation. Other physical includes can be inspected around the matching line through an authorized JSON request.
+
+## Route WITH queries through the VERTEX ADT backend
+
+The standard freestyle ADT endpoint rejects queries that start with `WITH`. Run Select extracts the complete statement, removes the main SELECT's ABAP target, and uses the SQL pilot when the ADT backend advertises it. The existing BAdI router dispatches to the SQL resource and the runner uses a temporary subroutine pool. The pilot limits physical sources to `T002`, checks `S_TABU_NAM` display access, and returns result column names even for an empty selection.
+
 ## Switch the source of Smart Debugger views
 
 The shared debugger toolbar selects static analysis or recorded history before building the graph and formula panes. A redraw retains the selected Tree or Diagram view and replaces both formula panes from the same source.

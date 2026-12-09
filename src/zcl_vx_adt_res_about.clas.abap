@@ -60,6 +60,8 @@ CLASS zcl_vx_adt_res_about IMPLEMENTATION.
       ( name = `store`    template = `/vertex/store/{name}`    handler = 'ZCL_VX_ADT_RES_STORE' )
       " Data elements, domains and tables: ADT keeps no version of them on older releases.
       ( name = `ddic`     template = `/vertex/ddic/{type}`     handler = 'ZCL_VX_ADT_RES_DDIC' )
+      ( name = `sql`      template = `/vertex/sql`             handler = 'ZCL_VX_ADT_RES_SQL' )
+      ( name = `source-scan` template = `/vertex/source-scan`   handler = 'ZCL_VX_ADT_RES_SRC_SCAN' )
       ( name = `about`    template = `/vertex/about`           handler = 'ZCL_VX_ADT_RES_ABOUT' ) ).
   ENDMETHOD.
 

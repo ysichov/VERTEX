@@ -322,6 +322,8 @@ Expand **UI5 references (static scan)** under a service to find literal entity-s
 
 Every command and window: [Commands and the VERTEX Tools window](https://github.com/ysichov/VERTEX/blob/main/vscode/docs/commands.md).
 
+In **VERTEX Tools**, choose **Search ABAP Source** in the object-type dropdown. Enter a package or package mask and the text to find. Select a hit to open its source line or view the physical include in Tools. This mode requires the VERTEX source search resource on the SAP system.
+
 ## Clickable ABAP source
 
 The old SAP GUI was great because every meaningful name was something that could be clicked.
@@ -418,6 +420,8 @@ the depth. Breakpoints in the editor stop the flow where a run would stop: VERTE
 *Where used* (Backward Usage Analysis) goes the other way: from the routine up into its callers, found by SAP's where-used, following the value - the variable under the cursor, or else the routine's parameters and attributes - through each caller and further up. Standard SAP code is not followed. Breakpoints stop the walk one level of callers at a time. The tab must be saved.
 
 **Run Select.** **VERTEX: Run Select** (editor context menu) runs the SELECT at the cursor read only through ADT's data preview and shows the rows beside the code. Values only the running program supplies are dropped from the WHERE, and the dropped parts are listed. A SELECT on one table, view or CDS entity opens in SelecTor with its conditions as selection lines; a SELECT with joins opens in SelecTor's Join when the dictionary supports it.
+
+With the VERTEX SQL pilot installed on the SAP system, use **Run Select** on a `WITH … SELECT` statement to show up to 100 rows beside the code. The pilot supports `T002` and CTEs, requires display authorization for `T002`, and expects SQL literals in place of ABAP host variables.
 
 **Expression** is a third Type beside FLOW and Formula: the derivation written out as one formula,
 by substitution alone. Each definition stands where its value is read; a step that adds or takes

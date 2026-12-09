@@ -348,6 +348,13 @@ public abstract class PageView extends ViewPart {
                                 if (!target.startsWith("/sap/bc/adt/vertex/store/") || target.contains("..") || target.contains("#")) throw new IllegalArgumentException("Invalid store path.");
                                 final IRestResource[] resource = {onUi(browser.getDisplay(), () -> resource(target))};
                                 result = resource[0].post(new NullProgressMonitor(), String.class, body);
+                            } else if (kind.equals("cte")) {
+                                if (!target.equals("/sap/bc/adt/vertex/sql")) throw new IllegalArgumentException("Invalid SQL pilot path.");
+                                IRestResource sqlResource = onUi(browser.getDisplay(), () -> resource(target));
+                                com.sap.adt.communication.message.IHeaders headers = com.sap.adt.communication.message.HeadersFactory.newHeaders();
+                                headers.addField(com.sap.adt.communication.message.HeadersFactory.newField("Content-Type", "text/plain"));
+                                headers.addField(com.sap.adt.communication.message.HeadersFactory.newField("Accept", "application/json"));
+                                result = sqlResource.post(new NullProgressMonitor(), headers, String.class, body);
                             } else if (kind.equals("adtpost")) {
                                 // SAP's where-used is asked by POST, but it reads only: the references and their snippets.
                                 if (!target.matches("/sap/bc/adt/repository/informationsystem/(usageReferences(\\?uri=[^#]*)?|usageSnippets)")) throw new IllegalArgumentException("Invalid where-used path.");
@@ -493,6 +500,7 @@ public abstract class PageView extends ViewPart {
 	protected String[] adtObject(String name, String type) {
 		switch (type) {
 		case "PROG": return new String[] { "/sap/bc/adt/programs/programs/" + encode(name), "PROG/P" };
+		case "INCL": return new String[] { "/sap/bc/adt/programs/includes/" + encode(name), "PROG/I" };
 		case "CLAS": return new String[] { "/sap/bc/adt/oo/classes/" + encode(name), "CLAS/OC" };
 		case "INTF": return new String[] { "/sap/bc/adt/oo/interfaces/" + encode(name), "INTF/OI" };
 		case "FUNC":

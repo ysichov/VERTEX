@@ -119,7 +119,7 @@ public class ToolsView extends ChatView {
                 queue(() -> {
                     if (path.equals("project")) return abapProject().getName();
                     String route = body == null ? "(about|requests|(table|fields|join|metrics|flow|class|package|versions|review)/[^?]+)"
-                        : "review/[^?]+";
+                        : "(review/[^?]+|source-scan)";
                     // The object field's mask search: ADT's quick search, read only.
                     boolean search = body == null && path.matches("/sap/bc/adt/repository/informationsystem/search\\?operation=quickSearch&maxResults=\\d{1,3}&objectType=[A-Z]{4}%2F[A-Z]{1,2}&query=[A-Z0-9_%*+$]{1,80}");
                     if (!search && !path.matches("/sap/bc/adt/vertex/" + route + "(\\?.*)?")
@@ -300,8 +300,8 @@ public class ToolsView extends ChatView {
     /** Opens NAME in ADT's editor and answers that editor; a failure is thrown with its reason. */
     protected IEditorPart navigate(String name, String type) {
         if (!name.matches("[A-Z0-9_/]{1,40}")) throw new IllegalArgumentException("Invalid object name.");
-        if (!type.equals("PROG") && !type.equals("CLAS") && !type.equals("FUNC"))
-            throw new IllegalArgumentException("Only programs, classes and function modules open from here.");
+        if (!type.equals("PROG") && !type.equals("CLAS") && !type.equals("FUNC") && !type.equals("INCL"))
+            throw new IllegalArgumentException("Unsupported ABAP editor type.");
         // An editor of the object already open - ADT's debugger editor among them - is used, a visible one first: ADT's
         // navigation opened its ordinary editor beside the debugger's, a new tab at every stop and every step of history.
         IEditorPart open = openEditorOf(name);

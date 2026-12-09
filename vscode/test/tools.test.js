@@ -42,6 +42,28 @@ test("workspace transport permits only VERTEX resources and existing review writ
     assert.equal(workspace.allowed(resource,null),false);
   }
   assert.equal(workspace.allowed("/sap/bc/adt/vertex/class/ZCL_APP","{}"),false);
+  assert.equal(workspace.allowed("/sap/bc/adt/vertex/source-scan","{}"),true);
+  assert.equal(workspace.allowed("/sap/bc/adt/vertex/source-scan",null),false);
+  assert.equal(workspace.allowed("/sap/bc/adt/vertex/source-scan/other","{}"),false);
+});
+test("source search pages results and opens a class match at its method offset",()=>{
+  const page=require("node:fs").readFileSync(path.resolve(__dirname,"../../org.vertex.abap.ui/resources/tools.html"),"utf8");
+  const fragment=page.slice(page.indexOf("function searchSourceScanPage("),page.indexOf("function pick(name)"));
+  const buttons=[],requests=[],opened=[];
+  const document={createElement(){return {appendChild(){},remove(){this.removed=true;}};}};
+  const context={document,scanHits:{appendChild(button){buttons.push(button);}},notice(){},
+    requestSourceScan(input,waiting,render){requests.push({input,render});},
+    sdeOpenToolSource(target){opened.push(JSON.parse(target));}};
+  vm.createContext(context);vm.runInContext(fragment,context);
+  context.searchSourceScanPage({package:"ZAPP",pattern:"EmployeeBasicInfoSet"});
+  requests[0].render({hits:[{object:"CLAS",name:"ZCL_APP",include:"ZCL_APP===CM001",line:5,
+    source:"EmployeeBasicInfoSet",editor_type:"CLAS",method:"GET_ENTITYSET",offset:4}],next_after:1});
+  buttons[0].onclick();
+  assert.deepEqual(opened,[{name:"ZCL_APP",type:"CLAS",method:"GET_ENTITYSET",offset:4}]);
+  buttons[1].onclick();
+  assert.equal(requests[1].input.after,1);
+  requests[1].render({hits:[]});
+  assert.equal(buttons[1].removed,true);
 });
 test("VERTEX Smart Debugger is the docked panel beside the editor, not a view of the Tools window",()=>{
   assert.deepEqual(model.objects.find(o=>o[0]==="PROG")[2],["metrics","scheme","flow","diff"]);

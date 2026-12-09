@@ -2,6 +2,14 @@
 
 The VS Code extension version is 0.9.133. The VSIX is built after the version changes are approved.
 
+## Search ABAP source in VERTEX Tools
+
+Search active ABAP code by package, object mask and text or regex. Matches link to the editor or show the matching line in the physical include. Install the VERTEX source search resource to use this mode.
+
+## Pilot WITH queries in Run Select
+
+VS Code and Eclipse can send a `WITH … SELECT` statement to the optional VERTEX ADT backend and display the result. The pilot reads authorized `T002` data and returns up to 100 rows.
+
 ## Static and History in Smart Debugger
 
 The Static / History switch now changes the source of FLOW, Formula and Expression in VS Code and Eclipse.
