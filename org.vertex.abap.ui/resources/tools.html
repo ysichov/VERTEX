@@ -41,6 +41,7 @@ dialog label{display:block;margin:8px 0}
 #source-scan .scan-hit{display:block;width:100%;text-align:left;margin-bottom:4px;cursor:pointer}
 #source-scan .scan-hit:hover{background:var(--vscode-list-hoverBackground,Field)}
 #source-scan .scan-hit code{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+#source-scan mark{background:var(--vscode-editor-findMatchBackground,Highlight);color:var(--vscode-editor-foreground,HighlightText)}
 #source-scan .scan-line{display:block}
 #source-scan .scan-line.selected{background:var(--vscode-editor-lineHighlightBackground,Highlight);color:var(--vscode-editor-foreground,HighlightText)}
 /* The parts of the object, owned by the window: switching the function leaves
@@ -85,6 +86,7 @@ dialog label{display:block;margin:8px 0}
     <input name="object_mask" aria-label="Object mask" placeholder="Object mask (optional)" maxlength="40">
     <input name="pattern" aria-label="Search text" placeholder="Search text" maxlength="255" required>
     <label><input name="regex" type="checkbox"> Regular expression</label>
+    <label><input name="whole_word" type="checkbox"> Whole word</label>
     <label><input name="subpackages" type="checkbox"> Subpackages</label>
     <label><input name="skip_comments" type="checkbox" checked> Skip comment lines</label>
     <button type="submit">Search</button>
@@ -832,36 +834,49 @@ function requestSourceScan(input,waiting,render,failed){
 }
 scanForm.onsubmit=event=>{
   event.preventDefault();
-  const {package:pkg,object_mask,pattern,regex,subpackages,skip_comments}=scanForm.elements;
+  const {package:pkg,object_mask,pattern,regex,whole_word,subpackages,skip_comments}=scanForm.elements;
   scanHits.hidden=false;
   scanHits.replaceChildren();
   scanContext.hidden=true;
   searchSourceScanPage({package:pkg.value.trim(),object_mask:object_mask.value.trim(),pattern:pattern.value,
-    regex:regex.checked,subpackages:subpackages.checked,skip_comments:skip_comments.checked});
+    regex:regex.checked,whole_word:whole_word.checked,subpackages:subpackages.checked,skip_comments:skip_comments.checked});
 };
-function searchSourceScanPage(input,previous){
+scanForm.elements.regex.onchange=()=>{scanForm.elements.whole_word.disabled=scanForm.elements.regex.checked;};
+function searchSourceScanPage(input,previous,shown=0){
   requestSourceScan(input,"Searching ABAP source…",result=>{
-    if(previous)previous.remove();
     const hits=result.hits||[];
-    const total=(input.after||0)+hits.length;
-    notice(total+" matches shown"+(result.limited===true||result.limited==="X"?" (narrow the scope to search remaining objects)":""));
+    const total=shown+hits.length;
+    const next=result.next_cursor?.object ? {...input,cursor:result.next_cursor}
+      : result.next_after>0 ? {...input,after:result.next_after} : null;
+    if(next&&result.next_cursor?.object&&!hits.length){
+      searchSourceScanPage(next,previous,shown);
+      return;
+    }
+    if(previous)previous.remove();
+    notice(total+" matches shown"+(next?" (more source to search)":
+      result.limited===true||result.limited==="X"?" (narrow the scope to search remaining objects)":""));
     for(const hit of hits){
       const button=document.createElement("button"),code=document.createElement("code");
       button.type="button";
       button.className="scan-hit";
       button.textContent=hit.object+" "+hit.name+" · "+hit.include+":"+hit.line;
-      code.textContent=hit.source;
+      const start=hit.match_offset,end=start+hit.match_length;
+      if(Number.isInteger(start)&&start>=0&&end>start&&end<=hit.source.length){
+        const mark=document.createElement("mark");
+        mark.textContent=hit.source.slice(start,end);
+        code.append(hit.source.slice(0,start),mark,hit.source.slice(end));
+      }else code.textContent=hit.source;
       button.appendChild(code);
       button.onclick=()=>openSourceScanHit(hit);
       scanHits.appendChild(button);
     }
-    if(result.next_after>0){
+    if(next){
       const more=document.createElement("button");
       more.type="button";
       more.textContent="Show more matches";
       more.onclick=()=>{
         more.disabled=true;
-        searchSourceScanPage({...input,after:result.next_after},more);
+        searchSourceScanPage(next,more,total);
       };
       scanHits.appendChild(more);
     }

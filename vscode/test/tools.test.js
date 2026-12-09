@@ -56,13 +56,16 @@ test("source search pages results and opens a class match at its method offset",
     sdeOpenToolSource(target){opened.push(JSON.parse(target));}};
   vm.createContext(context);vm.runInContext(fragment,context);
   context.searchSourceScanPage({package:"ZAPP",pattern:"EmployeeBasicInfoSet"});
-  requests[0].render({hits:[{object:"CLAS",name:"ZCL_APP",include:"ZCL_APP===CM001",line:5,
-    source:"EmployeeBasicInfoSet",editor_type:"CLAS",method:"GET_ENTITYSET",offset:4}],next_after:1});
+  const next={object:"CLAS",name:"ZCL_APP"}, later={object:"CLAS",name:"ZCL_MORE"};
+  requests[0].render({hits:[],next_cursor:next});
+  assert.equal(requests[1].input.cursor,next);
+  requests[1].render({hits:[{object:"CLAS",name:"ZCL_APP",include:"ZCL_APP===CM001",line:5,
+    source:"EmployeeBasicInfoSet",editor_type:"CLAS",method:"GET_ENTITYSET",offset:4}],next_cursor:later});
   buttons[0].onclick();
   assert.deepEqual(opened,[{name:"ZCL_APP",type:"CLAS",method:"GET_ENTITYSET",offset:4}]);
   buttons[1].onclick();
-  assert.equal(requests[1].input.after,1);
-  requests[1].render({hits:[]});
+  assert.equal(requests[2].input.cursor,later);
+  requests[2].render({hits:[]});
   assert.equal(buttons[1].removed,true);
 });
 test("VERTEX Smart Debugger is the docked panel beside the editor, not a view of the Tools window",()=>{

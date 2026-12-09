@@ -3,14 +3,21 @@ CLASS zcl_vx_adt_res_src_scan DEFINITION PUBLIC
   PUBLIC SECTION.
     METHODS post REDEFINITION.
   PRIVATE SECTION.
-    TYPES: BEGIN OF ty_request,
+    TYPES: BEGIN OF ty_cursor,
+             object TYPE tadir-object,
+             name TYPE tadir-obj_name,
+             include TYPE progname,
+             line TYPE i,
+           END OF ty_cursor,
+           BEGIN OF ty_request,
              package TYPE string,
              object_mask TYPE string,
              pattern TYPE string,
              regex TYPE abap_bool,
+             whole_word TYPE abap_bool,
              subpackages TYPE abap_bool,
              skip_comments TYPE abap_bool,
-             after TYPE i,
+             cursor TYPE ty_cursor,
              object TYPE tadir-object,
              name TYPE tadir-obj_name,
              include TYPE progname,
@@ -26,19 +33,20 @@ CLASS zcl_vx_adt_res_src_scan DEFINITION PUBLIC
              editor_include TYPE string,
              method TYPE string,
              offset TYPE i,
+             match_offset TYPE i,
+             match_length TYPE i,
            END OF ty_hit,
            ty_hits TYPE STANDARD TABLE OF ty_hit WITH EMPTY KEY,
            ty_includes TYPE STANDARD TABLE OF progname WITH EMPTY KEY,
            BEGIN OF ty_result,
              hits TYPE ty_hits,
-             limited TYPE abap_bool,
-             next_after TYPE i,
+             next_cursor TYPE ty_cursor,
              first_line TYPE i,
              source TYPE string_table,
            END OF ty_result.
     CONSTANTS hit_limit TYPE i VALUE 200.
-    CONSTANTS object_limit TYPE i VALUE 1000.
-    CONSTANTS include_limit TYPE i VALUE 4000.
+    CONSTANTS object_limit TYPE i VALUE 100.
+    CONSTANTS include_limit TYPE i VALUE 400.
     CLASS-METHODS search IMPORTING input TYPE ty_request
       RETURNING VALUE(result) TYPE ty_result RAISING cx_adt_res_bad_request.
     CLASS-METHODS source_at_hit IMPORTING input TYPE ty_request
@@ -74,7 +82,7 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
     DATA(package_mask) = to_upper( input-package ).
     DATA(object_mask) = to_upper( input-object_mask ).
     FIND REGEX `^[A-Z0-9_/$][A-Z0-9_/$*+]{0,29}$` IN package_mask ##REGEX_POSIX.
-    IF sy-subrc <> 0 OR input-pattern IS INITIAL OR strlen( input-pattern ) > 255 OR input-after < 0.
+    IF sy-subrc <> 0 OR input-pattern IS INITIAL OR strlen( input-pattern ) > 255 OR input-cursor-line < 0.
       RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = 'Enter a package or a package mask and a search pattern'.
     ENDIF.
     IF object_mask IS NOT INITIAL.
@@ -84,9 +92,14 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
       ENDIF.
     ENDIF.
     DATA pattern TYPE REF TO cl_abap_regex.
-    IF input-regex = abap_true.
+    IF input-regex = abap_true OR input-whole_word = abap_true.
       TRY.
-          pattern = cl_abap_regex=>create_pcre( pattern = input-pattern ignore_case = abap_true ).
+          DATA(expression) = input-pattern.
+          IF input-regex = abap_false.
+            REPLACE ALL OCCURRENCES OF `\E` IN expression WITH `\E\\E\Q`.
+            expression = `(?<!\w)\Q` && expression && `\E(?!\w)`.
+          ENDIF.
+          pattern = cl_abap_regex=>create_pcre( pattern = expression ignore_case = abap_true ).
         CATCH cx_sy_regex INTO DATA(regex_error).
           RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = regex_error->get_text( ).
       ENDTRY.
@@ -98,15 +111,15 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
     IF object_mask IS NOT INITIAL.
       object_filter = VALUE #( ( sign = 'I' option = 'CP' low = object_mask ) ).
     ENDIF.
-    SELECT devclass FROM tdevc WHERE devclass IN @package_filter
-      ORDER BY devclass INTO TABLE @DATA(packages) UP TO 101 ROWS.
-    IF lines( packages ) > 100.
-      RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = 'Package mask matches more than 100 packages'.
-    ENDIF.
-    CLEAR package_filter.
-    LOOP AT packages INTO DATA(package).
-      APPEND VALUE #( sign = 'I' option = 'EQ' low = package-devclass ) TO package_filter.
-      IF input-subpackages = abap_true.
+    IF input-subpackages = abap_true.
+      SELECT devclass FROM tdevc WHERE devclass IN @package_filter
+        ORDER BY devclass INTO TABLE @DATA(packages) UP TO 101 ROWS.
+      IF lines( packages ) > 100.
+        RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = 'Package mask matches more than 100 packages'.
+      ENDIF.
+      CLEAR package_filter.
+      LOOP AT packages INTO DATA(package).
+        APPEND VALUE #( sign = 'I' option = 'EQ' low = package-devclass ) TO package_filter.
         cl_pak_package_queries=>get_all_subpackages(
           EXPORTING im_package = package-devclass
           IMPORTING et_subpackages = DATA(subpackages)
@@ -117,36 +130,44 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
         LOOP AT subpackages INTO DATA(subpackage).
           APPEND VALUE #( sign = 'I' option = 'EQ' low = subpackage-package ) TO package_filter.
         ENDLOOP.
+      ENDLOOP.
+      SORT package_filter BY low.
+      DELETE ADJACENT DUPLICATES FROM package_filter COMPARING low.
+      IF package_filter IS INITIAL.
+        RETURN.
       ENDIF.
-    ENDLOOP.
-    SORT package_filter BY low.
-    DELETE ADJACENT DUPLICATES FROM package_filter COMPARING low.
-    IF package_filter IS INITIAL.
-      RETURN.
+      IF lines( package_filter ) > 100.
+        RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = 'Search scope exceeds 100 packages'.
+      ENDIF.
     ENDIF.
-    IF lines( package_filter ) > 100.
-      RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = 'Search scope exceeds 100 packages'.
-    ENDIF.
+    DATA(owner_count) = object_limit + 1.
     SELECT * FROM tadir
       WHERE pgmid = 'R3TR' AND object IN ( 'PROG', 'CLAS', 'INTF', 'FUGR' )
         AND devclass IN @package_filter AND obj_name IN @object_filter AND delflag = @space
-      ORDER BY devclass, object, obj_name
-      INTO TABLE @DATA(owners) UP TO 1001 ROWS.
+        AND ( object > @input-cursor-object
+           OR ( object = @input-cursor-object AND obj_name >= @input-cursor-name ) )
+      ORDER BY object, obj_name
+      INTO TABLE @DATA(owners) UP TO @owner_count ROWS.
 
     DATA scanned TYPE HASHED TABLE OF progname WITH UNIQUE KEY table_line.
     DATA source TYPE string_table.
-    DATA match_count TYPE i.
     LOOP AT owners INTO DATA(owner).
       IF sy-tabix > object_limit.
-        result-limited = abap_true.
+        result-next_cursor = VALUE #( object = owner-object name = owner-obj_name ).
         RETURN.
       ENDIF.
       CHECK can_display( owner ) = abap_true.
-      LOOP AT includes( owner ) INTO DATA(include).
+      DATA(resuming) = xsdbool( owner-object = input-cursor-object AND owner-obj_name = input-cursor-name ).
+      DATA(names) = includes( owner ).
+      SORT names BY table_line.
+      LOOP AT names INTO DATA(include).
+        IF resuming = abap_true AND include < input-cursor-include.
+          CONTINUE.
+        ENDIF.
         INSERT include INTO TABLE scanned.
         CHECK sy-subrc = 0.
         IF lines( scanned ) > include_limit.
-          result-limited = abap_true.
+          result-next_cursor = VALUE #( object = owner-object name = owner-obj_name include = include ).
           RETURN.
         ENDIF.
         READ REPORT include INTO source STATE 'A'.
@@ -185,6 +206,9 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
 
         LOOP AT source INTO DATA(line).
           DATA(line_number) = sy-tabix.
+          IF resuming = abap_true AND include = input-cursor-include AND line_number < input-cursor-line.
+            CONTINUE.
+          ENDIF.
           IF input-skip_comments = abap_true.
             FIND REGEX `^\*|^ *"` IN line ##REGEX_POSIX.
             IF sy-subrc = 0.
@@ -192,21 +216,28 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
             ENDIF.
           ENDIF.
           DATA(matched) = abap_false.
+          DATA match_offset TYPE i.
+          DATA match_length TYPE i.
           TRY.
               IF pattern IS BOUND.
-                matched = pattern->create_matcher( text = line )->find_next( ).
+                DATA(matcher) = pattern->create_matcher( text = line ).
+                matched = matcher->find_next( ).
+                IF matched = abap_true.
+                  match_offset = matcher->get_offset( ).
+                  match_length = matcher->get_length( ).
+                ENDIF.
               ELSE.
-                FIND FIRST OCCURRENCE OF input-pattern IN line IGNORING CASE.
+                FIND FIRST OCCURRENCE OF input-pattern IN line IGNORING CASE
+                  MATCH OFFSET match_offset MATCH LENGTH match_length.
                 matched = xsdbool( sy-subrc = 0 ).
               ENDIF.
             CATCH cx_sy_regex INTO regex_error.
               RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = regex_error->get_text( ).
           ENDTRY.
           CHECK matched = abap_true.
-          match_count = match_count + 1.
-          CHECK match_count > input-after.
           IF lines( result-hits ) = hit_limit.
-            result-next_after = match_count - 1.
+            result-next_cursor = VALUE #( object = owner-object name = owner-obj_name
+                                          include = include line = line_number ).
             RETURN.
           ENDIF.
           DATA(hit) = navigation.
@@ -222,6 +253,8 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
           hit-include = include.
           hit-line = line_number.
           hit-source = line.
+          hit-match_offset = match_offset.
+          hit-match_length = match_length.
           APPEND hit TO result-hits.
         ENDLOOP.
       ENDLOOP.
@@ -263,7 +296,7 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
     DATA mask TYPE string.
     CASE owner-object.
       WHEN 'PROG'.
-        APPEND CONV progname( owner-obj_name ) TO names.
+        APPEND owner-obj_name TO names.
         RETURN.
       WHEN 'FUGR'.
         DATA(group) = CONV string( owner-obj_name ).
@@ -276,7 +309,7 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
           namespace = substring( val = group len = separator + 1 ).
           group = substring( val = group off = separator + 1 ).
         ENDIF.
-        APPEND CONV progname( |{ namespace }SAPL{ group }| ) TO names.
+        APPEND |{ namespace }SAPL{ group }| TO names.
         mask = |{ namespace }L{ group }|.
       WHEN 'CLAS' OR 'INTF'.
         mask = |{ owner-obj_name WIDTH = 30 PAD = '=' }|.
