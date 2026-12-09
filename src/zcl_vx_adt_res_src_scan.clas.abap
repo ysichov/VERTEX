@@ -17,6 +17,7 @@ CLASS zcl_vx_adt_res_src_scan DEFINITION PUBLIC
              whole_word TYPE abap_bool,
              subpackages TYPE abap_bool,
              skip_comments TYPE abap_bool,
+             max_hits TYPE i,
              cursor TYPE ty_cursor,
              object TYPE tadir-object,
              name TYPE tadir-obj_name,
@@ -141,6 +142,8 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
       ENDIF.
     ENDIF.
     DATA(owner_count) = object_limit + 1.
+    DATA(page_size) = COND i( WHEN input-max_hits > 0
+                              THEN nmin( val1 = input-max_hits val2 = hit_limit ) ELSE hit_limit ).
     SELECT * FROM tadir
       WHERE pgmid = 'R3TR' AND object IN ( 'PROG', 'CLAS', 'INTF', 'FUGR' )
         AND devclass IN @package_filter AND obj_name IN @object_filter AND delflag = @space
@@ -190,7 +193,7 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
               IF include+30(2) = 'CM'.
                 LOOP AT source INTO DATA(method_source).
                   DATA(source_line) = sy-tabix.
-                  FIND REGEX `^ *METHOD +([^ .]+)` IN method_source IGNORING CASE
+                  FIND REGEX `^[[:space:]]*METHOD[[:space:]]+([^[:space:].]+)` IN method_source IGNORING CASE
                     SUBMATCHES navigation-method ##REGEX_POSIX.
                   IF sy-subrc = 0.
                     method_line = source_line.
@@ -235,7 +238,7 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
               RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = regex_error->get_text( ).
           ENDTRY.
           CHECK matched = abap_true.
-          IF lines( result-hits ) = hit_limit.
+          IF lines( result-hits ) = page_size.
             result-next_cursor = VALUE #( object = owner-object name = owner-obj_name
                                           include = include line = line_number ).
             RETURN.
@@ -322,5 +325,16 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
     mask = mask && COND string( WHEN owner-object = 'FUGR' THEN '___' ELSE '%' ).
     SELECT name FROM trdir WHERE name LIKE @mask ESCAPE '#'
       ORDER BY name APPENDING TABLE @names.
+    IF owner-object = 'CLAS'.
+      " CS is the combined class source. Search individual includes when
+      " method implementations are available separately.
+      DATA(prefix) = |{ owner-obj_name WIDTH = 30 PAD = '=' }|.
+      LOOP AT names INTO DATA(name).
+        IF name+30(2) = 'CM'.
+          DELETE names WHERE table_line = |{ prefix }CS|.
+          EXIT.
+        ENDIF.
+      ENDLOOP.
+    ENDIF.
   ENDMETHOD.
 ENDCLASS.

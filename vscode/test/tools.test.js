@@ -52,7 +52,7 @@ test("source search pages results and opens a class match at its method offset",
   const buttons=[],requests=[],opened=[];
   const document={createElement(){return {appendChild(){},remove(){this.removed=true;}};}};
   const context={document,scanHits:{appendChild(button){buttons.push(button);}},notice(){},
-    requestSourceScan(input,waiting,render){requests.push({input,render});},
+    requestSourceScan(input,waiting,render){requests.push({input,waiting,render});},
     sdeOpenToolSource(target){opened.push(JSON.parse(target));}};
   vm.createContext(context);vm.runInContext(fragment,context);
   context.searchSourceScanPage({package:"ZAPP",pattern:"EmployeeBasicInfoSet"});
@@ -61,12 +61,14 @@ test("source search pages results and opens a class match at its method offset",
   assert.equal(requests[1].input.cursor,next);
   requests[1].render({hits:[{object:"CLAS",name:"ZCL_APP",include:"ZCL_APP===CM001",line:5,
     source:"EmployeeBasicInfoSet",editor_type:"CLAS",method:"GET_ENTITYSET",offset:4}],next_cursor:later});
+  assert.equal(buttons[0].textContent,"CLAS ZCL_APP · GET_ENTITYSET:5");
   buttons[0].onclick();
   assert.deepEqual(opened,[{name:"ZCL_APP",type:"CLAS",method:"GET_ENTITYSET",offset:4}]);
-  buttons[1].onclick();
   assert.equal(requests[2].input.cursor,later);
+  assert.equal(requests[2].input.max_hits,199);
+  assert.match(requests[2].waiting,/2 batches scanned/);
   requests[2].render({hits:[]});
-  assert.equal(buttons[1].removed,true);
+  assert.equal(buttons.length,1);
 });
 test("VERTEX Smart Debugger is the docked panel beside the editor, not a view of the Tools window",()=>{
   assert.deepEqual(model.objects.find(o=>o[0]==="PROG")[2],["metrics","scheme","flow","diff"]);

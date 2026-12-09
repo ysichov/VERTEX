@@ -72,7 +72,8 @@ public class ToolsView extends ChatView {
                     .replace("<", "\\u003c").replace("/", "\\u002f"));
         }
         bundle.append("}");
-        return value.replace("/*OBJECT_MODEL*/", super.readResource("resources/object-tools.js"))
+        return value.replace("</head>", "<style>" + super.readResource("resources/vertex-controls.css") + "</style></head>")
+            .replace("/*OBJECT_MODEL*/", super.readResource("resources/object-tools.js"))
             .replace("/*TOOL_ROUTES*/", super.readResource("resources/tool-routes.js"))
             .replace("/*BUNDLE*/{}", bundle.toString())
             .replace("/*ECLIPSE_FRONTEND*/", analysisWorker());

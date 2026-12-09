@@ -20,6 +20,7 @@ function html(pages, initial) {
     .replace("</head>", () => "<style>" + logo.fill(read("vertex-controls.css")) + "</style></head>");
   for (const name of Object.keys(bundle)) bundle[name] = motion.apply(bundle[name]);
   return motion.apply(read("tools.html"))
+    .replace("</head>", () => "<style>" + logo.fill(read("vertex-controls.css")) + "</style></head>")
     .replace("/*INIT*/null/*INIT*/", () => JSON.stringify(initial || null).replace(/</g, "\\u003c"))
     .replace("/*OBJECT_MODEL*/", () => read("object-tools.js") + '\nVertexObjects.objects.push(["BSP", "UI5 / BSP", []]);\nVertexObjects.enable(...' + JSON.stringify(NAVIGATOR) + ");")
     .replace("/*TOOL_ROUTES*/", () => read("tool-routes.js"))

@@ -842,24 +842,25 @@ scanForm.onsubmit=event=>{
     regex:regex.checked,whole_word:whole_word.checked,subpackages:subpackages.checked,skip_comments:skip_comments.checked});
 };
 scanForm.elements.regex.onchange=()=>{scanForm.elements.whole_word.disabled=scanForm.elements.regex.checked;};
-function searchSourceScanPage(input,previous,shown=0){
-  requestSourceScan(input,"Searching ABAP source…",result=>{
+function searchSourceScanPage(input,previous,shown=0,batches=0,pageHits=0){
+  const progress=batches ? "Searching ABAP source… "+batches+" batches scanned · "+shown+" matches found" : "Searching ABAP source…";
+  requestSourceScan({...input,max_hits:200-pageHits},progress,result=>{
     const hits=result.hits||[];
     const total=shown+hits.length;
+    const filled=pageHits+hits.length;
     const next=result.next_cursor?.object ? {...input,cursor:result.next_cursor}
       : result.next_after>0 ? {...input,after:result.next_after} : null;
-    if(next&&result.next_cursor?.object&&!hits.length){
-      searchSourceScanPage(next,previous,shown);
-      return;
-    }
     if(previous)previous.remove();
-    notice(total+" matches shown"+(next?" (more source to search)":
-      result.limited===true||result.limited==="X"?" (narrow the scope to search remaining objects)":""));
     for(const hit of hits){
       const button=document.createElement("button"),code=document.createElement("code");
       button.type="button";
       button.className="scan-hit";
-      button.textContent=hit.object+" "+hit.name+" · "+hit.include+":"+hit.line;
+      const classPart={definitions:"Local definitions",implementations:"Local implementations",macros:"Macros",testclasses:"Test classes"};
+      const location=hit.method ? hit.method+":"+(hit.offset+1)
+        : hit.object==="CLAS" ? (classPart[hit.editor_include]||"Class source")+":"+hit.line
+        : hit.include===hit.name ? "Line "+hit.line : hit.include+":"+hit.line;
+      button.textContent=hit.object+" "+hit.name+" · "+location;
+      button.title=hit.include+":"+hit.line;
       const start=hit.match_offset,end=start+hit.match_length;
       if(Number.isInteger(start)&&start>=0&&end>start&&end<=hit.source.length){
         const mark=document.createElement("mark");
@@ -870,13 +871,19 @@ function searchSourceScanPage(input,previous,shown=0){
       button.onclick=()=>openSourceScanHit(hit);
       scanHits.appendChild(button);
     }
+    if(next&&result.next_cursor?.object&&filled<200){
+      searchSourceScanPage(next,null,total,batches+1,filled);
+      return;
+    }
+    notice(total+" matches shown"+(next?" (more source to search)":
+      result.limited===true||result.limited==="X"?" (narrow the scope to search remaining objects)":""));
     if(next){
       const more=document.createElement("button");
       more.type="button";
       more.textContent="Show more matches";
       more.onclick=()=>{
         more.disabled=true;
-        searchSourceScanPage(next,more,total);
+        searchSourceScanPage(next,more,total,batches+1);
       };
       scanHits.appendChild(more);
     }
