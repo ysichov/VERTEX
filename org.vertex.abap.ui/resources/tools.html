@@ -41,6 +41,10 @@ dialog label{display:block;margin:8px 0}
 #source-scan .scan-hit{display:block;width:100%;text-align:left;margin-bottom:4px;cursor:pointer}
 #source-scan .scan-hit:hover{background:var(--vscode-list-hoverBackground,Field)}
 #source-scan .scan-hit code{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+#source-scan .scan-group{margin-bottom:8px;border:1px solid var(--vscode-panel-border,GrayText);border-radius:4px}
+#source-scan .scan-group summary{padding:6px;cursor:pointer;background:var(--vscode-sideBar-background,Canvas)}
+#source-scan .scan-group .scan-hit{margin:4px;width:calc(100% - 8px)}
+#source-scan .scan-gutter{display:inline-block;min-width:6ch;margin-right:1ch;color:var(--vscode-editorLineNumber-foreground,GrayText)}
 #source-scan mark{background:var(--vscode-editor-findMatchBackground,Highlight);color:var(--vscode-editor-foreground,HighlightText)}
 #source-scan .scan-line{display:block}
 #source-scan .scan-line.selected{background:var(--vscode-editor-lineHighlightBackground,Highlight);color:var(--vscode-editor-foreground,HighlightText)}
@@ -800,6 +804,7 @@ const matchBox=document.getElementById("object-matches");let matchAt=-1;
 function closeMatches(){matchBox.classList.remove("on");matchBox.replaceChildren();matchAt=-1;}
 const scanPanel=document.getElementById("source-scan"),scanForm=document.getElementById("source-scan-form");
 const scanHits=document.getElementById("source-scan-hits"),scanContext=document.getElementById("source-scan-context");
+const scanGroups=new Map();
 let scanVersion=0;
 function showSourceScan(open){
   if(scanPanel.hidden===!open)return;
@@ -837,16 +842,17 @@ scanForm.onsubmit=event=>{
   const {package:pkg,object_mask,pattern,regex,whole_word,subpackages,skip_comments}=scanForm.elements;
   scanHits.hidden=false;
   scanHits.replaceChildren();
+  scanGroups.clear();
   scanContext.hidden=true;
   searchSourceScanPage({package:pkg.value.trim(),object_mask:object_mask.value.trim(),pattern:pattern.value,
     regex:regex.checked,whole_word:whole_word.checked,subpackages:subpackages.checked,skip_comments:skip_comments.checked});
 };
 scanForm.elements.regex.onchange=()=>{scanForm.elements.whole_word.disabled=scanForm.elements.regex.checked;};
 function searchSourceScanPage(input,previous,shown=0,batches=0,pageHits=0){
-  const progress=batches ? "Searching ABAP source… "+batches+" batches scanned · "+shown+" matches found" : "Searching ABAP source…";
+  const progress=batches ? "Searching ABAP source… "+batches+" batches scanned · Occurrences found: "+shown : "Searching ABAP source…";
   requestSourceScan({...input,max_hits:200-pageHits},progress,result=>{
     const hits=result.hits||[];
-    const total=shown+hits.length;
+    const total=shown+hits.reduce((count,hit)=>count+(hit.occurrences||1),0);
     const filled=pageHits+hits.length;
     const next=result.next_cursor?.object ? {...input,cursor:result.next_cursor}
       : result.next_after>0 ? {...input,after:result.next_after} : null;
@@ -861,21 +867,45 @@ function searchSourceScanPage(input,previous,shown=0,batches=0,pageHits=0){
         : hit.include===hit.name ? "Line "+hit.line : hit.include+":"+hit.line;
       button.textContent=hit.object+" "+hit.name+" · "+location;
       button.title=hit.include+":"+hit.line;
-      const start=hit.match_offset,end=start+hit.match_length;
-      if(Number.isInteger(start)&&start>=0&&end>start&&end<=hit.source.length){
-        const mark=document.createElement("mark");
-        mark.textContent=hit.source.slice(start,end);
-        code.append(hit.source.slice(0,start),mark,hit.source.slice(end));
-      }else code.textContent=hit.source;
+      const context=hit.context?.length?hit.context:[hit.source];
+      const first=hit.context?.length?hit.context_first_line:hit.line;
+      context.forEach((text,index)=>{
+        const row=document.createElement("span"),number=document.createElement("span");
+        const line=first+index,selected=line===hit.line;
+        row.className="scan-line"+(selected?" selected":"");
+        number.className="scan-gutter";
+        number.textContent=line;
+        row.appendChild(number);
+        const start=hit.match_offset,end=start+hit.match_length;
+        if(selected&&Number.isInteger(start)&&start>=0&&end>start&&end<=text.length){
+          const mark=document.createElement("mark");
+          mark.textContent=text.slice(start,end);
+          row.append(text.slice(0,start),mark,text.slice(end));
+        }else row.append(text);
+        code.appendChild(row);
+      });
       button.appendChild(code);
       button.onclick=()=>openSourceScanHit(hit);
-      scanHits.appendChild(button);
+      const key=hit.object+":"+hit.name;
+      let group=scanGroups.get(key);
+      if(!group){
+        const panel=document.createElement("details"),summary=document.createElement("summary");
+        panel.className="scan-group";
+        panel.open=scanGroups.size===0;
+        panel.appendChild(summary);
+        scanHits.appendChild(panel);
+        group={panel,summary,count:0};
+        scanGroups.set(key,group);
+      }
+      group.count+=hit.occurrences||1;
+      group.summary.textContent=hit.object+" "+hit.name+" · Occurrences found: "+group.count;
+      group.panel.appendChild(button);
     }
     if(next&&result.next_cursor?.object&&filled<200){
       searchSourceScanPage(next,null,total,batches+1,filled);
       return;
     }
-    notice(total+" matches shown"+(next?" (more source to search)":
+    notice("Occurrences found: "+total+(next?" (more source to search)":
       result.limited===true||result.limited==="X"?" (narrow the scope to search remaining objects)":""));
     if(next){
       const more=document.createElement("button");

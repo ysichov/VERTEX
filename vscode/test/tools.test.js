@@ -50,8 +50,9 @@ test("source search pages results and opens a class match at its method offset",
   const page=require("node:fs").readFileSync(path.resolve(__dirname,"../../org.vertex.abap.ui/resources/tools.html"),"utf8");
   const fragment=page.slice(page.indexOf("function searchSourceScanPage("),page.indexOf("function pick(name)"));
   const buttons=[],requests=[],opened=[];
-  const document={createElement(){return {appendChild(){},remove(){this.removed=true;}};}};
-  const context={document,scanHits:{appendChild(button){buttons.push(button);}},notice(){},
+  const document={createElement(tag){return {tag,children:[],appendChild(child){this.children.push(child);},
+    append(...children){this.children.push(...children);},remove(){this.removed=true;}};}};
+  const context={document,scanGroups:new Map(),scanHits:{appendChild(panel){buttons.push(panel);}},notice(){},
     requestSourceScan(input,waiting,render){requests.push({input,waiting,render});},
     sdeOpenToolSource(target){opened.push(JSON.parse(target));}};
   vm.createContext(context);vm.runInContext(fragment,context);
@@ -60,13 +61,22 @@ test("source search pages results and opens a class match at its method offset",
   requests[0].render({hits:[],next_cursor:next});
   assert.equal(requests[1].input.cursor,next);
   requests[1].render({hits:[{object:"CLAS",name:"ZCL_APP",include:"ZCL_APP===CM001",line:5,
-    source:"EmployeeBasicInfoSet",editor_type:"CLAS",method:"GET_ENTITYSET",offset:4}],next_cursor:later});
-  assert.equal(buttons[0].textContent,"CLAS ZCL_APP · GET_ENTITYSET:5");
-  buttons[0].onclick();
+    source:"EmployeeBasicInfoSet EmployeeBasicInfoSet",editor_type:"CLAS",method:"GET_ENTITYSET",offset:4,
+    match_offset:0,match_length:20,occurrences:2,context_first_line:4,
+    context:["before","EmployeeBasicInfoSet EmployeeBasicInfoSet","after"]}],next_cursor:later});
+  const [summary,hit]=buttons[0].children;
+  assert.equal(buttons[0].tag,"details");
+  assert.equal(summary.textContent,"CLAS ZCL_APP · Occurrences found: 2");
+  assert.equal(hit.textContent,"CLAS ZCL_APP · GET_ENTITYSET:5");
+  const rows=hit.children[0].children;
+  assert.equal(rows.length,3);
+  assert.equal(rows[1].className,"scan-line selected");
+  hit.onclick();
   assert.deepEqual(opened,[{name:"ZCL_APP",type:"CLAS",method:"GET_ENTITYSET",offset:4}]);
   assert.equal(requests[2].input.cursor,later);
   assert.equal(requests[2].input.max_hits,199);
   assert.match(requests[2].waiting,/2 batches scanned/);
+  assert.match(requests[2].waiting,/Occurrences found: 2/);
   requests[2].render({hits:[]});
   assert.equal(buttons.length,1);
 });

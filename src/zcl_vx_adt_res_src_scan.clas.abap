@@ -36,6 +36,9 @@ CLASS zcl_vx_adt_res_src_scan DEFINITION PUBLIC
              offset TYPE i,
              match_offset TYPE i,
              match_length TYPE i,
+             occurrences TYPE i,
+             context_first_line TYPE i,
+             context TYPE string_table,
            END OF ty_hit,
            ty_hits TYPE STANDARD TABLE OF ty_hit WITH EMPTY KEY,
            ty_includes TYPE STANDARD TABLE OF progname WITH EMPTY KEY,
@@ -221,6 +224,7 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
           DATA(matched) = abap_false.
           DATA match_offset TYPE i.
           DATA match_length TYPE i.
+          DATA(occurrences) = 0.
           TRY.
               IF pattern IS BOUND.
                 DATA(matcher) = pattern->create_matcher( text = line ).
@@ -228,11 +232,19 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
                 IF matched = abap_true.
                   match_offset = matcher->get_offset( ).
                   match_length = matcher->get_length( ).
+                  occurrences = 1.
+                  WHILE matcher->find_next( ) = abap_true.
+                    occurrences = occurrences + 1.
+                  ENDWHILE.
                 ENDIF.
               ELSE.
-                FIND FIRST OCCURRENCE OF input-pattern IN line IGNORING CASE
-                  MATCH OFFSET match_offset MATCH LENGTH match_length.
-                matched = xsdbool( sy-subrc = 0 ).
+                FIND ALL OCCURRENCES OF input-pattern IN line IGNORING CASE RESULTS DATA(matches).
+                occurrences = lines( matches ).
+                matched = xsdbool( occurrences > 0 ).
+                IF matched = abap_true.
+                  match_offset = matches[ 1 ]-offset.
+                  match_length = matches[ 1 ]-length.
+                ENDIF.
               ENDIF.
             CATCH cx_sy_regex INTO regex_error.
               RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = regex_error->get_text( ).
@@ -258,6 +270,10 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
           hit-source = line.
           hit-match_offset = match_offset.
           hit-match_length = match_length.
+          hit-occurrences = occurrences.
+          hit-context_first_line = nmax( val1 = 1 val2 = line_number - 2 ).
+          DATA(last_context_line) = nmin( val1 = lines( source ) val2 = line_number + 2 ).
+          APPEND LINES OF source FROM hit-context_first_line TO last_context_line TO hit-context.
           APPEND hit TO result-hits.
         ENDLOOP.
       ENDLOOP.
