@@ -2,6 +2,10 @@
 
 The VS Code extension version is 0.9.133. The VSIX is built after the version changes are approved.
 
+## Commit activity in Git History
+
+The **Stat** toggle beside refresh opens a timeline with commit counts and line changes in the same view. Select a year, month and day to explore messages and file diffs. Expanding a file shows dated commit cards, newest first, with previews for small diffs. **Back** moves up one level and the arrows move to adjacent years or months.
+
 ## Search ABAP source in VERTEX Tools
 
 Search active ABAP code by package, object mask and text or regex. Matches link to the editor or show the matching line in the physical include. Install the VERTEX source search resource to use this mode.

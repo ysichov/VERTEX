@@ -18,22 +18,155 @@ test('large untracked files open their disk URI in the standard editor',async t=
 });
 function fixture(){
  let html,receive,close;
+ const sent=[];
  history.open({ViewColumn:{Beside:2},window:{createWebviewPanel(){return {webview:{set html(v){html=v;},onDidReceiveMessage(){},postMessage(){}},onDidDispose(fn){close=fn;}}}}},'.');
  class Element{
   constructor(){this.value='';this.textContent='';this.children=[];this.events={};}
   replaceChildren(...items){this.children=items;}
+  append(...items){this.children.push(...items);}
+  get lastElementChild(){return this.children.at(-1);}
   appendChild(item){this.children.push(item);}
   add(item){this.children.push(item);}
   addEventListener(name,fn){this.events[name]=fn;}
+  removeEventListener(name){delete this.events[name];}
   setAttribute(){}
-  querySelector(){return body;}
+  querySelector(){return this===table?body:undefined;}
+  focus(){}
  }
- const body=new Element(),table=new Element(),ids=Object.fromEntries(['from','to','month','author','error','folder','filters','refresh','current-branch','push-open','pr-open'].map(k=>[k,new Element()]));
+ const body=new Element(),table=new Element(),ids=Object.fromEntries(['from','to','month','author','error','folder','filters','refresh','current-branch','push-open','pr-open','stat-toggle','stat-view','stat-path','stat-bars','stat-files','stat-line-status'].map(k=>[k,new Element()]));
+ const classList={toggle(){}};
+ ids['stat-toggle'].classList=classList;
+ ids['stat-view'].hidden=true;
  const listeners=[];receive=e=>listeners.forEach(fn=>fn(e));
-  vm.runInNewContext(html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1],{document:{getElementById:id=>ids[id],querySelector:()=>table,createElement:()=>new Element()},window:{addEventListener(name,fn){listeners.push(fn);}},setTimeout:()=>0,clearTimeout(){},acquireVsCodeApi:()=>({postMessage(){}}),Option:function(text,value){this.text=text;this.value=value;}});
+  vm.runInNewContext(html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1],{document:{body:{classList},getElementById:id=>ids[id],querySelector:()=>table,createElement:()=>new Element()},window:{addEventListener(name,fn){listeners.push(fn);}},setTimeout:()=>0,clearTimeout(){},acquireVsCodeApi:()=>({postMessage:message=>sent.push(message)}),Option:function(text,value){this.text=text;this.value=value;}});
  receive({data:{folder:'.',commits:[{short:'c',date:'2024-03-01T00:00:00+02:00'},{short:'b',date:'2024-02-29T23:59:59-08:00'},{short:'a',date:'2024-02-01T00:00:00Z'}]}});
- close();return {ids,body,receive};
+ close();return {ids,body,receive,sent};
 }
+test('Stat labels commits and shows messages and small diffs on a leap day, with Back navigation',()=>{
+ const {ids,receive,sent}=fixture();
+ const hash='a'.repeat(40);
+ receive({data:{folder:'.',branch:'main',commits:[],timeline:[{hash,day:'2024-02-29',author:'Test'}]}});
+ ids['stat-toggle'].onclick();
+ const bars=ids['stat-bars'];
+ assert.equal(bars.children[0].textContent,'2024');
+ bars.children[0].onclick();
+ assert.equal(bars.children.length,12);
+ bars.children[1].onclick();
+ const linesRequest=sent.at(-1);
+ assert.equal(bars.children.length,29);
+ bars.children[28].onclick();
+ assert.equal(bars.children[28].children[1],'1');
+ assert.equal(bars.children[28].title,'2024-02-29 · 1 commit');
+ const request=sent.at(-1);
+ assert.equal(request.action,'statDay');
+ assert.equal(request.day,'2024-02-29');
+ const commit={hash,short:'aaaaaaa',date:'2024-02-29T11:03:29+02:00',subject:'Fix output',description:'Show the full message.'};
+ const earlier={hash:'b'.repeat(40),short:'bbbbbbb',date:'2024-02-29T12:00:00+03:00',subject:'Prepare output'};
+ receive({data:{statDay:{request:request.request,details:[earlier,commit],files:[['sub/a.txt',[
+   {hash:earlier.hash,author:'Test',added:'0',removed:'0'},{hash,author:'Test',added:'3',removed:'1'}
+ ]]]}}});
+ const [heading,file]=ids['stat-files'].children;
+ assert.match(heading.textContent,/2 commits · 1 file/);
+ assert.match(file.children[0].textContent,/sub\/a\.txt · \+3 \/ −1/);
+ const row=file.children[1].children[0];
+ assert.equal(row.children[0].textContent,commit.short);
+ assert.equal(row.children[2].textContent,'29-02-2024 11:03:29');
+ assert.equal(row.children[2].title,commit.date);
+ const [fold,subject,description]=row.children[4].children;
+ assert.equal(subject.textContent,commit.subject);
+ assert.equal(description.hidden,true);
+ fold.onclick();
+ assert.equal(description.hidden,false);
+ assert.equal(description.textContent,commit.description);
+ file.open=true;
+ file.events.toggle();
+ const previewRequest=sent.at(-1);
+ assert.equal(previewRequest.action,'statPatch');
+ receive({data:{statPatch:{id:previewRequest.id,patch:'@@ -1 +1 @@\n-old\n+new'}}});
+ assert.equal(row.children[5].hidden,false);
+ assert.equal(row.children[5].children[2].className,'added');
+ receive({data:{statLines:{request:linesRequest.request,totals:[{hash,added:3,removed:1}]}}});
+ assert.equal(ids['stat-files'].children[1],file);
+ assert.equal(file.open,true);
+ row.children[0].onclick();
+ assert.equal(sent.at(-1).commit.file,'sub/a.txt');
+ const back=()=>ids['stat-path'].children[0];
+ assert.equal(back().textContent,'← Back');
+ back().onclick();
+ assert.equal(ids['stat-files'].children.length,0);
+ back().onclick();
+ assert.equal(bars.children.length,12);
+ back().onclick();
+ assert.equal(back().disabled,true);
+ ids['stat-toggle'].onclick();
+ assert.equal(ids['stat-view'].hidden,true);
+});
+test('Stat Lines uses the same vertical scale for additions and removals across visible periods',()=>{
+ const {ids,receive,sent}=fixture();
+ const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
+ receive({data:{folder:'.',branch:'main',commits:[],timeline:[
+   {hash:a,day:'2024-01-02',author:'Test'},{hash:b,day:'2024-02-01',author:'Test'},
+   {hash:c,day:'2024-01-15',author:'Other'}
+ ]}});
+ ids['stat-toggle'].onclick();
+ const request=sent.at(-1);
+ assert.equal(request.action,'statLines');
+ const bars=ids['stat-bars'];
+ const year=bars.children[0];
+ assert.equal(year.children[1],'3');
+ receive({data:{statLines:{request:request.request,totals:[
+   {hash:a,added:100,removed:25},{hash:b,added:50,removed:20},{hash:c,added:10,removed:5}
+ ]}}});
+ assert.equal(bars.children[0],year);
+ assert.equal(year.children[1],'3');
+ assert.match(bars.children[0].title,/\+160 \/ −50 lines/);
+ bars.children[0].onclick();
+ const [jan, feb]=bars.children;
+ assert.match(jan.title,/\+110 \/ −30 lines/);
+ assert.match(feb.title,/\+50 \/ −20 lines/);
+ assert.equal(jan.children[0].children[0].max,110);
+ assert.equal(feb.children[0].children[2].max,110);
+ assert.equal(feb.children[0].children[2].value,20);
+ ids.author.value='Test';
+ ids.author.events.change();
+ assert.match(bars.children[0].title,/\+100 \/ −25 lines/);
+ assert.equal(bars.children[0].children[1],'1');
+});
+test('Stat arrows navigate years and months, reuse line totals, and discard obsolete responses',()=>{
+ const {ids,receive,sent}=fixture();
+ const hash='a'.repeat(40);
+ receive({data:{folder:'.',branch:'main',commits:[],timeline:[
+   {hash,day:'2024-12-01',author:'Test'},{hash:'b'.repeat(40),day:'2023-12-01',author:'Test'}
+ ]}});
+ ids['stat-toggle'].onclick();
+ const bars=ids['stat-bars'];
+ bars.children[1].onclick();
+ const arrows=()=>ids['stat-path'].children.slice(-2);
+ assert.match(arrows()[0].title,/Previous year · 2023/);
+ arrows()[0].onclick();
+ assert.match(arrows()[1].title,/Next year · 2024/);
+ arrows()[1].onclick();
+ bars.children[11].onclick();
+ const month=sent.at(-1);
+ assert.equal(month.scope,'2024-12');
+ receive({data:{statLines:{request:month.request,progress:{done:1,total:2}}}});
+ assert.match(ids['stat-line-status'].textContent,/1 \/ 2/);
+ assert.match(arrows()[0].title,/Previous month · 2024-11/);
+ arrows()[0].onclick();
+ arrows()[1].onclick();
+ const returned=sent.at(-1);
+ assert.equal(returned.scope,'2024-12');
+ receive({data:{statLines:{request:returned.request,totals:[{hash,added:100,removed:1}]}}});
+ ids['stat-path'].children[0].onclick();
+ assert.match(bars.children[11].title,/\+100 \/ −1 lines/);
+ ids['stat-path'].children[1].onclick();
+ const all=sent.at(-1);
+ assert.equal(all.scope,'');
+ receive({data:{statLines:{request:month.request,totals:[{hash,added:100,removed:1}]}}});
+ assert.equal(bars.children[1].title,'2024 · 1 commit');
+ ids['stat-toggle'].onclick();
+ assert.equal(sent.at(-1).action,'cancelStatLines');
+});
 test('history hides Push and shows PR when branch availability changes',()=>{
  const {ids,receive}=fixture();
  receive({data:{folder:'.',commits:[],reviewActions:{push:true,pr:false}}});

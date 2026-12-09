@@ -1,3 +1,9 @@
+## Git History activity timeline
+
+The VS Code webview uses the shared view toggle and the folder-scoped commit index to count activity independently of the history table's date range. The day view loads Git numstat and commit messages on demand, reusing the history table's message renderer. Expanding a file loads previews for patches with up to 30 changed lines and 12,000 characters of patch text. Stats, previews and full file diffs compare merges against their first parent. Individual files open in the existing commit review.
+
+Stat draws commit counts first and loads numstat in batches for the current zoom and author. It updates columns in place, reuses per-commit totals when the scope changes, reports progress after each batch and cancels obsolete Git work. Binary line counts are skipped and the visible periods share a symmetric scale.
+
 ## Search active ABAP source through the ADT router
 
 The Tools dropdown opens the shared source search view in VS Code and Eclipse. The resource follows ZCODE_SEARCH for package resolution, include discovery and line matching. It checks display authorization per repository owner, deduplicates includes, limits the search scope and pages matching lines. Known editor targets reuse source navigation. Other physical includes can be inspected around the matching line through an authorized JSON request.

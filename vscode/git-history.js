@@ -6,6 +6,7 @@ const crypto = require("crypto");
 const gitDialogs = require("./git-dialogs");
 
 const SEP = "\x1f", END = "\x1e";
+const SMALL_DIFF_LINES = 30;
 
 async function readCommits(folder, filter = {}) {
   // Only hashes and dates for numbering/months; load descriptions for visible rows only.
@@ -48,25 +49,31 @@ async function readCommits(folder, filter = {}) {
   const selected = from || to ? byAuthor.filter(entry => {
     const day = entry.date.slice(0, 10); return (!from || day >= from) && (!to || day <= to);
   }) : byAuthor.slice(0, 10);
+  const details = await readCommitDetails(folder, selected);
+  const commits = selected.map(entry => ({ ...details.get(entry.hash), number: entry.number, unpushed: entry.unpushed, branches: entry.branches }));
+  commits.branch = (await git(folder, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim();
+  commits.months = [...new Set(index.map(entry => entry.date.slice(0, 7)))].sort().reverse();
+  commits.authors = [...new Set(index.map(entry => entry.author))].sort((a,b)=>a.localeCompare(b));
+  commits.timeline = index.map(({hash,date,author}) => ({hash,day:date.slice(0,10),author}));
+  return commits;
+}
+
+async function readCommitDetails(folder, entries) {
   const details = new Map();
-  for (let i = 0; i < selected.length; i += 100) {
+  for (let i = 0; i < entries.length; i += 100) {
     const text = await git(folder, ["log", "--no-walk=unsorted", "--date=iso-strict", "--pretty=format:%H" + SEP + "%h" + SEP + "%ad" + SEP + "%an" + SEP + "%s" + SEP + "%b" + END,
-      ...selected.slice(i, i + 100).map(entry => entry.hash), "--"]);
+      ...entries.slice(i, i + 100).map(entry => entry.hash), "--"]);
     for (const line of text.split(END).map(line => line.replace(/^\r?\n/, "")).filter(Boolean)) {
       const [hash, short, date, author, subject, ...body] = line.split(SEP);
       details.set(hash, { hash, short, date, author, subject, description: body.join(SEP).trimEnd() });
     }
   }
-  const commits = selected.map(entry => ({ ...details.get(entry.hash), number: entry.number, unpushed: entry.unpushed, branches: entry.branches }));
-  commits.branch = (await git(folder, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim();
-  commits.months = [...new Set(index.map(entry => entry.date.slice(0, 7)))].sort().reverse();
-  commits.authors = [...new Set(index.map(entry => entry.author))].sort((a,b)=>a.localeCompare(b));
-  return commits;
+  return details;
 }
 
-function git(folder, args, encoding = "utf8") {
+function git(folder, args, encoding = "utf8", signal) {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd: folder, encoding, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile("git", args, { cwd: folder, encoding, signal, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) { reject(new Error(String(stderr || error.message).trim() || "git " + args[0] + " failed")); return; }
       resolve(stdout);
     });
@@ -75,10 +82,12 @@ function git(folder, args, encoding = "utf8") {
 
 /* The files a commit changed inside FOLDER, each with its text before and after. A file that holds a NUL byte is
    binary and gets no line diff. */
-async function readCommitChanges(folder, hash) {
-  if (!/^[0-9a-f]{7,40}$/i.test(String(hash))) throw new Error("Not a commit: " + hash);
-  const list = (await git(folder, ["diff-tree", "-r", "--root", "--no-commit-id", "--relative", "--name-status", "-z", hash, "--", "."])).split("\0").filter(Boolean);
+async function readCommitChanges(folder, hash, onlyFile) {
+  if (!/^[0-9a-f]{7,64}$/i.test(String(hash))) throw new Error("Not a commit: " + hash);
   const parent = (await git(folder, ["rev-list", "--parents", "-n", "1", hash])).trim().split(/\s+/)[1] || "";
+  const revisions = onlyFile && parent ? [parent, hash] : [hash];
+  const paths = onlyFile ? [":(literal)" + onlyFile] : ["."];
+  const list = (await git(folder, ["diff-tree", "-r", "--root", "--no-commit-id", "--relative", "--no-renames", "--name-status", "-z", ...revisions, "--", ...paths])).split("\0").filter(Boolean);
   const show = async (rev, file) => { const b = await git(folder, ["show", rev + ":./" + file], "buffer"); return b.includes(0) ? null : b.toString("utf8"); };
   const changes = [];
   for (let i = 0; i + 1 < list.length; i += 2) {
@@ -89,6 +98,57 @@ async function readCommitChanges(folder, hash) {
   }
   await markGenerated(folder, changes);
   return changes;
+}
+
+async function readDayFiles(folder, entries) {
+  const files = new Map();
+  for (const { hash, author } of entries) {
+    const parent = (await git(folder, ["rev-list", "--parents", "-n", "1", hash])).trim().split(/\s+/)[1];
+    const stats = await git(folder, ["diff-tree", "-r", "--root", "--no-commit-id", "--relative", "--no-renames", "--numstat", "-z", ...(parent ? [parent, hash] : [hash]), "--", "."]);
+    for (const record of stats.split("\0").filter(Boolean)) {
+      const [, added, removed, file] = /^([^\t]+)\t([^\t]+)\t([\s\S]+)$/.exec(record);
+      if (!files.has(file)) files.set(file, []);
+      files.get(file).push({hash,author,added,removed});
+    }
+  }
+  return [...files].sort(([a], [b]) => a.localeCompare(b));
+}
+
+async function readLineTotals(folder, entries, cache, signal, onProgress) {
+  const missing = entries.filter(entry => !cache.has(entry.hash));
+  for (let i = 0; i < missing.length; i += 25) {
+    const hashes = missing.slice(i, i + 25).map(entry => entry.hash);
+    const output = await git(folder, ["log", "--no-walk=unsorted", "--root", "--diff-merges=first-parent",
+      "--no-renames", "--no-ext-diff", "--no-textconv", "--pretty=format:%x00%H%x00", "--numstat", "-z",
+      ...hashes, "--", "."], "utf8", signal);
+    const batch = new Map(hashes.map(hash => [hash, { hash, added: 0, removed: 0 }]));
+    let current;
+    for (const record of output.split("\0")) {
+      if (/^[0-9a-f]{40,64}$/.test(record)) {
+        current = batch.get(record);
+      } else {
+        const match = /^\n?(\d+)\t(\d+)\t/.exec(record);
+        if (!current || !match) continue;
+        current.added += Number(match[1]);
+        current.removed += Number(match[2]);
+      }
+    }
+    for (const [hash, total] of batch) cache.set(hash, total);
+    onProgress(entries.length - missing.length + i + hashes.length, entries.length);
+  }
+  return entries.map(entry => cache.get(entry.hash));
+}
+
+async function readStatPatch(folder, hash, file) {
+  const parent = (await git(folder, ["rev-list", "--parents", "-n", "1", hash])).trim().split(/\s+/)[1];
+  const revisions = parent ? [parent, hash] : [hash];
+  const patch = await git(folder, ["diff-tree", "-r", "--root", "--no-commit-id", "--relative", "--no-renames",
+    "--no-color", "--no-ext-diff", "--no-textconv", "--unified=2", ...revisions, "--", ":(literal)" + file]);
+  const start = patch.indexOf("\n@@ ");
+  if (start < 0 || patch.length - start > 12000) return "";
+  const preview = patch.slice(start + 1).replace(/\r?\n$/, "");
+  const changes = preview.split("\n").filter(line => line.startsWith("+") || line.startsWith("-"));
+  return changes.length <= SMALL_DIFF_LINES ? preview : "";
 }
 
 /* Compare the working folder with HEAD, including staged and untracked files. */
@@ -173,20 +233,20 @@ function jevContext(files,message,title,task="") {
 async function openCommit(vscode, folder, commit) {
   try{return await openCommitReview(vscode,folder,commit);}
   catch(error){
-    const key=folder+"|"+(commit.working===true?"working":commit.hash),view=commitPanels.get(key);
+    const key=folder+"|"+(commit.working===true?"working":commit.hash)+(commit.file?"|"+commit.file:""),view=commitPanels.get(key);
     if(view)view.webview.html=require('./code-review').waitingHtml(commit.working===true?'Uncommitted changes':'Commit '+commit.short,error.message,true);
     throw error;
   }
 }
 async function openCommitReview(vscode, folder, commit) {
   const working = commit.working === true;
-  const key = folder + "|" + (working ? "working" : commit.hash);
+  const key = folder + "|" + (working ? "working" : commit.hash) + (commit.file ? "|" + commit.file : "");
   if (commitPanels.has(key)) {
     commitPanels.get(key).reveal(vscode.ViewColumn.Active);
     return;
   }
   const path = require("path"), review = require("./code-review");
-  const title = working ? "Uncommitted changes" : "Commit " + commit.short;
+  const title = working ? "Uncommitted changes" : "Commit " + commit.short + (commit.file ? " · " + path.basename(commit.file) : "");
   const panel = vscode.window.createWebviewPanel("vertex.commitReview", title, vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
   require("./ai-availability").attach(panel);
   let disposed=false,untrackLinks=()=>{};
@@ -195,7 +255,7 @@ async function openCommitReview(vscode, folder, commit) {
   panel.webview.html=review.waitingHtml(title,"Reading files and preparing the diff…");
   let changes,expectedHead;
   try{
-    changes=working?await readWorkingChanges(folder):await readCommitChanges(folder,commit.hash);
+    changes=working?await readWorkingChanges(folder):await readCommitChanges(folder,commit.hash,commit.file);
     if(!changes.length&&!working)throw new Error("Commit "+commit.short+" changed nothing in this folder.");
     expectedHead=working?(await git(folder,["rev-parse","HEAD"])).trim():"";
   }catch(error){if(disposed)return;panel.webview.html=review.waitingHtml(title,error.message,true);throw error;}
@@ -378,7 +438,30 @@ button:hover:not(:disabled) { border-color: var(--accent); box-shadow: 0 0 6px -
 .fold { padding: 1px 6px; margin-right: 6px; }
 .description { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 3px; color: var(--vscode-descriptionForeground); }
 #error{color:var(--vscode-errorForeground)}
-.history-head{display:flex;align-items:center;gap:8px}.history-head h1{margin-right:4px}
+.history-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.history-head h1{margin-right:4px}
+body.stat #filters label:not(:last-child),body.stat #history-table{display:none}
+#stat-path{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#stat-line-status{margin-top:8px;color:var(--vscode-descriptionForeground)}
+#stat-bars{display:flex;align-items:stretch;gap:4px;overflow-x:auto;padding:4px}
+#stat-bars button{display:grid;justify-items:center;gap:4px;min-width:48px;padding:6px}
+.stat-column{display:grid;grid-template-rows:42px 1px 42px;justify-items:center;width:100%;min-width:42px}
+.stat-column i{width:100%;background:var(--vscode-descriptionForeground)}
+.stat-column progress{appearance:none;writing-mode:vertical-lr;width:14px;height:42px;border:0;background:transparent}
+.stat-column progress::-webkit-progress-bar{background:transparent}
+.stat-column .stat-added{direction:rtl}
+.stat-column .stat-added::-webkit-progress-value{background:var(--vscode-charts-green,var(--vscode-gitDecoration-addedResourceForeground))}
+.stat-column .stat-removed::-webkit-progress-value{background:var(--vscode-charts-red,var(--vscode-gitDecoration-deletedResourceForeground))}
+#stat-files{margin-top:12px}
+#stat-files details{padding:6px;border-bottom:1px solid var(--vscode-panel-border)}
+#stat-files summary{cursor:pointer;overflow-wrap:anywhere}
+#stat-files ul{list-style:none;padding:0}
+#stat-files li{margin:6px 0;padding:8px;border:1px solid var(--vscode-panel-border,transparent);border-radius:6px;background:var(--vscode-editorWidget-background)}
+#stat-files li>div{margin-top:4px}
+.stat-patch{margin:6px 0 0;padding:4px 0;font-family:var(--vscode-editor-font-family);font-size:.9em;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--vscode-textCodeBlock-background,var(--vscode-editor-background))}
+.stat-patch span{display:block;padding:0 8px}
+.stat-patch .removed{color:var(--vscode-editorError-foreground,var(--vscode-charts-red));background:var(--vscode-diffEditor-removedTextBackground,transparent)}
+.stat-patch .added{color:var(--vscode-gitDecoration-addedResourceForeground,var(--vscode-charts-green));background:var(--vscode-diffEditor-insertedTextBackground,transparent)}
+.stat-patch .range{color:var(--vscode-descriptionForeground)}
 table{border-collapse:collapse;width:100%}
 th,td{text-align:left;padding:3px 8px;border-bottom:1px solid var(--vscode-panel-border,transparent);vertical-align:top}
 th{position:sticky;top:0;background:var(--vscode-editor-background);color:var(--vscode-descriptionForeground);font-weight:600}
@@ -393,9 +476,15 @@ ${require("./code-review").OPERATION_STATUS_CSS}
 ${gitDialogs.css}
 ${require("./task-visual").css}
 </style></head><body>
-<header class="history-head"><h1>Git History</h1><span id="current-branch"></span><button id="refresh" title="Refresh Git history" aria-label="Refresh Git history">↻</button><button id="push-open" class="neutral" hidden title="Push committed changes to a remote">Push…</button><button id="pr-open" class="neutral" hidden title="Open GitHub pull request creation">PR…</button></header><div id="folder"></div><div id="error" role="alert"></div>
+<header class="history-head"><h1>Git History</h1><span id="current-branch"></span><button id="refresh" title="Refresh Git history" aria-label="Refresh Git history">↻</button><button type="button" id="stat-toggle" class="vertex-toggle" aria-pressed="false" aria-controls="stat-view" title="Show commit activity over time">Stat</button><button id="push-open" class="neutral" hidden title="Push committed changes to a remote">Push…</button><button id="pr-open" class="neutral" hidden title="Open GitHub pull request creation">PR…</button></header><div id="folder"></div><div id="error" role="alert"></div>
 <div id="filters" hidden><label>From <input id="from" placeholder="dd-mm-yyyy" aria-label="From date, dd-mm-yyyy" maxlength="10"></label><label>To <input id="to" placeholder="dd-mm-yyyy" aria-label="To date, dd-mm-yyyy" maxlength="10"></label><label>Month <select id="month"><option value="">Last 10 commits</option></select></label><label>Author <select id="author"><option value="">All authors</option></select></label></div>
-<table hidden><thead><tr><th>#</th><th>Commit</th><th>Date</th><th>Author</th><th>Message</th></tr></thead><tbody></tbody></table>
+<table id="history-table" hidden><thead><tr><th>#</th><th>Commit</th><th>Date</th><th>Author</th><th>Message</th></tr></thead><tbody></tbody></table>
+<section id="stat-view" hidden aria-label="Commit activity">
+  <nav id="stat-path" aria-label="Timeline zoom"></nav>
+  <div id="stat-line-status" role="status" hidden></div>
+  <div id="stat-bars" aria-label="Activity per period"></div>
+  <div id="stat-files" aria-live="polite"></div>
+</section>
 ${gitDialogs.html}
 <script nonce="${nonce}">
 const vscode=acquireVsCodeApi(),api=vscode;
@@ -403,6 +492,260 @@ const formatDate=${formatDate.toString()};
 let commits=[],dirty=true,currentBranch="";
 const expandedDescriptions=new Set();
 const from=document.getElementById("from"),to=document.getElementById("to"),month=document.getElementById("month"),author=document.getElementById("author"),error=document.getElementById("error");
+const statToggle=document.getElementById("stat-toggle"),statView=document.getElementById("stat-view");
+const statPath=document.getElementById("stat-path"),statBars=document.getElementById("stat-bars"),statFiles=document.getElementById("stat-files");
+const statLineStatus=document.getElementById("stat-line-status");
+let timeline=[],period="",dayRequest=0,historyError="";
+const lineTotals=new Map();
+let linesRequest=0,linesKey=null,linesPending=false,linesError="",linesProgress="";
+const statPeriods=new Map();
+const patchCards=new Map();
+let patchRequest=0;
+function statButton(label,action){
+  const button=document.createElement("button");
+  button.type="button";
+  button.textContent=label;
+  button.onclick=action;
+  return button;
+}
+function zoomTo(value,step=0){
+  period=value;
+  renderStat();
+  const arrow=step&&statPath.children[statPath.children.length-(step<0?2:1)];
+  (arrow&&!arrow.disabled?arrow:statBars.querySelector("button:not(:disabled)")||statPath.lastElementChild)?.focus();
+}
+function cancelLines(){
+  if(!linesPending)return;
+  linesPending=false;
+  linesRequest++;
+  vscode.postMessage({action:"cancelStatLines"});
+}
+function lineColumn(){
+  const column=document.createElement("span");
+  column.className="stat-column";
+  column.setAttribute("aria-hidden","true");
+  const up=document.createElement("progress"),down=document.createElement("progress");
+  up.className="stat-added";down.className="stat-removed";
+  up.value=down.value=0;
+  column.append(up,document.createElement("i"),down);
+  return {column,up,down};
+}
+function adjacentScope(scope,step){
+  const width=scope.length;
+  const date=new Date((width===4?scope+"-01":scope)+"-01T00:00:00Z");
+  date.setUTCMonth(date.getUTCMonth()+step*(width===4?12:1));
+  return date.toISOString().slice(0,width);
+}
+function updateStatLines(){
+  const scope=period.slice(0,7);
+  const entries=timeline.filter(({day,author:name})=>day.startsWith(scope)&&(!author.value||name===author.value));
+  statLineStatus.hidden=!entries.length;
+  if(entries.some(({hash})=>!lineTotals.has(hash))){
+    const key=JSON.stringify([scope,author.value]);
+    if(key!==linesKey){
+      linesKey=key;
+      linesPending=false;
+      linesError="";
+      linesProgress="";
+    }
+    if(!linesPending&&!linesError){
+      linesPending=true;
+      linesProgress="";
+      vscode.postMessage({action:"statLines",scope,author:author.value,request:++linesRequest});
+    }
+    statLineStatus.textContent=linesError||linesProgress||"Loading changed lines…";
+    return;
+  }
+  cancelLines();
+  if(!entries.length)return;
+  const width=scope.length===7?10:scope?7:4;
+  const volumes=new Map();
+  for(const {day,hash} of entries){
+    const key=day.slice(0,width);
+    if(!volumes.has(key))volumes.set(key,{added:0,removed:0});
+    const total=volumes.get(key),change=lineTotals.get(hash);
+    total.added+=change.added;
+    total.removed+=change.removed;
+  }
+  const max=Math.max(1,...[...volumes.values()].map(({added,removed})=>Math.max(added,removed)));
+  statLineStatus.textContent="Common scale ±"+max.toLocaleString()+" lines · green added / red removed";
+  for(const [key,{button,up,down,tooltip}] of statPeriods){
+    const {added,removed}=volumes.get(key)||{added:0,removed:0};
+    up.max=down.max=max;
+    up.value=added;
+    down.value=removed;
+    button.title=tooltip+" · +"+added.toLocaleString()+" / −"+removed.toLocaleString()+" lines";
+    button.setAttribute("aria-label",button.title);
+  }
+}
+function renderStat(){
+  const request=++dayRequest;
+  patchCards.clear();
+  const stats=timeline.filter(entry=>!author.value||entry.author===author.value);
+  const scope=period.slice(0,7);
+  const year=scope.slice(0,4);
+  const parent=period.length===10?scope:scope.length===7?year:"";
+  const back=statButton("← Back",()=>zoomTo(parent));
+  back.disabled=!period;
+  back.title=parent?"Back to "+parent:"Back to all years";
+  statPath.replaceChildren(back,statButton("All years",()=>zoomTo("")));
+  if(year)statPath.append(statButton(year,()=>zoomTo(year)));
+  if(scope.length===7)statPath.append(statButton(scope,()=>zoomTo(scope)));
+  if(period.length===10)statPath.append(statButton(period,()=>zoomTo(period)));
+  statPath.lastElementChild.setAttribute("aria-current","true");
+  if(scope){
+    const first=timeline.reduce((min,{day})=>day<min?day:min,"9999-12-31").slice(0,scope.length);
+    const last=timeline.reduce((max,{day})=>day>max?day:max,"").slice(0,scope.length);
+    for(const step of [-1,1]){
+      const target=adjacentScope(scope,step);
+      const direction=step<0?"Previous":"Next",unit=scope.length===4?"year":"month";
+      const button=statButton(step<0?"←":"→",()=>zoomTo(target,step));
+      button.title=direction+" "+unit+" · "+target;
+      button.setAttribute("aria-label",button.title);
+      button.disabled=target<first||target>last;
+      statPath.append(button);
+    }
+  }
+  statBars.replaceChildren();
+  statPeriods.clear();
+  statFiles.replaceChildren();
+  if(!stats.length){
+    statFiles.textContent="No commits to show.";
+    updateStatLines();
+    return;
+  }
+  const width=scope.length===7?10:scope?7:4;
+  const counts=new Map();
+  let firstYear=Infinity,lastYear=0;
+  for(const {day} of stats){
+    const commitYear=Number(day.slice(0,4));
+    firstYear=Math.min(firstYear,commitYear);
+    lastYear=Math.max(lastYear,commitYear);
+    if(!day.startsWith(scope))continue;
+    const key=day.slice(0,width);
+    counts.set(key,(counts.get(key)||0)+1);
+  }
+  const monthNames=new Intl.DateTimeFormat(undefined,{month:"short",timeZone:"UTC"});
+  const days=scope.length===7?new Date(scope+"-01T00:00:00Z"):null;
+  if(days)days.setUTCMonth(days.getUTCMonth()+1,0);
+  const start=scope?1:firstYear;
+  const end=days?days.getUTCDate():scope?12:lastYear;
+  for(let i=start;i<=end;i++){
+    const suffix=String(i).padStart(2,"0");
+    const key=scope?scope+"-"+suffix:String(i).padStart(4,"0");
+    const count=counts.get(key)||0;
+    const label=days?suffix:scope?monthNames.format(new Date(key+"-01T00:00:00Z")):key;
+    const button=statButton(label,()=>zoomTo(key));
+    button.disabled=!count;
+    const tooltip=key+" · "+quantity(count,"commit");
+    button.title=tooltip;
+    button.setAttribute("aria-label",button.title);
+    if(key===period)button.setAttribute("aria-current","date");
+    const {column,up,down}=lineColumn();
+    button.append(column,String(count));
+    statPeriods.set(key,{button,up,down,tooltip});
+    statBars.append(button);
+  }
+  updateStatLines();
+  if(period.length===10){
+    statFiles.textContent="Loading changed files for "+period+"…";
+    vscode.postMessage({action:"statDay",day:period,author:author.value,request});
+  }
+}
+function quantity(count,unit){
+  return count+" "+unit+(count===1?"":"s");
+}
+function renderDay(message){
+  if(statView.hidden||message.request!==dayRequest)return;
+  statFiles.textContent=message.error||"";
+  if(message.error)return;
+  const heading=document.createElement("h2");
+  const commitsByHash=new Map(message.details.map(commit=>[commit.hash,commit]));
+  heading.textContent=period+" · "+quantity(commitsByHash.size,"commit")+" · "+quantity(message.files.length,"file");
+  statFiles.append(heading);
+  for(const [file,changes] of message.files){
+    const item=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
+    const textChanges=changes.filter(change=>change.added!=="-");
+    const added=textChanges.reduce((sum,change)=>sum+Number(change.added),0);
+    const removed=textChanges.reduce((sum,change)=>sum+Number(change.removed),0);
+    summary.textContent=file+" · "+(textChanges.length?("+"+added+" / −"+removed):"Binary")+" · "+quantity(changes.length,"commit");
+    const ordered=changes.slice().sort((a,b)=>Date.parse(commitsByHash.get(b.hash).date)-Date.parse(commitsByHash.get(a.hash).date));
+    for(const change of ordered){
+      const row=document.createElement("li"),commit=commitsByHash.get(change.hash);
+      const open=statButton(commit.short,()=>vscode.postMessage({action:"commit",commit:{...commit,file}}));
+      open.title="Open file diff for "+commit.short;
+      const date=document.createElement("time");
+      date.dateTime=commit.date;
+      date.title=commit.date;
+      date.textContent=formatDate(commit.date);
+      row.append(open," ",date," · "+change.author+" · "+(change.added==="-"?"Binary":"+"+change.added+" / −"+change.removed));
+      const text=document.createElement("div");
+      appendCommitMessage(text,commit,JSON.stringify([file,change.hash]));
+      row.append(text);
+      const lines=Number(change.added)+Number(change.removed);
+      if(lines>0&&lines<=${SMALL_DIFF_LINES}){
+        const preview=document.createElement("pre");
+        preview.className="stat-patch";
+        preview.hidden=true;
+        row.append(preview);
+        const load=()=>{
+          if(!item.open||statView.hidden)return;
+          item.removeEventListener("toggle",load);
+          const id=++patchRequest;
+          patchCards.set(id,preview);
+          vscode.postMessage({action:"statPatch",id,hash:change.hash,file});
+        };
+        item.addEventListener("toggle",load);
+      }
+      list.append(row);
+    }
+    item.append(summary,list);
+    statFiles.append(item);
+  }
+}
+function renderPatch({id,patch}){
+  const preview=patchCards.get(id);
+  patchCards.delete(id);
+  if(!preview||!patch||statView.hidden)return;
+  for(const line of patch.split("\\n")){
+    const row=document.createElement("span");
+    row.className=line.startsWith("+")?"added":line.startsWith("-")?"removed":line.startsWith("@@")?"range":"";
+    row.textContent=line;
+    preview.appendChild(row);
+  }
+  preview.hidden=false;
+}
+function appendCommitMessage(target,commit,key=commit.hash){
+  const subject=document.createElement("span");
+  subject.textContent=commit.subject||"";
+  if(!commit.description?.trim()){target.appendChild(subject);return;}
+  const fold=document.createElement("button"),description=document.createElement("div");
+  fold.type="button";fold.className="fold";
+  description.className="description";description.textContent=commit.description;
+  const paint=()=>{
+    const expanded=expandedDescriptions.has(key);
+    description.hidden=!expanded;fold.textContent=expanded?"▾":"▸";
+    fold.title=expanded?"Hide description":"Show description";
+    fold.setAttribute("aria-label",fold.title);fold.setAttribute("aria-expanded",String(expanded));
+  };
+  fold.onclick=()=>{
+    if(expandedDescriptions.has(key))expandedDescriptions.delete(key);
+    else expandedDescriptions.add(key);
+    paint();
+  };
+  paint();
+  target.appendChild(fold);target.appendChild(subject);target.appendChild(description);
+}
+statToggle.onclick=()=>{
+  const enabled=statView.hidden;
+  statToggle.classList.toggle("on",enabled);
+  statToggle.setAttribute("aria-pressed",String(enabled));
+  document.body.classList.toggle("stat",enabled);
+  statView.hidden=!enabled;
+  if(!enabled)cancelLines();
+  else linesError="";
+  render();
+};
 function parseDate(input){
   const value=input.value.trim();
   if(!value)return "";
@@ -412,6 +755,8 @@ function parseDate(input){
   return !isNaN(date)&&date.toISOString().slice(0,10)===iso?iso:null;
 }
 function render(){
+  if(historyError){error.textContent=historyError;return;}
+  if(!statView.hidden){error.textContent="";renderStat();return;}
   const table=document.querySelector("table"),body=table.querySelector("tbody");body.replaceChildren();
   if(dirty){const row=document.createElement("tr"),cell=document.createElement("td"),link=document.createElement("a");
   cell.colSpan=5;cell.className="hash uncommitted";link.textContent="Uncommitted changes";link.tabIndex=0;link.title="Review staged, unstaged and untracked changes";
@@ -432,15 +777,8 @@ function render(){
         const a=document.createElement("a");a.textContent=v||"";a.title="Review commit "+c.hash;a.tabIndex=0;
         const go=()=>vscode.postMessage({action:"commit",commit:c});a.onclick=go;a.onkeydown=e=>{if(e.key==="Enter")go();};td.appendChild(a);
         for(const name of c.branches||[]){const label=document.createElement("span");label.className="branch-label"+(name===currentBranch?" current":"");label.textContent=name;label.title="Branch tip: "+name;td.appendChild(label);}}
-      else if(k==="subject"&&String(c.description||"").trim()){
-        const fold=document.createElement("button"),description=document.createElement("div"),subject=document.createElement("span");
-        fold.type="button";fold.className="fold";subject.textContent=v||"";
-        description.className="description";description.textContent=c.description;
-        const paint=()=>{const expanded=expandedDescriptions.has(c.hash);description.hidden=!expanded;fold.textContent=expanded?"▾":"▸";
-          fold.title=expanded?"Hide description":"Show description";fold.setAttribute("aria-label",fold.title);fold.setAttribute("aria-expanded",String(expanded));};
-        fold.onclick=()=>{if(expandedDescriptions.has(c.hash))expandedDescriptions.delete(c.hash);else expandedDescriptions.add(c.hash);paint();};
-        paint();td.appendChild(fold);td.appendChild(subject);td.appendChild(description);
-      }else td.textContent=v||"";tr.appendChild(td);});
+      else if(k==="subject"&&c.description?.trim())appendCommitMessage(td,c);
+      else td.textContent=v||"";tr.appendChild(td);});
     body.appendChild(tr);
   });
 }
@@ -463,8 +801,26 @@ month.addEventListener("change",()=>{
 window.addEventListener("message",e=>{
   const m=e.data||{};
   if(m.pushDone)vscode.postMessage({action:"refresh"});
+  if(m.statDay){renderDay(m.statDay);return;}
+  if(m.statPatch){renderPatch(m.statPatch);return;}
+  if(m.statLines){
+    if(m.statLines.request!==linesRequest)return;
+    if(m.statLines.progress){
+      const {done,total}=m.statLines.progress;
+      linesProgress="Loading changed lines… "+done+" / "+total;
+      statLineStatus.textContent=linesProgress;
+      return;
+    }
+    linesPending=false;
+    linesError=m.statLines.error||"";
+    for(const total of m.statLines.totals||[])lineTotals.set(total.hash,total);
+    if(!statView.hidden)updateStatLines();
+    return;
+  }
   if(!("folder" in m))return;
-  if(document.getElementById("folder").textContent!==m.folder){expandedDescriptions.clear();from.value="";to.value="";month.value="";author.value="";}
+  const folderChanged=document.getElementById("folder").textContent!==m.folder;
+  if(folderChanged||currentBranch!==(m.branch||"")){period="";dayRequest++;}
+  if(folderChanged){expandedDescriptions.clear();lineTotals.clear();from.value="";to.value="";month.value="";author.value="";}
   document.getElementById("folder").textContent=m.folder||"";
   dirty=m.dirty!==false;
   currentBranch=m.branch||"";
@@ -483,7 +839,14 @@ window.addEventListener("message",e=>{
   const selectedAuthor=author.value;author.replaceChildren(new Option("All authors",""));
   (m.authors||[...new Set(commits.map(c=>c.author).filter(Boolean))]).forEach(value=>author.add(new Option(value,value)));
   author.value=selectedAuthor;
-  if(m.error){error.textContent=m.error;return;}
+  const nextTimeline=m.timeline||[];
+  if(folderChanged||timeline.length!==nextTimeline.length||timeline.some((entry,i)=>entry.hash!==nextTimeline[i].hash)){
+    cancelLines();
+    linesError="";
+  }
+  timeline=nextTimeline;
+  historyError=m.error||"";
+  if(historyError){dayRequest++;statBars.replaceChildren();statFiles.replaceChildren();}
   render();
 });
 document.getElementById("refresh").onclick=()=>vscode.postMessage({action:"refresh"});
@@ -518,11 +881,18 @@ async function remoteAction(vscode, panel, folder, message) {
   finally { remoteBusy = false; }
 }
 
-let panel, shown = "";
+let panel, shown = "", refreshId = 0, lastFilter = {}, timelineSnapshot = [];
+let lineJob, lineCache = new Map();
 function open(vscode, folder) {
-  shown = String(folder || "");
-  if (!shown) throw new Error("Choose a folder first.");
-  let refreshId = 0, lastFilter = {};
+  const target = String(folder || "");
+  if (!target) throw new Error("Choose a folder first.");
+  if (target !== shown) {
+    shown = target;
+    lastFilter = {};
+    timelineSnapshot = [];
+    lineJob?.abort();
+    lineCache = new Map();
+  }
   const refresh = async (filter = lastFilter) => {
     lastFilter = filter;
     const id = ++refreshId, folder = shown;
@@ -532,9 +902,15 @@ function open(vscode, folder) {
         git(folder, ["status", "--porcelain", "--untracked-files=normal", "--", "."]).then(status => Boolean(status.trim()), () => true),
         require("./git-branches").reviewActions(folder)
       ]);
-      if (id === refreshId && folder === shown) await panel?.webview.postMessage({ folder, commits, dirty, reviewActions, branch: commits.branch, months: commits.months, authors: commits.authors });
+      if (id !== refreshId || folder !== shown) return;
+      timelineSnapshot = commits.timeline;
+      await panel?.webview.postMessage({ folder, commits, dirty, reviewActions, branch: commits.branch, months: commits.months, authors: commits.authors, timeline: timelineSnapshot });
     }
-    catch (error) { if (id === refreshId && folder === shown) await panel?.webview.postMessage({ folder, error: error.message }); }
+    catch (error) {
+      if (id !== refreshId || folder !== shown) return;
+      timelineSnapshot = [];
+      await panel?.webview.postMessage({ folder, error: error.message });
+    }
   };
   if (panel) { panel.reveal(vscode.ViewColumn.Beside, false); return refresh(); }
   panel = vscode.window.createWebviewPanel("vertex.gitHistory", "VERTEX: Git History", vscode.ViewColumn.Beside,
@@ -545,12 +921,57 @@ function open(vscode, folder) {
     if (message?.action === "ready" || message?.action === "refresh") refresh();
     if (["preparePush", "pushChanges", "preparePR", "openPR", "generatePR"].includes(message?.action)) await remoteAction(vscode, panel, shown, message);
     if (message?.action === "filter") refresh({from:message.from,to:message.to,author:message.author});
+    if (message?.action === "cancelStatLines") lineJob?.abort();
+    if (message?.action === "statLines") {
+      lineJob?.abort();
+      const job = lineJob = new AbortController();
+      const folder = shown, { scope, author, request } = message;
+      const entries = timelineSnapshot.filter(entry => entry.day.startsWith(scope || "") && (!author || entry.author === author));
+      const send = result => {
+        if (job === lineJob && !job.signal.aborted) return panel?.webview.postMessage({ statLines: { request, ...result } });
+      };
+      let result;
+      try {
+        result = { totals: await readLineTotals(folder, entries, lineCache, job.signal, (done,total) => send({progress:{done,total}})) };
+      }
+      catch (error) { result = { error: error.message }; }
+      await send(result);
+      if (job === lineJob) lineJob = undefined;
+    }
+    if (message?.action === "statDay") {
+      const folder = shown, snapshot = timelineSnapshot;
+      const { day, author, request } = message;
+      const entries = snapshot.filter(entry => entry.day === day && (!author || entry.author === author));
+      let result;
+      try {
+        const [files, details] = await Promise.all([readDayFiles(folder, entries), readCommitDetails(folder, entries)]);
+        result = { files, details: [...details.values()] };
+      }
+      catch (error) { result = { error: error.message }; }
+      if (folder === shown && snapshot === timelineSnapshot) {
+        await panel?.webview.postMessage({ statDay: { request, ...result } });
+      }
+    }
+    if (message?.action === "statPatch") {
+      const { id, hash, file } = message;
+      const folder = shown, snapshot = timelineSnapshot;
+      if (!snapshot.some(entry => entry.hash === hash) || typeof file !== "string" || !file || file.includes("\0")) return;
+      const patch = await readStatPatch(folder, hash, file).catch(() => "");
+      if (folder === shown && snapshot === timelineSnapshot) await panel?.webview.postMessage({ statPatch: { id, patch } });
+    }
     if (message?.action === "commit" && message.commit) {
       try { await openCommit(vscode, shown, message.commit); }
       catch (error) { vscode.window.showErrorMessage("VERTEX Git History: " + error.message); }
     }
   });
-  panel.onDidDispose(() => { panel = undefined; });
+  panel.onDidDispose(() => {
+    panel = undefined;
+    shown = "";
+    timelineSnapshot = [];
+    lineJob?.abort();
+    lineCache = new Map();
+    refreshId++;
+  });
 }
 
 module.exports = { open, markGenerated, readCommits, readCommitChanges, readWorkingChanges, openCommit, reviewContext, reviewSnapshot, jevContext };
