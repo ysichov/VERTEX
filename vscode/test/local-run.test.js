@@ -100,6 +100,45 @@ test("a local run's stack says what each routine is: a method, a form or the pro
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a recursive call is a frame of its own in a local run's stack", async () => {
+  const root = fs.mkdtempSync(path.join(tmp, "vertex-recursion-"));
+  try {
+    const source = path.join(root, "zrec.prog.abap");
+    fs.writeFileSync(source, "REPORT zrec.\nSTART-OF-SELECTION.\nPERFORM rec USING 3.\nFORM rec USING iv_n TYPE i.\nDATA lv_n TYPE i.\nlv_n = iv_n - 1.\n" +
+      "IF lv_n >= 0.\nPERFORM rec USING lv_n.\nENDIF.\nENDFORM.\n");
+    const document = { uri: { scheme: "file", fsPath: source }, getText: () => fs.readFileSync(source, "utf8") };
+    const vscode = { workspace: { getWorkspaceFolder: () => ({ uri: { fsPath: root } }) },
+      window: { createOutputChannel: () => ({ append() {}, appendLine() {}, hide() {}, show() {} }) } };
+    const { records } = await launch(vscode, false, { document, selection: {}, trace: true });
+    const depths = records.filter(record => record.line === 6).map(record => record.stack.length);
+    assert.deepEqual(depths, [2, 3, 4, 5]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a live run's WRITE may print the trace's own message names and stepping over recursion stays in its frame", async () => {
+  const root = fs.mkdtempSync(path.join(tmp, "vertex-live-"));
+  try {
+    const source = path.join(root, "zlive.prog.abap");
+    fs.writeFileSync(source, "REPORT zlive.\nSTART-OF-SELECTION.\nWRITE / 'VERTEX_TRACE_RECORD:{'.\nWRITE / '{\"record\":1}'.\nPERFORM rec USING 2.\nWRITE / 'end'.\n" +
+      "FORM rec USING iv_n TYPE i.\nDATA lv_n TYPE i.\nlv_n = iv_n - 1.\nIF lv_n >= 0.\nPERFORM rec USING lv_n.\nENDIF.\nENDFORM.\n");
+    const document = { uri: { scheme: "file", fsPath: source }, getText: () => fs.readFileSync(source, "utf8") };
+    const vscode = { workspace: { getWorkspaceFolder: () => ({ uri: { fsPath: root } }) },
+      window: { createOutputChannel: () => ({ append() {}, appendLine() {}, hide() {}, show() {} }) } };
+    const { live } = await launch(vscode, false, { document, selection: {}, live: true });
+    const seen = [];
+    let step;
+    // Into the first call of REC, then over its statements: the recursive call is stepped over as a whole.
+    do { step = await live.next("into"); seen.push(...step.records); } while (!step.ended && seen.at(-1).line !== 9);
+    const over = [];
+    do { step = await live.next("over"); over.push(...step.records.filter(record => record.stack.length <= 2)); } while (!step.ended && over.at(-1)?.line !== 6);
+    assert.deepEqual(over.map(record => record.line).filter((line, index, list) => list.indexOf(line) === index), [10, 11, 6]);
+    while (!step.ended) step = await live.next("continue");
+    assert.match(live.output, /VERTEX_TRACE_RECORD:\{/);
+    assert.match(live.output, /\{"record":1\}/);
+    assert.match(live.output, /end/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a local intervention changes execution and records the observed value", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-inject-"));
   try {

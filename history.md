@@ -1,3 +1,9 @@
+## Local debugging of recursion and Value Origin calls
+
+A recursive FORM or method in a local run now shows each call as its own frame on the stack, so Step Over and Step Out stay in the call where you started. An object that two variables share is shown in both places instead of as `[circular]`. A WRITE whose text looks like VERTEX's own trace messages no longer breaks a live local debug session. With no watchpoints set, each step no longer copies the whole history of the run, so long runs stay fast.
+
+In Value Origin's execution flow, a method called from the same class source appears once, at its call, and is no longer drawn again after the calling method. Breakpoints that limit the flow no longer remove its statements.
+
 ## VSIX 0.9.135
 
 The VS Code extension version is 0.9.135. The VSIX is built after the version changes are approved.

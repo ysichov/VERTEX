@@ -639,3 +639,17 @@ test('a SELECT calculates its INTO targets and is composed of its host variables
     .map(f => [f.calculated.map(c => c.name), f.composed.map(c => c.name)]);
   assert.deepEqual(steps, [[['LS_TARIFF'], ['LS_X-A']], [['LS_X'], []], [['LV_A', 'LV_B'], []], [['LT'], ['LS_X-B']]]);
 });
+
+test('a called method of the same source is drawn once, at its call, and the breakpoints do not cut it', () => {
+  const text = ['CLASS zcl_one DEFINITION.', '  PUBLIC SECTION.', '    METHODS: run, help RETURNING VALUE(rv) TYPE i.', 'ENDCLASS.',
+    'CLASS zcl_one IMPLEMENTATION.', '  METHOD run.', '    DATA lv TYPE i.', '    lv = help( ).', '    lv = lv + 1.', '  ENDMETHOD.',
+    '  METHOD help.', '    rv = 42.', '  ENDMETHOD.', 'ENDCLASS.'].join('\n');
+  const base = { id: 'zcl_one.clas.abap', text, objectType: 'CLAS', objectName: 'ZCL_ONE' };
+  const aceStatements = parsedStatements(base).map((s, i) => ({ ...s, aceIndex: i + 1, aceCalls: [] }));
+  const source = { ...base, aceStatements, aceFlowSteps: aceStatements.map(s => ({ statement_index: s.aceIndex, line: s.line, calculated: [], composed: [], eventname: '' })) };
+  const ops = target => analyze([source], { source: source.id, line: 9, variable: 'lv', ...target }).executionFlow
+    .filter(step => step.type !== 'operation' || /=/.test(step.text)).map(step => step.depth + ' ' + step.text.trim());
+  const expected = ['0 lv = help( ).', '1 rv = 42.', '0 lv = lv + 1.'];
+  assert.deepEqual(ops({}), expected);
+  assert.deepEqual(ops({ flowBounds: { source: source.id, from: 7, to: 9 } }), expected);
+});

@@ -169,9 +169,11 @@ function traceBootstrap(outputRoot, entry, traceFile, live = false, kinds = {}) 
     (live ? `import readline from 'node:readline';\nlet resumeTrace;\n` +
       `readline.createInterface({input:process.stdin}).on('line',line=>{try{if(JSON.parse(line).vertexTrace==='resume'){const done=resumeTrace;resumeTrace=null;done?.();}}catch{}});\n` : "") +
     `const kinds=${JSON.stringify(kinds)};const records=[]; const last=new Map();const injectionHits=new Map();const injections=[];\n` +
-    `function safe(value){try {const seen=new WeakSet();const json=JSON.stringify(value,(_key,item)=>{\n` +
+    // Only an object inside itself is circular: the same object reached twice side by side is written twice.
+    `function safe(value){try {const path=[];const json=JSON.stringify(value,function(_key,item){\n` +
     ` if(typeof item==='bigint')return item.toString();\n` +
-    ` if(item&&typeof item==='object'){if(seen.has(item))return '[circular]';seen.add(item);}\n` +
+    ` while(path.length&&path[path.length-1]!==this)path.pop();\n` +
+    ` if(item&&typeof item==='object'){if(path.includes(item))return '[circular]';path.push(item);}\n` +
     ` return item;});return json===undefined?['undefined',undefined]:[json,JSON.parse(json)];}\n` +
     ` catch(error){return [String(value),String(value)];}}\n` +
     `globalThis.__vertexTrace={sql:[],inject(spec,get,set){const hit=(injectionHits.get(spec.id)||0)+1;injectionHits.set(spec.id,hit);\n` +
@@ -201,19 +203,19 @@ function traceBootstrap(outputRoot, entry, traceFile, live = false, kinds = {}) 
     // method is a JavaScript private one, which the stack names #name, without its class.
     ` const owner=found[1].toUpperCase(),name=fn?fn[1].split('.').pop():'',unit=fn?name.replace(/^#/,'').replaceAll('$','~').toUpperCase():owner;\n` +
     ` return {owner,unit,kind:!fn?'EVENT':fn[1].includes('.')||name.startsWith('#')?'METHOD':kinds[owner+'|'+unit]};\n` +
-    ` }).filter(Boolean).filter((item,index,list)=>index===0||item.owner!==list[index-1].owner||item.unit!==list[index-1].unit);\n` +
+    ` }).filter(Boolean);\n` +
     // The SY fields statements set, as they stand before this one runs; and the SELECTs the statement before it ran.
     ` const sy={};try{const fields=globalThis.abap?.builtin?.sy?.get?.()||{};for(const name of ['subrc','tabix','index','dbcnt','fdpos']){\n` +
     ` if(!fields[name])continue;const [signature,plain]=safe(this.read(fields[name]));if(last.get('sy-'+name)!==signature){sy[name.toUpperCase()]=plain;last.set('sy-'+name,signature);}}}catch{}\n` +
     ` const record={file,line,owner,routine,stack:stack.length?stack:[{owner,unit:routine}],changed};if(same.length)record.same=same;if(Object.keys(more).length)record.attributes=more;\n` +
     ` if(injections.length)record.interventions=injections.splice(0);\n` +
     ` if(Object.keys(sy).length)record.sy=sy;if(this.sql.length)record.sql=this.sql.splice(0);records.push(record);\n` +
-    (live ? ` process.stdout.write('VERTEX_TRACE_RECORD:'+JSON.stringify(record)+'\\n');await new Promise(resolve=>{resumeTrace=resolve;});` : "") +
+    (live ? ` fs.writeSync(3,JSON.stringify({record})+'\\n');await new Promise(resolve=>{resumeTrace=resolve;});` : "") +
     `}};\n` +
     // The SELECTs of the last statement have no next step: they go with the last one.
     `try { await import(${JSON.stringify(relative)}); } finally {\n` +
     ` const tail=globalThis.__vertexTrace.sql.splice(0);if(tail.length&&records.length){const at=records[records.length-1];at.sql=(at.sql||[]).concat(tail);` +
-    (live ? `process.stdout.write('VERTEX_TRACE_TAIL:'+JSON.stringify(tail)+'\\n');` : "") + `}\n` +
+    (live ? `fs.writeSync(3,JSON.stringify({tail})+'\\n');` : "") + `}\n` +
     ` fs.writeFileSync(${JSON.stringify(traceFile)},JSON.stringify(records)); process.stdin.destroy(); }\n`);
   return wrapper;
 }

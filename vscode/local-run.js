@@ -345,7 +345,8 @@ function projectFor(document, workspaceRoot, driver) {
   if (!fs.existsSync(cli)) throw new Error("The VERTEX transpiler is missing. Reinstall the VS Code extension.");
   // A local file's build is taken again while no source of its folder changed: the stamp is every ABAP and XML file
   // there - its path, size and last change - and the configuration, so an edit, a new file or a removed one transpiles.
-  const stampParts = [JSON.stringify(fs.readFileSync(configFile, "utf8"))];
+  // The build also holds the SelecTor setup written into _init.mjs: a build from before its control pipe is not taken.
+  const stampParts = ["control-fd3", JSON.stringify(fs.readFileSync(configFile, "utf8"))];
   const stampOf = dir => { for (const item of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const at = path.join(dir, item.name);
     if (item.isDirectory()) { if (!["node_modules", ".git"].includes(item.name)) stampOf(at); }
@@ -397,6 +398,27 @@ function stageRuntime(project) {
   }
 }
 
+/* A traced run says what it records and which SELECTs it needs on a pipe of its own, file descriptor 3: the program's
+   WRITE output on stdout can then hold any text, the names of these messages too. */
+const CONTROL_STDIO = ["pipe", "pipe", "pipe", "pipe"];
+
+function readControl(child, handlers) {
+  let buffer = "";
+  child.stdio[3].on("data", chunk => {
+    buffer += chunk.toString(); let end;
+    while ((end = buffer.indexOf("\n")) >= 0) {
+      const message = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
+      if (message.record) handlers.record?.(message.record);
+      else if (message.tail) handlers.tail?.(message.tail);
+      else if (message.select) Promise.resolve().then(async () => ({ id: message.select.id, result: { rows: await selectRows(message.select.input) } }))
+        .then(reply => child.stdin.write(JSON.stringify(reply) + "\n"), error => {
+          handlers.selectFailed?.(error.message);
+          child.stdin.write(JSON.stringify({ id: message.select.id, error: error.message }) + "\n");
+        });
+    }
+  });
+}
+
 function initializeSelectorDatabase(project) {
   const init = path.join(path.dirname(project.entry), "_init.mjs");
   if (!fs.existsSync(init)) return;
@@ -405,8 +427,9 @@ function initializeSelectorDatabase(project) {
   const anchor = "  const insert = [];";
   if (!source.includes(anchor)) return;
   const setup = "  // VERTEX SAP SelecTor\n" +
-    "  const selectorPending = new Map(); let selectorNext = 0;\n" +
+    "  const selectorPending = new Map(); let selectorNext = 0, selectorControl;\n" +
     "  if (process.env.VERTEX_SELECTOR_PIPE) {\n" +
+    "    selectorControl = await import('node:fs');\n" +
     "    const readline = await import('node:readline');\n" +
     "    readline.createInterface({ input: process.stdin }).on('line', line => {\n" +
     "      try { const reply = JSON.parse(line); const pending = selectorPending.get(reply.id);\n" +
@@ -418,7 +441,7 @@ function initializeSelectorDatabase(project) {
     "  const selectorRows = async input => {\n" +
     "    if (process.env.VERTEX_SELECTOR_PIPE) return await new Promise((resolve, reject) => {\n" +
     "      const id = ++selectorNext; selectorPending.set(id, { resolve, reject });\n" +
-    "      process.stdout.write('VERTEX_SELECTOR_REQUEST:' + JSON.stringify({ id, input }) + '\\n');\n" +
+    "      selectorControl.writeSync(3, JSON.stringify({ select: { id, input } }) + '\\n');\n" +
     "    });\n" +
     "    const port = process.env.VERTEX_SELECTOR_PORT;\n" +
     "    if (!port) throw new Error('SAP SelecTor is required for Open SQL SELECT.');\n" +
@@ -785,10 +808,10 @@ async function launch(vscode, debug, options = {}) {
     const traceEntry = require("./local-trace").traceBootstrap(outputRoot, entry, traceFile, !!options.live, kinds);
     output.appendLine("Trace ready; executing.");
     if (options.live) {
-      const child = spawn(process.execPath, [traceEntry], { cwd: project.root, windowsHide: true,
+      const child = spawn(process.execPath, [traceEntry], { cwd: project.root, windowsHide: true, stdio: CONTROL_STDIO,
         env: { ...process.env, VERTEX_SELECTOR_PIPE: "1" } });
       const records = []; let pending = null, initial, firstResolve, firstReject, closed = false;
-      let stdout = "", stderr = "", buffer = "";
+      let stdout = "", stderr = "";
       const first = new Promise((resolve, reject) => { firstResolve = resolve; firstReject = reject; });
       const fail = error => {
         if (initial === undefined) firstReject(error);
@@ -796,60 +819,33 @@ async function launch(vscode, debug, options = {}) {
         output.appendLine(error.message); output.show(true);
       };
       const resume = () => { if (!closed) child.stdin.write('{"vertexTrace":"resume"}\n'); };
-      child.stdout.on("data", chunk => {
-        buffer += chunk.toString(); let end;
-        while ((end = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, end).replace(/\r$/, ""); buffer = buffer.slice(end + 1);
-          // WRITE leaves its text without a newline, so a record can follow program output on the same line.
-          // The last statement's SELECTs, after the program: they belong to the last record.
-          const tailAt = line.indexOf("VERTEX_TRACE_TAIL:");
-          if (tailAt >= 0) {
-            stdout += line.slice(0, tailAt);
-            const last = records[records.length - 1];
-            if (last) last.sql = (last.sql || []).concat(JSON.parse(line.slice(tailAt + "VERTEX_TRACE_TAIL:".length)));
-            continue;
-          }
-          const recordAt = line.indexOf("VERTEX_TRACE_RECORD:");
-          if (recordAt >= 0) {
-            stdout += line.slice(0, recordAt);
-            const record = JSON.parse(line.slice(recordAt + "VERTEX_TRACE_RECORD:".length)); records.push(record);
-            if (initial === undefined) { initial = record; firstResolve(record); }
-            else if (pending) {
-              pending.records.push(record);
-              const depth = record.stack?.length || 1;
-              const hit = pending.breakpoints.some(bp => bp.active && bp.line === record.line &&
-                bp.url.toLowerCase() === record.file.toLowerCase());
-              const watched = require("./local-watchpoint").hits(record, records.slice(0, -1), pending.watchpoints).length > 0;
-              const stop = pending.kind === "into" || pending.kind === "continue" && (hit || watched) ||
-                pending.kind === "over" && depth <= pending.depth || pending.kind === "out" && depth < pending.depth;
-              if (stop) { const done = pending; pending = null; done.resolve({ records: done.records, ended: false }); }
-              else resume();
-            }
-            continue;
-          }
-          const marker = line.indexOf("VERTEX_SELECTOR_REQUEST:");
-          if (marker >= 0) {
-            stdout += line.slice(0, marker);
-            const requestText = line.slice(marker + "VERTEX_SELECTOR_REQUEST:".length);
-            Promise.resolve().then(async () => {
-              const request = JSON.parse(requestText);
-              return { id: request.id, result: { rows: await selectRows(request.input) } };
-            }).then(reply => child.stdin.write(JSON.stringify(reply) + "\n"), error => {
-              // The program gets the failure as an empty result, so the reason is said where the reader looks: the
-              // output of the run and the VERTEX Local ABAP channel.
-              const said = "[VERTEX] SELECT failed: " + error.message;
-              stdout += "\n" + said + "\n"; output.appendLine(said); output.show(true);
-              child.stdin.write(JSON.stringify({ id: JSON.parse(requestText).id, error: error.message }) + "\n");
-            });
-          } else stdout += line + "\n";
-        }
+      child.stdout.on("data", chunk => { stdout += chunk; });
+      readControl(child, {
+        // The last statement's SELECTs, after the program: they belong to the last record.
+        tail(sql) { const last = records[records.length - 1]; if (last) last.sql = (last.sql || []).concat(sql); },
+        record(record) {
+          records.push(record);
+          if (initial === undefined) { initial = record; firstResolve(record); return; }
+          if (!pending) return;
+          pending.records.push(record);
+          const depth = record.stack?.length || 1;
+          const hit = pending.breakpoints.some(bp => bp.active && bp.line === record.line &&
+            bp.url.toLowerCase() === record.file.toLowerCase());
+          const watched = pending.watchpoints?.length > 0 &&
+            require("./local-watchpoint").hits(record, records.slice(0, -1), pending.watchpoints).length > 0;
+          const stop = pending.kind === "into" || pending.kind === "continue" && (hit || watched) ||
+            pending.kind === "over" && depth <= pending.depth || pending.kind === "out" && depth < pending.depth;
+          if (stop) { const done = pending; pending = null; done.resolve({ records: done.records, ended: false }); }
+          else resume();
+        },
+        // The program gets the failure as an empty result, so the reason is said where the reader looks: the
+        // output of the run and the VERTEX Local ABAP channel.
+        selectFailed(message) { const said = "[VERTEX] SELECT failed: " + message; stdout += "\n" + said + "\n"; output.appendLine(said); output.show(true); }
       });
       child.stderr.on("data", chunk => { stderr += chunk; });
       child.on("error", fail);
       child.on("close", code => {
         closed = true; bridge?.close();
-        // The last WRITE ends without a line break: what is left in the buffer is output too.
-        if (buffer) { const at = buffer.indexOf("VERTEX_TRACE_RECORD:"); stdout += at >= 0 ? buffer.slice(0, at) : buffer; buffer = ""; }
         // A failure is said at the ABAP line it happened on; Node's own text stays in the output channel.
         if (code !== 0) { const said = require("./local-trace").abapFailure(stderr); if (said) output.appendLine(stderr);
           fail(new Error(said || stderr || "Local ABAP exited with code " + code)); return; }
@@ -872,31 +868,15 @@ async function launch(vscode, debug, options = {}) {
     try {
       const startedAt = Date.now();
       const result = await new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, [traceEntry], { cwd: project.root, windowsHide: true,
+        const child = spawn(process.execPath, [traceEntry], { cwd: project.root, windowsHide: true, stdio: CONTROL_STDIO,
           env: { ...process.env, VERTEX_SELECTOR_PIPE: "1" } });
-        let stdout = "", stderr = "", pending = "";
-        child.stdout.on("data", chunk => {
-          pending += chunk.toString();
-          let end;
-          while ((end = pending.indexOf("\n")) >= 0) {
-            const line = pending.slice(0, end).replace(/\r$/, ""); pending = pending.slice(end + 1);
-            const marker = line.indexOf("VERTEX_SELECTOR_REQUEST:");
-            if (marker < 0) { stdout += line + "\n"; continue; }
-            stdout += line.slice(0, marker);
-            const requestText = line.slice(marker + "VERTEX_SELECTOR_REQUEST:".length);
-            Promise.resolve().then(async () => {
-              const request = JSON.parse(requestText);
-              return { id: request.id, result: { rows: await selectRows(request.input) } };
-            }).then(reply => child.stdin.write(JSON.stringify(reply) + "\n"), error => {
-              const request = JSON.parse(requestText);
-              child.stdin.write(JSON.stringify({ id: request.id, error: error.message }) + "\n");
-            });
-          }
-        });
+        let stdout = "", stderr = "";
+        child.stdout.on("data", chunk => { stdout += chunk; });
+        readControl(child, {});
         child.stderr.on("data", chunk => { stderr += chunk; });
         child.on("error", reject);
         child.on("close", code => {
-          if (code === 0) { resolve({ stdout: stdout + pending, stderr }); return; }
+          if (code === 0) { resolve({ stdout, stderr }); return; }
           const said = require("./local-trace").abapFailure(stderr);
           if (said) output.appendLine(stderr);
           reject(new Error(said || stderr || "Local ABAP exited with code " + code));

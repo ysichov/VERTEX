@@ -894,8 +894,8 @@ function analyze(sources, target, options = {}) {
     callsAt.get(key).push(call);
   }
   // A pair of editor breakpoints limits only the entry procedure.  A called
-  // method is still shown as a complete frame: its source lines are not in
-  // the same coordinate system as the editor breakpoints.
+  // method is still shown as a complete frame, also when it is in the same
+  // source: the breakpoints stand in the entry procedure, not in it.
   const flowBounds = target.flowBounds && target.flowBounds.source === target.source &&
     Number.isInteger(target.flowBounds.from) && Number.isInteger(target.flowBounds.to) &&
     target.flowBounds.from < target.flowBounds.to ? target.flowBounds : null;
@@ -905,7 +905,7 @@ function analyze(sources, target, options = {}) {
     if (active.has(activeKey)) return;
     const next = new Set(active); next.add(activeKey);
     for (const step of (stepsBySource.get(source) || []).filter(step =>
-      (!event || step.event === event) && (!flowBounds || source !== target.source ||
+      (!event || step.event === event) && (!flowBounds || depth > 0 || source !== target.source ||
         (step.line >= flowBounds.from && step.line <= flowBounds.to)))) {
       const relatedCalls = callsAt.get(source + ':' + step.line + ':' + step.statementIndex) || [];
       if (!relatedCalls.length) executionFlow.push({ type: 'operation', depth, ...step });
@@ -918,7 +918,8 @@ function analyze(sources, target, options = {}) {
       }
     }
   };
-  emitFlow(target.source);
+  // The flow starts in the routine the selection stands in; the routines it calls follow at their calls, once.
+  emitFlow(target.source, 0, new Set(), p.name);
   // The point inventory comes from ACE Flow, not from the client parser. The
   // client only marks whether the already-built backward slice reached it.
   const flow = sources.flatMap(source => (source.aceFlowSteps || []).flatMap(step => (step.calculated || []).map(change => {

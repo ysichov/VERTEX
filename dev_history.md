@@ -1,3 +1,15 @@
+## Local trace stack, control pipe and Value Origin entry routine
+
+Found in an external audit; each fix has a test that fails on the previous code.
+
+- `local-trace.js` removed adjacent stack frames with the same owner and unit, which collapsed recursion: four nested `PERFORM rec` calls all reported depth 2, so `over` and `out` stopped in the wrong frame. A stack frame of a transpiled routine never repeats except by recursion (the existing method/form/event stack test still passes without the filter), so the filter is gone.
+- `safe()` marked any object seen twice as `[circular]`. It now follows the path to the current value through the replacer's `this` and marks only an object that contains itself.
+- Live trace records, the tail SELECTs and SelecTor requests were markers inside stdout, so a WRITE of `VERTEX_TRACE_RECORD:{` broke `JSON.parse`. A traced child now gets a fourth pipe; the wrapper and `_init.mjs` write JSON messages to fd 3 with `fs.writeSync`, and `readControl` in `local-run.js` reads them for both the live and the recorded run. Stdout is now only program output. The transpile stamp includes `control-fd3`, so a cached build with the old stdout setup is transpiled again.
+- Each live step called `local-watchpoint.hits` with `records.slice(0, -1)`, which copies the whole history, even with no watchpoints (O(n²) over a run). It is skipped when there are none; with watchpoints the copy remains.
+- `value-origin-model.js` started `emitFlow` with no routine, so every step of the target source was emitted at depth 0, including a callee of the same source after it had already been emitted at its call. The breakpoint bounds were checked against the source only, so a callee in the same source was cut. The flow now starts in the routine around the selection and applies the bounds only at depth 0.
+
+Not done from the audit: indexing procedures in the Value Origin step loop, streaming the trace file, checking that the staged runtime is complete, the ABAP `SELECT` in a loop, and duplicated code.
+
 ## Prepare VSIX 0.9.135
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
