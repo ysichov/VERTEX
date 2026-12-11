@@ -23,12 +23,12 @@ test("local playback shows the recorded values for its last frame", () => {
 test("local snapshot records every variable group at a stop", async () => {
   const timeline = [{}];
   const values = { g: "g", l: "l", p: "p" };
-  const context = vm.createContext({ INITIAL: { local: true }, flow: { timeline }, localVarCache: {},
+  const context = vm.createContext({ INITIAL: { local: true }, flow: { timeline }, localVarCache: {}, autoSaveRecord() {},
     groupKind: name => name.toLowerCase(),
     debug: action => Promise.resolve(action === "localSnapshot" ?
       { groups: [{ id: "g", name: "Globals" }, { id: "l", name: "Locals" }, { id: "p", name: "Params" }]
         .map(group => ({ ...group, children: [{ name: group.id, type: "I", value: values[group.id], meta: "simple" }] })) } : {}) });
-  vm.runInContext(section("function snapshot(captured,pre){", "/* The values the player shows"), context);
+  vm.runInContext(section("var SY_NAMES=null", "/* The values the player shows"), context);
   await vm.runInContext("snapshot()", context);
   assert.deepEqual(Array.from(timeline[0].vars, group => group.name), ["Globals", "Locals", "Params"]);
   assert.deepEqual(Array.from(timeline[0].vars, group => group.children[0].value), ["g", "l", "p"]);
@@ -46,10 +46,10 @@ test("a run in SAP records only what changed since the last stop of the same rou
   const timeline = [{ cur: { owner: "ZCL_A", name: "RUN" }, stack: [1] }];
   let locals = { a: "1", b: "2" };
   const context = vm.createContext({ INITIAL: {}, flow: { timeline }, localVarCache: {}, picture: { stopped: { frames: [{ unitType: "METHOD" }] } },
-    groupKind: name => name.toLowerCase(),
+    groupKind: name => name.toLowerCase(), PROMPT_SY: ["SUBRC"], autoSaveRecord() {},
     debug: () => Promise.resolve({ groups: [{ id: "l", name: "Locals",
       children: Object.entries(locals).map(([name, value]) => ({ name, type: "I", value, meta: "simple" })) }] }) });
-  vm.runInContext(section("function snapshot(captured,pre){", "/* The values the player shows"), context);
+  vm.runInContext(section("var SY_NAMES=null", "/* The values the player shows"), context);
   await vm.runInContext("snapshot()", context);
   assert.deepEqual(Array.from(timeline[0].vars[0].children, v => v.name), ["a", "b"]);
   // The next stop in the same routine: only b changed.

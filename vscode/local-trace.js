@@ -197,9 +197,10 @@ function traceBootstrap(outputRoot, entry, traceFile, live = false, kinds = {}) 
     ` const stack=String(new Error().stack||'').split('\\n').slice(2).map(frame=>{\n` +
     ` const found=/[\\\\/]([^\\\\/]+)\\.(?:prog|clas|intf|fugr)\\.mjs(?::\\d+)?/.exec(frame);\n` +
     ` if(!found)return null;const fn=/^\\s*at (?:async )?([^\\s(]+)\\s*\\(/.exec(frame);\n` +
-    // A method's JavaScript function is named with its class, a form's and a module's alone; an event has none.
-    ` const owner=found[1].toUpperCase(),unit=fn?fn[1].split('.').pop().replaceAll('$','~').toUpperCase():owner;\n` +
-    ` return {owner,unit,kind:!fn?'EVENT':fn[1].includes('.')?'METHOD':kinds[owner+'|'+unit]};\n` +
+    // A method's JavaScript function is named with its class, a form's and a module's alone; an event has none. A private
+    // method is a JavaScript private one, which the stack names #name, without its class.
+    ` const owner=found[1].toUpperCase(),name=fn?fn[1].split('.').pop():'',unit=fn?name.replace(/^#/,'').replaceAll('$','~').toUpperCase():owner;\n` +
+    ` return {owner,unit,kind:!fn?'EVENT':fn[1].includes('.')||name.startsWith('#')?'METHOD':kinds[owner+'|'+unit]};\n` +
     ` }).filter(Boolean).filter((item,index,list)=>index===0||item.owner!==list[index-1].owner||item.unit!==list[index-1].unit);\n` +
     // The SY fields statements set, as they stand before this one runs; and the SELECTs the statement before it ran.
     ` const sy={};try{const fields=globalThis.abap?.builtin?.sy?.get?.()||{};for(const name of ['subrc','tabix','index','dbcnt','fdpos']){\n` +

@@ -159,6 +159,60 @@ test("a row in Variables follows no value on a click", () => {
   assert.doesNotMatch(rows, /n\.onclick/);
 });
 
+test("a recording run's last stop is recorded once, with the values the run had not read at it yet", async () => {
+  const calls = [];
+  const context = vm.createContext({ recKey: "", failed: e => { throw e; }, refresh: () => calls.push("refresh"),
+    picture: { ended: 3, stopped: { at: "ZREP:17", frames: [1, 2] } }, flow: { timeline: [{}] }, drawPos() {}, showFlow() {},
+    snapshot: (captured, scopes) => { calls.push(["snapshot", scopes]); return Promise.resolve(); },
+    readChosenValue: pre => { calls.push(["value", pre]); return Promise.resolve(); } });
+  vm.runInContext(part("function recordStop(p){", "  // The step log too") + "return true;}", context);
+  context.apply = p => calls.push(["apply", vm.runInContext("recordStop", context)(p) ? "recorded again" : "not again"]);
+  const end = vm.runInContext("(function(s){" + part("    var ending=Promise.resolve();", "  }).catch(failed);\n}") + "})", context);
+  await end({ rec: true, snapDue: true, prescopes: { groups: [] }, valueDue: true, preread: { read: [] }, quiet: false });
+  assert.deepEqual(calls, [["snapshot", { groups: [] }], ["value", { read: [] }], ["apply", "not again"], "refresh"],
+    "what the step brought for the stop is kept at it, and apply does not add the stop a second time");
+  calls.length = 0; context.recKey = "";
+  await end({ rec: true, snapDue: true, prescopes: null, valueDue: false, quiet: true });
+  assert.deepEqual(calls, [["apply", "not again"]], "a run ended by Stop reads nothing more");
+});
+
+test("a SAP record keeps the SY fields where one changed, read with the step or by name", async () => {
+  const asked = []; let failing = false;
+  const timeline = [{ cur: { owner: "ZREP", name: "RUN" }, stack: [1] }];
+  const context = vm.createContext({ flow: { timeline }, picture: { stopped: { frames: [{ unitType: "METHOD" }] } }, INITIAL: { local: false }, localVarCache: {},
+    PROMPT_SY: ["SUBRC", "TABIX"], groupKind: n => /^loc/i.test(n) ? "locals" : /^param/i.test(n) ? "params" : "", autoSaveRecord() {},
+    debug: (command, args) => { asked.push([command, args]);
+      if (command === "vars" && !failing) return Promise.resolve({ variables: [{ name: "SY-SUBRC", type: "I", value: "0" }, { name: "SY-TABIX", type: "I", value: "1" }] });
+      return Promise.reject(new Error(failing ? "no answer" : "unexpected " + command)); } });
+  vm.runInContext(part("var SY_NAMES=null", "/* The values the player shows at a recorded stop"), context);
+  const snapshot = vm.runInContext("snapshot", context), scopes = value => ({ groups: [{ name: "Locals", children: [{ name: "LV_A", type: "I", value }] }] });
+  const plain = value => JSON.parse(JSON.stringify(value));
+  await snapshot(null, scopes("1"), { read: [{ name: "SY-SUBRC", type: "I", value: "4" }, { name: "SY-TABIX", type: "I", value: "1" }, { name: "LV_W", type: "I", value: "9" }] });
+  assert.deepEqual(plain(timeline[0].vars), [{ name: "Locals", children: [{ name: "LV_A", type: "I", value: "1" }] },
+    { name: "SY", children: [{ name: "SY-SUBRC", type: "I", value: "4" }, { name: "SY-TABIX", type: "I", value: "1" }] }], "the step's SY, without the other names it read");
+  assert.equal(asked.length, 0, "what the step brought is not asked for again");
+  timeline.push({ cur: { owner: "ZCL_B", name: "GO" }, stack: [1, 2] });
+  await snapshot(null, scopes("2"), null);
+  assert.deepEqual(plain(asked), [["vars", { names: ["SY-SUBRC", "SY-TABIX"] }]], "a host that brings no SY with the step: read by name");
+  assert.deepEqual(plain(timeline[1].vars[1]), { name: "SY", children: [{ name: "SY-SUBRC", type: "I", value: "0" }] }, "only the field that changed, in another routine too");
+  timeline.push({ cur: { owner: "ZCL_B", name: "GO" }, stack: [1, 2] }); failing = true;
+  await snapshot(null, scopes("3"), null);
+  assert.deepEqual([timeline[2].syError, plain(timeline[2].vars)], ["no answer", [{ name: "Locals", children: [{ name: "LV_A", type: "I", value: "3" }] }]], "SY not read is said; the scopes stay");
+});
+
+test("a recording run that goes on past the program's end into SAP's code lets the program go; into other Z code it stands", () => {
+  const sent = [];
+  const context = vm.createContext({ s: { home: { ZREP: true } }, picture: null, failed: e => { throw e; },
+    debug: (command, args) => { sent.push([command, args]); return Promise.resolve({}); } });
+  vm.runInContext(line("customer") + part("  function away(p){", "  /* On from a stop"), context);
+  const at = (...programs) => ({ stopped: { at: programs[0] + ":1", frames: programs.map(program => ({ program })) } });
+  const leftHome = vm.runInContext("leftHome", context), away = vm.runInContext("away", context);
+  assert.deepEqual([leftHome(at("ZREP")), leftHome(at("SAPLSTR4", "RSABAPPROGRAM")), leftHome(at("ZOTHER", "SAPMS38M")), away(at("ZOTHER", "SAPMS38M"))],
+    [false, true, false, true], "SA38's code after the report is left; a SUBMITted Z program is away, not left");
+  vm.runInContext("letGo", context)(at("SAPLSTR4", "RSABAPPROGRAM"));
+  assert.deepEqual(JSON.parse(JSON.stringify([sent, context.s.left, context.picture.stopped])), [[["step", { kind: "continue" }]], "SAPLSTR4:1", null], "F8, and the run ends with the program no longer stopped");
+});
+
 test("the stats line gives the average steps per second", () => {
   const out = {};
   const context = vm.createContext({ $: () => out, picture: { stopped: { frames: [1, 2, 3, 4] } }, lastStats: null,
@@ -994,9 +1048,26 @@ test("the chats and Copy context get one text: what ran, with a value only where
     "a credential's value is masked, a generated type is no type, empty is ''");
   assert.doesNotMatch(got.text, /hunter22/);
   assert.deepEqual(under(got.text, 2), [], "a watched global that did not change is not listed again");
-  assert.deepEqual(under(got.text, 3), ["LS_S-A = ''", "LS_S-B = 2", "LO_X = <unbound>"], "a structure through its fields, an unbound reference as such");
+  assert.deepEqual(under(got.text, 3), ["LS_S : ZIF_T=>TY_S", "LS_S-A = ''", "LS_S-B = 2", "LO_X = <unbound>"], "a structure's type on its own line, then its fields; an unbound reference as such");
   assert.deepEqual(under(got.text, 6), ["LS_S-B = 3"], "only the field that changed");
   assert.deepEqual(under(got.text, 7), ["LS_X : I = 7"], "a new call lists its values again");
+  timeline[6].watch = null;
+  assert.deepEqual(under(read().text, 7), ["LS_X : I = 7"],
+    "a new call that records nothing for a value - the recorders keep a change since the routine's last stop - lists what the routine's previous call ended with");
+  timeline[6].watch = { read: [{ name: "LS_X", type: "I", value: "7" }] };
+  timeline[5].vars.push({ name: "SQL", children: [{ name: "SELECT 1", type: "", value: "SELECT " + "f, ".repeat(100) + "g FROM t" }] });
+  assert.ok(under(read().text, 6).some(l => l.endsWith("g FROM t")), "a SELECT is given whole");
+  timeline[5].vars.pop();
+  assert.match(got.text, /This record holds no SY field: SY-SUBRC and the other system fields were not read in this run/, "a record without SY says so, not that it keeps the SY fields");
+  timeline[1].vars = [{ name: "SY", children: [{ name: "SY-SUBRC", type: "I", value: "4" }] }];
+  assert.match(read().text, /Of SY only the fields that decide a branch or carry a message are kept\./);
+  assert.deepEqual(under(read().text, 2), ["SY-SUBRC : I = 4"]);
+  timeline[2].vars.push({ name: "SY", children: [{ name: "SY-SUBRC", type: "I", value: "4" }] });
+  assert.ok(!under(read().text, 3).some(l => l.startsWith("SY-")), "SY is the run's: a field unchanged since another program's stop is not listed again");
+  timeline[2].vars.pop(); timeline[2].syError = "no answer";
+  assert.ok(under(read().text, 3).includes("(SY fields not read: no answer)"), "a SY that was not read is said");
+  delete timeline[2].syError; delete timeline[1].vars;
+  assert.match(got.text, /carry the last listed value forward within the same call, a global within the same program, an SY field across the whole run\./);
   assert.match(got.text, /## Static analysis - NOT what ran/);
   assert.match(got.text, /\nZREP:15  b = 2\.  \[slice\]/);
   context.depth = 2;
@@ -1014,15 +1085,23 @@ test("the page masks the names the hosts' context protection masks", () => {
   const protection = require("node:fs").readFileSync(path.join(__dirname, "..", "context-protection.js"), "utf8").match(/const SENSITIVE = (\/.*\/i);/)[1];
   assert.equal(page.match(/var SECRET_NAME=(\/.*\/i);/)[1], protection);
 });
-test("values and types are written as a reader knows them", () => {
+test("values, types and places are written as a reader knows them", () => {
   const context = vm.createContext({});
-  vm.runInContext(part("function promptValue(value){", "function promptRows("), context);
+  vm.runInContext(part("function promptValue(value,whole){", "function promptPlace("), context);
   const value = v => vm.runInContext("promptValue(" + JSON.stringify(v) + ")", context), type = v => vm.runInContext("promptType(" + JSON.stringify(v) + ")", context);
   assert.deepEqual([value(""), value(null), value("<objectref {O:initial}>"), value("{O:24*\\CLASS=ZCL_CALC_LOG}"), value("{O:5*\\PROGRAM=ZREP\\CLASS=LCL_X}")],
     ["''", "''", "<unbound>", "<ZCL_CALC_LOG instance 24>", "<LCL_X instance 5>"]);
   assert.match(value("x".repeat(250)), /^x{200}… \(250 characters\)$/);
+  assert.equal(vm.runInContext("promptValue(" + JSON.stringify("y".repeat(250)) + ",true)", context), "y".repeat(250), "whole where asked");
+  assert.deepEqual([value("ZCL_MOD_HAZARD      "), value("      ")], ["ZCL_MOD_HAZARD", "''"], "a character field's trailing blanks are not its value");
+  const rows = JSON.parse(JSON.stringify(vm.runInContext("(function(){var into=[];promptRows('lo_log',{me:{me:'[nested]'},INTERNAL_ID:2,FRIENDS_ACCESS_INSTANCE:{mt_log:[]}},'',into);return into;})()", context)));
+  assert.deepEqual(rows, [{ name: "lo_log", type: "", value: "<object 2>" }], "a transpiler object is its instance, not the runtime's fields");
   assert.deepEqual([type("\\TYPE=%_T00006S00000000O0000000293"), type("\\CLASS=ZCL_A\\TYPE=TY_X"), type("Type TY_CONTEXT in ZIF_CALC_TYPES"), type("{O:initial}"), type("CHAR12")],
     ["", "ZCL_A=>TY_X", "ZIF_CALC_TYPES=>TY_CONTEXT", "", "CHAR12"]);
+  vm.runInContext(part("function promptPlace(", "var PROMPT_SY="), context);
+  const place = (cur, unitType) => vm.runInContext("promptPlace(" + JSON.stringify({ cur }) + "," + JSON.stringify({ unitType, label: "x" }) + ")", context);
+  assert.deepEqual([place({ owner: "ZCL_X", name: "RUN" }, "METHOD"), place({ owner: "ZCL_X", name: "ZCL_X=>RUN" }, "METHOD"), place({ owner: "ZREP", name: "ZREP" }, "EVENT"), place({ owner: "ZREP", name: "CALC" }, "FORM")],
+    ["ZCL_X=>RUN", "ZCL_X=>RUN", "ZREP", "FORM CALC"], "a transpiler run's method gets its class, a form its kind");
 });
 test("a live SAP recording keeps one session ID until a new run starts", () => {
   let next = 0;

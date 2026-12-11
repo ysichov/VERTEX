@@ -256,8 +256,11 @@ run is one - and redraws it each time, whatever VERTEX hides.
 - **Rec steps** and **Steps & values** record a run of steps (Continue under recording). Steps &
   values keeps at each stop only the values that changed since the last stop of the same routine,
   a structure's fields one level down; after a statement that writes no variable - WRITE without TO,
-  SKIP, ULINE, NEW-LINE, NEW-PAGE, FORMAT - nothing is read. The player rebuilds a stop's values and
-  marks the ones that stop wrote.
+  SKIP, ULINE, NEW-LINE, NEW-PAGE, FORMAT - nothing is read. It keeps the system fields SY-SUBRC,
+  SY-TABIX, SY-INDEX, SY-DBCNT and the message fields too, where one changed. The player rebuilds a
+  stop's values and marks the ones that stop wrote. A run that goes on past the program's last
+  statement into the code of what started it (SA38, SE24) lets the program go there instead of
+  standing in SAP's code.
 - **Visual** (off by default) draws the window at every step of a run. Off, the window is drawn when
   the run stops, and Eclipse's own Debug, Variables and Expressions windows, if open, are hidden for
   the run and come back after it - they would otherwise answer every step too. Visual can be switched during a run: it applies from the next step. The run's speed shows

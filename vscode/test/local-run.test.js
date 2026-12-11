@@ -87,15 +87,16 @@ test("a local run's stack says what each routine is: a method, a form or the pro
   const root = fs.mkdtempSync(path.join(tmp, "vertex-kinds-"));
   try {
     const source = path.join(root, "zkinds.prog.abap");
-    fs.writeFileSync(source, "REPORT zkinds.\nCLASS lcl_a DEFINITION.\nPUBLIC SECTION.\nMETHODS run.\nENDCLASS.\nCLASS lcl_a IMPLEMENTATION.\nMETHOD run.\nWRITE 'm'.\nENDMETHOD.\nENDCLASS.\n" +
-      "START-OF-SELECTION.\nPERFORM sub.\nFORM sub.\nDATA lo_a TYPE REF TO lcl_a.\nCREATE OBJECT lo_a.\nlo_a->run( ).\nENDFORM.\n");
+    fs.writeFileSync(source, "REPORT zkinds.\nCLASS lcl_a DEFINITION.\nPUBLIC SECTION.\nMETHODS run.\nPRIVATE SECTION.\nMETHODS inner.\nENDCLASS.\nCLASS lcl_a IMPLEMENTATION.\nMETHOD run.\nWRITE 'm'.\ninner( ).\nENDMETHOD.\n" +
+      "METHOD inner.\nWRITE 'i'.\nENDMETHOD.\nENDCLASS.\nSTART-OF-SELECTION.\nPERFORM sub.\nFORM sub.\nDATA lo_a TYPE REF TO lcl_a.\nCREATE OBJECT lo_a.\nlo_a->run( ).\nENDFORM.\n");
     const document = { uri: { scheme: "file", fsPath: source }, getText: () => fs.readFileSync(source, "utf8") };
     const vscode = { workspace: { getWorkspaceFolder: () => ({ uri: { fsPath: root } }) },
       window: { createOutputChannel: () => ({ append() {}, appendLine() {}, hide() {}, show() {} }) } };
     const { records } = await launch(vscode, false, { document, selection: {}, trace: true });
     const stackAt = line => records.find(record => record.line === line).stack.map(frame => frame.kind + " " + frame.unit);
-    assert.deepEqual(stackAt(8), ["METHOD RUN", "FORM SUB", "EVENT ZKINDS"]);
-    assert.deepEqual(stackAt(12), ["EVENT ZKINDS"]);
+    assert.deepEqual(stackAt(10), ["METHOD RUN", "FORM SUB", "EVENT ZKINDS"]);
+    assert.deepEqual(stackAt(14), ["METHOD INNER", "METHOD RUN", "FORM SUB", "EVENT ZKINDS"], "a private method is a method, named without JavaScript's #");
+    assert.deepEqual(stackAt(18), ["EVENT ZKINDS"]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

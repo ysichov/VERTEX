@@ -467,6 +467,9 @@ debugger the assistant drives - one session, not a second one:
   Parameters and Locals where it starts and where it ends; the player shows them in Variables,
   and at the stops between, the values last read in that routine. The first recorded SAP stop
   also captures Globals, including selection-screen values, so they can be inspected at that step.
+  Steps & values also keeps the system fields SY-SUBRC, SY-TABIX, SY-INDEX, SY-DBCNT and the message fields
+  where one changed. A run that goes on past the program's last statement into the code of what started it
+  (SA38, SE24) lets the program go there instead of standing in SAP's code.
   A click on a block moves the player to the next time the run entered that routine, its source
   shown here; a SAP standard block the run stepped over shows its source (class, function module
   or program). **Stack** is a table as in SAP's debugger: depth number, event type, event,
