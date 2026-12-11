@@ -5,7 +5,7 @@ const path = require("node:path");
 const root = path.join(__dirname, "..");
 const target = path.join(root, "org.vertex.abap.ui", "assistant");
 fs.mkdirSync(target, { recursive: true });
-for (const file of ["assistant.js", "mcp.js", "selector.js", "versions.js", "code-review.js", "task-visual.js", "session-log.js", "context-protection.js", "direct-search.js", "anthropic.js", "anthropic-pricing.js"]) {
+for (const file of ["assistant.js", "mcp.js", "selector.js", "versions.js", "task-visual.js", "session-log.js", "context-protection.js", "direct-search.js", "anthropic.js", "anthropic-pricing.js", "chat-progress.js"]) {
   fs.copyFileSync(path.join(root, "vscode", file), path.join(target, file));
 }
 for (const file of ["bridge.js", "chat.js"]) {
@@ -32,6 +32,21 @@ fs.copyFileSync(path.join(__dirname, "run-select.html"), path.join(target, "run-
 // Session Logs: VS Code's log reading as one browser script, and the page that hosts the report.
 fs.writeFileSync(path.join(target, "logs.js"), require("./logs-bundle").bundle(root));
 fs.writeFileSync(path.join(target, "session-logs.html"), page("session-logs.html"));
+
+// Review before activation runs the shared reviewer in SWT's browser.
+const reviewControls = require("../vscode/vertex-logo").fill(fs.readFileSync(
+  path.join(root, "org.vertex.abap.ui", "resources", "vertex-controls.css"), "utf8"));
+fs.writeFileSync(path.join(target, "code-review.js"), 'var __dirname = "";\n' + require("./frontend-bundle").build(
+  root, [["vertexCodeReview", "vscode/code-review.js"]], { externals: {
+    crypto: "{ randomBytes: n => Buffer.from(window.crypto.getRandomValues(new Uint8Array(n))) }",
+    path: "{ join: (...parts) => parts.join('/') }",
+    fs: "{ existsSync: () => true, readFileSync: () => " + JSON.stringify(reviewControls) + " }",
+    "./vertex-logo": "{ fill: text => text }",
+    "./task-visual": "(() => { const module = { exports: {} };\n"
+      + require("../vscode/task-visual").source() + "\nreturn module.exports; })()",
+    ...Object.fromEntries(["./prompt-files", "./git-commit", "./git-prompts"].map(name =>
+      [name, "new Proxy({}, {get: () => () => {throw new Error('Git prompt editing belongs to the host');}})"])),
+  } }));
 
 // The statement rules are org.vertex.abap.ui/resources/vertex-abap-control.js itself; vscode/abap-control.js only
 // finds that file. Copying it over the rules - as this script did - left a finder where the rules belong.

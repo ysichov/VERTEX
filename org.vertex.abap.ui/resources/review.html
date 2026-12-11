@@ -14,19 +14,8 @@
 // The VS Code reviewer page, unchanged: its module is run here and the host
 // stands in for the VS Code webview API.
 var REVIEW_MODULE = /*INIT*/null/*INIT*/;
-var review = (function () {
-  var module = { exports: {} };
-  var require = function (name) {
-    if (name !== "crypto") { throw new Error("The review page cannot load " + name); }
-    return { randomBytes: function (n) {
-      var bytes = new Uint8Array(n);
-      crypto.getRandomValues(bytes);
-      return { toString: function () { return Array.prototype.map.call(bytes, function (b) { return ("0" + b.toString(16)).slice(-2); }).join(""); } };
-    } };
-  };
-  new Function("module", "exports", "require", REVIEW_MODULE)(module, module.exports, require);
-  return module.exports;
-})();
+new Function(REVIEW_MODULE)();
+var review = window.vertexCodeReview;
 
 var loaded = null, parts = [], pageState = null;
 

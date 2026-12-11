@@ -44,6 +44,8 @@ function debugHtml(initial, generation) {
     window.sdeReveal=frame=>host.postMessage({call:"reveal",args:[JSON.stringify(frame||{})]});
     window.sdeQuietDebugViews=on=>host.postMessage({call:"quietDebug",args:[!!on]});
     window.sdeBackward=point=>host.postMessage({call:"backward",args:[JSON.stringify(point||{})]});
+    // The page is written again for every run; what is watched is kept outside it.
+    window.vertexWatchState=value=>{const all=vscodeHost.getState()||{};if(value===undefined)return all.watch;vscodeHost.setState({...all,watch:value});};
     window.sdeClear=()=>host.postMessage({call:"clear"});
     document.addEventListener("DOMContentLoaded",()=>{
       const program=document.getElementById("program");
@@ -61,13 +63,14 @@ function debugHtml(initial, generation) {
       if(event.data.type==="debug")sdeDebugEvent(event.data.payload);
       if(event.data.type==="historyStep"&&typeof sdeHistoryStep==="function")sdeHistoryStep(event.data.kind);
       if(event.data.type==="replayStep"&&typeof sdeReplayStep==="function")sdeReplayStep(event.data.step);
+      if(event.data.type==="watch"&&typeof sdeWatch==="function")sdeWatch(event.data.name);
       if(event.data.type==="origin")sdeOriginReady(event.data.payload);
       if(event.data.type==="originProgress")sdeOriginProgress(event.data.payload);
       if(event.data.type==="cursor"&&typeof sdeCursor==="function")sdeCursor(event.data.payload);
       if(event.data.type==="runFailed"&&typeof sdeRunFailed==="function")sdeRunFailed(event.data.payload);
     });
     document.addEventListener("DOMContentLoaded",()=>document.querySelectorAll(
-      "#visual,#rec,#zonly,#fclasses,#fmethods,#initials,#globals,#locals,#params,[data-pane]"
+      "#visual,#rec,#zonly,#fclasses,#fmethods,#initials,#globals,#locals,#params,#syst"
     ).forEach(button=>button.classList.add("vertex-toggle")));
   <\/script>`;
   return fs.readFileSync(path.join(__dirname, "pages", "visual-debug.html"), "utf8")

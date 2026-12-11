@@ -226,7 +226,7 @@ async function request(api, resource, progress, cancelled = () => false) {
       const result = await parser.parse({ id: data.source_url, name: data.object_name + (data.include && data.include !== 'main' ? '.' + data.include : ''), objectName: data.object_name,
         objectType: data.object_type, text: data.source });
       // A program's include keeps its own name, so what is in it opens there.
-      if(data.object_type==='PROG'&&data.include)result.source.programInclude=data.include;
+      if(data.object_type==='PROG'&&data.include&&data.include!=='main')result.source.programInclude=data.include;
       loaded.sources.push(result.source);loaded.warnings.push(...result.warnings);
     }
     await part(data);

@@ -1,3 +1,11 @@
+## Eclipse dependency version ranges
+
+Installing local build 0.9.134 into a working Eclipse 2026-09 ADT on the day Eclipse 2026-12 appeared under `releases/latest` upgraded about 46 unrelated platform and Orbit units (ASM 9.11.1 beside 9.10.1, jsvg 2.2.0, EMF, Jetty, Batik) through "Contact all update sites"; SPI Fly then failed a uses constraint and the workbench did not start. The profile was restored from its 2026-11-05 snapshot. The plugin and feature metadata had declared every dependency as `0.0.0`. `MANIFEST.MF` and `feature.xml` now bound each dependency to its current major version (ADT `[3.0.0,4.0.0)`), and `eclipse/package.ps1` writes those ranges into `content.xml` and builds the feature jar from the project `feature.xml` instead of copying PDE's template. The ranges block major-version jumps only; minor upgrades of libraries VERTEX does not depend on are p2 planner behaviour and were not reproduced in a separate Eclipse.
+
+## Prepare VSIX 0.9.134
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Git History activity timeline
 
 The VS Code webview uses the shared view toggle and the folder-scoped commit index to count activity independently of the history table's date range. The day view loads Git numstat and commit messages on demand, reusing the history table's message renderer. Expanding a file loads previews for patches with up to 30 changed lines and 12,000 characters of patch text. Stats, previews and full file diffs compare merges against their first parent. Individual files open in the existing commit review.
@@ -11,6 +19,44 @@ The Tools dropdown opens the shared source search view in VS Code and Eclipse. T
 ## Route WITH queries through the VERTEX ADT backend
 
 The standard freestyle ADT endpoint rejects queries that start with `WITH`. Run Select extracts the complete statement, removes the main SELECT's ABAP target, and uses the SQL pilot when the ADT backend advertises it. The existing BAdI router dispatches to the SQL resource and the runner uses a temporary subroutine pool. The pilot limits physical sources to `T002`, checks `S_TABU_NAM` display access, and returns result column names even for an empty selection.
+
+## Watch window in the Variables pane
+
+The watch inputs moved from the Variables header into a section hidden by default, after the history search strip of the ABAP Smart Debugger. Rows are kept by the page and matched to the debugger's watchpoints by ID, so a watch can be entered before a stop and searched in a record. Search compares a variable's recorded values within one routine and stack depth, because equal names in different routines are different variables. VS Code writes the page again for a run, so the rows are kept in the webview state per program and restored without watchpoint IDs; unset rows are armed at a stop, and one SAP refuses is retried in another routine. The transpiler takes a watchpoint at any time, so there the rows are armed as soon as the page has them, and a new adapter for the same program takes over the previous one's; before this a run without a breakpoint ended before any watch was set. Continue through recorded steps stops at watches as well as breakpoints. The transpiler runtime writes floating numbers with a decimal comma, so a numeric condition reads the comma as a point. A followed variable has a different name in most routines it stops in, so its row shows the value and the reached state of the name that holds it there. The names of one followed value share a group, and the transpiler and Continue over a record skip a name that only takes over the value last reached in it. The value counts as new again once a name that held it lost it; the initial value a name comes into view with is skipped. SAP evaluates its own watchpoints, so it still stops at every name. A watchpoint cannot be changed in place, so a new condition removes it and sets it again, for the followed names too. The table is drawn again at every stop; the condition being typed is kept outside it. Live values are read only while the window is open and no step series runs. Select-options with ranges, patterns and exclusions are not supported. Eclipse gets the window, but its host still has no watchpoint commands. The existing Eclipse browser test does not run unmodified: about:blank has no `crypto.randomUUID`.
+
+## One tab at a time in the Smart Debugger panel
+
+The panel had a column of sections with draggable lines between them, a row of switches for the sections, two toolbars and a filter panel, so in a docked panel of usual width little was left for the values. Tabs replace the sections: `setPane(id)` shows one, `offerTab` hides Dump, Output and Log until they hold something, and the layout code (`layoutPanes`, pane sizes, the drag lines) is gone. `tabChosen` remembers that the reader picked a tab; a stop clears it and shows Variables unless Flow or Log is in front.
+
+The tabs are the shared segment toggle, so both hosts stopped turning `[data-pane]` into view toggles. No dropdown menu existed in either host or the shared resources; `dropDown()` draws ⋯ and Show in the colours of the page's own value menu. `drawPath` writes the calls from the stack of the stop shown; a state that only repeats it is kept in the element for the code that reads it and hidden.
+
+Flow is not drawn behind another tab: Mermaid measures a hidden drawing as empty, and every transpiler step used to open the pane by itself. `flowStale` draws it when its tab opens.
+
+Checked in Edge against a stand-in host: dark and light, 770 and 400 pixels, transpiler, SAP and saved record; unit tests cover the tab choice, the path and the deferred drawing. `eclipse/visual-debug.browser-test.js` fails on the page from before this change too: its blank page has no `crypto.randomUUID`, and it expects a source line the player no longer reveals. Not checked: the installed extension, a live SAP stop, Eclipse itself.
+
+## Variables and stack at a recorded stop
+
+`drawRecordedVars` never looked at Filter and Initials, so they did nothing in any transpiler run. It now thins the list as the live view does. `recordedInitial` decides from what the record holds: a local run keeps the value itself; a SAP run keeps SAP's text, and from now on also a table's row count. A table recorded before that counts as filled. SY is never thinned. `syncVarSwitches` offers Initials at a recorded stop as well, or a saved SAP recording would hide initial values with no way to show them.
+
+The heading said "as read at stop N+1" because the branch that rebuilds values from changes set the index the heading counts from to the current stop. It now keeps the last stop of the routine whose values were read.
+
+Every frame of a transpiler run was typed EVENT at the top and METHOD below. The trace now gives each frame a `kind`. The JavaScript function in the stack tells a method, named with its class, from an event, which has none; a form and a module look alike there, so `sourceContext` collects them from the source. Runs recorded before this have no type and show none.
+
+Every breakpoint change sends a new picture of the program, and `apply` drew its stack over the recorded one: in a transpiler run a single frame at the last line. `apply` now keeps the recorded stop's stack while the program stands where it stood (`samePlace`). Once it has moved, the live stack is drawn as before.
+
+Checked with a real transpiler run of a program with a form, a local and a global class, and in Edge with a local and a saved SAP record. Not checked: a live SAP stop.
+
+## The debugger uses the source tab already open
+
+`runColumn` and the workbench's `followNow` looked only at visible editors. With the transpiler the program window opens over the source tab, so the source counted as not open and went beside the window: a duplicate that halved the width. Both now ask `open-tab.js` for the column of the tab, in sight or not; a called class goes to the column of another source of the run. That reverses the 0.9.2 rule of never covering the window, except where nobody stepped: the last step of a run that ended by itself (`frame.finished` from the page) is not shown when it would cover the window's list.
+
+## Variable values in the debugged source
+
+A second hover provider answers for the document and routine the debugger stands in; VS Code shows it beside the declaration. abaplint's statements name the variable under the mouse, so keywords, literals, comments, columns and formal parameters of a call get no value. A transpiler step's values come from the adapter, a live SAP stop's from ADT on demand, and a SAP recording's travel with the stop the page reveals.
+
+The transpiler's record compared values by name alone, across routines: a parameter that arrived with the caller's value was never recorded for its own routine. Values are now compared per routine. A routine that comes upon a value already recorded names it in `same` instead of repeating it, so a global table is not copied into every routine's first step; such a value is no change for watches and Search. Declarations are read by the parser, because the text patterns missed `DATA:` chains and field symbols. Attributes are kept apart in `attributes` and appear only in the hover. Eclipse has no such hover.
+
+Values beside the lines are decorations, not VS Code's inline values, which need a VS Code debug session. They are off until switched on, and are drawn again whenever the debugger's place changes: `standLocal` for a transpiler run, `onStoppedPlace` of the workbench for SAP. A live SAP stop asks for all names of the routine in one request. The editor's Watch command hands the name to the panel's page, whose `askWatch` window serves both menus; it refuses a class attribute in a transpiler run, since `attributes` are not among what watchpoints compare. The other names of Watch Follow now belong only to the row that follows: a second watch on the same variable took them too and hid them.
 
 ## Switch the source of Smart Debugger views
 
@@ -1929,6 +1975,12 @@ The user's screenshot: the new button was square and not the project's. `log-rep
 ## 2026-11-08 — Codex runs SAP ADT's tools; the model names the right system (0.9.71)
 
 Two failures from the user's RAP test. With Codex (gpt-5.6-sol), SAP ADT refused even the generator list: Codex's `approval policy is never`. All 33 SAP ADT tools have `annotations: null`, Codex asks before any tool not marked read-only, and `codex exec` cannot ask. `vscode/assistant.js` now adds `approval_mode="approve"` for each tool of the request that `chat.js` reports as external (`externalTools`, from `codeTools.external`), as it already did for the local file tools; names are checked against `[\w.-]+`. A test checks that only the external tools of the request are approved.
+
+## Program main source is not an include in metrics
+
+Eclipse's source reader returns a program's main source with `include: 'main'`, and the front end recorded that value as `programInclude`. Every unit of the main program then carried `writtenIn: {name: 'main', type: 'INCL'}`, so metrics navigation asked ADT for include MAIN and the workbench reported "Unable to create part". `programInclude` is now set only for real INCLUDEs, matching the existing `'main'` exclusion in the parse stage and name. The same value also feeds the Calls places and Scheme `writtenIn`, which are fixed by the same change. The source is `vscode/frontend-analysis.js`; `eclipse/prepare.js` bundles it into `vertex-frontend.js`.
+
+The metric map also flashed when a unit was opened from it in Eclipse, global classes included and without any error. The list's `ResizeObserver` rebuilt the whole map, fade animation included, on every resize callback, and Eclipse resizes or hides and shows the view while it activates the editor. The map is laid out by the list's width alone, so it is now redrawn only when that width changes and is not zero. This cause is inferred from the code and not reproduced in a running Eclipse.
 
 With Claude Code the log (tool results are logged now) showed `abap_objects_generator_get_schema` called with destination `ALC` - the bare system id - and SAP's "Destination access denied ... destinationId 'ALC'", which the model reported as a missing permission and sent the user to Eclipse preferences. The settings were right: the logged-on destination was answered by the full id. Server entries get an optional `note` added to the model's instructions when the server is picked, and to `enable_toolset`'s answer for a toolset on it; SAP ADT's says to call `abap_destination_list` and pass that exact id, and that a refusal for any other id means a wrong id. The example id in it is an A4H one; this entry and the earlier ones of today were also cleared of the real destination name and local paths.
 

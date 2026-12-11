@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const { analyze } = require("../value-origin");
-const { pointsOf } = require("../value-origin-points");
+const { pointsOf, aliasesOf } = require("../value-origin-points");
 const sources = require("./fixtures/value-origin-demo.json");
 
 test("the places the debugger stops at are the statements of the slice the Value origin view draws", () => {
@@ -14,6 +14,11 @@ test("the places the debugger stops at are the statements of the slice the Value
   assert.ok(at("ZCL_PRICE_ROAD", 5), "the strategy that sets cs_context-amount");
   assert.ok(points.every(point => point.name && point.line > 0 && point.text));
   assert.equal(new Set(points.map(point => point.name + ":" + point.line)).size, points.length, "one point per statement");
+});
+
+test("a value's other names are its copies and parameters, not what it is calculated from", () => {
+  const graph = analyze(sources, { source: "zvertex_debug_lab.prog.abap", line: 16, variable: "ls_result-amount" });
+  assert.deepEqual(aliasesOf(graph), ["RS_RESULT-AMOUNT", "LS_CONTEXT-AMOUNT", "CS_CONTEXT-AMOUNT"]);
 });
 
 test("a value nothing leads to gives no places, and says so by being empty", () => {

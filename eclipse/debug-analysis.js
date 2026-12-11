@@ -63,7 +63,7 @@ async function request(api, request, progress = () => {}) {
   lastSources = closure.sources; lastGraph = graph;
   const found = points.pointsOf(graph,closure.sources), flow = points.pathRows(graph,closure.sources), sites = points.siteRows(graph,closure.sources);
   const derived = formula(graph), link = node => 'origin:' + node.source + '|' + (node.location || '');
-  return {variable,points:found,flow,sites,formula:{nodes:derived.nodes,edges:derived.edges,maxLevel:derived.maxLevel},
+  return {variable,points:found,aliases:points.aliasesOf(graph),flow,sites,formula:{nodes:derived.nodes,edges:derived.edges,maxLevel:derived.maxLevel},
     panes:{formula:panes.formulaPane(graph,derived,link),expression:panes.expressionPane(derived,link)},
     bounds:bounded ? target.flowRange : null,read:{sources:closure.sources.length,nodes:graph.nodes.length,flow_rows:flow.length,places:found.length},
     analysisLog:JSON.stringify({engine:'ADT + abaplint',request:args,target,warnings,sourceClosure:closure.sources.map(s => ({id:s.id,name:s.name})),nodes:graph.nodes,edges:graph.edges,FLOW:{rows:flow,sites},Formula:derived},null,2)};

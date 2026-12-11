@@ -606,7 +606,7 @@ function analyze(sources, target, options = {}) {
       const formal = Object.keys(bound).find(k => !k.startsWith('$') && contains(k, name)), b = formal && bound[formal];
       const output = index.signature(p).find(param => param.mode === 'RETURNING' && contains(param.name, name));
       if (output) edge(node('literal', 'No assignment in loaded ACE statements: ' + name, p, { line: p.line }), root, 'assignment not found');
-      else if (b && b.mode !== 'IMPORTING') { const n = node('parameter', text(b.actual) + name.slice(formal.length) + ' → ' + name, b.p, b.s); edge(n, root, 'actual → formal'); expression(b.actual, b.p, b.s, n, b.inherited, depth + 1, name.slice(formal.length)); }
+      else if (b && b.mode !== 'IMPORTING') { const n = node('parameter', text(b.actual) + name.slice(formal.length) + ' → ' + name, b.p, b.s, { copy: !!(onlyPath(b.actual) || callOf(b.actual)) }); edge(n, root, 'actual → formal'); expression(b.actual, b.p, b.s, n, b.inherited, depth + 1, name.slice(formal.length)); }
       else {
         const loop = p.body.find(s => s.offset < before && val(s.tokens, 0) === 'LOOP' && (() => { const i = find(s.tokens, 'INTO'), a = val(s.tokens, i + 1) === 'DATA' ? i + 3 : i + 1; return contains(pathAt(s.tokens, a)?.name || '?', name); })());
         if (loop) { const n = node('loop', loop.text, p, loop); edge(n, root, 'row from table'); const at = find(loop.tokens, 'AT'), into = find(loop.tokens, 'INTO'); expression(loop.tokens.slice(at + 1, into), p, loop, n, bound, depth + 1); }
@@ -622,6 +622,8 @@ function analyze(sources, target, options = {}) {
     for (const c of candidates) {
       const n = node(c.sql ? 'select' : c.call ? 'call' : 'calculation', c.s.text, p, c.s, {
         conditional: !!c.s.conditions.length || !!c.part, component: c.suffix || c.part || '',
+        // The value is taken over unchanged: a plain copy, the result of one call, or a parameter handed over.
+        copy: !c.part && !c.clear && !c.sql && (c.a ? !c.a.compound && !!(onlyPath(c.a.expression) || callOf(c.a.expression)) : !!c.call),
         componentTransfer: !!c.a && !!c.suffix && !!onlyPath(c.a.expression)
       });
       edge(n, root, c.part ? 'component ' + c.part.slice(1) : c.s.conditions.length ? 'possible definition' : 'definition');

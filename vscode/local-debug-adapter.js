@@ -15,18 +15,30 @@ function create(vscode, document, launch, publish, scope, more = {}) {
   const name = path.basename(document.uri.fsPath).replace(/\.(?:prog|clas|intf)\.abap$/i, "").toUpperCase();
   let latest = null, listening = false, ended = 0, error = "", pendingStep = null;
   let trace = [], traceIndex = 0, live = null, traceEnded = false, traceMs = 0, storedOutput = "";
-  let watchpoints = [], nextWatchpoint = 1;
+  // more.watchpoints: those of the same program's window before this one, so the run it starts stops at them.
+  let nextWatchpoint = 1, watchpoints = (more.watchpoints || []).map(w => ({ id: "LOCAL-WP" + nextWatchpoint++, name: w.name, condition: w.condition, ...(w.group ? { group: w.group } : {}) }));
   const watchHit = (record, index = traceIndex) => watchHits(record, trace.slice(0, index), watchpoints);
+  /* The values at a step of the record: its routine's variables, the attributes of its class, and SY - the program's, whichever
+     routine set it. */
+  function valuesAt(index) {
+    const record = trace[index], values = {}, sy = {}, attributes = {}, latest = {};
+    for (let i = 0; i <= index && record; i++) {
+      const item = trace[i]; if (!item) continue;
+      Object.assign(latest, item.changed || {}); Object.assign(sy, item.sy || {});
+      if (item.owner !== record.owner) continue;
+      Object.assign(attributes, item.attributes || {});
+      if (item.routine !== record.routine) continue;
+      Object.assign(values, item.changed || {});
+      for (const name of item.same || []) values[name] = latest[name];
+    }
+    return { values, sy, attributes };
+  }
   function atTrace(index) {
     traceIndex = index;
     // The variables of the routine the program stands in: those its own stops changed. The transpiler's record keeps
     // every routine's names together; a method's locals are no variables of the report that called it.
-    const record = trace[index], values = {};
-    const same = item => item && record && item.owner === record.owner && item.routine === record.routine;
-    // SY is the program's, whichever routine set it.
-    const sy = {};
-    for (let i = 0; i <= index; i++) { if (same(trace[i])) Object.assign(values, trace[i].changed || {}); Object.assign(sy, trace[i]?.sy || {}); }
-    latest = record ? { frame: record.routine || "START-OF-SELECTION", owner: record.owner || name,
+    const record = trace[index], { values, sy } = valuesAt(index);
+    latest = record ? { frame: record.routine || "START-OF-SELECTION", owner: record.owner || name, kind: record.stack?.[0]?.kind || "",
       source: record.file, line: record.line,
       variables: Object.entries(values).map(([name, value]) => ({ name, value })),
       sy: Object.entries(sy).map(([name, value]) => ({ name: "SY-" + name, value })), sql: sqlRows(record.sql) } : null;
@@ -62,8 +74,8 @@ function create(vscode, document, launch, publish, scope, more = {}) {
       over: traceEnded && !live && trace.length > 0 && traceIndex >= trace.length - 1,
       stopped: latest?.frame && line ? { at: name + ":" + line, breakpoint: hit || null,
         watchpoints: watchHit(trace[traceIndex]),
-        frames: [{ n: 0, current: true, label: "EVENT " + latest.frame,
-          program: latest.owner || name, include: latest.owner || name, unitType: "EVENT", unit: latest.frame,
+        frames: [{ n: 0, current: true, label: (latest.kind ? latest.kind + " " : "") + latest.frame,
+          program: latest.owner || name, include: latest.owner || name, unitType: latest.kind || "", unit: latest.frame,
           url: source, line }] } : null };
   };
   function update(state) {
@@ -188,7 +200,7 @@ function create(vscode, document, launch, publish, scope, more = {}) {
         conditionOf(variable, condition);
         const existing = watchpoints.find(w => w.name === variable && w.condition === condition);
         if (existing) return existing;
-        const added = { id: "LOCAL-WP" + nextWatchpoint++, name: variable, condition };
+        const added = { id: "LOCAL-WP" + nextWatchpoint++, name: variable, condition, ...(args.group ? { group: String(args.group).toUpperCase() } : {}) };
         watchpoints.push(added); publish(picture()); return added;
       }
       case "watchpointRemove": watchpoints = watchpoints.filter(w => w.id !== String(args.id)); publish(picture()); return {};
@@ -228,7 +240,7 @@ function create(vscode, document, launch, publish, scope, more = {}) {
   if (more.trace) { trace = more.trace.records || []; traceEnded = true; storedOutput = more.trace.output || "";
     if (trace.length) atTrace(Math.min(trace.length - 1, Math.max(0, more.trace.at ?? trace.length - 1))); }
   const dispose = () => { live?.stop(); live = null; trace = []; latest = null; };
-  return { picture, update, finish, command, dispose, hasTrace: () => trace.length > 0 };
+  return { picture, update, finish, command, dispose, valuesAt, step: () => traceIndex, hasTrace: () => trace.length > 0 };
 }
 
 module.exports = { create };

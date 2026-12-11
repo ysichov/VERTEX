@@ -6,23 +6,120 @@ const part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to));
 // A one-line helper function of the page, by name.
 const line = name => { const at = page.indexOf("function " + name + "("); return page.slice(at, page.indexOf("\n", at) + 1); };
 
-test("Watch Follow expands the calculation's renamed variable names", async () => {
-  const calls = [], notices = [], nodes = { watchfollow: {}, watchwhen: { value: ">= 10" } };
-  const context = vm.createContext({ picture: { stopped: {} }, chosenValue: { name: "LS_VAR-COUNT" },
-    $: id => nodes[id] || (nodes[id] = {}), notice: message => notices.push(message), failed: error => { throw error; },
-    fetchSlice: async () => [{ names: ["LS_VAR-COUNT", "CS_VAR-COUNT"] }, { names: ["CS_VAR-COUNT"] }],
-    debug: async (command, args) => { calls.push([command, args.name, args.condition]); }, refresh: async () => {} });
-  vm.runInContext(part("function watchCondition(name){", "/* Where a recorded stop stands"), context);
+test("Watch Follow adds the calculation's renamed variable names, before a run as well", async () => {
+  const asked = [], nodes = { watchwhen: { value: ">= 10" } };
+  const context = vm.createContext({ setTimeout() {}, watchOpen: () => true, INITIAL: {}, picture: {}, replayAt: null, series: null,
+    staticVars: { object_name: "ZREP", object_type: "PROG", line: 7 }, object: {}, sliceAnswers: {}, sdeOrigin() {},
+    $: id => nodes[id] || (nodes[id] = {}), notice() {}, failed: error => { throw error; }, showWatch() {}, drawWatchpoints() {},
+    watchList: () => [], debug: async () => assert.fail("nothing is set before a stop"), refresh: async () => {},
+    askOrigin: async request => { asked.push(request); return { points: [{ names: ["LS_VAR-COUNT", "LV_RATE"] }], aliases: ["CS_VAR-COUNT"] }; } });
+  vm.runInContext(part("function watchCondition(name,when){", "/* Where a recorded stop stands"), context);
   await vm.runInContext('watchFollow("LS_VAR-COUNT")', context);
-  assert.deepEqual(calls, [["watchpointAdd", "LS_VAR-COUNT", "LS_VAR-COUNT >= 10"],
-    ["watchpointAdd", "CS_VAR-COUNT", "CS_VAR-COUNT >= 10"]]);
-  assert.match(notices.at(-1), /Watching 2 names/);
+  assert.deepEqual(asked.map(r => [r.object_name, r.line, r.variable]), [["ZREP", 7, "LS_VAR-COUNT"]]);
+  assert.deepEqual(JSON.parse(vm.runInContext("JSON.stringify(watchRows.map(r=>[r.name,r.when,r.from||'']))", context)),
+    [["LS_VAR-COUNT", ">= 10", ""], ["CS_VAR-COUNT", ">= 10", "LS_VAR-COUNT"]]);
+
+  const calls = [];
+  context.debug = async (command, args) => { calls.push([command, args.name, args.condition]); return { id: args.name }; };
+  context.picture = { stopped: { frames: [{ program: "ZREP", unit: "X" }] } };
+  await vm.runInContext("armWatches()", context);
+  assert.deepEqual(calls, [["watchpointAdd", "LS_VAR-COUNT", "LS_VAR-COUNT >= 10"], ["watchpointAdd", "CS_VAR-COUNT", "CS_VAR-COUNT >= 10"]]);
+  await vm.runInContext("armWatches()", context);
+  assert.equal(calls.length, 2, "not tried again in the same routine");
+});
+
+test("a watch condition is split into the listed comparison and its value, and put together again", () => {
+  const context = vm.createContext({});
+  vm.runInContext(part("var WATCH_OPS=", "function watchCell(cell,w,key){"), context);
+  for (const [when, op, text] of [["", "", ""], [">= 10", ">=", "10"], ["= 'DONE'", "=", "DONE"], ["<> '001'", "<>", "'001'"], ["= 'it''s'", "=", "it's"], ["= ''", "=", "''"]]) {
+    const parts = vm.runInContext(`watchParts(${JSON.stringify(when)})`, context);
+    assert.deepEqual([parts.op, parts.text], [op, text]);
+    if (op) assert.equal(op + " " + vm.runInContext(`watchLiteral(${JSON.stringify(text)})`, context), when);
+  }
+  assert.equal(vm.runInContext('watchParts("> 5 AND X = 1").other', context), true);
+});
+
+test("a variable watched from a menu takes the condition of its window, not the field at the top", async () => {
+  const nodes = { watchwhen: { value: ">= 10" } };
+  const context = vm.createContext({ setTimeout() {}, INITIAL: {}, picture: {}, $: id => nodes[id] || (nodes[id] = {}), window: {}, notice() {}, failed: error => { throw error; },
+    showWatch() {}, drawWatchpoints() {}, readWatched() {}, watchReady: () => false, saveWatch() {} });
+  vm.runInContext(part("var WATCH_NAME=", "/* Where a recorded stop stands"), context);
+  await vm.runInContext('addWatchpoint("ls_a-b","> 5")', context);
+  await vm.runInContext('addWatchpoint("lv_c","")', context);
+  await vm.runInContext('addWatchpoint("lv_d")', context);
+  assert.deepEqual(JSON.parse(vm.runInContext("JSON.stringify(watchRows.map(r=>[r.name,r.when]))", context)),
+    [["LS_A-B", "> 5"], ["LV_C", ""], ["LV_D", ">= 10"]]);
+});
+
+test("a changed watch condition replaces the watchpoints of the variable and of its other names", async () => {
+  const calls = [], rows = [{ name: "LS_R-AMOUNT", when: "", id: "1", follow: true }, { name: "CS_R-AMOUNT", when: "", id: "2", from: "LS_R-AMOUNT" }, { name: "LV_X", when: "", id: "3" }];
+  const context = vm.createContext({ watchRows: rows, watchHits: [], picture: { stopped: {}, watchpoints: [{ id: "1" }, { id: "2" }, { id: "3" }] },
+    debug: async (command, args) => { calls.push([command, args.id]); }, saveWatch() {}, drawWatchHits() {}, drawWatchpoints() {}, notice() {},
+    refresh: async () => {}, armWatches: async again => { calls.push(["arm", again]); } });
+  vm.runInContext(line("watchPlace") + part("function changeWatch(w,when){", "function unwatch(rows){"), context);
+  await vm.runInContext('changeWatch(watchRows[0],">= 10")', context);
+  assert.deepEqual(calls, [["watchpointRemove", "1"], ["watchpointRemove", "2"], ["arm", true]]);
+  assert.deepEqual(rows.map(r => [r.when, r.id]), [[">= 10", undefined], [">= 10", undefined], ["", "3"]]);
+  await vm.runInContext('changeWatch(watchRows[1],"= 5")', context);
+  assert.deepEqual(rows.map(r => r.when), [">= 10", "= 5", ""]);
+});
+
+test("a watch is set in the transpiler before its run, in SAP only at a stop", async () => {
+  const calls = [];
+  for (const local of [true, false]) {
+    const context = vm.createContext({ INITIAL: { local }, picture: {}, series: null, watchList() {}, drawWatchpoints() {}, refresh: async () => {},
+      watchRows: [{ name: "LV_X", when: "> 0" }], setWatch: async row => { calls.push([local, row.name]); } });
+    vm.runInContext(part("function watchReady(){", "/* Watch Follow: the other names"), context);
+    await vm.runInContext("armWatches(true)", context);
+  }
+  assert.deepEqual(calls, [[true, "LV_X"]]);
+});
+
+test("a followed variable shows its value under the name it has at the stop", () => {
+  const list = [{ name: "LS_RESULT-AMOUNT", when: "> 10", follow: true }, { name: "LS_CONTEXT-AMOUNT", when: "> 10", from: "LS_RESULT-AMOUNT" },
+    { name: "CS_CONTEXT-AMOUNT", when: "> 10", from: "LS_RESULT-AMOUNT" }];
+  const vars = (name, amount) => [{ name: "Locals", children: [{ name, value: { amount } }] }], at = (owner, depth) => ({ cur: { owner, name: "M" }, stack: Array(depth).fill({}) });
+  const context = vm.createContext({ INITIAL: { local: true }, picture: {}, replayAt: null, list, flow: { timeline: [
+    { ...at("ZREP", 1), vars: vars("ls_result", "0") }, { ...at("ZCL_A", 2), vars: vars("ls_context", "0") },
+    { ...at("ZCL_B", 3), vars: vars("cs_context", "0") }, { ...at("ZCL_B", 3), vars: vars("cs_context", "8370,648") },
+    { ...at("ZCL_B", 3), vars: [] }, { ...at("ZREP", 1), vars: vars("ls_result", "8370,648") }] } });
+  vm.runInContext(line("watchText") + part("function watchSeen(w){", "/* The watched values at a live stop") + part("/* ---------- the record's changes", "function drawWatchHits"), context);
+  const now = (row, stop) => { context.replayAt = stop; const n = vm.runInContext(`watchNow(list[${row}],list)`, context); return [n.name, n.value, n.reached]; };
+  assert.deepEqual(now(0, 3), ["CS_CONTEXT-AMOUNT", "8370,648", true]);
+  assert.deepEqual(now(0, 4), ["CS_CONTEXT-AMOUNT", "8370,648", false]);
+  assert.deepEqual(now(1, 3), ["LS_CONTEXT-AMOUNT", "", false]);
+  assert.deepEqual(now(0, 5), ["LS_RESULT-AMOUNT", "8370,648", true]);
+});
+
+test("the watch window finds where the record changed a watched variable", () => {
+  const cur = name => ({ owner: "ZCL_A", name }), vars = value => [{ name: "Locals", children: [{ name: "LS_R", value: { AMOUNT: value } }] }];
+  const context = vm.createContext({ flow: { timeline: [
+    { cur: cur("RUN"), stack: [{}], vars: vars("5") },
+    { cur: cur("OTHER"), stack: [{}, {}], vars: vars("99") },
+    { cur: cur("RUN"), stack: [{}], vars: vars("5") },
+    { cur: cur("RUN"), stack: [{}], vars: vars("12-") }] } });
+  vm.runInContext(part("/* ---------- the record's changes", "function drawWatchHits"), context);
+  vm.runInContext('function watchText(v){return String(v);}', context);
+  const changes = vm.runInContext('recordedChanges("LS_R-AMOUNT")', context);
+  assert.deepEqual(Array.from(changes, c => [c.stop, c.value]), [[0, "5"], [1, "99"], [3, "12-"]]);
+  const reached = (value, when) => vm.runInContext(`watchReached(${JSON.stringify(value)},${JSON.stringify(when)})`, context);
+  context.watchList = () => [{ name: "LS_R-AMOUNT", when: "> 50" }];
+  assert.equal(vm.runInContext("watchStop(0)", context), 1);
+  assert.equal(vm.runInContext("watchStop(1)", context), null);
+  const step = (owner, depth, name, value) => ({ cur: { owner, name: "M" }, stack: Array(depth).fill({}), vars: [{ name: "Locals", children: [{ name, value }] }] });
+  context.flow = { timeline: [step("ZCL_A", 1, "LS_C", "0"), step("ZCL_B", 2, "CS_C", "0"), step("ZCL_B", 2, "CS_C", "50"), step("ZCL_A", 1, "LS_C", "50"), step("ZCL_B", 2, "CS_C", "60")] };
+  context.watchList = () => [{ name: "LS_C", when: "> 10", follow: true }, { name: "CS_C", when: "> 10", from: "LS_C" }];
+  assert.deepEqual([0, 2, 4].map(from => vm.runInContext(`watchStop(${from})`, context)), [2, 4, null], "a value stops once under its names");
+  assert.equal(reached("12-", "< 0"), true);
+  assert.equal(reached("11302,0036", "> 10"), true);
+  assert.equal(reached("", "= 0"), false);
+  assert.equal(reached("DONE", "= 'DONE'"), true);
 });
 
 test("a value is followed from the row's menu, not by a click on it", () => {
   const nodes = {}, listeners = {}, chosen = [];
   const node = id => nodes[id] || (nodes[id] = { id, style: {}, classList: { on: false, add() { this.on = true; }, remove() { this.on = false; } } });
-  const context = vm.createContext({ failed() {}, $: node, window: { innerWidth: 800, innerHeight: 600 },
+  const context = vm.createContext({ setTimeout() {}, failed() {}, $: node, window: { innerWidth: 800, innerHeight: 600 },
     document: { addEventListener: (type, fn) => { listeners[type] = fn; } }, chosenValue: null, followed: [], replayAt: null, flow: {},
     follow: name => { chosen.push(context.followed.includes(name) ? "" : name); } });
   vm.runInContext(part("var menuFor=", "function chooseValue(name){"), context);
@@ -559,31 +656,61 @@ test("a call draws the routine's statements under the calling statement, in the 
   assert.deepEqual([link("ZCL_X", "ZCL_Y"), link("ZREP", "ZCL_X")], [true, true]);
 });
 
-test("the stack and the variables open when the program stops and close when it does not stand; the breakpoints show when there are any", () => {
-  const on = { stacksec: true, bpsec: false, varsec: true };
-  const stackButton = { style: {} }, logButton = { style: {} };
-  const context = vm.createContext({ steplog: { rows: [] }, document: { querySelectorAll: selector => [/stacksec/.test(selector) ? stackButton : logButton] }, paneOn: id => !!on[id], setPane: (id, value) => { on[id] = value; }, staticVars: null, autoVariables: () => { context.read = (context.read || 0) + 1; } });
-  vm.runInContext(part("var autoStopped=null", "function apply(p){"), context);
+test("the place is one line: the program, the routines called from it, the line; what started the object is left out", () => {
+  const element = () => { const e = { children: [], hidden: false, attributes: {}, appendChild(c) { e.children.push(c); }, getAttribute: name => e.attributes[name], set textContent(v) { e.text = v; e.children = []; }, get textContent() { return e.text; } }; return e; };
+  const nodes = {}, $ = id => nodes[id] || (nodes[id] = element());
+  const context = vm.createContext({ $, document: { createElement: element }, INITIAL: { local: true }, picture: { system: "Transpiler" },
+    poolName: program => String(program || "").replace(/=+C[PIOU]$/i, ""), shownDepth: frames => frames.length - (context.below || 0) });
+  vm.runInContext(part("function drawPath(frames){", "function drawStack(recorded){"), context);
+  const path = frames => { context.frames = frames; vm.runInContext("drawPath(frames)", context); return nodes.path.children.map(c => c.text).join(" > "); };
+  const frames = [{ program: "ZCL_PRICE_ROAD", unit: "ZIF_PRICING~CALCULATE_BASE", line: 21 }, { program: "ZCL_FACADE", unit: "RUN", line: 9 }, { program: "ZLAB", unit: "START-OF-SELECTION", line: 3 }];
+  assert.equal(path(frames), "ZLAB > RUN > CALCULATE_BASE : 21");
+  assert.deepEqual([nodes.title.hidden, nodes.stackopen.hidden, nodes.stackopen.text, nodes.stacksec.hidden], [true, false, "Stack 3 \u25be", true]);
+  nodes.stackopen.attributes["aria-expanded"] = "true"; path(frames);
+  assert.equal(nodes.stacksec.hidden, false, "the table stays open over the stops");
+  assert.equal(path([{ program: "ZCL_A====CP", unit: "RUN", line: 4 }]), "ZCL_A > RUN : 4", "a class names its method at the bottom too");
+  assert.equal(path([{ program: "ZLAB", unit: "START-OF-SELECTION", line: 3 }]), "ZLAB : 3");
+  context.INITIAL = {}; context.picture.system = "A4H"; context.below = 1;
+  assert.equal(path([{ program: "SAPLZFG", unit: "Z_FM", line: 2 }, { program: "SAPLSEUJ", unit: "TEST", line: 1 }]), "A4H > SAPLZFG > Z_FM : 2", "SAP: its system, without the test frame below");
+  assert.equal(path(null), "");
+  assert.deepEqual([nodes.title.hidden, nodes.stackopen.hidden, nodes.stacksec.hidden], [false, true, true], "no stack: the title, no button and no table");
+});
+
+test("the flow is drawn while its tab is shown; behind another tab it waits for the tab to open", () => {
+  let shown = false, drawn = 0;
+  const context = vm.createContext({ paneOn: () => shown, renderFlow: async () => { drawn++; }, failed() {} });
+  vm.runInContext(part("var flowBusy=false", "function renderFlow(){"), context);
+  vm.runInContext("showFlow()", context);
+  assert.deepEqual([drawn, vm.runInContext("flowStale", context)], [0, true]);
+  shown = true;
+  vm.runInContext("showFlow()", context);
+  assert.deepEqual([drawn, vm.runInContext("flowStale", context)], [1, false]);
+});
+
+test("the tab follows the program: the breakpoints before anything has run, the variables at a stop, and the reader's own choice in between", () => {
+  let shown = "varsec"; const offered = {};
+  const context = vm.createContext({ steplog: { rows: [] }, flow: {}, tabChosen: false, staticVars: null, paneOn: id => id === shown, setPane: id => { shown = id; },
+    offerTab: (id, on) => { offered[id] = on; }, autoVariables: () => { context.read = (context.read || 0) + 1; } });
+  vm.runInContext(part("var autoStopped=null", "function syncRunOnly(p){"), context);
   const apply = p => vm.runInContext("autoPanes(" + JSON.stringify(p) + ")", context);
-  apply({ stopped: null, breakpoints: [{ id: 1 }] });
-  assert.deepEqual([on.stacksec, on.bpsec], [false, true], "listening: no stack, the points shown");
-  assert.equal(stackButton.style.display, "none", "and no switch for the stack before the program stops");
-  assert.equal(logButton.style.display, "none", "nor for the log before anything has run");
-  on.bpsec = false;
-  apply({ stopped: null, breakpoints: [{ id: 1 }] });
-  assert.equal(on.bpsec, false, "a pane the reader closed stays closed");
-  apply({ stopped: { frames: [] }, breakpoints: [{ id: 1 }] });
-  assert.deepEqual([on.stacksec, on.varsec], [true, true], "stopped: they open");
-  assert.equal(stackButton.style.display, "", "and the switch for the stack is there");
-  assert.equal(logButton.style.display, "", "and for the log");
   apply({ stopped: null, breakpoints: [] });
-  assert.deepEqual([on.stacksec, on.varsec], [false, false]);
-  assert.equal(stackButton.style.display, "none", "the run is over: no stack");
-  context.steplog.rows.push({});
+  assert.deepEqual([shown, offered.logsec, context.read], ["varsec", false, 1], "nothing yet: the variables declared, and no log before anything has run");
+  apply({ stopped: null, breakpoints: [{ id: 1 }] });
+  assert.equal(shown, "bpsec", "the first point set while listening shows the breakpoints");
+  shown = "varsec"; context.tabChosen = true;
   apply({ stopped: null, breakpoints: [] });
-  assert.equal(logButton.style.display, "", "but the log of the run stays");
   apply({ stopped: null, breakpoints: [{ id: 2 }] });
-  assert.equal(on.bpsec, true, "the first point set while listening shows the section");
+  assert.equal(shown, "varsec", "the tab the reader chose stays");
+  shown = "bpsec";
+  apply({ stopped: { frames: [] }, breakpoints: [{ id: 1 }] });
+  assert.deepEqual([shown, context.tabChosen, offered.logsec], ["varsec", false, true], "stopped: the variables, whatever was chosen before, and the log");
+  shown = "flowpane";
+  apply({ stopped: null, breakpoints: [{ id: 1 }] });
+  apply({ stopped: { frames: [] }, breakpoints: [{ id: 1 }] });
+  assert.equal(shown, "flowpane", "the flow is not left by itself");
+  shown = "outsec"; context.steplog.rows.push({});
+  apply({ stopped: null, breakpoints: [{ id: 1 }] });
+  assert.deepEqual([shown, offered.logsec], ["outsec", true], "the run is over: its list and its log stay");
 });
 
 test("a routine no call of the flow reaches is not drawn under the program, and the notice says so", () => {
@@ -642,7 +769,7 @@ test("a variable of a structure type opens to its components before the run, and
     return el;
   };
   const on = { classList: { contains: () => true } }, box = element("div");
-  const context = vm.createContext({ staticVars: { object_name: "ZREP", name: "", scope: "", params: [], locals: [], globals: [{ name: "ls_result", type: "zif=>ty",
+  const context = vm.createContext({ watchOnDoubleClick() {}, staticVars: { object_name: "ZREP", name: "", scope: "", params: [], locals: [], globals: [{ name: "ls_result", type: "zif=>ty",
       components: [{ name: "shipment_id", type: "char10" }, { name: "amount", type: "decfloat34" }] }, { name: "lv_scenario", type: "" }] }, staticOpen: {}, chosenValue: null,
     $: id => id === "filter" ? { value: "" } : on, document: { createElement: element, createTextNode: text => ({ tag: "#text", text }) },
     openValueMenu: (path) => { context.menu = path; }, drawVars: () => { context.redrawn = true; } });
@@ -692,15 +819,86 @@ test("the variables before the run follow the reader's place: a routine shows it
   assert.equal(asked.length, before);
 });
 
-test("SYST and Initials are offered only while the program is stopped", () => {
+test("SYST and Initials are offered only while the program is stopped, Initials at a recorded stop too", () => {
   const shown = { syst: { style: {} }, initials: { style: {} } };
-  const context = vm.createContext({ picture: { stopped: null }, INITIAL: {}, $: id => shown[id] });
+  const context = vm.createContext({ picture: { stopped: null }, INITIAL: {}, $: id => shown[id], replayAt: null, stops: () => 3 });
   vm.runInContext(part("function syncVarSwitches(){", "function drawVars(){"), context);
   vm.runInContext("syncVarSwitches()", context);
   assert.deepEqual([shown.syst.style.display, shown.initials.style.display], ["none", "none"], "no values yet: no switches for them");
   context.picture.stopped = { frames: [] };
   vm.runInContext("syncVarSwitches()", context);
   assert.deepEqual([shown.syst.style.display, shown.initials.style.display], ["", ""], "stopped: both are there");
+  context.picture.stopped = null; context.replayAt = 1;
+  vm.runInContext("syncVarSwitches()", context);
+  assert.deepEqual([shown.syst.style.display, shown.initials.style.display], ["none", ""], "a recorded stop: its values, of which SY is none");
+});
+
+/* What Variables shows at a recorded stop: a line per heading and per variable. */
+function recordedList(timeline, at, { filter = "", on = [], local = true } = {}) {
+  const lines = [], element = () => ({ children: [], appendChild(child) { this.children.push(child); if (child.colSpan) lines.push(child); }, set textContent(text) { this.text = text; }, get textContent() { return this.text; } });
+  const context = vm.createContext({ document: { createElement: element }, INITIAL: { local }, flow: { timeline }, groupOn: () => true,
+    $: id => id === "filter" ? { value: filter } : id === "vars" ? element() : { classList: { contains: () => on.includes(id) } },
+    drawRecordedTree: (table, name) => lines.push({ text: "  " + name }) });
+  vm.runInContext(part("function initial(v){", "/* Which switch a group of SAP's answers to") + part("/* Whether a recorded value is initial", "/* One stop into the record, once"), context);
+  vm.runInContext("drawRecordedVars(" + at + ")", context);
+  return lines.map(entry => entry.text);
+}
+
+test("Filter and Initials thin the variables of a recorded stop as they do a live one's", () => {
+  const cur = { owner: "ZREP", name: "RUN" };
+  const timeline = [{ cur, stack: [1], vars: [{ name: "Locals", children: [{ name: "lv_sum", value: 5 }, { name: "lv_zero", value: 0 }, { name: "lv_text", value: "" },
+    { name: "lv_null", value: null }, { name: "lv_date", value: "00000000" }, { name: "lt_empty", value: [] }, { name: "lt_rows", value: [1] }, { name: "ls_x", value: { a: 0 } }] },
+    { name: "SY", children: [{ name: "SY-SUBRC", value: 0 }] }] }];
+  assert.deepEqual(recordedList(timeline, 0, { on: ["initials", "syst"] }).length, 11, "Initials on: every variable, and its groups");
+  assert.deepEqual(recordedList(timeline, 0, { on: ["syst"] }),
+    ["Locals \u00b7 read at this stop", "  lv_sum", "  lt_rows", "  ls_x", "SY \u00b7 read at this stop", "  SY-SUBRC"], "off: the filled ones, and SY whole");
+  assert.deepEqual(recordedList(timeline, 0, { filter: " Lt_ ", on: ["initials"] }), ["Locals \u00b7 read at this stop", "  lt_empty", "  lt_rows"]);
+  const sap = [{ cur, stack: [1], varsDelta: true, vars: [{ name: "Locals", children: [{ name: "LV_A", value: "0", meta: "simple" }, { name: "LT_0", value: "<table, 0 rows>", meta: "table", lines: 0 },
+    { name: "LT_2", value: "<table, 2 rows>", meta: "table", lines: 2 }, { name: "LT_OLD", value: "<table, 2 rows>", meta: "table" }, { name: "LO_A", value: "<objectref>", meta: "objectref" }] }] }];
+  assert.deepEqual(recordedList(sap, 0, { local: false }), ["Locals \u00b7 read at this stop", "  LT_2", "  LT_OLD", "  LO_A"], "a SAP record: by the kind and the row count it kept");
+  const watched = [{ cur, stack: [1], watch: { read: [{ name: "LV_A" }, { name: "LV_B" }] } }];
+  assert.equal(recordedList(watched, 0, { filter: "LV_B" }).length, 1, "the watched values too");
+});
+
+test("a recorded stop says at which stop its values were read: this one, or the last one read in the routine", () => {
+  const cur = { owner: "ZREP", name: "RUN" }, vars = [{ name: "Locals", children: [{ name: "lv_a", value: "1" }] }];
+  const timeline = [{ cur, stack: [1], vars, varsDelta: true }, { cur: { owner: "ZCL_A", name: "GO" }, stack: [1, 2], vars, varsDelta: true }, { cur, stack: [1] }, { cur, stack: [1], vars: [], varsDelta: true }];
+  const heading = at => recordedList(timeline, at, { local: false })[0];
+  assert.deepEqual([0, 1, 2, 3].map(heading), ["Locals \u00b7 read at this stop", "Locals \u00b7 read at this stop", "Locals \u00b7 as read at stop 1", "Locals \u00b7 read at this stop"]);
+});
+
+test("a breakpoint set while the player stands at a recorded stop leaves that stop's stack; a program that moved shows its own", () => {
+  const drawn = [], timeline = [{ stack: ["past"] }, { stack: ["last"] }], none = () => {};
+  const context = vm.createContext({ flow: { timeline }, replayAt: 0, series: null, picture: { ended: 0, stopped: { at: "ZREP:5", frames: [] } }, INITIAL: {}, variablesStarted: true, lastEnded: 0, stopKey: "ZREP:5|", current: {}, previous: {}, lastStep: null, scopes: null,
+    recording: () => false, currentFrame: () => null, drawStack: stack => drawn.push(stack ? stack[0] : "live"), syncRunOnly: none, autoPanes: none, publishDebugContext: none, drawBreakpoints: none, drawWatchpoints: none, drawButtons: none, markSource: none,
+    drawVars: none, show: () => Promise.resolve(), loadScopes: none, refreshGrids: none, armWatches: none, readWatched: none, endedNotice: none, failed: none });
+  vm.runInContext(line("recordedStack") + line("samePlace") + part("function apply(p){", "/* ---------- reading again only what a statement named"), context);
+  const apply = p => vm.runInContext("apply(" + JSON.stringify(p) + ")", context);
+  const at = (place, ended = 0) => ({ ended, stopped: place ? { at: place, frames: [] } : null, breakpoints: [] });
+  apply(at("ZREP:5"));
+  assert.deepEqual(drawn, ["past"], "the program stands where it stood");
+  context.currentFrame = () => ({ n: 0, label: "ZREP:6", url: "u", line: 6 });
+  apply(at("ZREP:6"));
+  vm.runInContext("apply(picture)", context);
+  context.series = {}; apply(at("ZREP:6")); context.series = null;
+  assert.deepEqual(drawn.slice(1), ["live", "live", "live"], "it moved, a run is over, a run is going");
+  apply(at(null, 1));
+  apply(at(null, 1));
+  assert.deepEqual(drawn.slice(4), ["live", "past"], "ended: the record is all there is");
+  context.replayAt = null; apply(at(null, 1));
+  assert.equal(drawn[6], "live", "the player does not stand at a recorded stop");
+});
+
+test("a transpiler run's stack says what each routine is, as its record does", () => {
+  const context = vm.createContext({ INITIAL: { name: "ZREP" }, flow: { timeline: [] } });
+  vm.runInContext(part("function localPush(trace){", '$("run").onclick=function(){'), context);
+  context.trace = [{ owner: "ZCL_A", routine: "CONSTRUCTOR", file: "a", line: 3, changed: {}, stack: [{ owner: "ZCL_A", unit: "CONSTRUCTOR_", kind: "METHOD" },
+    { owner: "ZREP", unit: "SUB", kind: "FORM" }, { owner: "ZREP", unit: "ZREP", kind: "EVENT" }] },
+    { owner: "ZREP", routine: "SUB", file: "z", line: 9, changed: {}, stack: [{ owner: "ZREP", unit: "SUB" }, { owner: "ZREP", unit: "ZREP" }] }];
+  vm.runInContext("localPush(trace)", context);
+  const stack = at => context.flow.timeline[at].stack.map(f => [f.unitType, f.unit, f.label].join("/"));
+  assert.deepEqual(Array.from(stack(0)), ["METHOD/CONSTRUCTOR/METHOD CONSTRUCTOR", "FORM/SUB/FORM SUB", "EVENT/ZREP/EVENT ZREP"]);
+  assert.deepEqual(Array.from(stack(1)), ["/SUB/SUB", "/ZREP/ZREP"], "a run recorded before the types were says none");
 });
 
 test("a path ends at the statement of its end point: nothing after it is drawn, and what it calls is not", () => {
@@ -721,19 +919,22 @@ test("a path ends at the statement of its end point: nothing after it is drawn, 
   assert.ok(!context.noticed, "and no notice of routines that are not drawn: a path leaves them out on purpose");
 });
 
-test("the variables section is opened for the first answer of a state, not again once the reader has closed it", async () => {
+test("the breakpoints give way to the declared variables, not when the reader has chosen them or another tab is shown", async () => {
   const opened = [];
+  let shown = "bpsec";
   const toggle = { classList: { toggle() {}, add() {}, contains: () => true } };
-  const context = vm.createContext({ staticVars: null, picture: { stopped: null }, series: null, object: { name: "ZREP", type: "PROG" }, readerClosed: {},
+  const context = vm.createContext({ staticVars: null, picture: { stopped: null }, series: null, object: { name: "ZREP", type: "PROG" },
     askOrigin: () => Promise.resolve({ object_name: "ZREP", object_type: "PROG", name: "", scope: "", params: [], locals: [], globals: [] }), $: () => toggle,
-    paneOn: () => false, setPane: (id, on) => { opened.push(id + ":" + on); }, notice: () => {}, drawVars: () => {}, window: {} });
+    paneOn: id => id === shown, setPane: id => { opened.push(id); }, notice: () => {}, drawVars: () => {}, window: {} });
   vm.runInContext(page.slice(page.indexOf("var staticVars=null,staticOpen"), page.indexOf("function drawStaticVars(box){")), context);
-  await vm.runInContext("askVariables({object_name:'ZREP',object_type:'PROG'})", context);
-  assert.deepEqual(opened, ["varsec:true"], "the first answer opens it");
-  opened.length = 0;
-  context.readerClosed = { varsec: true };
-  await vm.runInContext("askVariables({object_name:'ZREP',object_type:'PROG',line:5})", context);
-  assert.deepEqual(opened, [], "a section the reader closed stays closed: a click on a method does not bring it back");
+  const ask = () => vm.runInContext("askVariables({object_name:'ZREP',object_type:'PROG'})", context);
+  await ask();
+  assert.deepEqual(opened, ["varsec"], "the answer opens them");
+  shown = "flowpane";
+  await ask();
+  shown = "bpsec"; context.tabChosen = true;
+  await ask();
+  assert.deepEqual(opened, ["varsec"], "a click on a method does not take the reader from the flow or from the breakpoints they chose");
 });
 
 test("the chat is given what the window shows in two labelled parts: what ran, within the depth, and what the analysis says can happen", () => {

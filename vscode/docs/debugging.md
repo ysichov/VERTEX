@@ -11,16 +11,24 @@ The debugger sets breakpoints and holds a listener. It never changes a variable,
 over code and never writes source or data.
 At a stopped SAP session, `debug_watchpoint` adds a real ADT watchpoint for a variable;
 Continue stops when SAP reports a change. The agent can list and remove watchpoints.
-In VERTEX Smart Debugger 0.9.15, enter a name beside Variables or right-click a variable and choose Watch.
+In VERTEX Smart Debugger, the watched variables stand first in **Variables**, under **Watch**. Double-click
+a variable to watch it and again to stop, or choose **+ add**, enter its name and press Enter. Each row shows the variable, its condition, and its value with the state; the row of a watch that has been reached is highlighted.
+**Search** lists the recorded stops where a watched variable changed and its condition holds; click one to go to that stop.
+In SAP, watches not set yet are set when the program stops; a transpiler run stops at them from its start. **Clear** removes all of them.
 Without a condition, the same control stops SAP or a live transpiler run on any change;
 a recorded transpiler run can also continue to its next recorded change. The optional
 **When** field accepts a comparison of the new value such as `>= 10` or `= 'DONE'`.
-The program stops only when that comparison holds. **Watch Follow** uses the
-existing value analysis to watch the names it follows through assignments and calls,
+The program stops only when that comparison holds. To change the condition of a watched variable, click it: choose the comparison from the list and enter the value beside it; text needs no quotes. The value shown is the current one; with Watch Follow, the value under the name it has in the routine shown. The eye beside a watched variable is **Watch Follow**: it
+uses the value analysis, also before a run, to watch the other names the same value has in copies and calls,
 including renamed parameters such as `LS_VAR-COUNT` and `CS_VAR-COUNT` when the analysis
-connects them. The same When comparison is applied to every name. Each watchpoint is
-listed separately and can be removed. The local transpiler supports numeric and quoted
+connects them. They are folded under the variable: the arrow beside it shows them, in another colour; values it is only calculated from are not. The same When comparison is applied to every name. The transpiler stops once for each new value, not again as another name takes it over; SAP stops at every name. The local transpiler supports numeric and quoted
 text comparisons; SAP evaluates the corresponding ABAP condition through ADT.
+
+In VS Code, hover a variable in the source the debugger stands in to see its value at that step. A structure shows its
+components and a table its first rows. Only the routine the program stands in shows values.
+While the debugger stands at a step, **Show Values in Lines** in the editor's context menu also writes them beside the
+code: each variable that holds a single value, at the end of its line. **Hide Values in Lines** switches them off; the choice is remembered.
+To watch a variable, right-click it in the source and choose **Watch Variable...**, or in Variables choose **Watch**: a window asks for its condition.
 
 ## Before you start
 
@@ -245,13 +253,13 @@ it the dump is still reported and the section says why it cannot point anywhere.
 
 **Detach** continues the program and stops listening, so nothing of VERTEX's will hear how it
 ended. It takes one look at ST22 a moment after letting go, and **Check ST22** in the Dump
-section asks again whenever you want; the chat asks the same question with `debug_dumps`.
+tab asks again whenever you want; the chat asks the same question with `debug_dumps`.
 Nothing polls in the background for a program that is no longer being debugged.
 
-In VERTEX Smart Debugger the dump has a section of its own, beside Stack, Breakpoints and Variables.
+In VERTEX Smart Debugger the dump has a tab of its own, **Dump**, shown once there is a dump; **Dump** in the **⋯** menu opens it before that.
 It opens by itself when a run dies, names the runtime error and what SAP said about it, and
-**Open ST22** takes you to SAP where that dump is the first entry. The header line above the
-source says the run did not finish and points at the section.
+**Open ST22** takes you to SAP where that dump is the first entry. A line under the
+tabs says the run did not finish and points at Dump.
 
 The player shows the record as **Classes** or **Methods**. A separate **Logic** toggle opens the same Diagram as Tools, embedded in VERTEX Smart Debugger and linked to the active source editor. Turning it off restores the call graph, including its zoom and scroll position.
 
@@ -352,7 +360,7 @@ values are shown without trailing zeros. Values come from Steps & values (a tran
 tree comes from the statements that ran - the last one that wrote each value - without values. In a SAP record a
 structure's components are read one level down for this.
 
-**A new window starts clean.** Opening VERTEX Smart Debugger again, or **Clear** in its title bar, drops the record, a paused transpiler run, the analysed
+**A new window starts clean.** Opening VERTEX Smart Debugger again, or **Clear** in its **⋯** menu, drops the record, a paused transpiler run, the analysed
 path and the values of an earlier local debug session; a live SAP debug session and the breakpoints stay.
 
 **Show from here.** Right-click a node or a routine frame of the diagram for *Show from here*, *Expand this
@@ -393,20 +401,21 @@ it - `LS_ORDER`, `GS_INVOICE-ITEMS`, `ME->MV_RATE`.
 **VERTEX Smart Debugger** is the right-hand panel beside the source tab (programs, classes and function modules); it shows the same
 debugger the assistant drives - one session, not a second one:
 
-**Save log** on the replay bar keeps a SAP recording as a local file. The bug icon in the panel's title opens **SAP & Transpiler Logs**: open a recording for offline replay, rename or delete it. The assistant can cite a recording's steps as evidence, and a citation opens that step. Recordings are kept in extension storage, or in `vertex.debug.runPath`.
+**Save session** in the **⋯** menu keeps a SAP recording as a local file. The bug icon in the panel's title opens **SAP & Transpiler Logs**: open a recording for offline replay, rename or delete it. The assistant can cite a recording's steps as evidence, and a citation opens that step. Recordings are kept in extension storage, or in `vertex.debug.runPath`.
 
 - **The source stays in the editor.** The panel opens beside the source tab and draws no copy
   of it; the lines are those of the active version, which is what the program runs. Breakpoints the assistant set appear
   here, and those set here are the assistant's too.
 - **Where the program stands.** At a stop the editor marks the current line and follows it,
   also into another include. **Single Step** (F5), **Execute** (F6),
-  **Return** (F7) and **Continue** (F8) step, named and drawn as in the classic debugger; a click on a stack level shows that level and its
+  **Return** (F7) and **Continue** (F8) step, drawn as in the classic debugger and marked with their keys. The line below shows the calls the
+  program went through and the line it stands at; **Stack** at its end opens the whole table, and a click on a level there shows that level and its
   variables.
 - **Every variable at once**, grouped as SAP groups them; parameters and locals are headed by
   the form, method or event they belong to. Structures and objects unfold in place (object
-  attributes marked public, protected or private); **Initials** shows the variables with an
+  attributes marked public, protected or private); in the **Show** menu, **Initials** shows the variables with an
   initial value and **SYST** the system fields `SY`, both hidden by default; **Filter** narrows
-  by name. A value that changed since the previous stop is marked. **Right-click** a variable and
+  by name. Filter and Initials apply at recorded stops too; a transpiler run starts with Initials on. A value that changed since the previous stop is marked. **Right-click** a variable and
   choose **Follow … in the analysis** to make it the value that BSE and **Points** are about; a plain click
   only selects or unfolds, so a value is never followed by accident. At a stop of a recorded run - the player moved
   to it, in SAP or in the transpiler - the values recorded there are right-clicked the same way, and the menu adds
@@ -415,12 +424,12 @@ debugger the assistant drives - one session, not a second one:
   run again. Choose another value and ask again as often as needed. A type SAP names only
   `\TYPE=%_T...` is shown as the source declares it - `p LENGTH 8 DECIMALS 2` - or, with no
   declaration, as SAP's technical type.
-- **What is read, and when.** **Globals**, **Locals** and **Params** switch a group's reading
+- **What is read, and when.** **Globals**, **Locals** and **Params** in the **Show** menu switch a group's reading
   on or off: a group switched off is not asked of SAP at all. ADT does not say what a step
   changed, so after a step over a plain statement only the variables it names are read again
   (the header says which); after a call, a step out of the routine or a Continue, every group
   switched on is read.
-- **Visual.** With **Visual** on, Continue (F8) runs as a string of F5 steps: the current line
+- **Visual.** With **Visual** on (in the **⋯** menu), Continue (F8) runs as a string of F5 steps: the current line
   moves through the source as the program goes (switch Visual off during the run and the editor stays put until it stops; on again, it follows from the next step), no variable is read on the way, and it stops at a
   stop breakpoint, on **Pause**, or when the programs it began in are no longer on the stack -
   the program is over and F5 would go on into SAP's own code. Each step gets the stack after it
@@ -428,7 +437,7 @@ debugger the assistant drives - one session, not a second one:
   Loops are stepped through. With **Z only** on (the default), a step that goes from Z/Y code
   into SAP's own is followed by F7 at once: the call runs to its end and the run goes on in your
   code - as F6 on that call, Z code called from inside it (a BAdI, an exit) passed with it. The
-  statistics show the steps, the time per step, and
+  statistics, in the heading of **Log**, show the steps, the time per step, and
   SAP's step and stack requests apart. Beside it: the steps, the time, and the time per
   step - of the whole step and of SAP's step request alone. At its end, *ms per step* splits a
   step's time: SAP's step (with the stack after it, when the step reads it), the rest of the
@@ -437,19 +446,19 @@ debugger the assistant drives - one session, not a second one:
   them. The variables are read once, when it
   stops. A log breakpoint met on the way is still recorded.
 - **Diagram.** A run records which routine calls which - the program's real flow. When the run
-  stops, **Diagram** shows it as a Mermaid chart: **Classes** (classes and
+  stops, the **Flow** tab shows it as a Mermaid chart: **Classes** (classes and
   programs, with the number of calls between them) or **Methods** (every routine, grouped by
   its class) - kept across Continue until the program ends or Detach or Exit program is pressed -
   zoomed with −, +, Fit or Ctrl + wheel, and shown on the whole window with ⤢ (Esc
   goes back). SAP's own code appears as one node for what was called. The chart runs top-down,
   the caller above its callees; SAP standard is dashed grey, and the number on an arrow is how
-  many times that call was made. The chart sits in the right column under Variables; with Visual
-  on it is redrawn during the run, each time the stack changes. The block running now is filled
+  many times that call was made. With Visual
+  on it is redrawn during the run while its tab is shown, each time the stack changes. The block running now is filled
   green, dark green once it has been called more than once; the mark moves on the drawn chart,
   which is drawn again only when a new block or arrow appears. SAP standard is dashed blue.
   In **Methods** each routine is one block, class above and method below, coloured by its class
   with no frame around a class, so the levels follow the stack depth.
-  ⏮ ◀ ▶ ⏭ and a slider move through the recorded stops and ⏵ replays them: the source line and the green block
+  ◀ ▶ and a slider move through the recorded stops; in the **⋯** menu, ⏮ ⏭ go to the first and the last, and ⏵ replays them: the source line and the green block
   move together with the Stack as it was at that stop (marked recorded), from the record alone,
   at 1, 2, 3, 5 or 10 stops a second or as fast as the window draws (max), with the
   milliseconds each stop took on screen (kept after the replay). Rec reads a routine's
@@ -462,7 +471,7 @@ debugger the assistant drives - one session, not a second one:
   program, include and line, the deepest level on top. The frames below the object - SE37's or
   SE24's test frame, the screen - are folded into one line, and are not on the chart; a function
   module's block carries its name.
-- **Rec.** Beside Visual. While it is on, every stop goes into the record, whoever made it:
+- **Rec.** In the **⋯** menu, beside Visual. While it is on, every stop goes into the record, whoever made it:
   F5-F8 in this window, the assistant's steps, a breakpoint - and into the step log, with the key
   and the time of a step made here. Continue (F8) then takes the same F5
   steps as Visual but draws nothing until the run ends. The player replays the record statement by
@@ -472,17 +481,15 @@ After VS Code Reload Window, VERTEX Smart Debugger reconnects to its last source
 
 Changing a diagram’s direction between Top-down and Left-right automatically fits the new drawing after rendering.
 
-- **Sections.** The switches at the very top of the window show or hide Main (Clear, help, diagnostics and the run controls:
-  Run in SAP, the steps, Visual, Z only and the record) and the right column's Stack, Breakpoints,
-  Variables, Code Flow Analysis, Dump, Output and Log; the name of the program being debugged stands beside them.
-  The line between two visible sections drags to resize them. Breakpoints is as tall as its list, at most 40% of the
-  column, until its line is dragged. Code Flow Analysis opens by itself when a run has recorded something. The **?**
-  in Main explains the window: analysis without running, the ABAP transpiler and debugging in SAP, then each section. Variables and Code Flow Analysis each have a button
-  (&#10530;) that takes the whole window; Esc gives it back.
-- **Log.** A section of its own; it lists every step of the Visual runs:
+- **The window.** The top line starts, steps and replays the program; its last button, **⋯**, holds the rest: Recompile,
+  Exit program, Detach, Clear, Visual, Z only, the record, the replay, diagnostics and help. Below it one tab is shown at a
+  time: **Variables**, **Flow** and **Breakpoints**, and **Dump**, **Output** and **Log** once there is something in them.
+  A stop shows Variables, except over Flow and Log, which stay. In Variables, **Show** chooses the groups, **Filter** narrows by
+  name, and &#10530; gives the tab the whole window, as in Flow; Esc gives it back. **Help** in the **⋯** menu explains each part.
+- **Log.** A tab of its own; it lists every step of the Visual runs:
   what was done (F5, F6, F7, F8 and to which points), from where, to where, and
   how long it took, SAP's share apart. A filter narrows it, **Copy** takes it as text. It is kept
-  like the flow, the last 5000 steps. A line under the buttons says, at each step, what the run
+  like the flow, the last 5000 steps. Its heading says, at each step, what the run
   knew and decided - the map, the statement, the step.
 - **Values in the source.** At a stop, the mouse on a name in the source shows its value - a
   field, a component such as `ls_new-price`, a structure's fields, or a table's row count and

@@ -512,7 +512,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       nodes: graph.nodes, edges: graph.edges, points,
       FLOW: { rows: flow, sites, bounds: graph.flowBounds, calls: graph.calls, executionFlow: graph.executionFlow },
       Formula: formula, Expression: formula.expression }, null, 2);
-    return { analysisLog, variable: target.variable, points, flow, sites, formula: { nodes: formula.nodes, edges: formula.edges, maxLevel: formula.maxLevel }, panes, bounds: target.flowBounds ? { from: target.flowBounds.from, to: target.flowBounds.to } : null, read: { sources: loaded.sources.length, nodes: graph.nodes.length,
+    return { analysisLog, variable: target.variable, points, aliases: require('./value-origin-points').aliasesOf(graph), flow, sites, formula: { nodes: formula.nodes, edges: formula.edges, maxLevel: formula.maxLevel }, panes, bounds: target.flowBounds ? { from: target.flowBounds.from, to: target.flowBounds.to } : null, read: { sources: loaded.sources.length, nodes: graph.nodes.length,
       flow_rows: rows.length, places: points.length } };
   }
   const navigation = [];
@@ -1531,7 +1531,8 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         if (request !== stopFollow) return;
       }
       if (request !== stopFollow || !entry.document) return;
-      // The group the ABAP sources already live in, not whichever group
+      // The tab it is already open in, in sight or not. Else the group the
+      // ABAP sources already live in, not whichever group
       // happened to be active when SAP stopped: a stop is not a reason to
       // move the reader to another column.
       const beside = (vscode.window.visibleTextEditors || [])
@@ -1551,8 +1552,9 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       // themselves keeps its own tab - VS Code leaves an open document where
       // it is.
       const editor = await vscode.window.showTextDocument(entry.document,
-        { preview: true, viewColumn: beside ? beside.viewColumn : vscode.ViewColumn.Active });
+        { preview: true, viewColumn: require('./open-tab').columnOf(vscode, entry.document.uri) ?? (beside ? beside.viewColumn : vscode.ViewColumn.Active) });
       if (request !== stopFollow) return;
+      standAt({ uri: entry.document.uri.toString(), line, values: frame.values || null });
       const text = entry.document.getText().split(/\r?\n/)[line] || '';
       if (vscode.Selection) editor.selection = new vscode.Selection(position(line, 0), position(line, 0));
       if (typeof editor.revealRange === 'function') editor.revealRange(range(line, 0, text.length));
@@ -1565,6 +1567,9 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
      record. It goes the same way a stop does - the same opening, the same
      group, the same preview tab - so a replayed stop lands where a live one
      would. */
+  // Where the program stands in the editor: the document, the line from 0, and the values of a recorded stop - null at a live one.
+  let stoppedPlace = null, placeChanged = null;
+  function standAt(place) { stoppedPlace = place; if (placeChanged) placeChanged(); }
   function revealFrame(frame) {
     if (!frame || !(frame.url || frame.program)) { return Promise.resolve(); }
     return followStoppedFrame({ stopped: { frames: [{ ...frame, current: true }] } });
@@ -1587,7 +1592,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         if (followQuiet && picture.stopped) return;
         showStoppedLine(picture);
         if (picture.stopped) void followStoppedFrame(picture);
-        else stopFollow++;
+        else { stopFollow++; standAt(null); }
       }));
       showStoppedLine(api.picture());
       if (typeof vscode.window.onDidChangeVisibleTextEditors === 'function') {
@@ -2814,7 +2819,9 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       const base = folder(required);
       return base && path.join(base, trkorr + (remote ? '__' + remote : '') + '.json');
     };
-    return { mode, wanted, canStore,
+    // No folder set: a review that goes to files cannot be kept, and the page says so before a build.
+    const hasFolder = Boolean(String(config.get('folder') || '').trim());
+    return { mode, wanted, canStore, hasFolder,
       list: async () => {
         const base = folder();
         if (!base) { return []; }
@@ -2918,7 +2925,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         + (include === 'main' ? '' : '.' + include) + '.abap').toString();
     },
     sourceOf: async args => (await sourceDocument(await repository(), args)).document,
-    schemas, onEvent: events.on, runUnitTests: unitTestsOf, runAtc: atcOf, attachDebugger, revealFrame, quietFollow, originPath, forgetOrigin: () => { lastOriginGraph = null; }, openToolSource, originPoints, originOpen, originVariables, documentObject,
+    schemas, onEvent: events.on, runUnitTests: unitTestsOf, runAtc: atcOf, attachDebugger, revealFrame, stoppedPlace: () => stoppedPlace, onStoppedPlace: changed => { placeChanged = changed; }, quietFollow, originPath, forgetOrigin: () => { lastOriginGraph = null; }, openToolSource, originPoints, originOpen, originVariables, documentObject,
     editorContext() {
       const editor = vscode.window.activeTextEditor;
       if (!editor || !editor.document) { return null; }

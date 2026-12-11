@@ -45,20 +45,48 @@ $content = [regex]::Replace($content, "(name='p2.timestamp' value=')[0-9]+", ('$
 # The template can predate a new adapter dependency; p2 must resolve it too.
 [xml]$updatedMetadata = $content
 $requirements = ($updatedMetadata.repository.units.unit | Where-Object id -eq 'org.vertex.abap.ui').requires
+# The version ranges come from the manifest too: the template's are PDE's 0.0.0, which let p2 pick any version.
 $manifestText = [IO.File]::ReadAllText((Join-Path $project 'META-INF/MANIFEST.MF')) -replace '\r?\n ', ''
-foreach ($header in @(@{Name='Require-Bundle'; Namespace='osgi.bundle'}, @{Name='Import-Package'; Namespace='java.package'})) {
+foreach ($header in @(@{Name='Require-Bundle'; Namespace='osgi.bundle'; Attribute='bundle-version'}, @{Name='Import-Package'; Namespace='java.package'; Attribute='version'})) {
     $match = [regex]::Match($manifestText, '(?m)^' + $header.Name + ':\s*([^\r\n]+)')
-    foreach ($name in $match.Groups[1].Value.Split(',') | ForEach-Object { $_.Split(';')[0].Trim() } | Where-Object { $_ }) {
-        if (!@($requirements.required | Where-Object { $_.namespace -eq $header.Namespace -and $_.name -eq $name }).Count) {
+    foreach ($clause in [regex]::Matches($match.Groups[1].Value, '(?:[^,"]|"[^"]*")+') | ForEach-Object { $_.Value.Trim() } | Where-Object { $_ }) {
+        $name = $clause.Split(';')[0].Trim()
+        $declared = [regex]::Match($clause, ';\s*' + $header.Attribute + '\s*=\s*"([^"]+)"')
+        $range = if ($declared.Success) { $declared.Groups[1].Value } else { '0.0.0' }
+        $dependency = @($requirements.required | Where-Object { $_.namespace -eq $header.Namespace -and $_.name -eq $name }) | Select-Object -First 1
+        if (!$dependency) {
             $dependency = $updatedMetadata.CreateElement('required')
             $dependency.SetAttribute('namespace', $header.Namespace)
             $dependency.SetAttribute('name', $name)
-            $dependency.SetAttribute('range', '0.0.0')
             $requirements.AppendChild($dependency) | Out-Null
         }
+        $dependency.SetAttribute('range', $range)
     }
 }
 $requirements.SetAttribute('size', [string]$requirements.ChildNodes.Count)
+
+# The feature's imports, with their ranges, come from feature.xml; the template's predate them.
+$featureText = [IO.File]::ReadAllText((Join-Path $root 'org.vertex.abap.feature/feature.xml'))
+if (!$featureText.Contains($baseVersion + '.qualifier')) { throw ('feature.xml is not at ' + $baseVersion + '.qualifier, the bundle version.') }
+[xml]$featureXml = $featureText
+$featureRequirements = ($updatedMetadata.repository.units.unit | Where-Object id -eq 'org.vertex.abap.feature.feature.group').requires
+foreach ($import in @($featureXml.feature.requires.import)) {
+    $name = $import.plugin
+    $range = '0.0.0'
+    if ($import.version) {
+        $parts = $import.version.Split('.')
+        $range = switch ($import.match) {
+            'compatible'     { '[' + $import.version + ',' + ([int]$parts[0] + 1) + '.0.0)' }
+            'equivalent'     { '[' + $import.version + ',' + $parts[0] + '.' + ([int]$parts[1] + 1) + '.0)' }
+            'perfect'        { '[' + $import.version + ',' + $import.version + ']' }
+            'greaterOrEqual' { $import.version }
+            default          { throw ('feature.xml import ' + $name + ' has an unsupported match: ' + $import.match) }
+        }
+    }
+    $dependency = @($featureRequirements.required | Where-Object { $_.namespace -eq 'org.eclipse.equinox.p2.iu' -and $_.name -eq $name }) | Select-Object -First 1
+    if (!$dependency) { throw ('feature.xml imports ' + $name + ', which the docs/ template has no requirement for. Re-export the template with PDE.') }
+    $dependency.SetAttribute('range', $range)
+}
 $content = $updatedMetadata.OuterXml
 
 $binary = Join-Path $site ('plugins/org.vertex.abap.ui_' + $version + '.jar')
@@ -85,6 +113,13 @@ foreach ($item in @(
     try {
         foreach ($entry in $inputZip.Entries) {
             if ($entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('.java')) { continue }
+            if ($item.Id -eq 'org.vertex.abap.feature' -and $entry.FullName -eq 'feature.xml') {
+                $built = $featureText.Replace($baseVersion + '.qualifier', $version)
+                $built = [regex]::Replace($built, '(<plugin\s[^>]*?version=")0\.0\.0(")', ('${1}' + $version + '${2}'))
+                if ($built -notmatch ('<plugin\s[^>]*?version="' + [regex]::Escape($version) + '"')) { throw 'feature.xml: the plugin version was not set.' }
+                Add-Text $outputZip $entry.FullName $built
+                continue
+            }
             $reader = [IO.StreamReader]::new($entry.Open())
             try { Add-Text $outputZip $entry.FullName ($reader.ReadToEnd().Replace($old, $version)) }
             finally { $reader.Dispose() }

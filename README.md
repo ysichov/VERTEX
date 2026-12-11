@@ -5,7 +5,7 @@
 **[VS Code — the Marketplace](https://marketplace.visualstudio.com/items?itemName=YuriiSychov.vertex-abap)**
 · **[Eclipse ADT — the update site](https://ysichov.github.io/VERTEX/)**
 
-Current VS Code extension: **0.9.133**.
+Current VS Code extension: **0.9.134**.
 
 For VS Code, the recommended companion is
 [ABAP Syntax Highlighting by Lars Hvam](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap)
@@ -42,7 +42,7 @@ VERTEX can work as an AI coding agent for an ordinary local Git repository: Pyth
 - AI assistant over any SAP system, and an MCP server for Claude Code, Codex and Copilot
 - enhanced ABAP editor: ABAP Unit, ATC, block-by-block review before activation
 - AI-driven ADT debugger: conditions SAP evaluates, a verdict naming the line
-- VERTEX Smart Debugger with recording and replay; switching diagram direction automatically fits the new drawing; Main shows or hides its entire top control panel, including Clear, help and diagnostics; after Reload Window it reconnects to its last source and restores the entered Program field without running the program
+- VERTEX Smart Debugger with recording and replay; switching diagram direction automatically fits the new drawing; one tab at a time, with the rarer commands in the ⋯ menu; after Reload Window it reconnects to its last source and restores the entered Program field without running the program
 - forward and backward usage analysis, down to the formula of a value (BSE)
 - the path to a line: the conditions inside its METHOD or FORM under which it runs
 - version history, diff and transport review

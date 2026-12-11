@@ -17,7 +17,8 @@ function conditionOf(name, condition) {
 
 function reaches(value, condition) {
   if (!condition) return true;
-  const left = typeof condition.target === "number" ? Number(value) : String(value ?? "");
+  // The runtime writes a floating number with a decimal comma.
+  const left = typeof condition.target === "number" ? Number(String(value ?? "").replace(",", ".")) : String(value ?? "");
   const right = condition.target;
   if (typeof condition.target === "number" && !Number.isFinite(left)) return false;
   switch (condition.operator) {
@@ -31,7 +32,46 @@ function reaches(value, condition) {
   return false;
 }
 
+const text = value => value !== null && typeof value === "object" ? JSON.stringify(value) : String(value ?? "").trim();
+const initial = value => /^(?:0+(?:[.,]0+)?)?$/.test(value);
+
+/* The names Watch Follow watches as one value (point.group is the name followed): the value a name takes over from another one is
+   no new value. These of them hold a new value at the last of the records. */
+function fresh(records, members) {
+  const last = new Map(); let reached, found = [];
+  for (const record of records) {
+    found = [];
+    for (const point of members) {
+      const name = point.name.toUpperCase(), [root, ...parts] = name.split("-");
+      const direct = own(record.changed, name), key = own(record.changed, root);
+      const value = direct !== undefined ? record.changed[direct] : key !== undefined ? component(record.changed[key], parts) : undefined;
+      if (value === undefined) continue;
+      const now = text(value), before = last.get(point);
+      if (now === before) continue;
+      const others = last.size > 0; last.set(point, now);
+      // A name comes into view with the initial value of its declaration.
+      if (before === undefined && others && initial(now)) continue;
+      // The value is gone from a name that held it: the same one later is new again.
+      if (before !== undefined && before === reached) reached = undefined;
+      if (!reaches(value, conditionOf(point.name, point.condition)) || now === reached) continue;
+      reached = now; found.push(point);
+    }
+  }
+  return found;
+}
+
 function hits(record, earlier, watchpoints) {
+  const reached = reachedPoints(record, earlier, watchpoints), all = watchpoints || [];
+  const groupOf = point => point.group || (all.some(other => other.group === point.name) ? point.name : "");
+  const known = new Map();
+  return reached.filter(point => {
+    const group = groupOf(point); if (!group) return true;
+    if (!known.has(group)) known.set(group, fresh([...(earlier || []), record], all.filter(other => groupOf(other) === group)));
+    return known.get(group).includes(point);
+  });
+}
+
+function reachedPoints(record, earlier, watchpoints) {
   return (watchpoints || []).filter(point => {
     const direct = own(record?.changed, point.name.toUpperCase());
     const condition = conditionOf(point.name, point.condition);

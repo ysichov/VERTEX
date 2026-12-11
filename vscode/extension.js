@@ -1044,12 +1044,15 @@ function activate(context) {
   });
   context.subscriptions.push(localHistoryMark);
   let localHistoryEditor = null;
+  // Where the step of a transpiler run stands in the editor: the document, the line from 0, and the step.
+  let localPlace = null;
   let localRevealSequence = 0;
   let localRevealQueue = Promise.resolve();
   const clearLocalHistoryMark = () => {
     if (localHistoryEditor) localHistoryEditor.setDecorations(localHistoryMark, []);
-    localHistoryEditor = null;
+    localHistoryEditor = null; standLocal(null);
   };
+  const standLocal = place => { localPlace = place; void showInlineValues(); };
   const localEntry = source => {
     try { return require("./local-run").entryScreen(source.document, source.entryLine); }
     catch (error) { return { error: error.message }; }
@@ -1092,11 +1095,14 @@ function activate(context) {
     return copy ? pinTo(dockedDebugSource.sapCopies.system, () => sapCode.sourceOf(copy.object))
       : vscode.workspace.openTextDocument(vscode.Uri.file(file));
   };
-  // Where a run's source is shown: the column it is already open in, else beside the program window rather than over
-  // it, so the window's list stays in sight while the flow is followed.
+  // Where a run's source is shown: the tab it is already open in, the program window's column or not; else the column
+  // another source of the run is open in; else beside the program window rather than over it.
   const runColumn = document => {
-    const open = (vscode.window.visibleTextEditors || []).find(item => item.document.uri.toString() === document.uri.toString());
-    if (open) return open.viewColumn;
+    const { columnOf } = require("./open-tab"), main = dockedDebugSource?.document?.uri;
+    for (const uri of [document.uri, ...(main ? [main.scheme === "file" ? runUriOf(main.fsPath) : main] : []), ...(dockedDebugSource?.sapCopies?.copies || []).map(copy => copy.uri)]) {
+      const column = columnOf(vscode, uri);
+      if (column !== undefined) return column;
+    }
     const program = require("./program-window").column();
     return program !== undefined && program === vscode.window.tabGroups?.activeTabGroup?.viewColumn ? vscode.ViewColumn.Beside : undefined;
   };
@@ -1111,11 +1117,112 @@ function activate(context) {
       if (editor && frame?.line > 0 && frame.line <= editor.document.lineCount) {
         editor.setDecorations(localHistoryMark, [editor.document.lineAt(frame.line - 1).range]);
         localHistoryEditor = editor;
+        standLocal({ uri: editor.document.uri.toString(), line: frame.line - 1, step: localDebugAdapter.step() });
       } else if (!frame) clearLocalHistoryMark();
     }
     if (dockedDebugView) void dockedDebugView.webview.postMessage({ type: "debug",
       payload: JSON.stringify(dockedDebugSource?.local ? localDebugAdapter?.picture() : dbg.picture()) });
   };
+  // Where the debugger stands in the editor, and the value of a variable there as the record has it; live: SAP is asked.
+  const debugPlace = () => {
+    const local = !!(dockedDebugSource?.local && localDebugAdapter), place = local ? localPlace : sapCode.stoppedPlace();
+    if (!place) return null;
+    const hover = require("./debug-hover");
+    if (!local && !place.values) return dbg.picture().stopped ? { ...place, live: true } : null;
+    const at = local ? localDebugAdapter.valuesAt(place.step) : { values: place.values, sy: {}, attributes: {} };
+    const values = local ? { ...at.values, SY: at.sy, SYST: at.sy } : at.values;
+    return { ...place, live: false,
+      // A run of the transpiler keeps the attributes apart from what its watches look at.
+      attribute: variable => local && hover.valueOf(values, variable.parts) === undefined && hover.valueOf(at.attributes, variable.parts) !== undefined,
+      valueOf: variable => {
+      // SELF's own attribute named with me-> is not the local variable of that name.
+      const value = local && variable.parts[0] === "ME" ? undefined : hover.valueOf(values, variable.parts);
+      return value === undefined ? hover.valueOf(at.attributes, variable.parts) : value;
+    } };
+  };
+  // The same values beside the lines, when the editor's menu switched them on: the routine's variables holding a single value.
+  const inlineMark = vscode.window.createTextEditorDecorationType({ after: { margin: "0 0 0 3ch",
+    color: new vscode.ThemeColor("editor.inlineValuesForeground"), backgroundColor: new vscode.ThemeColor("editor.inlineValuesBackground") } });
+  context.subscriptions.push(inlineMark);
+  let inlineRequest = 0, inlineValues = context.globalState.get("vertex.debug.inlineValues", false) === true;
+  const setInlineValues = on => {
+    inlineValues = on;
+    void context.globalState.update("vertex.debug.inlineValues", on);
+    void vscode.commands.executeCommand("setContext", "vertex.inlineValues", on);
+    void showInlineValues();
+  };
+  const drawInlineValues = (uri, texts) => {
+    for (const editor of vscode.window.visibleTextEditors || [])
+      editor.setDecorations(inlineMark, editor.document.uri.toString() !== uri ? [] : texts.filter(one => one.line < editor.document.lineCount).map(one => {
+        const end = editor.document.lineAt(one.line).range.end;
+        return { range: new vscode.Range(end, end), renderOptions: { after: { contentText: one.text } } };
+      }));
+  };
+  async function showInlineValues() {
+    const request = ++inlineRequest;
+    // A step clears one place and sets the next: only the last is drawn.
+    await null;
+    if (request !== inlineRequest) return;
+    const place = debugPlace();
+    void vscode.commands.executeCommand("setContext", "vertex.debugPlace", !!place);
+    const document = place && inlineValues && (vscode.window.visibleTextEditors || []).map(editor => editor.document).find(one => one.uri.toString() === place.uri);
+    if (!document) { drawInlineValues(null, []); return; }
+    const hover = require("./debug-hover");
+    let valueOf = place.valueOf;
+    if (place.live) {
+      drawInlineValues(null, []);
+      const names = [...new Set(hover.routineVariables(document, place.line).map(one => one.name))];
+      let found;
+      try { found = await dbg.variables(names); }
+      catch (error) {
+        if (request === inlineRequest) drawInlineValues(place.uri, [{ line: place.line, text: "VERTEX: the values could not be read - " + (error && error.message || error) }]);
+        return;
+      }
+      if (request !== inlineRequest) return;
+      const values = new Map(found.filter(one => one.meta === "simple" || one.meta === "string").map(one => [String(one.name).toUpperCase(), one.value]));
+      valueOf = variable => values.get(variable.name);
+    }
+    drawInlineValues(place.uri, hover.inlineTexts(document, place.line, valueOf));
+  }
+  sapCode.onStoppedPlace?.(() => void showInlineValues());
+  if (vscode.window.onDidChangeVisibleTextEditors) context.subscriptions.push(vscode.window.onDidChangeVisibleTextEditors(() => void showInlineValues()));
+  void vscode.commands.executeCommand("setContext", "vertex.inlineValues", inlineValues);
+  context.subscriptions.push(
+    vscode.commands.registerCommand("vertex.showInlineValues", () => setInlineValues(true)),
+    vscode.commands.registerCommand("vertex.hideInlineValues", () => setInlineValues(false)),
+    // The variable the editor's menu was opened on, into the watch window: its page asks for the condition.
+    vscode.commands.registerCommand("vertex.watchVariable", async () => {
+      const editor = vscode.window.activeTextEditor, place = editor && require("./debug-hover").variableAt(editor.document, editor.selection.active.line, editor.selection.active.character);
+      if (!place) { vscode.window.showWarningMessage("VERTEX: no variable is here to watch."); return; }
+      if (!dockedDebugView) { vscode.window.showWarningMessage("VERTEX: open VERTEX Smart Debugger to watch " + place.name + "."); return; }
+      if (debugPlace()?.attribute?.(place)) { vscode.window.showWarningMessage("VERTEX: " + place.name + " is an attribute of the class; a transpiler run cannot watch it."); return; }
+      dockedDebugView.show(false);
+      await dockedDebugView.webview.postMessage({ type: "watch", name: place.name });
+    }));
+  // The variable under the mouse, as it is at the step shown.
+  context.subscriptions.push(vscode.languages.registerHoverProvider({ language: "abap" }, {
+    async provideHover(document, position) {
+      const hover = require("./debug-hover"), place = debugPlace();
+      if (!place || place.uri !== document.uri.toString() || !hover.sameRoutine(document, place.line, position.line)) return undefined;
+      const variable = hover.variableAt(document, position.line, position.character);
+      if (!variable) return undefined;
+      let value;
+      if (!place.live) value = place.valueOf(variable);
+      else {
+        try {
+          const [found] = await dbg.variables([variable.name]);
+          if (!found) return undefined;
+          value = found.meta === "structure" ? Object.fromEntries((await dbg.children(found.id)).map(child => [child.name, child.value])) : found.value;
+        } catch (error) {
+          // VS Code drops a provider's error in silence: said in the hover instead.
+          return new vscode.Hover([{ language: "text", value: "VERTEX: the value of " + variable.name + " could not be read - " + (error && error.message || error) }]);
+        }
+      }
+      if (value === undefined) return undefined;
+      return new vscode.Hover([{ language: "abap", value: hover.hoverText(variable.name, value) }],
+        new vscode.Range(position.line, variable.from, position.line, variable.to));
+    }
+  }));
   let latestLocalVariables = null;
   // Each load of the panel's page has its number. The page asks one thing at a time and takes the answers in order, so
   // an answer to the page before - a request still running when the page was written again - must not reach the new
@@ -1145,6 +1252,7 @@ function activate(context) {
         }
       }
       dockedDebugView = view;
+      void vscode.commands.executeCommand("setContext", "vertex.smartDebugger", true);
       view.webview.options = { enableScripts: true };
       dockedGeneration++;
       view.webview.html = require("./tools-window").debugHtml(dockedDebugInitial(), dockedGeneration);
@@ -1312,12 +1420,16 @@ function activate(context) {
                   const document = await runDocument(source);
                   if (revealSequence !== localRevealSequence) return;
                   const line = Math.max(0, Math.min(document.lineCount - 1, Number(frame.line || 1) - 1));
-                  const editor = await vscode.window.showTextDocument(document, { preserveFocus: true, preview: true, viewColumn: runColumn(document) });
+                  const viewColumn = runColumn(document), window = require("./program-window").column();
+                  // A run that ended by itself leaves its list in sight: the source behind it comes up with a step.
+                  if (frame.finished && window !== undefined && viewColumn === window) return;
+                  const editor = await vscode.window.showTextDocument(document, { preserveFocus: true, preview: true, viewColumn });
                   if (revealSequence !== localRevealSequence) return;
                   const position = new vscode.Position(line, 0);
                   if (localHistoryEditor && localHistoryEditor !== editor) clearLocalHistoryMark();
                   editor.setDecorations(localHistoryMark, [document.lineAt(line).range]);
                   localHistoryEditor = editor;
+                  standLocal({ uri: document.uri.toString(), line, step: Number(frame.step) });
                   editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
                 });
                 await localRevealQueue;
@@ -1420,7 +1532,7 @@ function activate(context) {
         }
       });
       view.onDidDispose(() => {
-        if (dockedDebugView === view) { dockedDebugView = null; }
+        if (dockedDebugView === view) { dockedDebugView = null; void vscode.commands.executeCommand("setContext", "vertex.smartDebugger", false); }
         logicDisposers.splice(0).forEach(dispose=>dispose());
         unwatch(); receive.dispose();
       });
@@ -1459,6 +1571,7 @@ function activate(context) {
     }
     // A new window starts clean: no record, no paused transpiler run, no analysed path, no values of an earlier
     // Node debug session, no history mark. A live SAP debug session and the breakpoints are the debugger's, and stay.
+    const watchpoints = localDebugAdapter && dockedDebugSource?.object_name === source.object_name ? localDebugAdapter.picture().watchpoints : [];
     localDebugAdapter?.dispose();
     latestLocalVariables = null;
     clearLocalHistoryMark();
@@ -1474,7 +1587,7 @@ function activate(context) {
         : selection => require("./local-run").launch(vscode, false, { document: source.document, selection, live: true, entryLine: source.entryLine }),
       postDockedPicture, stored ? () => ({ files: [...new Set(stored.records.map(record => record.file).filter(Boolean))] })
         : () => require("./local-run").runScope(vscode, source.document),
-      { entry: () => localEntry(source), variants: context.workspaceState, pathOf: runPathOf, uriOf: runUriOf,
+      { entry: () => localEntry(source), variants: context.workspaceState, pathOf: runPathOf, uriOf: runUriOf, watchpoints,
         ...(stored ? { trace: stored } : {}) }) : null;
     if (source.local && latestLocalVariables && dockedDebugView) {
       setTimeout(() => void dockedDebugView?.webview.postMessage({ type: "localVariables", state: latestLocalVariables }), 150);

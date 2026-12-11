@@ -175,7 +175,7 @@ test("recorded structures expand and table rows are paged", () => {
     },
     createTextNode(text) { return { text }; }
   };
-  const context = { document, INITIAL: { local: false }, replayAt: 0, drawRecordedVars() {}, chosenValue: null, openValueMenu() {} };
+  const context = { document, INITIAL: { local: false }, replayAt: 0, drawRecordedVars() {}, chosenValue: null, openValueMenu() {}, watchOnDoubleClick() {} };
   vm.runInNewContext(helpers(html) + html.slice(start, end), context);
   const table = { appendChild(row) { rows.push(row); } };
   const structure = { amount: 9, currency: "EUR" };
@@ -201,7 +201,7 @@ test("local recorded structures open initially and keep an explicit collapse", (
   const document = { createElement(tag) { return { tag, children: [], style: {}, appendChild(child) { this.children.push(child); },
     set textContent(value) { this.text = value; }, get textContent() { return this.text; } }; },
     createTextNode(text) { return { text }; } };
-  const context = { document, INITIAL: { local: true }, replayAt: 0, drawRecordedVars() {}, chosenValue: null, openValueMenu() {} };
+  const context = { document, INITIAL: { local: true }, replayAt: 0, drawRecordedVars() {}, chosenValue: null, openValueMenu() {}, watchOnDoubleClick() {} };
   vm.runInNewContext(html.slice(start, end), context);
   const table = { appendChild(row) { rows.push(row); } };
   context.drawRecordedTree(table, "ls_result", { amount: 12, currency: "EUR" }, 0, "Locals/ls_result");
@@ -235,7 +235,7 @@ test("fast replay reveals only the final source after the slider settles", () =>
   const end = html.indexOf("function showStop(i){", start);
   const timers = new Map(), revealed = [];
   let next = 0;
-  const context = { document: { body: { classList: { contains: () => true } } }, playing: null,
+  const context = { INITIAL: { local: true }, flow: {}, document: { body: { classList: { contains: () => true } } }, playing: null,
     sdeReveal: frame => revealed.push(frame),
     setTimeout: fn => { const id = ++next; timers.set(id, fn); return id; },
     clearTimeout: id => timers.delete(id) };
@@ -326,14 +326,14 @@ test("a recorded result supplies Expression even when the static path has an emp
 
 test("recorded SY values obey the SYST switch", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "latin1");
-  const start = html.indexOf("function drawRecordedVars(i){");
+  const start = html.indexOf("/* Whether a recorded value is initial");
   const end = html.indexOf("/* One stop into the record", start);
   const element = tag => ({ tag, children: [], appendChild(child) { this.children.push(child); },
     set textContent(value) { this.text = value; if (value === "") this.children = []; }, get textContent() { return this.text; } });
   const box = element("div");
   let systOn = false;
   const context = { document: { createElement: element }, $: id => id === "vars" ? box
-    : { classList: { contains: () => systOn } }, INITIAL: { local: true },
+    : { value: "", classList: { contains: () => id !== "syst" || systOn } }, INITIAL: { local: true },
     flow: { timeline: [{ cur: { owner: "ZREPORT", name: "START" }, vars: [
       { name: "Locals", children: [{ name: "X", value: 1 }] },
       { name: "SY", children: [{ name: "SY-SUBRC", value: 0 }] }

@@ -2,7 +2,7 @@
 <feature
       id="org.vertex.abap.feature"
       label="ABAP VERTEX Tools"
-      version="0.9.133.qualifier"
+      version="0.9.134.qualifier"
       provider-name="Yurii Sychov">
 
    <description url="https://github.com/ysichov/VERTEX">
@@ -51,14 +51,14 @@
         an import makes p2 refuse the install on an Eclipse without it rather
         than leave a plugin that cannot resolve. -->
    <requires>
-      <import plugin="org.eclipse.ui"/>
-      <import plugin="org.eclipse.core.runtime"/>
-      <import plugin="org.eclipse.core.resources"/>
-      <import plugin="com.sap.adt.communication"/>
-      <import plugin="com.sap.adt.project"/>
-      <import plugin="com.sap.adt.tools.core.base"/>
-      <import plugin="com.sap.adt.destinations.ui"/>
-      <import plugin="org.eclipse.compare.core"/>
+      <import plugin="org.eclipse.ui" version="3.0.0" match="compatible"/>
+      <import plugin="org.eclipse.core.runtime" version="3.0.0" match="compatible"/>
+      <import plugin="org.eclipse.core.resources" version="3.0.0" match="compatible"/>
+      <import plugin="com.sap.adt.communication" version="3.0.0" match="compatible"/>
+      <import plugin="com.sap.adt.project" version="3.0.0" match="compatible"/>
+      <import plugin="com.sap.adt.tools.core.base" version="3.0.0" match="compatible"/>
+      <import plugin="com.sap.adt.destinations.ui" version="3.0.0" match="compatible"/>
+      <import plugin="org.eclipse.compare.core" version="3.0.0" match="compatible"/>
    </requires>
 
    <!-- unpack="false" keeps it a jar. The pages are read with

@@ -19,6 +19,8 @@ const path = require("path");
 const childProcess = require("child_process");
 
 const TIMEOUT = 180000;
+// After a stop, how long the killed CLI may take to close while its last output is still read.
+const ABORT_DRAIN_MS = 5000;
 const SERVER = "vertex";
 const TOKEN_VAR = "VERTEX_WINDOW_TOKEN";
 
@@ -431,8 +433,9 @@ async function ask(options) {
   if ((options.images || []).length && !claudeLike(options.assistant) && options.assistant !== "codex") {
     throw new Error("Screenshots are sent to Claude Code, Codex and EPAM CodeMie; nothing was sent.");
   }
-  // Claude Code takes screenshots only as a stream-json message, so a silent caller (screenshot recognition) streams too.
-  if ((options.images || []).length && claudeLike(options.assistant) && typeof options.onProgress !== "function") {
+  // A silent caller streams too: Claude Code takes screenshots only as a stream-json message, and only the stream
+  // carries the model's plain text - the answer when it never calls StructuredOutput (commit messages, for one).
+  if (claudeLike(options.assistant) && typeof options.onProgress !== "function") {
     options = Object.assign({}, options, { onProgress: function () {} });
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-window-"));
@@ -460,14 +463,19 @@ async function ask(options) {
     }
     const timeout = options.timeout || TIMEOUT;
     const streaming = claudeLike(options.assistant) && typeof options.onProgress === "function";
-    let pending = "", resultEvent = null, generated = "", structured = "", thinking = "", lastAnswer = "", lastStatus = "";
-    const toolBlocks = new Map(), steps = new Map(), streamedTextBlocks = new Set();
+    let pending = "", resultEvent = null, lastText = "", generated = "", structured = "", thinking = "", lastAnswer = "", lastStatus = "";
+    let codexPending = "", codexSummary = "";
+    const codexReasons = new Map(), loggedCodexReasons = new Set();
+    const toolBlocks = new Map(), steps = new Map();
     const runId = require("crypto").randomBytes(8).toString("hex");
     let noteCount = 0, noteType = "", noteText = "";
+    let lastFlushedText = "", lastFlushedNote = "";
     const flushStreamNote = () => {
       const text = noteText, note = noteType;
       noteText = ""; noteType = "";
-      if (text && typeof options.onStep === "function") {
+      // Prevent duplicate logging when CodeMie sends the same streaming events multiple times
+      if (text && typeof options.onStep === "function" && !(text === lastFlushedText && note === lastFlushedNote)) {
+        lastFlushedText = text; lastFlushedNote = note;
         options.onStep({ kind: "note", id: runId + ":" + (++noteCount), note, text });
       }
     };
@@ -486,7 +494,7 @@ async function ask(options) {
     };
     const toolStatus = block => {
       // With host-controlled tools the stream only announces intent; the host reports execution.
-      if (options.localTools) return;
+      if (options.localTools || options.nativeWebSearch) return;
       let args = block.input;
       try { if (block.json) args = JSON.parse(block.json); } catch (_) { /* Wait for the complete arguments. */ }
       const name = String(block.name || "").replace(/^mcp__vertex__/, "");
@@ -502,6 +510,7 @@ async function ask(options) {
         options.onProgress({ status, kind: scene });
       }
     };
+    const reportedMessages = new Map();
     const onData = streaming ? function (chunk) {
       pending += chunk;
       let end;
@@ -512,8 +521,19 @@ async function ask(options) {
         try { event = JSON.parse(line); } catch (_) { continue; }
         if (["assistant", "user", "result"].includes(event.type)) flushStreamNote();
         if (event.type === "result") { resultEvent = event; }
+        // The model's last plain-text answer: the fallback when it never calls StructuredOutput.
+        if (event.type === "assistant" && Array.isArray(event.message?.content)) {
+          const text = event.message.content.filter(b => b && b.type === "text").map(b => b.text || "").join("").trim();
+          if (text) lastText = text;
+        }
         if (event.type === "assistant" && event.message && options.onProviderResponse) {
-          options.onProviderResponse({ provider: options.assistant, scope: "model_response", response: event.message });
+          // Claude Code sends one assistant event per content block of the same message: text, then a tool call.
+          // They carry the same id and the same usage, so reporting each one records the round several times.
+          const id = event.message.id, usage = JSON.stringify(event.message.usage || null);
+          if (!id || reportedMessages.get(id) !== usage) {
+            if (id) reportedMessages.set(id, usage);
+            options.onProviderResponse({ provider: options.assistant, scope: "model_response", response: event.message });
+          }
         }
 
         // Claude Code's own steps - Read, Edit, Bash and the rest - for the session log: the call, then its result.
@@ -525,8 +545,8 @@ async function ask(options) {
             // Thinking comes from the stream's deltas instead (the finished message holds it empty).
             if (event.type === "assistant" && block && block.type === "thinking") continue;
             if (event.type === "assistant" && block && block.type === "text") {
-              const text = String(block.text || "").trim();
-              if (text && !streamedTextBlocks.has(index)) options.onStep({ kind: "note", id: runId + ":" + (++noteCount), note: "text", text });
+              // Skip: text blocks are already logged via flushStreamNote() when streaming (line 524).
+              // Logging them again from the final event creates duplicates.
               continue;
             }
             if (!options.localTools && block && block.type === "tool_use" && !/^mcp__vertex|^StructuredOutput$/.test(String(block.name || ""))) {
@@ -538,15 +558,15 @@ async function ask(options) {
             }
           }
         }
-        if (event.type === "assistant") streamedTextBlocks.clear();
         if (event.type !== "stream_event") { continue; }
         const inner = event.event || {};
         if (inner.type === "message_start" && inner.message?.role === "assistant") {
           flushStreamNote();
-          streamedTextBlocks.clear();
           generated = ""; structured = "";
         } else if (inner.type === "content_block_start") {
           flushStreamNote();
+          // A new thinking block brings the edit scene back, even when a step the host ran has replaced it since.
+          if (inner.content_block?.type === "thinking") lastStatus = "";
           if (inner.content_block?.type === "tool_use") {
             if (inner.content_block.name === "StructuredOutput") structured = "";
             else {
@@ -562,7 +582,6 @@ async function ask(options) {
           // JSON result. Older CLI builds may stream the JSON directly.
           const answer = /^\s*\{\s*"answer"\s*:/.test(generated)
             ? partialClaudeAnswer(generated) : generated;
-          if (inner.delta.text) streamedTextBlocks.add(inner.index);
           appendStreamNote("text", answer.startsWith(before) ? answer.slice(before.length) : answer);
           emitAnswer(answer);
         } else if (inner.type === "content_block_delta" && inner.delta?.type === "input_json_delta") {
@@ -582,14 +601,38 @@ async function ask(options) {
           if (fragment) { thinking += fragment; options.onProgress({ thinking }); }
           // Claude Code's finished message carries its thinking empty: the log keeps the streamed text.
           appendStreamNote("thinking", fragment);
+          // The edit scene stays up while the model thinks; the next tool it asks for takes the scene over.
           const status = fragment ? "Claude is thinking…" : "Claude is working…";
-          if (lastStatus !== status) { lastStatus = status; options.onProgress({ status }); }
+          if (lastStatus !== status) { lastStatus = status; options.onProgress(fragment ? { status, kind: "edit" } : { status }); }
         } else if (inner.type === "content_block_stop" || inner.type === "message_stop") {
           flushStreamNote();
           if (toolBlocks.has(inner.index)) {
             toolStatus(toolBlocks.get(inner.index));
             toolBlocks.delete(inner.index);
           }
+        }
+      }
+    } : options.assistant === "codex" && (options.onProgress || options.onStep) ? function (chunk) {
+      codexPending += chunk;
+      let end;
+      while ((end = codexPending.indexOf("\n")) !== -1) {
+        const line = codexPending.slice(0, end).trim();
+        codexPending = codexPending.slice(end + 1);
+        let event;
+        try { event = JSON.parse(line); } catch (_) { continue; }
+        const item = event.item;
+        if (!item || item.type !== "reasoning" || !["item.updated", "item.completed"].includes(event.type)) continue;
+        const id = String(item.id || "reasoning"), current = String(item.text || "");
+        const previous = codexReasons.get(id) || "";
+        if (current && current !== previous) {
+          codexReasons.set(id, current);
+          const added = current.startsWith(previous) ? current.slice(previous.length) : current;
+          codexSummary += (!previous && codexSummary ? "\n\n" : "") + added;
+          options.onProgress?.({ thinking: codexSummary, thinkingLabel: "Reasoning summary" });
+        }
+        if (event.type === "item.completed" && current && !loggedCodexReasons.has(id)) {
+          loggedCodexReasons.add(id);
+          options.onStep?.({ kind: "note", id: runId + ":reasoning:" + id, note: "thinking", text: current });
         }
       }
     } : null;
@@ -599,6 +642,7 @@ async function ask(options) {
         { cwd: options.workDir || dir, env: env, input: command.input, timeout: timeout, onData, signal: options.signal });
       // Process a complete final event even when stdout omitted the trailing newline.
       if (streaming && pending.trim()) onData("\n");
+      if (options.assistant === "codex" && codexPending.trim() && onData) onData("\n");
     } finally {
       flushStreamNote();
     }
@@ -616,7 +660,7 @@ async function ask(options) {
                       + " seconds and was stopped.");
     }
     const answer=claudeLike(options.assistant)
-      ? readClaude(streaming ? { ...result, stdout: resultEvent ? JSON.stringify(resultEvent) : "" } : result)
+      ? readClaude(streaming ? { ...result, stdout: resultEvent ? JSON.stringify(resultEvent) : result.stdout } : result, lastText, options.proseAnswer === true)
       : readCodex(result, command.answerFile,options.model);
     if(options.assistant==="codex"&&answer.usage&&options.onModelCall){
       const responses=codexUsage(result,options.model).responses;
@@ -650,16 +694,19 @@ function claudeCommand(options, dir) {
   const system = path.join(dir, "system-prompt.md");
   fs.writeFileSync(system, String(options.instructions || ""));
 
+  const nativeWebTools = options.nativeWebSearch ? ["WebSearch", "WebFetch"] : [];
   const args = [
     "-p", "--output-format", options.onProgress ? "stream-json" : "json",
-    "--json-schema", JSON.stringify(options.schema),
+    // A prose answer asks for no schema: with --json-schema the CLI demands a StructuredOutput call and
+    // repeats the whole answer on every retry when the model writes prose instead.
+    ...(options.proseAnswer ? [] : ["--json-schema", JSON.stringify(options.schema)]),
     "--system-prompt-file", system,
     // No built-in tool. For a visible method explanation there are no MCP
     // tools either: supplying a server would make the CLI run an agent loop
     // even though the compact source fragment already answers the question.
     // In a working folder (a local file of an open workspace folder) Claude
     // works on its files with its own tools, shell included.
-    "--tools", nativeFolder ? FOLDER_TOOLS.join(",") : "",
+    "--tools", nativeFolder ? FOLDER_TOOLS.join(",") : nativeWebTools.join(","),
     "--strict-mcp-config", "--mcp-config", config,
     "--no-session-persistence"
   ];
@@ -672,6 +719,7 @@ function claudeCommand(options, dir) {
   // shellWithoutAsking (a setting, off by default) lets Bash run in the working copy without asking as well.
   const allowed = (nativeFolder ? (options.reviewAfter
     ? FOLDER_TOOLS.filter(t => t !== "Bash" || options.shellWithoutAsking === true) : FOLDER_READ_TOOLS) : [])
+    .concat(nativeWebTools)
     .concat(options.tools.map(function (t) { return "mcp__" + SERVER + "__" + t; }));
   if (allowed.length) {
     args.push("--allowedTools", allowed.join(","));
@@ -707,6 +755,7 @@ function codexCommand(options, dir) {
     "--disable", "shell_tool", "--disable", "unified_exec",
     "--disable", "plugins", "--disable", "apps"
   ];
+  if (options.nativeWebSearch) args.push("--search");
   if (options.tools.length) {
     args.push("-c", "mcp_servers." + SERVER + ".url=" + options.url,
       "-c", "mcp_servers." + SERVER + ".tool_call_timeout_sec=900",
@@ -738,9 +787,13 @@ function codexCommand(options, dir) {
     args.push("-m", options.model);
   }
   // Codex's own name for the effort level chosen on the panel.
-  if (EFFORTS.codex.includes(options.effort)) {
-    args.push("-c", "model_reasoning_effort=" + options.effort);
+  const modernCodex = /^gpt-6(?:[.-]|$)/i.test(String(options.model || ""));
+  const codexEffort = modernCodex && options.effort === "minimal" ? "none" : options.effort;
+  const allowedEfforts = modernCodex ? ["none", "low", "medium", "high", "xhigh", "max"] : EFFORTS.codex;
+  if (allowedEfforts.includes(codexEffort)) {
+    args.push("-c", "model_reasoning_effort=" + codexEffort);
   }
+  args.push("-c", 'model_reasoning_summary="auto"');
   // Keep attachments in this request's temporary directory, removed by ask's finally block.
   (options.images || []).forEach((image, index) => {
     const extension = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[image.media_type];
@@ -753,11 +806,23 @@ function codexCommand(options, dir) {
   });
   // The instructions travel with the request: exec has no separate channel
   // for them once the person's own configuration is left out.
+  const editTools = options.localTools
+    ? ["Edit", "Write"].filter(name => options.tools.includes(name))
+    : [];
+  const folderAccess = editTools.length
+    ? "Codex's read-only sandbox applies to its direct filesystem access. VERTEX project edits run through the host's MCP tools and follow VERTEX review rules. For requested changes, use the available VERTEX MCP tools (" + editTools.join(", ") + ") after reading the relevant files. If the tool rejects a change, report the actual tool error."
+    : "";
   args.push("-");
-  return { args: args, input: options.instructions + "\n\n" + options.prompt, answerFile: answerFile };
+  const input = options.instructions + "\n\n" + (folderAccess ? folderAccess + "\n\n" : "") + options.prompt;
+  const maxInputChars = 1048576;
+  if (input.length > maxInputChars) {
+    throw new Error("Codex input exceeds " + maxInputChars + " characters (" + input.length
+      + "). Reduce the current request or close large source and review views, then retry.");
+  }
+  return { args, input, answerFile };
 }
 
-function readClaude(result) {
+function readClaude(result, lastText, proseAnswer) {
   let answer;
   try {
     answer = JSON.parse(result.stdout);
@@ -766,8 +831,22 @@ function readClaude(result) {
                     + tail(result.stderr || result.stdout));
   }
   const model = modelsUsed(answer.modelUsage);
+  // The model answered in plain text and never called StructuredOutput; its work is done, so keep the text.
+  if (answer.subtype === "error_max_structured_output_retries" && String(lastText || "").trim()) {
+    const read = { plan: { answer: String(lastText).trim() }, model: model, usage: totalUsage(answer), unstructured: true };
+    if (typeof answer.total_cost_usd === "number" && isFinite(answer.total_cost_usd)) { read.cost = answer.total_cost_usd; }
+    return read;
+  }
   if (answer.is_error || answer.subtype !== "success") {
     throw named(new Error("Claude Code: " + (answer.result || answer.subtype || "the run failed.")), model);
+  }
+  // No schema was sent: the run's own text is the answer, as the model wrote it.
+  if (proseAnswer) {
+    const text = String(typeof answer.result === "string" && answer.result.trim() ? answer.result : lastText || "").trim();
+    if (!text) { throw named(new Error("Claude Code returned an empty answer."), model); }
+    const read = { plan: { answer: text, navigation: null }, model: model, usage: totalUsage(answer), unstructured: true };
+    if (typeof answer.total_cost_usd === "number" && isFinite(answer.total_cost_usd)) { read.cost = answer.total_cost_usd; }
+    return read;
   }
   if (!answer.structured_output || typeof answer.structured_output !== "object") {
     throw named(new Error("Claude Code answered without a plan"
@@ -837,7 +916,10 @@ function codexUsage(result,configuredModel) {
 function readCodex(result, answerFile, configuredModel) {
   const parsed=codexUsage(result,configuredModel),model=parsed.model;
   if (result.code !== 0) {
-    throw named(new Error("Codex: " + (parsed.error||codexError(result.stderr))), model);
+    const error = parsed.error || codexError(result.stderr);
+    const hint = /workspace routing discovery failed/i.test(error)
+      ? " Check your internet connection and try again." : "";
+    throw named(new Error("Codex: " + error + hint), model);
   }
   let text = "";
   try { text = fs.readFileSync(answerFile, "utf8"); } catch (e) { text = ""; }
@@ -906,23 +988,50 @@ function collect(spawn, file, args, options) {
     let stderr = "";
     let timedOut = false;
     let settled = false;
-    const timer = setTimeout(function () {
-      timedOut = true;
-      child.kill();
-    }, options.timeout);
+    // The limit is for silence from the assistant, not the whole task. A folder
+    // run can spend many minutes on approvals and tests while still making progress.
+    let timer;
+    let killTimer;
+    const armTimeout = function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        timedOut = true;
+        child.kill();
+        // Some CLI wrappers leave descendants alive after the parent is killed.
+        // Do not leave a model-list request waiting forever for their close event.
+        killTimer = setTimeout(function () { finish(-1); }, 5000);
+      }, options.timeout);
+    };
+    armTimeout();
     const finish = function (code, error) {
       if (settled) { return; }
       settled = true;
       clearTimeout(timer);
+      clearTimeout(killTimer);
       resolve({ code: code, stdout: stdout, stderr: error ? error.message : stderr, timedOut: timedOut });
     };
     child.stdout.on("data", function (d) {
       stdout += d;
+      if (!timedOut && !settled) armTimeout();
       if (options.onData) { options.onData(String(d)); }
     });
-    child.stderr.on("data", function (d) { stderr += d; });
-    child.on("error", function (e) { finish(-1, e); });
-    child.on("close", function (code) { finish(code); });
+    child.stderr.on("data", function (d) {
+      stderr += d;
+      if (!timedOut && !settled) armTimeout();
+    });
+    // A stop aborts the signal and kills the child, but what it had already written - a finished message with its
+    // usage - still arrives: it is read until the child closes, so the run's accounting is logged before the stop.
+    let aborted = null;
+    child.on("error", function (e) {
+      if (e && e.name === "AbortError") {
+        aborted = e;
+        const wait = setTimeout(function () { finish(-1, e); }, ABORT_DRAIN_MS);
+        if (wait.unref) wait.unref();
+        return;
+      }
+      finish(-1, e);
+    });
+    child.on("close", function (code) { if (aborted) finish(-1, aborted); else finish(code); });
     child.stdin.on("error", function () { /* the child may exit before reading */ });
     child.stdin.end(options.input || "");
   });

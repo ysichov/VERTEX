@@ -35,6 +35,28 @@ function pointsOf(graph, sources) {
   return points;
 }
 
+// The other names the chosen value itself has: what it was copied from, the parameter it was handed over as, the value a
+// call returned it under - and the same again from there. What it was only calculated from is another value.
+function aliasesOf(graph) {
+  const byId = new Map((graph.nodes || []).map(node => [node.id, node])), into = new Map();
+  for (const edge of graph.edges || []) { into.set(edge.to, [...(into.get(edge.to) || []), edge]); }
+  const start = byId.get(graph.root), seen = new Set(), names = [];
+  const visit = node => {
+    if (!node || seen.has(node.id)) { return; }
+    seen.add(node.id);
+    const value = node.kind === "value", returned = node.kind === "call" && node.text.startsWith("RETURNING ");
+    if (value && node !== start && upper(node.text) !== upper(start.text) && !names.includes(upper(node.text))) { names.push(upper(node.text)); }
+    for (const { from, label } of into.get(node.id) || []) {
+      const source = byId.get(from);
+      if (value ? source.copy && ["definition", "possible definition", "actual → formal"].includes(label)
+        : returned ? label.startsWith("RETURNING ")
+          : label === "operand" || label.startsWith("return") || label.includes(" / ")) { visit(source); }
+    }
+  };
+  visit(start);
+  return names;
+}
+
 // The flow between two breakpoints as the debugger's panel lists it: what Value origin shows as FLOW - the statement
 // stream of ACE, bounded, each statement under the routine it belongs to - with `included` where the slice of a
 // chosen value reaches it. It is there with no value chosen too; the slice only marks.
@@ -175,4 +197,4 @@ function lastUse(source, variable) {
   }
   return 0;
 }
-module.exports = { pointsOf, pathRows, siteRows, placeRows, completeStructures, routineAt, classLines, columnOf, lastUse };
+module.exports = { pointsOf, aliasesOf, pathRows, siteRows, placeRows, completeStructures, routineAt, classLines, columnOf, lastUse };

@@ -253,7 +253,7 @@ async function request(api, resource, progress, cancelled = () => false) {
       const result = await parser.parse({ id: data.source_url, name: data.object_name + (data.include && data.include !== 'main' ? '.' + data.include : ''), objectName: data.object_name,
         objectType: data.object_type, text: data.source });
       // A program's include keeps its own name, so what is in it opens there.
-      if(data.object_type==='PROG'&&data.include)result.source.programInclude=data.include;
+      if(data.object_type==='PROG'&&data.include&&data.include!=='main')result.source.programInclude=data.include;
       loaded.sources.push(result.source);loaded.warnings.push(...result.warnings);
     }
     await part(data);
@@ -479,7 +479,7 @@ async function write(api, resource, body, progress) {
   // Run Select: the SELECT at the cursor of the editor's text, decided as VS Code decides it (select-query.run).
   if (new URL(resource, 'https://sap.invalid').pathname === '/sap/bc/adt/vertex/runselect') {
     const command = JSON.parse(String(body));
-    return __vertexRequire(1562).run(api, String(command.text), Number(command.offset));
+    return __vertexRequire(1562).run(api, String(command.text), Number(command.offset), command.values);
   }
   if (new URL(resource, 'https://sap.invalid').pathname === '/sap/bc/adt/vertex/reach') {
     const command = JSON.parse(String(body));
@@ -1102,7 +1102,7 @@ function analyze(sources, target, options = {}) {
       const formal = Object.keys(bound).find(k => !k.startsWith('$') && contains(k, name)), b = formal && bound[formal];
       const output = index.signature(p).find(param => param.mode === 'RETURNING' && contains(param.name, name));
       if (output) edge(node('literal', 'No assignment in loaded ACE statements: ' + name, p, { line: p.line }), root, 'assignment not found');
-      else if (b && b.mode !== 'IMPORTING') { const n = node('parameter', text(b.actual) + name.slice(formal.length) + ' → ' + name, b.p, b.s); edge(n, root, 'actual → formal'); expression(b.actual, b.p, b.s, n, b.inherited, depth + 1, name.slice(formal.length)); }
+      else if (b && b.mode !== 'IMPORTING') { const n = node('parameter', text(b.actual) + name.slice(formal.length) + ' → ' + name, b.p, b.s, { copy: !!(onlyPath(b.actual) || callOf(b.actual)) }); edge(n, root, 'actual → formal'); expression(b.actual, b.p, b.s, n, b.inherited, depth + 1, name.slice(formal.length)); }
       else {
         const loop = p.body.find(s => s.offset < before && val(s.tokens, 0) === 'LOOP' && (() => { const i = find(s.tokens, 'INTO'), a = val(s.tokens, i + 1) === 'DATA' ? i + 3 : i + 1; return contains(pathAt(s.tokens, a)?.name || '?', name); })());
         if (loop) { const n = node('loop', loop.text, p, loop); edge(n, root, 'row from table'); const at = find(loop.tokens, 'AT'), into = find(loop.tokens, 'INTO'); expression(loop.tokens.slice(at + 1, into), p, loop, n, bound, depth + 1); }
@@ -1118,6 +1118,8 @@ function analyze(sources, target, options = {}) {
     for (const c of candidates) {
       const n = node(c.sql ? 'select' : c.call ? 'call' : 'calculation', c.s.text, p, c.s, {
         conditional: !!c.s.conditions.length || !!c.part, component: c.suffix || c.part || '',
+        // The value is taken over unchanged: a plain copy, the result of one call, or a parameter handed over.
+        copy: !c.part && !c.clear && !c.sql && (c.a ? !c.a.compound && !!(onlyPath(c.a.expression) || callOf(c.a.expression)) : !!c.call),
         componentTransfer: !!c.a && !!c.suffix && !!onlyPath(c.a.expression)
       });
       edge(n, root, c.part ? 'component ' + c.part.slice(1) : c.s.conditions.length ? 'possible definition' : 'definition');
@@ -105183,7 +105185,7 @@ function changeRuns(ops, run) {
         if (at >= 0) { used[at] = true; }
         return at;
       });
-      run(adds, pairs, used);
+      run(adds, pairs, used, dels);
     }
     dels = []; adds = [];
   };
@@ -105330,18 +105332,21 @@ async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers) {
 }
 const blamed = (map, text) => { const b = map.find(m => m.TEXT === text); return b && b.AUTHOR ? b.AUTHOR : ""; };
 
-// ZCL_VX_REVIEW_STATS=>FROM_DIFF with a blame map: per author, inserted and modified lines (a modified line is its new
-// text's), a line the map does not know booked on DEF. Deleted lines are not booked on anyone, as in AVE. Blocks are
-// counted from the review's own blocks, so an author's blocks are the blocks the page lists under them.
-function blameAuthors(ops, map, def, hunks) {
+// Per author, inserted and modified lines use the new text's blame; unpaired deleted lines use the deletion map.
+// A line its map does not know is booked on DEF. Blocks are counted from the review's own blocks, so an author's
+// blocks are the blocks the page lists under them.
+function blameAuthors(ops, map, deleted, def, hunks) {
   const by = new Map();
   const at = author => {
     if (!by.has(author)) { by.set(author, { AUTHOR: author, AUTHOR_NAME: "", INS_COUNT: 0, DEL_COUNT: 0, MOD_COUNT: 0,
       HUNK_COUNT: 0, HUNK_INS: 0, HUNK_MOD: 0, HUNK_DEL: 0 }); }
     return by.get(author);
   };
-  changeRuns(ops, (adds, pairs, used) => {
-    pairs.forEach(i => { if (i >= 0) { at(blamed(map, adds[i]) || def).MOD_COUNT++; } });
+  changeRuns(ops, (adds, pairs, used, dels) => {
+    pairs.forEach((i, k) => {
+      if (i >= 0) { at(blamed(map, adds[i]) || def).MOD_COUNT++; }
+      else { at(blamed(deleted, dels[k]) || def).DEL_COUNT++; }
+    });
     adds.forEach((a, k) => { if (!used[k]) { at(blamed(map, a) || def).INS_COUNT++; } });
   });
   hunks.forEach(h => {
@@ -105630,12 +105635,12 @@ const cache = new WeakMap();
 // BLAME adds who wrote each changed line (AVE's "Who is Blame"); off, every block is the NEW version's author's.
 // KEEP_GENERATED keeps the code SAP generated (AVE's "Ignore SAP generated" off). ON_PART, when given, is handed the
 // payload as it stands after each part is done - the review so far - while the rest is read.
-async function build(api, request, progress, fresh, blame, keepGenerated, onPart) {
-  const key = request + (blame ? "|blame" : "") + (keepGenerated ? "|generated" : "");
+async function build(api, request, progress, fresh, blame, keepGenerated, onPart, selectedKeys) {
+  const key = request + (blame ? "|blame" : "") + (keepGenerated ? "|generated" : "") + (selectedKeys ? "|selected:" + selectedKeys.slice().sort().join(",") : "");
   if (!cache.has(api)) { cache.set(api, new Map()); }
-  const kept = cache.get(api).get(key);
+  const kept = selectedKeys ? null : cache.get(api).get(key);
   if (!fresh && kept && Date.now() - kept.at < 5 * 60 * 1000) { return kept.payload; }
-  const promise = buildNow(api, request, progress || (() => {}), Boolean(blame), Boolean(keepGenerated), onPart || (() => {}));
+  const promise = buildNow(api, request, progress || (() => {}), Boolean(blame), Boolean(keepGenerated), onPart || (() => {}), selectedKeys);
   cache.get(api).set(key, { at: Date.now(), payload: promise });
   promise.catch(() => cache.get(api).delete(key));
   return promise;
@@ -105666,7 +105671,7 @@ async function requestParts(api, request, log, progress) {
 const labelOf = p => p.ptype === "METH" ? p.object + "->" + p.unit : p.part;
 const versnos = pair => ({ fresh: pair.fresh.id === "00000" ? "99998" : pair.fresh.id, old: pair.old ? pair.old.id : "00000" });
 
-async function buildNow(api, request, progress, withBlame, keepGenerated, onPart) {
+async function buildNow(api, request, progress, withBlame, keepGenerated, onPart, selectedKeys) {
   const skip = keepGenerated ? { object: () => false, pair: () => false, text: () => false, ops: ops => ops } : ignored;
   progress("reading what " + request + " holds ...");
   const payload = { TRKORR: request, OBJ_STATS: [], HUNKS: [], DIFF_DATA: [], HUNK_ACTIONS: [], USER_STATES: [], THREADS: [], HISTORY: [] };
@@ -105674,7 +105679,9 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
   const diag = [], log = text => diag.push(text);
   lastLogs.set(String(request).toUpperCase(), diag);
   Object.defineProperty(payload, "DIAG", { value: diag, enumerable: false });
-  const { numbers, open, parts, missing } = await requestParts(api, request, log, progress);
+  const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress);
+  const selected = selectedKeys && new Set(selectedKeys.map(k => String(k).toUpperCase()));
+  const parts = selected ? requestPartsList.filter(p => selected.has(p.ptype + "~" + p.part.trim().toUpperCase())) : requestPartsList;
   log("REQUEST " + request + ": " + [...numbers].join(", ") + (open ? ", open" : ", released") + "; " + parts.length + " part(s)");
   // One resolver per object read through, so its tasks and requests are asked once for all its parts.
   const resolvers = new Map();
@@ -105784,7 +105791,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
     payload.OBJ_STATS.push({ OBJTYPE: p.ptype, CLASS_NAME: p.className, OBJ_NAME: p.part, VERSNO_NEW: versnoNew, VERSNO_OLD: versnoOld,
       AUTHOR: pair.fresh.owner || pair.fresh.author, AUTHOR_NAME: "", INS_COUNT: ins, DEL_COUNT: del, MOD_COUNT: mod, HUNK_COUNT: ranges.length,
       HUNK_INS: hIns, HUNK_MOD: hMod, HUNK_DEL: hDel, DISPLAY_NAME: display, IS_CREATED: !pair.old,
-      BT_AUTHORS: withBlame ? blameAuthors(ops, blame.map, pair.fresh.owner || pair.fresh.author, partHunks) : [] });
+      BT_AUTHORS: withBlame ? blameAuthors(ops, blame.map, blame.deleted, pair.fresh.owner || pair.fresh.author, partHunks) : [] });
     onPart(payload);
   }
 
@@ -106469,6 +106476,10 @@ function summarize(payload) {
 }
 
 // CANCELLED, when given, says the page has moved on; the check of a saved review stops at its next part.
+const NO_FOLDER_WARNING = "No folder is set for code reviews (vertex.review.folder): a built review is not saved, and it has to be built again every time.";
+// Whether this review is to be kept in files where no folder is set for them.
+function noFolder(io) { return Boolean(io) && io.hasFolder === false && io.mode !== "table"; }
+
 async function request(api, resource, progress, io, cancelled) {
   const url = new URL(resource, "https://sap.invalid"), params = url.searchParams;
   const match = /^\/sap\/bc\/adt\/vertex\/review\/([^/]+)$/.exec(url.pathname);
@@ -106557,8 +106568,13 @@ async function request(api, resource, progress, io, cancelled) {
       throw new Error("The saved review changed since it was shown. Read it again before asking about it.");
     return { review_context: __vertexRequire(1552).format(payload, summarize(payload)) };
   }
+  return summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies, stale, overview);
+}
+
+function summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies, stale, overview) {
   const { objects, reviewers, history, developers } = summarize(payload);
   return { request: trkorr.toLowerCase(), remote: remote.toLowerCase(), table, saved: Boolean(payload), live,
+    storage_warning: noFolder(io) ? NO_FOLDER_WARNING : "",
     can_build: !payload && !remote,
     saved_at: payload ? up(payload.LAST_SAVED_AT) : "", saved_by: payload ? up(payload.LAST_SAVED_BY) : "", objects, reviewers, history,
     developers,
@@ -106633,8 +106649,38 @@ async function write(api, resource, body, io, progress, cancelled) {
     // Only the record of earlier saves is kept; the stamp the store compares against is the old one.
     existing = { HISTORY: old.HISTORY, LAST_SAVED_AT: old.LAST_SAVED_AT };
     const live = __vertexRequire(1548);
+    const selectedKeys = Array.isArray(cmd.objects) ? cmd.objects.map(k => {
+      const bits = String(k).split("~");
+      return bits[0].toUpperCase() + "~" + bits.slice(1).join("~").trim().toUpperCase();
+    }) : null;
+    if (selectedKeys && !selectedKeys.length) { throw new Error("Select at least one object to rebuild."); }
     built = await live.build(api, trkorr, progress, true, params.get("blame") === "1",
-      params.get("generated") === "1", partialTo(progress, trkorr));
+      params.get("generated") === "1", partialTo(progress, trkorr), selectedKeys);
+    if (selectedKeys) {
+      const selected = new Set(selectedKeys);
+      const objectKey = item => up(item.OBJTYPE).toUpperCase() + "~" + up(item.OBJ_NAME).trim().toUpperCase();
+      const chosenHunk = item => selected.has(objectKey(item));
+      const keepHunk = item => !chosenHunk(item);
+      const oldStates = list(old.USER_STATES).map(u => Object.assign({}, u, {
+        APPROVED: list(u.APPROVED).filter(k => keepHunk({ OBJTYPE: up(k.HUNK_KEY).split("~")[0], OBJ_NAME: up(k.HUNK_KEY).split("~").slice(1, -1).join("~") })),
+        DECLINED: list(u.DECLINED).filter(k => keepHunk({ OBJTYPE: up(k.HUNK_KEY).split("~")[0], OBJ_NAME: up(k.HUNK_KEY).split("~").slice(1, -1).join("~") })),
+        NOTES: list(u.NOTES).filter(k => keepHunk({ OBJTYPE: up(k.HUNK_KEY).split("~")[0], OBJ_NAME: up(k.HUNK_KEY).split("~").slice(1, -1).join("~") }))
+      }));
+      const keepDiff = d => keepHunk({ OBJTYPE: d.KEY && d.KEY.OBJTYPE, OBJ_NAME: d.KEY && d.KEY.OBJNAME });
+      const merged = Object.assign({}, old, built, {
+        OBJ_STATS: list(old.OBJ_STATS).filter(keepHunk).concat(list(built.OBJ_STATS)),
+        HUNKS: list(old.HUNKS).filter(keepHunk).concat(list(built.HUNKS)),
+        DIFF_DATA: list(old.DIFF_DATA).filter(keepDiff).concat(list(built.DIFF_DATA)),
+        HUNK_ACTIONS: list(old.HUNK_ACTIONS).filter(a => {
+          const bits = up(a.HUNK_KEY).split("~");
+          return keepHunk({ OBJTYPE: bits[0], OBJ_NAME: bits.slice(1, -1).join("~") });
+        }).concat(list(built.HUNK_ACTIONS)),
+        THREADS: list(old.THREADS).filter(t => keepHunk(t)).concat(list(built.THREADS)),
+        USER_STATES: oldStates.concat(list(built.USER_STATES)),
+        HISTORY: list(old.HISTORY)
+      });
+      built = merged;
+    }
     current = state.applySaved(live.carryUnread(built, old), who.user);
   } else {
     if (!stored) { throw new Error("No review is saved for " + trkorr + ". Save the review built from ADT first."); }
@@ -106668,7 +106714,10 @@ async function write(api, resource, body, io, progress, cancelled) {
     if (!table) { throw new Error("This system has no ZAVE_REVIEW table with REMOTE and PAYLOAD; the review cannot be saved there."); }
     await api.storeReview(trkorr, remote, target === "table" || !target ? expect : "", text);
   }
-  if (toFile) { await io.write(trkorr, remote, text); }
+  // Without a folder the built review is shown, not saved: the page warned before the build.
+  if (toFile && noFolder(io)) {
+    if (!toTable) { return summaryAnswer(trkorr, remote, next, true, table, io, null, {}, null, null); }
+  } else if (toFile) { await io.write(trkorr, remote, text); }
 
   const part = up(params.get("part")), ptype = up(params.get("ptype"));
   const again = "/sap/bc/adt/vertex/review/" + encodeURIComponent(trkorr) + "?remote=" + encodeURIComponent(remote)
@@ -108083,7 +108132,7 @@ const recordedValue = (values, name) => {
 };
 
 function loggedSource(sql) {
-  if (typeof sql !== "string" || sql.length > 100000 || !/^\s*SELECT\b/i.test(sql)) throw new Error("The log does not contain a SELECT.");
+  if (typeof sql !== "string" || sql.length > 100000 || !/^\s*(SELECT|WITH)\b/i.test(sql)) throw new Error("The log does not contain a SELECT or WITH query.");
   const statement = sql.trim().replace(/\.\s*$/, "");
   const tokens = statement.replace(/'(?:''|[^'])*'/g, "''");
   return "REPORT vertex_log.\n" + statement + (/\bINTO\b/i.test(tokens) ? "" : " INTO TABLE @DATA(vertex_log_result)") + ".";
@@ -108105,8 +108154,17 @@ function prepare(text, offset, values) {
     const last = node.getLastToken();
     return at(node.getFirstToken()) <= offset && offset <= at(last) + last.getStr().length;
   });
-  if (!statement) { throw new Error("There is no ABAP statement at the cursor. Place it on a SELECT."); }
+  if (!statement) { throw new Error("There is no ABAP statement at the cursor. Place it on a SELECT or WITH query."); }
   const select = statement.findFirstExpression(E.Select);
+  if (statement.get().constructor.name === "With" && select) {
+    const first = statement.getFirstToken(), last = statement.getLastToken();
+    const into = select.getChildren().find(node => /^SQLInto/.test(node.get().constructor.name));
+    const sql = into
+      ? text.slice(at(first), at(into.getFirstToken())) + " "
+        + text.slice(at(into.getLastToken()) + into.getLastToken().getStr().length, at(last))
+      : text.slice(at(first), at(last));
+    return { cte: true, sql: sql.trim(), line: first.getRow(), rows: DEFAULT_ROWS, dropped: [] };
+  }
   if (!select || statement.getFirstToken().getStr().toUpperCase() !== "SELECT") {
     throw new Error("The statement at the cursor is not a SELECT (abaplint reads it as " + statement.get().constructor.name + ").");
   }
@@ -108464,6 +108522,17 @@ function toSelector(lint, select, condition, recorded) {
    { line, html }, the page of its rows. API is the host's ADT reader (query). */
 async function run(api, text, offset, values) {
   const prepared = prepare(text, offset, values);
+  if (prepared.cte) {
+    if (!api.queryCte) throw new Error("This connection does not offer the VERTEX SQL pilot.");
+    const result = await api.queryCte(prepared.sql);
+    if (!Array.isArray(result.COLUMNS) || !Array.isArray(result.ROWS)) {
+      throw new Error("The VERTEX SQL pilot returned an invalid result.");
+    }
+    return { line: prepared.line, html: page(prepared, {
+      columns: result.COLUMNS.map(name => ({ name })),
+      values: result.ROWS
+    }) };
+  }
   // SelecTor's join takes any table with the ON it is given; what fails, fails there, where it can be seen.
   if (prepared.selector && prepared.selector.join && (prepared.selector.join.length || prepared.selector.pivot)) {
     return { open: { type: "TABL", name: prepared.selector.table, action: prepared.selector.pivot ? "pivot" : "join", selectorPlan: prepared.selector } };
@@ -108499,6 +108568,7 @@ function page(prepared, result) {
 async function preview(api, { text, values, mode }) {
   const source = loggedSource(text);
   const prepared = prepare(source, source.indexOf('\n') + 1, values);
+  if (prepared.cte) throw new Error("Use Run Select to execute a WITH query.");
   if (prepared.usesForAllEntries) throw new Error("Preview requires the FOR ALL ENTRIES input table.");
   if (mode !== "static" && prepared.dropped.length) throw new Error("Preview needs the recorded values for " + prepared.dropped.join(", ") + ".");
   if (!prepared.sql) throw new Error("This SELECT cannot be replayed with the available inputs.");
@@ -108576,7 +108646,7 @@ async function request(api, request, progress = () => {}) {
   lastSources = closure.sources; lastGraph = graph;
   const found = points.pointsOf(graph,closure.sources), flow = points.pathRows(graph,closure.sources), sites = points.siteRows(graph,closure.sources);
   const derived = formula(graph), link = node => 'origin:' + node.source + '|' + (node.location || '');
-  return {variable,points:found,flow,sites,formula:{nodes:derived.nodes,edges:derived.edges,maxLevel:derived.maxLevel},
+  return {variable,points:found,aliases:points.aliasesOf(graph),flow,sites,formula:{nodes:derived.nodes,edges:derived.edges,maxLevel:derived.maxLevel},
     panes:{formula:panes.formulaPane(graph,derived,link),expression:panes.expressionPane(derived,link)},
     bounds:bounded ? target.flowRange : null,read:{sources:closure.sources.length,nodes:graph.nodes.length,flow_rows:flow.length,places:found.length},
     analysisLog:JSON.stringify({engine:'ADT + abaplint',request:args,target,warnings,sourceClosure:closure.sources.map(s => ({id:s.id,name:s.name})),nodes:graph.nodes,edges:graph.edges,FLOW:{rows:flow,sites},Formula:derived},null,2)};
@@ -108621,6 +108691,28 @@ function pointsOf(graph, sources) {
       method: methodOf(node.location), object_name: source.objectName || "", object_type: source.objectType || "" });
   }
   return points;
+}
+
+// The other names the chosen value itself has: what it was copied from, the parameter it was handed over as, the value a
+// call returned it under - and the same again from there. What it was only calculated from is another value.
+function aliasesOf(graph) {
+  const byId = new Map((graph.nodes || []).map(node => [node.id, node])), into = new Map();
+  for (const edge of graph.edges || []) { into.set(edge.to, [...(into.get(edge.to) || []), edge]); }
+  const start = byId.get(graph.root), seen = new Set(), names = [];
+  const visit = node => {
+    if (!node || seen.has(node.id)) { return; }
+    seen.add(node.id);
+    const value = node.kind === "value", returned = node.kind === "call" && node.text.startsWith("RETURNING ");
+    if (value && node !== start && upper(node.text) !== upper(start.text) && !names.includes(upper(node.text))) { names.push(upper(node.text)); }
+    for (const { from, label } of into.get(node.id) || []) {
+      const source = byId.get(from);
+      if (value ? source.copy && ["definition", "possible definition", "actual → formal"].includes(label)
+        : returned ? label.startsWith("RETURNING ")
+          : label === "operand" || label.startsWith("return") || label.includes(" / ")) { visit(source); }
+    }
+  };
+  visit(start);
+  return names;
 }
 
 // The flow between two breakpoints as the debugger's panel lists it: what Value origin shows as FLOW - the statement
@@ -108763,7 +108855,7 @@ function lastUse(source, variable) {
   }
   return 0;
 }
-module.exports = { pointsOf, pathRows, siteRows, placeRows, completeStructures, routineAt, classLines, columnOf, lastUse };
+module.exports = { pointsOf, aliasesOf, pathRows, siteRows, placeRows, completeStructures, routineAt, classLines, columnOf, lastUse };
 
 },
 function(module,exports,__vertexRequire){

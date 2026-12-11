@@ -303,7 +303,7 @@ function parseSession(text, file, listOnly = false) {
         const contextIndex = prompt.indexOf(marker);
         const refinementIndex = prompt.indexOf(refinement);
         const reviewKinds = { "git-review": "Technical review", "git-business": "Business review", "git-docs": "Documentation", "git-tests": "Test plan", "git-release": "Release notes" };
-        const reviewKind = contextIndex >= 0 && Object.entries(require("./git-prompts").BUILT_IN).find(([, instruction]) => prompt.startsWith(instruction))?.[0];
+        const reviewKind = contextIndex >= 0 && Object.entries(require("./git-prompt-texts").BUILT_IN).find(([, instruction]) => prompt.startsWith(instruction))?.[0];
         const displayQuestion = typeof record.vertex_display_question === "string" && record.vertex_display_question.trim()
           ? record.vertex_display_question.trim()
           : contextIndex >= 0 && refinementIndex >= 0 && refinementIndex < contextIndex

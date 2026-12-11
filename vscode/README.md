@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.133**
+**Version: 0.9.134**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -965,7 +965,7 @@ Then ask, for example: **Review transport DEVK900123 using the VERTEX SAP tools.
 
 An assistant can run the ABAP debugger by itself: set breakpoints with conditions SAP evaluates, start the program in WebGUI, read what the program held where it stopped, and end with a verdict that names the line and the values that prove it. You describe the problem; you do not step through the code. **VERTEX Smart Debugger** shows the same session on screen, and records a run for replay.
 
-Setup, how a run is caught, breakpoints, dumps and the tools: [Debug with an assistant](https://github.com/ysichov/VERTEX/blob/main/vscode/docs/debugging.md).
+Setup, how a run is caught, breakpoints, dumps and the tools: [Debug with an assistant](https://github.com/ysichov/VERTEX/blob/main/vscode/docs/debugging.md). While the debugger stands at a step, hover a variable in that source to see its value.
 
 ## Set up SelecTor or Versions with a sentence
 

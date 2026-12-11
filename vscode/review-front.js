@@ -260,6 +260,10 @@ function summarize(payload) {
 }
 
 // CANCELLED, when given, says the page has moved on; the check of a saved review stops at its next part.
+const NO_FOLDER_WARNING = "No folder is set for code reviews (vertex.review.folder): a built review is not saved, and it has to be built again every time.";
+// Whether this review is to be kept in files where no folder is set for them.
+function noFolder(io) { return Boolean(io) && io.hasFolder === false && io.mode !== "table"; }
+
 async function request(api, resource, progress, io, cancelled) {
   const url = new URL(resource, "https://sap.invalid"), params = url.searchParams;
   const match = /^\/sap\/bc\/adt\/vertex\/review\/([^/]+)$/.exec(url.pathname);
@@ -348,8 +352,13 @@ async function request(api, resource, progress, io, cancelled) {
       throw new Error("The saved review changed since it was shown. Read it again before asking about it.");
     return { review_context: require("./review-chat-context").format(payload, summarize(payload)) };
   }
+  return summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies, stale, overview);
+}
+
+function summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies, stale, overview) {
   const { objects, reviewers, history, developers } = summarize(payload);
   return { request: trkorr.toLowerCase(), remote: remote.toLowerCase(), table, saved: Boolean(payload), live,
+    storage_warning: noFolder(io) ? NO_FOLDER_WARNING : "",
     can_build: !payload && !remote,
     saved_at: payload ? up(payload.LAST_SAVED_AT) : "", saved_by: payload ? up(payload.LAST_SAVED_BY) : "", objects, reviewers, history,
     developers,
@@ -489,7 +498,10 @@ async function write(api, resource, body, io, progress, cancelled) {
     if (!table) { throw new Error("This system has no ZAVE_REVIEW table with REMOTE and PAYLOAD; the review cannot be saved there."); }
     await api.storeReview(trkorr, remote, target === "table" || !target ? expect : "", text);
   }
-  if (toFile) { await io.write(trkorr, remote, text); }
+  // Without a folder the built review is shown, not saved: the page warned before the build.
+  if (toFile && noFolder(io)) {
+    if (!toTable) { return summaryAnswer(trkorr, remote, next, true, table, io, null, {}, null, null); }
+  } else if (toFile) { await io.write(trkorr, remote, text); }
 
   const part = up(params.get("part")), ptype = up(params.get("ptype"));
   const again = "/sap/bc/adt/vertex/review/" + encodeURIComponent(trkorr) + "?remote=" + encodeURIComponent(remote)

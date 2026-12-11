@@ -164,7 +164,7 @@
     catch (error) { sdeOriginReady(JSON.stringify({id:request.id,error:error.message})); }
   };
   document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('#visual,#rec,#zonly,#fclasses,#fmethods,#initials,#globals,#locals,#params,[data-pane]').forEach(button => button.classList.add('vertex-toggle'));
+    document.querySelectorAll('#visual,#rec,#zonly,#fclasses,#fmethods,#initials,#globals,#locals,#params,#syst').forEach(button => button.classList.add('vertex-toggle'));
     // A persisted view opened without an object still shows the existing session.
     if (!INITIAL || !INITIAL.name) refresh().catch(failed);
   });

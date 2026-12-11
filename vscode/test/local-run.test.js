@@ -63,6 +63,42 @@ test("local transpiler records Fibonacci steps without a debug session", async (
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a local run records a parameter passed on unchanged, class attributes, field symbols and every DATA of a chain", async () => {
+  const root = fs.mkdtempSync(path.join(tmp, "vertex-names-"));
+  try {
+    const source = path.join(root, "znames.prog.abap");
+    fs.writeFileSync(source, "REPORT znames.\nCLASS lcl_a DEFINITION.\nPUBLIC SECTION.\nMETHODS run IMPORTING iv_x TYPE i.\nMETHODS sub IMPORTING iv_x TYPE i.\n" +
+      "PRIVATE SECTION.\nDATA mt_p TYPE STANDARD TABLE OF i WITH DEFAULT KEY.\nENDCLASS.\nCLASS lcl_a IMPLEMENTATION.\nMETHOD run.\nAPPEND 5 TO mt_p.\n" +
+      "LOOP AT mt_p ASSIGNING FIELD-SYMBOL(<lv>).\n<lv> = <lv> + 1.\nENDLOOP.\nsub( iv_x ).\nENDMETHOD.\nMETHOD sub.\nDATA: lv_a TYPE i, lv_b TYPE i.\nlv_b = iv_x * 2.\n" +
+      "lv_a = lv_b.\nWRITE lv_a.\nENDMETHOD.\nENDCLASS.\nSTART-OF-SELECTION.\nDATA lo_a TYPE REF TO lcl_a.\nCREATE OBJECT lo_a.\nlo_a->run( 3 ).\n");
+    const document = { uri: { scheme: "file", fsPath: source }, getText: () => fs.readFileSync(source, "utf8") };
+    const vscode = { workspace: { getWorkspaceFolder: () => ({ uri: { fsPath: root } }) },
+      window: { createOutputChannel: () => ({ append() {}, appendLine() {}, hide() {}, show() {} }) } };
+    const { records } = await launch(vscode, false, { document, selection: {}, trace: true });
+    const sub = records.filter(record => record.routine === "SUB"), run = records.filter(record => record.routine === "RUN");
+    assert.ok(sub[0].same.includes("iv_x"), "SUB's own IV_X, the same value as RUN's");
+    assert.ok(sub.some(record => record.changed.lv_b === 6));
+    assert.ok(run.some(record => record.changed["<lv>"] === 5));
+    assert.ok(run.some(record => JSON.stringify(record.attributes?.mt_p) === "[6]"));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a local run's stack says what each routine is: a method, a form or the program's event", async () => {
+  const root = fs.mkdtempSync(path.join(tmp, "vertex-kinds-"));
+  try {
+    const source = path.join(root, "zkinds.prog.abap");
+    fs.writeFileSync(source, "REPORT zkinds.\nCLASS lcl_a DEFINITION.\nPUBLIC SECTION.\nMETHODS run.\nENDCLASS.\nCLASS lcl_a IMPLEMENTATION.\nMETHOD run.\nWRITE 'm'.\nENDMETHOD.\nENDCLASS.\n" +
+      "START-OF-SELECTION.\nPERFORM sub.\nFORM sub.\nDATA lo_a TYPE REF TO lcl_a.\nCREATE OBJECT lo_a.\nlo_a->run( ).\nENDFORM.\n");
+    const document = { uri: { scheme: "file", fsPath: source }, getText: () => fs.readFileSync(source, "utf8") };
+    const vscode = { workspace: { getWorkspaceFolder: () => ({ uri: { fsPath: root } }) },
+      window: { createOutputChannel: () => ({ append() {}, appendLine() {}, hide() {}, show() {} }) } };
+    const { records } = await launch(vscode, false, { document, selection: {}, trace: true });
+    const stackAt = line => records.find(record => record.line === line).stack.map(frame => frame.kind + " " + frame.unit);
+    assert.deepEqual(stackAt(8), ["METHOD RUN", "FORM SUB", "EVENT ZKINDS"]);
+    assert.deepEqual(stackAt(12), ["EVENT ZKINDS"]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a local intervention changes execution and records the observed value", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-inject-"));
   try {

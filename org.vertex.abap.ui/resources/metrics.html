@@ -2639,7 +2639,10 @@ if (typeof ResizeObserver === "function") {
      then compare #diagram's client size in paneResized(). */
   paneWatch.observe(document.querySelector(".panes"));
   var metricMapResizeTimer=null;
-  var metricMapResizeWatch=new ResizeObserver(function(){if(mode!=="metrics"||metricView!=="map")return;clearTimeout(metricMapResizeTimer);metricMapResizeTimer=setTimeout(renderMetricMap,120);});
+  /* The map is laid out by the list's width alone. Eclipse resizes or hides and shows the view when an editor is
+     activated from it; redrawing then at the same width only made the map flash. */
+  var metricMapWidth=0;
+  var metricMapResizeWatch=new ResizeObserver(function(){if(mode!=="metrics"||metricView!=="map")return;var width=document.getElementById("list").clientWidth;if(!width||width===metricMapWidth)return;metricMapWidth=width;clearTimeout(metricMapResizeTimer);metricMapResizeTimer=setTimeout(renderMetricMap,120);});
   metricMapResizeWatch.observe(document.getElementById("list"));
 }
 

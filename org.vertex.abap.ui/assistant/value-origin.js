@@ -717,7 +717,7 @@ function analyze(sources, target, options = {}) {
       const formal = Object.keys(bound).find(k => !k.startsWith('$') && contains(k, name)), b = formal && bound[formal];
       const output = index.signature(p).find(param => param.mode === 'RETURNING' && contains(param.name, name));
       if (output) edge(node('literal', 'No assignment in loaded ACE statements: ' + name, p, { line: p.line }), root, 'assignment not found');
-      else if (b && b.mode !== 'IMPORTING') { const n = node('parameter', text(b.actual) + name.slice(formal.length) + ' → ' + name, b.p, b.s); edge(n, root, 'actual → formal'); expression(b.actual, b.p, b.s, n, b.inherited, depth + 1, name.slice(formal.length)); }
+      else if (b && b.mode !== 'IMPORTING') { const n = node('parameter', text(b.actual) + name.slice(formal.length) + ' → ' + name, b.p, b.s, { copy: !!(onlyPath(b.actual) || callOf(b.actual)) }); edge(n, root, 'actual → formal'); expression(b.actual, b.p, b.s, n, b.inherited, depth + 1, name.slice(formal.length)); }
       else {
         const loop = p.body.find(s => s.offset < before && val(s.tokens, 0) === 'LOOP' && (() => { const i = find(s.tokens, 'INTO'), a = val(s.tokens, i + 1) === 'DATA' ? i + 3 : i + 1; return contains(pathAt(s.tokens, a)?.name || '?', name); })());
         if (loop) { const n = node('loop', loop.text, p, loop); edge(n, root, 'row from table'); const at = find(loop.tokens, 'AT'), into = find(loop.tokens, 'INTO'); expression(loop.tokens.slice(at + 1, into), p, loop, n, bound, depth + 1); }
@@ -733,6 +733,8 @@ function analyze(sources, target, options = {}) {
     for (const c of candidates) {
       const n = node(c.sql ? 'select' : c.call ? 'call' : 'calculation', c.s.text, p, c.s, {
         conditional: !!c.s.conditions.length || !!c.part, component: c.suffix || c.part || '',
+        // The value is taken over unchanged: a plain copy, the result of one call, or a parameter handed over.
+        copy: !c.part && !c.clear && !c.sql && (c.a ? !c.a.compound && !!(onlyPath(c.a.expression) || callOf(c.a.expression)) : !!c.call),
         componentTransfer: !!c.a && !!c.suffix && !!onlyPath(c.a.expression)
       });
       edge(n, root, c.part ? 'component ' + c.part.slice(1) : c.s.conditions.length ? 'possible definition' : 'definition');
@@ -6582,6 +6584,28 @@ function pointsOf(graph, sources) {
   return points;
 }
 
+// The other names the chosen value itself has: what it was copied from, the parameter it was handed over as, the value a
+// call returned it under - and the same again from there. What it was only calculated from is another value.
+function aliasesOf(graph) {
+  const byId = new Map((graph.nodes || []).map(node => [node.id, node])), into = new Map();
+  for (const edge of graph.edges || []) { into.set(edge.to, [...(into.get(edge.to) || []), edge]); }
+  const start = byId.get(graph.root), seen = new Set(), names = [];
+  const visit = node => {
+    if (!node || seen.has(node.id)) { return; }
+    seen.add(node.id);
+    const value = node.kind === "value", returned = node.kind === "call" && node.text.startsWith("RETURNING ");
+    if (value && node !== start && upper(node.text) !== upper(start.text) && !names.includes(upper(node.text))) { names.push(upper(node.text)); }
+    for (const { from, label } of into.get(node.id) || []) {
+      const source = byId.get(from);
+      if (value ? source.copy && ["definition", "possible definition", "actual → formal"].includes(label)
+        : returned ? label.startsWith("RETURNING ")
+          : label === "operand" || label.startsWith("return") || label.includes(" / ")) { visit(source); }
+    }
+  };
+  visit(start);
+  return names;
+}
+
 // The flow between two breakpoints as the debugger's panel lists it: what Value origin shows as FLOW - the statement
 // stream of ACE, bounded, each statement under the routine it belongs to - with `included` where the slice of a
 // chosen value reaches it. It is there with no value chosen too; the slice only marks.
@@ -6722,7 +6746,7 @@ function lastUse(source, variable) {
   }
   return 0;
 }
-module.exports = { pointsOf, pathRows, siteRows, placeRows, completeStructures, routineAt, classLines, columnOf, lastUse };
+module.exports = { pointsOf, aliasesOf, pathRows, siteRows, placeRows, completeStructures, routineAt, classLines, columnOf, lastUse };
 
 },
 function(module,exports,__vertexRequire){

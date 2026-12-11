@@ -25,7 +25,7 @@
     "codex",
     "reviewer"
   ],
-  "version": "0.9.133",
+  "version": "0.9.134",
   "publisher": "YuriiSychov",
   "engines": {
     "vscode": "^1.85.0"
@@ -129,6 +129,18 @@
       {
         "command": "vertex.reachPath",
         "title": "VERTEX: Path to This Line"
+      },
+      {
+        "command": "vertex.watchVariable",
+        "title": "VERTEX: Watch Variable..."
+      },
+      {
+        "command": "vertex.showInlineValues",
+        "title": "VERTEX: Show Values in Lines"
+      },
+      {
+        "command": "vertex.hideInlineValues",
+        "title": "VERTEX: Hide Values in Lines"
       },
       {
         "command": "vertex.runSelect",
@@ -1236,6 +1248,21 @@
           "group": "navigation@10"
         },
         {
+          "command": "vertex.watchVariable",
+          "when": "editorLangId == abap && vertex.smartDebugger",
+          "group": "navigation@13"
+        },
+        {
+          "command": "vertex.showInlineValues",
+          "when": "editorLangId == abap && vertex.debugPlace && !vertex.inlineValues",
+          "group": "navigation@14"
+        },
+        {
+          "command": "vertex.hideInlineValues",
+          "when": "editorLangId == abap && vertex.debugPlace && vertex.inlineValues",
+          "group": "navigation@14"
+        },
+        {
           "command": "vertex.openVisualDebug",
           "when": "(resourceScheme == vertex-sap || resourceScheme == file) && editorLangId == abap",
           "group": "navigation@8"
@@ -1471,6 +1498,18 @@
         },
         {
           "command": "vertex.reachPath",
+          "when": "false"
+        },
+        {
+          "command": "vertex.watchVariable",
+          "when": "false"
+        },
+        {
+          "command": "vertex.showInlineValues",
+          "when": "false"
+        },
+        {
+          "command": "vertex.hideInlineValues",
           "when": "false"
         },
         {

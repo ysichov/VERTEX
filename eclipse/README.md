@@ -1,6 +1,6 @@
 # Built-in Eclipse Assistant
 
-**Version: 0.9.97**
+**Version: 0.9.134**
 
 **Looking for the standalone AI Code Agent for local Git projects in any programming language?** Use the [VS Code extension](../vscode/README.md): that workflow reads, searches and edits an isolated working copy, with review and Apply, without a SAP connection. This document describes the Eclipse ADT plugin and its SAP workflows.
 
@@ -194,10 +194,12 @@ If a CLI is missing, configure its executable here and log in externally first.
 Build: run `node eclipse/prepare.js` before PDE export. The generated
 `org.vertex.abap.ui/assistant/` files are committed so an ordinary Eclipse export
 also includes the runtime. Edit their originals in `vscode/` and `eclipse/`,
-then regenerate. `.gitattributes` marks them `linguist-generated`, so GitHub collapses them in diffs and VERTEX Git review lists them without their diff. The feature and bundle sources are at `0.9.97.qualifier`; the checked-in update site carries build `0.9.92.20261114075626`.
+then regenerate. `.gitattributes` marks them `linguist-generated`, so GitHub collapses them in diffs and VERTEX Git review lists them without their diff. The feature and bundle sources are at `0.9.134.qualifier`; the checked-in update site carries build `0.9.92.20261114075626`.
 
-The local install archive is version `0.9.97.20261115152820`. Install its ZIP through
-Help → Install New Software → Add → Archive.
+Do not install or distribute local build `0.9.134.20261209203317`. Installing it on an existing
+Eclipse ADT profile triggered a dependency change that prevented the workbench from starting.
+Test new archives in a separate Eclipse ADT installation with its own bundle pool before using
+them on a working installation. See [Installing and recovering](../INSTALL.md#install-into-a-separate-eclipse-first).
 
 For a local installable archive without replacing the published `docs/` site:
 
@@ -208,7 +210,8 @@ For a local installable archive without replacing the published `docs/` site:
 This compiles Java 21 classes, uses the existing PDE repository as the
 metadata template, and creates a new timestamped site and ZIP under `target/`.
 It refreshes bundled resources, sources, versions and SHA-256 download checksums.
-Install via **Help > Install New Software > Add > Archive** and restart Eclipse.
+In the separate Eclipse ADT installation, use **Help > Install New Software > Add > Archive**
+and verify that the workbench opens after restarting.
 
 ### Diagram help
 
@@ -238,9 +241,11 @@ run is one - and redraws it each time, whatever VERTEX hides.
   Only your breakpoints stop a run: a stop ADT makes for itself (returning from SAP's code with
   **Z only**) does not.
 - Switching a diagram between Top-down and Left-right automatically fits the new drawing after rendering.
-- The switches at the very top show or hide Main (Clear, help, diagnostics and the run controls) and the sections - Stack,
-  Breakpoints, Variables, Diagram, Dump. Variables and Diagram each have a button that takes the
-  whole window; Esc gives it back.
+- The top line starts, steps and replays; its last button, **⋯**, holds the rest: Exit program, Detach, Clear, Visual, Z only, the
+  record, the replay, diagnostics and help. The line below shows the calls the program went through and the line it stands at;
+  **Stack** opens the whole table. One tab is shown at a time: Variables, Flow and Breakpoints, and Dump and Log once
+  there is something in them. Watched variables stand first in Variables; **Show** chooses the groups. Variables and Flow
+  each have a button that takes the whole window; Esc gives it back.
 - **Run in SAP** starts the program as **Run As → ABAP Application** does; for a class or a function
   module with the program field empty it opens SE24 or SE37 for its test. Run with ABAP Transpiler is
   VS Code only.
@@ -256,7 +261,7 @@ run is one - and redraws it each time, whatever VERTEX hides.
 - **Visual** (off by default) draws the window at every step of a run. Off, the window is drawn when
   the run stops, and Eclipse's own Debug, Variables and Expressions windows, if open, are hidden for
   the run and come back after it - they would otherwise answer every step too. Visual can be switched during a run: it applies from the next step. The run's speed shows
-  above the player.
+  in the heading of Log.
 - Closing the window while the program stands stopped asks whether to end the program, leave it
   stopped in ADT, or keep the window; meanwhile its tab shows a `*`.
 - Right-click a node or a routine frame of the diagram for *Show from here*, *Expand this branch*

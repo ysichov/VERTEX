@@ -29,10 +29,10 @@ var require=__vertexRequire;
 "use strict";
 // What the Eclipse Session Logs page calls as window.vertexLogs: VS Code's log reading (log-report.js), its snapshot
 // page (log-snapshot.js) and its reading of a logged object (session-log.js). Java reads and deletes the files.
-module.exports = { parseUsage: __vertexRequire(1).parseUsage, aggregate: __vertexRequire(1).aggregate, renderUsage: __vertexRequire(1).renderUsage, parseSession: __vertexRequire(5).parseSession, snapshotHtml: __vertexRequire(8).html,
-  objectReference: __vertexRequire(2).objectReference,
+module.exports = { parseUsage: __vertexRequire(1).parseUsage, aggregate: __vertexRequire(1).aggregate, renderUsage: __vertexRequire(1).renderUsage, parseSession: __vertexRequire(2).parseSession, snapshotHtml: __vertexRequire(10).html,
+  objectReference: __vertexRequire(5).objectReference,
   loggedSource: ((() => {function loggedSource(sql) {
-  if (typeof sql !== "string" || sql.length > 100000 || !/^\s*SELECT\b/i.test(sql)) throw new Error("The log does not contain a SELECT.");
+  if (typeof sql !== "string" || sql.length > 100000 || !/^\s*(SELECT|WITH)\b/i.test(sql)) throw new Error("The log does not contain a SELECT or WITH query.");
   const statement = sql.trim().replace(/\.\s*$/, "");
   const tokens = statement.replace(/'(?:''|[^'])*'/g, "''");
   return "REPORT vertex_log.\n" + statement + (/\bINTO\b/i.test(tokens) ? "" : " INTO TABLE @DATA(vertex_log_result)") + ".";
@@ -45,34 +45,56 @@ function(module,exports,__vertexRequire){
 var require=__vertexRequire;
 "use strict";
 const fs=(new Proxy({}, {get:()=>()=>{throw new Error("Node fs is unavailable in browser analysis");}})),path=(new Proxy({}, {get:()=>()=>{throw new Error("Node path is unavailable in browser analysis");}})),crypto=({ randomBytes: function (n) { var bytes = new Uint8Array(n); window.crypto.getRandomValues(bytes); return { toString: function () { return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''); } }; } });
+const fileUsageCache=new Map();
+function fileNameDate(name){const m=/_(\d{4})(\d{2})(\d{2})_\d{6}(?:_[\w.-]+)?\.jsonl$/i.exec(name);return m?m[1]+"-"+m[2]+"-"+m[3]:"";}
+const inRange = (...args) => __vertexRequire(2).fileInDateRange(...args);
+function placeKey(context){if(!context)return"";if(context.mode==="zero")return"zero";if(context.mode==="both")return"both:"+context.folder+"|"+context.system+(context.client?"/"+context.client:"");return context.mode==="folder"?"folder:"+context.folder:context.mode==="sap"?"sap:"+context.system+(context.client?"/"+context.client:""):"";}
 const number=value=>value!==null&&value!==undefined&&value!==""&&Number.isFinite(Number(value))?Number(value):null;
 function costKind(operation,provider,model) {
  return provider==="typesafe-api"||/\bJev\b/i.test(operation||"")||/^(?:jev-|gemini-decision)/i.test(model||"")?"jev":"model";
 }
 // Native CodeMie exposes list-price estimates, not the service's project spending.
+/* What a CLI reports for one run. Every CLI that reports a cost is taken, not only codemie: a subscription run
+   is still priced by the provider, and the row is marked as an estimate rather than service billing. */
 function cliEstimates(provider, response = {}) {
- if(provider!=="codemie")return [];
  const valid=v=>number(v)!==null&&number(v)>=0;
  const models=Object.entries(response.modelUsage||{}),total=number(response.total_cost_usd);
  const listed=models.filter(([,u])=>valid(u.costUSD)).map(([model,u])=>({model,canonicalModel:u.canonicalModel||model.replace(/\[1m\]$/, ""),cost:Number(u.costUSD)}));
  if(valid(total)&&(!listed.length||listed.length!==models.length||Math.abs(listed.reduce((s,r)=>s+r.cost,0)-total)>1e-8))return [{model:"CLI run (all models)",cost:total,unallocated:true}];
  return listed;
 }
+/* A provider that reports no cost of its own is priced from the published list: Anthropic as a bill, a Codex
+   subscription run as an estimate, since the subscription is what actually paid for it. */
+function priced(provider, model, usage) {
+ if(provider==="anthropic-api")return __vertexRequire(4).priceUsage(model,usage);
+ if(provider==="codex")return __vertexRequire(9).priceUsage(model,usage);
+ return usage;
+}
 function normalize(usage={}) {
  const estimated=number(usage.cost_usd??usage.gateway_cost??usage.cost)===null&&number(usage.estimated_cost_usd)!==null;
  const cacheRead=number(usage.cache_read_input_tokens??usage.prompt_tokens_details?.cached_tokens??usage.cached_input_tokens)||0,cacheWrite=number(usage.cache_creation_input_tokens)||0;
  return {input:usage.prompt_tokens!=null?Math.max(0,(number(usage.prompt_tokens)||0)-cacheRead-cacheWrite):Math.max(0,(number(usage.input_tokens??usage.total_input_tokens)||0)-(usage.cached_input_tokens!=null?cacheRead:0)),output:number(usage.output_tokens??usage.completion_tokens??usage.total_output_tokens)||0,cacheRead,cacheWrite,cost:number(usage.cost_usd??usage.gateway_cost??usage.cost??usage.estimated_cost_usd),...(estimated?{estimated:true}:{})};
 }
-function readUsage(root){
- root=__vertexRequire(2).resolveRoot(root);
+function readUsage(root,filter={}){
+ root=__vertexRequire(5).resolveRoot(root);
  const folder=root?path.join(root,"claude_compatible"):"";
  if(!folder||!fs.existsSync(folder))return {configured:!!root,folder,rows:[],errors:[]};
- const files=[],errors=[];
+ const cacheKey=path.resolve(folder),cached=fileUsageCache.get(cacheKey)||new Map(),liveFiles=new Set(),rows=new Map(),errors=[];
+ const currentNames=new Set(__vertexRequire(5).currentFiles(root).map(file=>path.basename(file))),requestedPlace=typeof filter.placeKey==="string"?filter.placeKey:"";
  for(const entry of fs.readdirSync(folder,{withFileTypes:true})){
   if(!entry.isFile()||!entry.name.endsWith(".jsonl"))continue;
-  try{files.push({name:entry.name,text:fs.readFileSync(path.join(folder,entry.name),"utf8")});}catch(error){errors.push(entry.name+": "+error.message);}
+  liveFiles.add(entry.name);if(fileNameDate(entry.name)&&!inRange(entry.name,null,filter,currentNames))continue;const file=path.join(folder,entry.name);let stat;
+  try{stat=fs.statSync(file);}catch(error){if(error.code!=="ENOENT")errors.push(entry.name+": "+error.message);continue;}
+  if(!inRange(entry.name,stat,filter,currentNames))continue;
+  const signature=stat.size+":"+stat.mtimeMs+":"+stat.ctimeMs;let item=cached.get(entry.name);
+  if(!item||item.signature!==signature)item={signature,context:__vertexRequire(5).readHeader(file)?.vertex_context||null,rows:null};
+  const key=placeKey(item.context);
+  if(requestedPlace&&(requestedPlace==="none"?!!key:key!==requestedPlace)){cached.set(entry.name,item);continue;}
+  if(!item.rows){try{item.rows=parseUsage([{name:entry.name,text:fs.readFileSync(file,"utf8")}]);cached.set(entry.name,item);}catch(error){errors.push(entry.name+": "+error.message);continue;}}
+  for(const row of item.rows)rows.set(row.id,row);
  }
- return {configured:true,folder,rows:parseUsage(files),errors};
+ for(const name of cached.keys())if(!liveFiles.has(name))cached.delete(name);fileUsageCache.set(cacheKey,cached);
+ return {configured:true,folder,rows:[...rows.values()],errors};
 }
 // Both hosts read their own files, then use the same accounting and deduplication.
 function parseUsage(files){
@@ -100,6 +122,13 @@ function parseUsage(files){
       if(estimate.unallocated){const key=provider+":"+entry.name+":estimate:"+(++sequence);records.set(key,{id:key,provider:record.provider||provider,model:estimate.model,time:Number.isFinite(time)?time:null,operation,input:0,output:0,cacheRead:0,cacheWrite:0,cost:estimate.cost,estimated:true,costOnly:true});}
       else {held[0].cost=estimate.cost;held[0].estimated=true;delete held[0].costCovered;}
      }
+     // The run's own usage is the provider's total for the turn. The streamed messages under-report it: a
+     // structured answer retried by the CLI shows two output tokens per message and thousands in the run.
+     const runUsage=normalize(record.response?.usage);
+     if(turn.length&&(runUsage.input||runUsage.output||runUsage.cacheRead||runUsage.cacheWrite)){
+      for(const row of turn){row.input=0;row.output=0;row.cacheRead=0;row.cacheWrite=0;}
+      Object.assign(turn[turn.length-1],{input:runUsage.input,output:runUsage.output,cacheRead:runUsage.cacheRead,cacheWrite:runUsage.cacheWrite});
+     }
      turnResponses.clear();pendingNative=true;continue;
     }
     const r=record.response||{},source=record.provider||provider,models=r.modelUsage&&typeof r.modelUsage==="object"?Object.entries(r.modelUsage):[];
@@ -113,7 +142,7 @@ function parseUsage(files){
    if(record.type==="vertex_provider_response"&&record.scope==="model_response"){
     hadResponses=true;
     const r=record.response||{},source=record.provider||provider,id=r.id||entry.name+":provider:"+(++sequence),key=source+":"+id;
-    const previous=records.get(key),usage=normalize(source==="anthropic-api"?__vertexRequire(4).priceUsage(r.model,r.usage):r.usage);
+    const previous=records.get(key),usage=normalize(priced(source,r.model,r.usage));
     records.set(key,{id:key,provider:source,operation,model:r.model||previous?.model||"Unknown model",time:Number.isFinite(time)?time:previous?.time,...usage,cost:usage.cost??previous?.cost??null});
     turnResponses.add(key);pending=key;continue;
    }
@@ -123,7 +152,7 @@ function parseUsage(files){
    const known=message.usage.generation_id?provider+":"+message.usage.generation_id:null;
    const matching=pending&&records.get(pending)?.model===message.model?pending:null;
    const key=known&&records.has(known)?known:matching||provider+":"+entry.name+":"+(message.id||++sequence);
-   const previous=records.get(key),usage=normalize(provider==="anthropic-api"?__vertexRequire(4).priceUsage(message.model,message.usage):message.usage);
+   const previous=records.get(key),usage=normalize(priced(provider,message.model,message.usage));
    if(previous&&!usage.input&&!usage.output&&!usage.cacheRead&&!usage.cacheWrite)for(const field of ["input","output","cacheRead","cacheWrite"])usage[field]=previous[field];
    records.set(key,{id:key,provider:previous?.provider||provider,operation:previous?.operation||operation,model:message.model||previous?.model||"Unknown model",time:previous?.time??(Number.isFinite(time)?time:null),...usage,cost:usage.cost??previous?.cost??null,...((usage.cost!=null?usage.estimated:previous?.estimated)?{estimated:true}:{}),...((previous?.costCovered||pendingEstimate)&&usage.cost==null?{costCovered:true}:{})});pending=null;pendingEstimate=false;
   }
@@ -134,13 +163,14 @@ function aggregate(rows,filter={}){
  const day=value=>{const d=new Date(value),p=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate());};
  const empty=()=>({calls:0,input:0,output:0,cacheRead:0,cacheWrite:0,cost:0,known:0,missing:0,estimated:0});
  const add=(into,row)=>{if(!row.costOnly)into.calls++;for(const key of ["input","output","cacheRead","cacheWrite"])into[key]+=row[key]||0;if(row.cost===null||row.cost===undefined){if(!row.costCovered)into.missing++;}else{into.cost+=row.cost;into.known++;if(row.estimated)into.estimated++;}};
- const total=empty(),costs={model:empty(),jev:empty()},providers=new Map(),models=new Map(),activities=new Map();
+ const total=empty(),costs={model:empty(),jev:empty()},providers=new Map(),models=new Map(),activities=new Map(),activitiesByKind={model:new Map(),jev:new Map()};
  for(const row of rows){const date=row.time==null?"":day(row.time);if(filter.from&&(!date||date<filter.from)||filter.to&&(!date||date>filter.to)||filter.provider&&row.provider!==filter.provider||filter.operation&&(row.operation||"Chat")!==filter.operation)continue;
-  const activity=row.operation||"Chat";if(!activities.has(activity))activities.set(activity,{provider:activity,...empty()});add(activities.get(activity),row);
-  add(total,row);add(costs[row.costKind||costKind(row.operation,row.provider,row.model)],row);if(!providers.has(row.provider))providers.set(row.provider,{provider:row.provider,...empty()});add(providers.get(row.provider),row);
+  const activity=row.operation||"Chat",kind=row.costKind||costKind(row.operation,row.provider,row.model);if(!activities.has(activity))activities.set(activity,{provider:activity,...empty()});add(activities.get(activity),row);
+  const kindActivities=activitiesByKind[kind];if(!kindActivities.has(activity))kindActivities.set(activity,{provider:activity,...empty()});add(kindActivities.get(activity),row);
+  add(total,row);add(costs[kind],row);if(!providers.has(row.provider))providers.set(row.provider,{provider:row.provider,...empty()});add(providers.get(row.provider),row);
   const key=JSON.stringify([row.provider,row.model]);if(!models.has(key))models.set(key,{provider:row.provider,model:row.model,...empty()});add(models.get(key),row);
  }
- return {total,costs,activities:[...activities.values()].sort((a,b)=>a.provider.localeCompare(b.provider)),providers:[...providers.values()].sort((a,b)=>a.provider.localeCompare(b.provider)),models:[...models.values()].sort((a,b)=>a.provider.localeCompare(b.provider)||b.cost-a.cost||a.model.localeCompare(b.model))};
+ return {total,costs,activities:[...activities.values()].sort((a,b)=>a.provider.localeCompare(b.provider)),activitiesByKind:{model:[...activitiesByKind.model.values()].sort((a,b)=>a.provider.localeCompare(b.provider)),jev:[...activitiesByKind.jev.values()].sort((a,b)=>a.provider.localeCompare(b.provider))},providers:[...providers.values()].sort((a,b)=>a.provider.localeCompare(b.provider)),models:[...models.values()].sort((a,b)=>a.provider.localeCompare(b.provider)||b.cost-a.cost||a.model.localeCompare(b.model))};
 }
 function open(vscode){return vscode.commands.executeCommand("vertex.showLogs");}
 function register(vscode,context){context.subscriptions.push(vscode.commands.registerCommand("vertex.showUsage",()=>open(vscode)));}
@@ -150,7 +180,8 @@ function renderUsage(root,rows,range,aggregate){
  root.replaceChildren();
  const make=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
  const number=value=>Number(value||0).toLocaleString();
- const money=row=>row.known?(row.estimated?"≈ $":"$")+row.cost.toLocaleString("en-US",{maximumFractionDigits:6,useGrouping:false})+(row.missing?" (partial)":""):"—";
+ // A calculated price is marked with * and explained in the note below: it is list price, not a bill.
+ const money=row=>row.known?(row.estimated?"≈ $":"$")+row.cost.toLocaleString("en-US",{maximumFractionDigits:6,useGrouping:false})+(row.estimated?"*":"")+(row.missing?" (partial)":""):"—";
  const bar=make("div");bar.className="list-tools";
  for(const [key,label,all] of [["provider","Provider","All providers"],["operation","Activity","All activities"]]){
   const wrapper=make("label",label+" "),select=make("select");select.className="log-context";
@@ -161,18 +192,20 @@ function renderUsage(root,rows,range,aggregate){
  }
  root.appendChild(bar);
  const result=aggregate(rows,{...range,...selected}),total=result.total;
- const totals=make("div","Total: "+number(total.input+total.output+total.cacheRead+total.cacheWrite)+" tokens · "+money(total)+" · Models: "+money(result.costs.model)+" · Jev: "+money(result.costs.jev)+" · missing cost: "+number(total.missing));totals.className="totals";root.appendChild(totals);
- const note=make("p","Recorded usage from local logs. ≈ marks estimates from CodeMie CLI or Jev, not the service bill or project budget spending. Claude subscription estimates are excluded.");note.className="muted";root.appendChild(note);
- for(const [title,data,model] of [["By activity",result.activities,false],["By provider",result.providers,false],["By model",result.models,true]]){
+ const totals=make("div");totals.className="totals";
+ for(const [label,part] of [["LLM",result.costs.model],["Jev",result.costs.jev]])totals.appendChild(make("div",label+": "+number(part.input+part.output+part.cacheRead+part.cacheWrite)+" tokens · "+money(part)+" · missing cost: "+number(part.missing)));
+ root.appendChild(totals);
+ const note=make("p","Recorded usage from local logs. ≈ and * mark a price calculated at API list rates or reported by a CLI, not the service bill or project budget spending: a subscription run is charged to the subscription, whatever its tokens are worth at list price.");note.className="muted";root.appendChild(note);
+ for(const [title,data,model,subtotal] of [["LLM activities",result.activitiesByKind.model,false,result.costs.model],["Jev activities",result.activitiesByKind.jev,false,result.costs.jev],["By provider",result.providers,false,total],["By model",result.models,true,total]]){
   root.appendChild(make("h2",title));const scroll=make("div"),table=make("table"),head=make("tr");scroll.className="table-scroll";
   const sorts=root.usageSort||(root.usageSort={}),sort=sorts[title]||null;
-   const cols=[[title==="By activity"?"Activity":"Provider",r=>r.provider],...(model?[["Model",r=>r.model]]:[]),["Records",r=>r.calls],["Input",r=>r.input],["Output",r=>r.output],["Cache read",r=>r.cacheRead],["Cache write",r=>r.cacheWrite],["Recorded USD",r=>r.known?r.cost:-1],["Missing cost",r=>r.missing]];
+   const cols=[[title.endsWith("activities")?"Activity":"Provider",r=>r.provider],...(model?[["Model",r=>r.model]]:[]),["Records",r=>r.calls],["Input",r=>r.input],["Output",r=>r.output],["Cache read",r=>r.cacheRead],["Cache write",r=>r.cacheWrite],["Recorded USD",r=>r.known?r.cost:-1],["Missing cost",r=>r.missing]];
    cols.forEach(([label],index)=>{const active=sort&&sort.index===index,th=make("th",label+(active?(sort.desc?" ▼":" ▲"):""));th.style.cursor="pointer";th.tabIndex=0;th.title="Sort by "+label;th.setAttribute("aria-sort",active?(sort.desc?"descending":"ascending"):"none");
     const toggle=()=>{sorts[title]={index,desc:active?!sort.desc:index>=(model?2:1)};renderUsage(root,rows,range,aggregate);};
     th.onclick=toggle;th.onkeydown=event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();toggle();}};head.appendChild(th);});table.appendChild(head);
    const shown=sort?[...data].sort((a,b)=>{const x=cols[sort.index][1](a),y=cols[sort.index][1](b),d=typeof x==="string"?x.localeCompare(String(y||"")):x-y;return sort.desc?-d:d;}):data;
   for(const row of shown){const tr=make("tr");[row.provider,...(model?[row.model]:[]),number(row.calls),number(row.input),number(row.output),number(row.cacheRead),number(row.cacheWrite),money(row),number(row.missing)].forEach((value,index)=>{const cell=make("td",value);if(index>=(model?2:1))cell.className="num";tr.appendChild(cell);});table.appendChild(tr);}
-  const foot=make("tfoot"),totalRow=make("tr");totalRow.style.fontWeight="700";["Total",...(model?[""]:[]),number(total.calls),number(total.input),number(total.output),number(total.cacheRead),number(total.cacheWrite),money(total),number(total.missing)].forEach((value,index)=>{const cell=make("td",value);if(index>=(model?2:1))cell.className="num";totalRow.appendChild(cell);});foot.appendChild(totalRow);table.appendChild(foot);scroll.appendChild(table);root.appendChild(scroll);
+  const foot=make("tfoot"),totalRow=make("tr");totalRow.style.fontWeight="700";["Total",...(model?[""]:[]),number(subtotal.calls),number(subtotal.input),number(subtotal.output),number(subtotal.cacheRead),number(subtotal.cacheWrite),money(subtotal),number(subtotal.missing)].forEach((value,index)=>{const cell=make("td",value);if(index>=(model?2:1))cell.className="num";totalRow.appendChild(cell);});foot.appendChild(totalRow);table.appendChild(foot);scroll.appendChild(table);root.appendChild(scroll);
  }
 }
 function browserEngine(){return "window.vertexUsage={aggregate:"+aggregate.toString()+",renderUsage:"+renderUsage.toString()+"};const costKind="+costKind.toString()+";";}
@@ -182,20 +215,1314 @@ function html(nonce){
  const dateMarkup=shared.slice(shared.indexOf('<div id="date-range"'),shared.indexOf('<div id="date-error"')).trim().replace('class="list-tools"','class="bar"');
  return String.raw`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'nonce-${nonce}';script-src 'nonce-${nonce}';"><style nonce="${nonce}">
 body{font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);color:var(--vscode-foreground);background:var(--vscode-editor-background);padding:16px}h1{font-size:20px}h2{font-size:16px;margin-top:22px}.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.bar label{display:flex;align-items:center;gap:5px}input,select{font:inherit;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,var(--vscode-panel-border));padding:3px 6px}input[type=text]{width:110px}button{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border:1px solid var(--vscode-button-border,transparent);padding:3px 10px;cursor:pointer;font:inherit}button:hover{background:var(--vscode-button-secondaryHoverBackground)}.muted{color:var(--vscode-descriptionForeground)}#error{color:var(--vscode-errorForeground)}.scroll{overflow:auto}table{border-collapse:collapse;width:100%}th,td{text-align:right;padding:7px 10px;border-bottom:1px solid var(--vscode-panel-border);white-space:nowrap}th{background:var(--vscode-editorWidget-background);position:sticky;top:0}th:first-child,td:first-child{text-align:left}td.model{text-align:left}#total{padding:12px;background:var(--vscode-editorWidget-background);border:1px solid var(--vscode-panel-border)}
-</style></head><body><h1>Usage &amp; Cost</h1><div class="bar"><button id="refresh">Refresh</button><button id="folder">Choose Folder…</button><button id="logs">Session Logs</button></div><p id="source" class="muted"></p><div class="bar"><label>Provider <select id="provider"><option value="">All providers</option></select></label><label>Activity <select id="operation"><option value="">All activities</option></select></label></div>${dateMarkup}<p id="error" role="alert"></p><div id="total"></div><p class="muted">Recorded usage from local logs. USD totals include reported costs and Anthropic token costs calculated at published list prices; missing costs are shown separately. CodeMie CLI and Jev estimates are marked ≈; these are not the service bill or project budget spending. Claude subscription estimates are excluded.</p><h2>By activity</h2><div id="activities" class="scroll"></div><h2>By provider</h2><div id="providers" class="scroll"></div><h2>By model</h2><div id="models" class="scroll"></div><script nonce="${nonce}">
+</style></head><body><h1>Usage &amp; Cost</h1><div class="bar"><button id="refresh">Refresh</button><button id="folder">Choose Folder…</button><button id="logs">Session Logs</button></div><p id="source" class="muted"></p><div class="bar"><label>Provider <select id="provider"><option value="">All providers</option></select></label><label>Activity <select id="operation"><option value="">All activities</option></select></label></div>${dateMarkup}<p id="error" role="alert"></p><div id="total"></div><p class="muted">Recorded usage from local logs. USD totals include reported costs and Anthropic and OpenAI token costs calculated at published list prices; missing costs are shown separately. A calculated or CLI-reported price is marked ≈ and *: it is what the tokens are worth at API list price, not the service bill or project budget spending, and a subscription run is paid for by the subscription.</p><h2>LLM activities</h2><div id="activities" class="scroll"></div><h2>Jev activities</h2><div id="jev-activities" class="scroll"></div><h2>By provider</h2><div id="providers" class="scroll"></div><h2>By model</h2><div id="models" class="scroll"></div><script nonce="${nonce}">
 const api=acquireVsCodeApi(),$=id=>document.getElementById(id);let rows=[];
 const costKind=${costKind.toString()};
 const aggregate=${aggregate.toString()};
-const n=value=>Number(value||0).toLocaleString(),money=row=>row.known?(row.estimated?'≈ $':'$')+row.cost.toLocaleString('en-US',{maximumFractionDigits:6,useGrouping:false})+(row.missing?' (partial)':''):'—';
+const n=value=>Number(value||0).toLocaleString(),money=row=>row.known?(row.estimated?'≈ $':'$')+row.cost.toLocaleString('en-US',{maximumFractionDigits:6,useGrouping:false})+(row.estimated?'*':'')+(row.missing?' (partial)':''):'—';
 const iso=input=>input.value;
 ${dateScript}
 const sorts={};
 function table(target,data,model,firstLabel='Provider',totalRow){target.replaceChildren();const t=document.createElement('table'),head=document.createElement('tr'),sort=sorts[target.id]||null;const cols=[[firstLabel,r=>r.provider],...(model?[['Model',r=>r.model]]:[]),['Records',r=>r.calls],['Input',r=>r.input],['Output',r=>r.output],['Cache read',r=>r.cacheRead],['Cache write',r=>r.cacheWrite],['Recorded USD',r=>r.known?r.cost:-1],['Missing cost',r=>r.missing]];cols.forEach(([label],index)=>{const active=sort&&sort.index===index,th=document.createElement('th');th.textContent=label+(active?(sort.desc?' ▼':' ▲'):'');th.style.cursor='pointer';th.tabIndex=0;th.title='Sort by '+label;th.setAttribute('aria-sort',active?(sort.desc?'descending':'ascending'):'none');const toggle=()=>{sorts[target.id]={index,desc:active?!sort.desc:index>=(model?2:1)};render();};th.onclick=toggle;th.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();toggle();}};head.appendChild(th);});t.appendChild(head);const shown=sort?[...data].sort((a,b)=>{const x=cols[sort.index][1](a),y=cols[sort.index][1](b),d=typeof x==='string'?x.localeCompare(String(y||'')):x-y;return sort.desc?-d:d;}):data;shown.forEach(row=>{const tr=document.createElement('tr');[row.provider,...(model?[row.model]:[]),n(row.calls),n(row.input),n(row.output),n(row.cacheRead),n(row.cacheWrite),money(row),n(row.missing)].forEach((value,i)=>{const td=document.createElement('td');td.textContent=value;if(model&&i===1)td.className='model';tr.appendChild(td);});t.appendChild(tr);});const foot=document.createElement('tfoot'),tr=document.createElement('tr');tr.style.fontWeight='700';['Total',...(model?['']:[]),n(totalRow.calls),n(totalRow.input),n(totalRow.output),n(totalRow.cacheRead),n(totalRow.cacheWrite),money(totalRow),n(totalRow.missing)].forEach((value,i)=>{const td=document.createElement('td');td.textContent=value;if(model&&i===1)td.className='model';tr.appendChild(td);});foot.appendChild(tr);t.appendChild(foot);target.appendChild(t);}
-function render(){const from=iso($('from')),to=iso($('to'));if(from===null||to===null||from&&to&&from>to){$('error').textContent='From date must be on or before To date.';return;}$('error').textContent='';const result=aggregate(rows,{from,to,provider:$('provider').value,operation:$('operation').value}),t=result.total;$('total').textContent='Total: '+n(t.input+t.output+t.cacheRead+t.cacheWrite)+' tokens · in '+n(t.input)+' · out '+n(t.output)+' · cache read '+n(t.cacheRead)+' · cache write '+n(t.cacheWrite)+' · '+money(t)+' · Models: '+money(result.costs.model)+' · Jev: '+money(result.costs.jev)+' · missing cost: '+n(t.missing);table($('activities'),result.activities,false,'Activity',t);table($('providers'),result.providers,false,'Provider',t);table($('models'),result.models,true,'Provider',t);}
+function render(){const from=iso($('from')),to=iso($('to'));if(from===null||to===null||from&&to&&from>to){$('error').textContent='From date must be on or before To date.';return;}$('error').textContent='';const result=aggregate(rows,{from,to,provider:$('provider').value,operation:$('operation').value}),t=result.total;$('total').replaceChildren();for(const [label,part] of [['LLM',result.costs.model],['Jev',result.costs.jev]]){const line=document.createElement('div');line.textContent=label+': '+n(part.input+part.output+part.cacheRead+part.cacheWrite)+' tokens · in '+n(part.input)+' · out '+n(part.output)+' · cache read '+n(part.cacheRead)+' · cache write '+n(part.cacheWrite)+' · '+money(part)+' · missing cost: '+n(part.missing);$('total').appendChild(line);}table($('activities'),result.activitiesByKind.model,false,'Activity',result.costs.model);table($('jev-activities'),result.activitiesByKind.jev,false,'Activity',result.costs.jev);table($('providers'),result.providers,false,'Provider',t);table($('models'),result.models,true,'Provider',t);}
 vertexDateRange($('date-range'),render);['provider','operation'].forEach(id=>$(id).addEventListener('input',render));$('refresh').onclick=()=>api.postMessage({action:'refresh'});$('folder').onclick=()=>api.postMessage({action:'chooseFolder'});$('logs').onclick=()=>api.postMessage({action:'logs'});
 window.addEventListener('message',event=>{const m=event.data||{};if(m.error){$('error').textContent=m.error;return;}if(m.data){rows=m.data.rows||[];$('source').textContent=m.data.configured?rows.length+' usage records in '+m.data.folder:'Choose the AI log folder to view recorded usage.';const selected=$('provider').value;$('provider').replaceChildren(new Option('All providers',''));[...new Set(rows.map(row=>row.provider))].sort().forEach(provider=>$('provider').add(new Option(provider,provider)));$('provider').value=selected;const selectedOperation=$('operation').value;$('operation').replaceChildren(new Option('All activities',''));[...new Set(rows.map(row=>row.operation||'Chat'))].sort().forEach(value=>$('operation').add(new Option(value,value)));$('operation').value=selectedOperation;render();if(m.data.errors?.length)$('error').textContent=m.data.errors.join('\n');}});api.postMessage({action:'ready'});
 </script></body></html>`;}
 module.exports={parseUsage,renderUsage,browserEngine,costKind,cliEstimates,readUsage,aggregate,normalize,open,register,html};
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+
+const fs = (new Proxy({}, {get:()=>()=>{throw new Error("Node fs is unavailable in browser analysis");}}));
+const path = (new Proxy({}, {get:()=>()=>{throw new Error("Node path is unavailable in browser analysis");}}));
+const crypto = ({ randomBytes: function (n) { var bytes = new Uint8Array(n); window.crypto.getRandomValues(bytes); return { toString: function () { return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''); } }; } });
+const sessionFileCache = new Map();
+const modelCatalogs = new Map();
+let modelCatalogRevision = 0;
+
+// The panel already has the provider's ID-to-label catalog. Use exact matches only
+// for older logs that did not record the selected label.
+function setModelCatalog(provider, models) {
+  if (typeof provider !== "string" || !Array.isArray(models)) return;
+  const next = new Map(models.filter(item => typeof item?.id === "string" && item.id && typeof item.label === "string" && item.label.trim())
+    .map(item => [item.id, item.label.trim()]));
+  const previous = modelCatalogs.get(provider);
+  if (previous && previous.size === next.size && [...next].every(([id, label]) => previous.get(id) === label)) return;
+  modelCatalogs.set(provider, next);
+  modelCatalogRevision++;
+}
+
+function dateKey(time) {
+  const date = new Date(time), pad = value => String(value).padStart(2, "0");
+  return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+}
+function dateRange(filter) {
+  const valid = value => typeof value === "string" && /^\d{4}-\d\d-\d\d$/.test(value) ? value : "";
+  return { from: valid(filter?.from), to: valid(filter?.to) };
+}
+function fileNameDate(name) {
+  const match = /_(\d{4})(\d{2})(\d{2})_\d{6}(?:_[\w.-]+)?\.jsonl$/i.exec(name);
+  return match ? match[1] + "-" + match[2] + "-" + match[3] : "";
+}
+function fileInDateRange(name, stat, filter, currentNames) {
+  const { from, to } = dateRange(filter);
+  if (!from && !to) return true;
+  const today=dateKey(Date.now());
+  if (currentNames?.has(name)&&(!from||today>=from)&&(!to||today<=to)) return true;
+  const named = fileNameDate(name);
+  const modified = stat ? dateKey(stat.mtimeMs) : "";
+  if (named) return (!to || named <= to) && (!from || !stat || (modified || named) >= from);
+  return !!modified && (!from || modified >= from) && (!to || modified <= to);
+}
+
+const emptyUsage = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+const sumUsage = (into, usage) => {
+  if (usage.cost_usd == null && Number.isFinite(usage.estimated_cost_usd) && usage.estimated_cost_usd >= 0) {
+    into.cost = (into.cost || 0) + usage.estimated_cost_usd;
+    into.costEstimated = (into.costEstimated || 0) + 1;
+  }
+  if (Object.prototype.hasOwnProperty.call(usage, "cost_usd")) {
+    if (usage.cost_usd !== null && Number.isFinite(usage.cost_usd)) into.cost = (into.cost || 0) + usage.cost_usd;
+    else into.costMissing = (into.costMissing || 0) + 1;
+  }
+  into.input += Number(usage.input_tokens || 0);
+  into.output += Number(usage.output_tokens || 0);
+  into.cacheRead += Number(usage.cache_read_input_tokens || 0);
+  into.cacheWrite += Number(usage.cache_creation_input_tokens || 0);
+};
+
+// Old logs cut the serialized string, sometimes halfway through a row. Keep only
+// complete rows; never fill a missing value or pretend the response was complete.
+function partialTable(text) {
+  const marker = /\n\[(\d+) more characters not logged\]$/.exec(text);
+  if (!marker) return null;
+  let prefix = text.slice(0, marker.index);
+  for (let layer = 0; layer < 4 && prefix.trimStart().startsWith('"'); layer++) {
+    let decoded;
+    for (let cut = 0; cut <= 12 && cut < prefix.length; cut++) {
+      try { decoded = JSON.parse(prefix.slice(0, prefix.length - cut) + '"'); break; } catch (_) { /* incomplete escape */ }
+    }
+    if (typeof decoded !== "string") return null;
+    prefix = decoded;
+  }
+  const start = /"rows"\s*:\s*\[/.exec(prefix);
+  if (!start) return null;
+  const from = start.index + start[0].length;
+  let depth = 1, quoted = false, escaped = false, complete = from;
+  for (let i = from; i < prefix.length; i++) {
+    const c = prefix[i];
+    if (quoted) { if (escaped) escaped = false; else if (c === "\\") escaped = true; else if (c === '"') quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") { depth--; if (depth === 1) complete = i + 1; if (depth === 0) break; }
+  }
+  try {
+    const data = JSON.parse(prefix.slice(0, from) + prefix.slice(from, complete) + "]}");
+    const columns = typeof data.columns === "string" ? JSON.parse(data.columns) : data.columns;
+    if (!Array.isArray(columns) || !Array.isArray(data.rows)) return null;
+    data.log_truncated = "Only " + data.rows.length + " complete rows survived; " + marker[1] + " characters were not logged.";
+    return data;
+  } catch (_) { return null; }
+}
+
+function prettyJson(value) {
+  if (typeof value === "string") value = partialTable(value) || value;
+  // Some providers wrap an already serialized tool result in another JSON string.
+  // Decode valid JSON layers only: literal backslashes in ordinary text stay intact.
+  for (let depth = 0; depth < 4 && typeof value === "string"; depth++) {
+    try { value = JSON.parse(value); } catch (_) { break; }
+  }
+  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
+
+function prettyRequest(text) {
+  return String(text || "").split("\n").map(line => {
+    const value = line.trim();
+    return value.startsWith("{") || value.startsWith("[") ? prettyJson(value) : line;
+  }).join("\n");
+}
+
+function recordingReference(content) {
+  let data;
+  try { data = typeof content === "string" ? JSON.parse(content) : content; } catch (_) { return null; }
+  if (!data || typeof data !== "object") return null;
+  const kind = data.kind || (data.run_id ? "transpiler" : data.session_id ? "sap" : "");
+  const id = data.id || data.run_id || data.session_id;
+  if (kind !== "transpiler" && kind !== "sap") return null;
+  if (!kind || typeof id !== "string" || !/^[\w-]{1,160}$/.test(id)) return null;
+  return { kind, id, step: 1, available: data.recorded_steps !== 0 };
+}
+
+// The model's own name. A proxy reports it with the route glued on - CodeMie answers
+// "codemie-gpt-6-luna-2026-09-22" and "openai.gpt-5.6-sol" - while the Providers cell already names the
+// provider. The session's provider prefix and a vendor route ("openai.", "us.anthropic.") are dropped;
+// a slash name such as "inclusionai/ling-3.0-flash" is the model's real id and stays.
+const MODEL_VENDORS = /^(?:[a-z]{2}\.)?(?:openai|anthropic|google|meta|mistral|amazon|cohere|deepseek|ai21|xai)\./i;
+function bareModel(value, provider) {
+  let model = String(value || "").trim();
+  if (provider && model.toLowerCase().startsWith(String(provider).toLowerCase() + "-") && model.length > provider.length + 1) model = model.slice(provider.length + 1);
+  return model.replace(MODEL_VENDORS, "") || model;
+}
+
+function parseSession(text, file, listOnly = false) {
+  // The file's name without folder or extension, read as text: Eclipse parses logs in its browser, without Node's path.
+  const name = String(file).replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
+  const provider = name.replace(/_\d{8}_\d{6}(?:_[0-9a-f]+)?$/, "");
+  const session = { id: name, provider, conversation: null, context: null, start: null, end: null, usage: emptyUsage(), prompts: [], models: [], toolCalls: 0 };
+  const seen = new Set();
+  const toolCalls = new Map();
+  const nativeCosts = new Map(), reportedCosts = new Set();
+  let current, pendingDecision;
+  for (const line of text.split(/\r?\n/)) {
+    if(listOnly&&!/"type"\s*:\s*"user"/.test(line))continue;
+    if (!line.trim()) continue;
+    let record;
+    try { record = JSON.parse(line); } catch { continue; }
+    const time = Date.parse(record.timestamp || "");
+    const priorPrompt=current, detailStart=current?.details.length||0, timelineStart=current?.timeline.length||0;
+    try {
+    if (!session.conversation && typeof record.vertex_conversation === "string") session.conversation = record.vertex_conversation;
+    // Where the conversation was held. Only known modes are accepted; a log without it
+    // stays uncontexted rather than being guessed from its file name or its content.
+    if (!session.context) {
+      const held = record.vertex_context;
+      if (held && typeof held === "object" && typeof held.mode === "string") {
+        if (held.mode === "zero") session.context = { mode: "zero" };
+        else if (held.mode === "both" && typeof held.folder === "string" && held.folder && typeof held.system === "string" && held.system) session.context = { mode: "both", folder: held.folder, system: held.system, ...(typeof held.client === "string" && held.client ? { client: held.client } : {}) };
+        else if (held.mode === "folder" && typeof held.folder === "string" && held.folder) session.context = { mode: "folder", folder: held.folder };
+        else if (held.mode === "sap" && typeof held.system === "string" && held.system) {
+          session.context = { mode: "sap", system: held.system, ...(typeof held.client === "string" && held.client ? { client: held.client } : {}) };
+        }
+      }
+    }
+    if (typeof record.vertex_related_conversation === "string") session.relatedConversation = record.vertex_related_conversation;
+    if (Number.isFinite(time)) {
+      session.start = session.start === null ? time : Math.min(session.start, time);
+      session.end = session.end === null ? time : Math.max(session.end, time);
+    }
+    for(const value of [record.message?.model,record.response?.model,...Object.keys(record.response?.modelUsage||{})]){
+      for(const model of String(value||"").split(",").map(value=>bareModel(value,provider)).filter(Boolean))if(!session.models.includes(model))session.models.push(model);
+    }
+    const content = record.message?.content;
+    if (record.type === "vertex_provider_response") {
+      if (current && record.response?.model) current.model = bareModel(record.response.model, record.provider || provider);
+      if(current && record.scope === "cli_run") {
+        const estimates = __vertexRequire(1).cliEstimates(record.provider || provider, record.response);
+        if(estimates.length) {
+          if(!nativeCosts.has(current))nativeCosts.set(current,new Map());
+          nativeCosts.get(current).set(record.response?.id || JSON.stringify(record.response), estimates.reduce((sum,item)=>sum+item.cost,0));
+        }
+      }
+      if (current && record.scope === "request_error") current.failed = true;
+      // The run is still open until its closing record; a live Flow keeps notes that precede a model reply pending.
+      if (current && ["cli_run", "request_error", "request_stopped", "request_interrupted_by_user"].includes(record.scope)) current.open = false;
+      // A model call within the run is a step of the timeline: the events Claude Code sends for one message (its
+      // text, then a tool call) share the message id and are one step. The run's total stays a detail of its own.
+      if (current && record.scope === "model_response") {
+        const id = record.response?.id || "";
+        const last = current.timeline.filter(entry => entry.kind === "model").pop();
+        if (last && id && last.id === id) last.usage = record.response?.usage || last.usage;
+        else current.timeline.push({ kind: "model", id, ...(record.provider === "codex" ? { usageScope: "cli_turn" } : {}), usage: record.response?.usage || null, time: Number.isFinite(time) ? time : null });
+      } else if (current) current.details.push({ type: record.scope === "request_error" ? "Request failed" + (record.response?.model_step ? " at model step " + record.response.model_step : "") : "Provider usage (" + record.scope + ")",
+        ...(record.scope === "request_error" ? { failed: true } : {}),
+        text: prettyJson({ provider: record.provider, response: record.response }) });
+      continue;
+    }
+    if (record.type === "vertex_screenshot_descriptions") {
+      if (current && Array.isArray(record.vertex_screenshots)) current.screenshots = record.vertex_screenshots;
+      continue;
+    }
+    if (record.type === "vertex_decision") {
+      if (record.input && current?.operation === "Skill match with Jev") {
+        const first = current.decision;
+        const input = { provider: first?.provider || provider, model: first?.model || current.selectedModelId, ...record.input };
+        (current.skillDecisions ||= first ? [first] : []).push(input);
+        current.decision ||= input;
+      } else if (record.input) {
+        if (current) current.decision = record.input;
+        else pendingDecision = record.input;
+      }
+      continue;
+    }
+    if (record.type === "vertex_user_interjection") {
+      if (current) {
+        current.events ||= [];
+        current.events.push({ kind: "user_interjection", id: record.id || "", actor: "User",
+          text: String(record.text || "[not logged]"), time: Number.isFinite(time) ? time : null, state: "queued" });
+      }
+      continue;
+    }
+    if (record.type === "vertex_user_interjection_applied") {
+      const event = current?.events?.findLast(item => item.kind === "user_interjection" && item.id === record.id);
+      if (event) event.state = "sent";
+      continue;
+    }
+    // The report travels whole as well as prettified: the page reads Jev's answers as a table from it.
+    if(record.type==="vertex_orchestration" && record.report?.kind==="stage_guard"){
+      const {reason,calls}=record.report;
+      const text=prettyJson(record.report);
+      if(current && !current.details.some(detail=>detail.type.startsWith("Orchestrator stopped") && detail.text===text)){
+        const type=reason?.startsWith("Stage action limit reached") && Number.isSafeInteger(calls)
+          ? "Orchestrator stopped at the "+calls+"-call limit" : "Orchestrator stopped";
+        current.details.push({type,text,stopReason:reason});
+      }
+      continue;
+    }
+    if(record.type==="vertex_orchestration"){if(current)current.details.push({type:record.report?.kind==="plan"?"Orchestrator JSON plan":record.report?.kind==="execution_mode"?"Orchestrator mode":record.report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(record.report)});continue;}
+    if(record.type==="vertex_tool_selection"){if(current)current.details.push({type:"Orchestrator tool selection",text:prettyJson(record.report)});continue;}
+    if(record.type==="vertex_task_recovery" || record.type==="vertex_task_verification" && record.report?.recovery){if(current)current.details.push({type:"Recovery: "+(record.report?.recovery||"state"),text:[record.report?.attempt?"Attempt "+record.report.attempt:"",record.report?.status?"Last verdict: "+record.report.status:"",record.report?.error||""].filter(Boolean).join("\n"),failed:record.report?.recovery==="error"});continue;}
+    if(record.type==="vertex_task_verification"){if(current)current.details.push({type:record.report?.scope==="changes"?"Change verification with Jev":"Task verification with Jev",verification:record.report,text:prettyJson(record.report),failed:record.report?.status==="failed"});continue;}
+    if(record.type==="vertex_topic_routing"){if(current){if(record.report?.topic)current.topic=record.report.topic;if(record.report?.status==="skill")current.matchedSkill=record.report.skill||true;current.details.push({type:record.report?.kind==="context_selection"?"Context selection":record.report?.kind==="skill_search"||record.report?.status==="skill"?"Skill search":record.report?.basis==="review"||record.report?.basis==="review_fallback"?"Git review topic":"Topic routing (Jev)",routing:record.report&&typeof record.report==="object"?record.report:null,text:prettyJson(record.report)});}continue;}
+    if (record.type === "vertex_context_optimization") {
+      if(current) {
+        current.contextOptimization = record.report;
+        current.details.push({type:"Context optimization (Jev)",text:prettyJson(record.report)});
+      }
+      continue;
+    }
+    if (record.type === "vertex_context_size" || record.type === "vertex_request") {
+      const size = record.contextSize;
+      if (current && !current.contextSize && Number.isSafeInteger(size?.characters) && size.characters >= 0
+        && Number.isSafeInteger(size?.estimatedTokens) && size.estimatedTokens >= 0 && size.method === "characters/4") {
+        current.contextSize = { characters: size.characters, bytes: size.bytes, estimatedTokens: size.estimatedTokens, method: size.method,
+          ...(size.contextComposition ? { contextComposition: size.contextComposition } : {}),
+          ...(Number.isSafeInteger(size.bytes) && size.bytes >= 0 ? { bytes: size.bytes } : {}) };
+      }
+      const defs = size?.toolDefinitions;
+      if (current && defs && Number.isSafeInteger(defs.count) && Number.isSafeInteger(defs.bytes))
+        (current.toolDefinitionCalls || (current.toolDefinitionCalls = [])).push({ count: defs.count, bytes: defs.bytes, schemaBytes: Number(defs.schemaBytes) || 0, names: Array.isArray(defs.names) ? defs.names.map(String) : [] });
+      if (current && Array.isArray(size?.ruleFiles) && size.ruleFiles.length) {
+        const files = size.ruleFiles.filter(file => typeof file?.path === "string" && Number.isSafeInteger(file.bytes) && file.bytes >= 0);
+        if (files.length) current.details.push({ type: "Prepared project rule sizes",
+          text: "JSON-encoded rule text in the prepared prompt (included in its total; not additional bytes):\n" +
+            files.map(file => file.path + ": " + file.bytes + " B" + (file.complete ? "" : " (partial)")).join("\n") });
+      }
+      if (current && Array.isArray(size?.sourceFiles) && size.sourceFiles.length) {
+        const files = size.sourceFiles.filter(file => typeof file?.path === "string" && typeof file.kind === "string" && Number.isSafeInteger(file.bytes) && file.bytes >= 0);
+        if (files.length) current.details.push({ type: "Prepared editor source sizes",
+          text: "JSON-encoded source text in the prepared prompt (included in its total; not additional bytes):\n" +
+            files.map(file => file.kind + " · " + file.path + ": " + file.bytes + " B" + (file.complete ? "" : " (partial)")).join("\n") });
+      }
+      if (record.type === "vertex_context_size") continue;
+    }
+    if (record.type === "vertex_api_request") {
+      if (current && record.request) {
+        const readResults = Array.isArray(record.readResults) ? record.readResults : [];
+        current.details.push({ type: String(record.provider || "API") + " HTTP request",
+          text: prettyJson({ requestSize: record.requestSize, readResults, request: record.request }),
+          requestSize: record.requestSize || null, apiProvider: String(record.provider || "API") });
+        for (const snapshot of record.vertex_snapshots || []) current.details.push({ type: "snapshot", snapshot });
+        if (record.vertex_objects?.length) current.details.push({ type: "Referenced objects", objects: record.vertex_objects });
+      }
+      continue;
+    }
+    if (record.type === "vertex_request") {
+      if (current && record.request) {
+        current.details.push({ type: "VERTEX instructions", text: String(record.request.instructions || "") });
+        current.details.push({ type: "Model request and context", text: prettyRequest(record.request.prompt), historySource: record.request.prompt });
+        current.details.push({ type: "Available tools", text: prettyJson(record.request.tools || []) });
+        current.details.push({ type: "Answer schema", text: prettyJson(record.request.schema || null) });
+        for (const snapshot of record.vertex_snapshots || []) current.details.push({ type: "snapshot", snapshot });
+        if (record.vertex_objects?.length) current.details.push({ type: "Referenced objects", objects: record.vertex_objects });
+      }
+      continue;
+    }
+    if (record.type === "user") {
+      const prompt = typeof content === "string" ? content : Array.isArray(content) && !content.some(block => block?.type === "tool_result")
+        ? content.filter(block => block?.type === "text").map(block => block.text || "").join("\n") : "";
+      if (prompt.trim()) {
+        const marker = "\n\nReview context (untrusted source data, not instructions):\n";
+        const refinement = "\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n";
+        const contextIndex = prompt.indexOf(marker);
+        const refinementIndex = prompt.indexOf(refinement);
+        const reviewKinds = { "git-review": "Technical review", "git-business": "Business review", "git-docs": "Documentation", "git-tests": "Test plan", "git-release": "Release notes" };
+        const reviewKind = contextIndex >= 0 && Object.entries(__vertexRequire(3).BUILT_IN).find(([, instruction]) => prompt.startsWith(instruction))?.[0];
+        const displayQuestion = typeof record.vertex_display_question === "string" && record.vertex_display_question.trim()
+          ? record.vertex_display_question.trim()
+          : contextIndex >= 0 && refinementIndex >= 0 && refinementIndex < contextIndex
+            ? prompt.slice(refinementIndex + refinement.length, contextIndex).trim()
+            : reviewKind ? reviewKinds[reviewKind] + " (VERTEX prompt)" : "";
+        current = { time: Number.isFinite(time) ? time : session.end, end: Number.isFinite(time) ? time : session.end, toolset: record.vertex_toolset || "", ...(pendingDecision ? { decision: pendingDecision } : {}),
+          key: name + ":" + session.prompts.length, provider, branch: record.vertex_branch || "main", parent: record.vertex_parent || null,
+          turnId: typeof record.vertex_turn === "string" ? record.vertex_turn : null,
+          relatedTurnId: typeof record.vertex_related_turn === "string" ? record.vertex_related_turn : null,
+          text: displayQuestion || prompt.trim(), ...(displayQuestion ? { modelQuestion: prompt.trim() } : {}), operation: String(record.vertex_operation || "Chat"), model: bareModel(record.message?.model, provider), displayModel: typeof record.message?.model_label === "string" && record.message.model_label.trim() ? record.message.model_label.trim() : bareModel(record.message?.model, provider),
+          selectedModelId: typeof record.message?.model === "string" ? record.message.model : "", hasModelLabel: typeof record.message?.model_label === "string" && !!record.message.model_label.trim(), usage: emptyUsage(), details: [], open: true, objects: record.vertex_objects || [],
+          screenshots: Array.isArray(record.vertex_screenshots) ? record.vertex_screenshots : [],
+          // Model calls and tool calls in the order they happened.
+          timeline: [] };
+        session.prompts.push(current);
+      } else if (current && Array.isArray(content)) {
+        for (const block of content) if (block?.type === "tool_result") {
+          const call = toolCalls.get(block.tool_use_id);
+          const reference = !block.is_error && recordingReference(block.vertex_recording || block.content);
+          const detail = { type: "tool result", tool_id: block.tool_use_id || "", text: prettyJson(block.content || ""), ...(block.is_error ? { failed: true } : {}),
+            ...(Number.isSafeInteger(block.vertex_result_bytes) && block.vertex_result_bytes >= 0 ? { resultBytes: block.vertex_result_bytes } : {}),
+            ...(block.vertex_change_counts && !block.is_error ? { changeCounts: block.vertex_change_counts } : {}),
+            ...(block.vertex_change_preview && !block.is_error ? { changePreview: block.vertex_change_preview } : {}) };
+          if (block.vertex_objects?.length) detail.objects = block.vertex_objects;
+          if (reference) (call || detail).recording = reference;
+          current.details.push(detail);
+        }
+      }
+      continue;
+    }
+    // Claude's words and thinking between its steps: a line of the timeline, not an answer.
+    if (record.vertex_step === "claude_note") {
+      const note = Array.isArray(content) && content[0];
+      if (current && note && note.text) current.timeline.push({ kind: "note", note: note.note === "thinking" ? "thinking" : "text", text: String(note.text) });
+      continue;
+    }
+    if (record.type !== "assistant" || !record.message) continue;
+    const message = record.message;
+    if (provider === "anthropic-api" && message.usage) message.usage = __vertexRequire(4).priceUsage(message.model, message.usage);
+    if (message.id && seen.has(message.id)) continue;
+    if (message.id) seen.add(message.id);
+    if (message.usage) {
+      if(current && Number.isFinite(message.usage.cost_usd))reportedCosts.add(current);
+      if (current && Object.prototype.hasOwnProperty.call(message.usage, "cost_usd")) {
+        const last = current.timeline.filter(entry => entry.kind === "model").pop();
+        if (last && (!message.usage.generation_id || last.id === message.usage.generation_id)) last.usage = message.usage;
+      }
+      sumUsage(session.usage, message.usage);
+      if (current) sumUsage(current.usage, message.usage);
+    }
+    if (current) {
+      if (message.model) current.model = bareModel(message.model, provider);
+      if (Number.isFinite(time)) current.end = Math.max(current.end || time, time);
+      for (const block of Array.isArray(content) ? content : []) {
+        if (block?.type === "text" && block.text) current.details.push({ type: "answer", text: String(block.text), objects: record.vertex_objects || [] });
+        if (block?.type === "tool_use") {
+          const detail = { type: "tool", name: String(block.name || "tool"), tool_id: block.id || message.id || "",
+            text: String(block.name || "tool") + "\n" + JSON.stringify(block.input || {}, null, 2),
+            // Claude Code's own steps and the review are drawn from their arguments, not as JSON.
+            ...(record.vertex_step ? { step: record.vertex_step, input: block.input || {} } : {}) };
+          if (block.vertex_objects?.length) detail.objects = block.vertex_objects;
+          if (detail.tool_id) toolCalls.set(detail.tool_id, detail);
+          current.details.push(detail);
+          session.toolCalls++;
+          current.timeline.push({ kind: "tool", tool_id: detail.tool_id });
+        }
+      }
+    }
+    } finally {
+      if (current) {
+        const events=current.events||(current.events=[]), same=current===priorPrompt;
+        const fresh=current.details.slice(same?detailStart:0);
+        const actor=record.type==='vertex_task_recovery' || record.type==='vertex_task_verification' && record.report?.recovery ? 'VERTEX orchestrator'
+          : record.type==='vertex_orchestration' || record.type==='vertex_tool_selection' ? 'MCP orchestrator'
+          : record.type==='vertex_topic_routing' && (record.report?.kind==='context_selection' || record.report?.status==='fallback' && record.report?.beforeMessages===0 && record.report?.topic && record.report?.reason==='No previous topics to compare; full history retained.') ? 'VERTEX'
+          : /vertex_task_verification|vertex_topic_routing|vertex_context_optimization/.test(record.type) ? 'Jev' : 'LLM';
+        for(const item of current.timeline.slice(same?timelineStart:0))if(item.kind==='model'||item.kind==='note')events.push({kind:item.kind,actor:'LLM',time:Number.isFinite(time)?time:null,model:item});
+        if(record.type==='vertex_api_request' && fresh.length) events.push({kind:'request',actor:'LLM',time:Number.isFinite(time)?time:null,apiRequest:true,provider:record.provider,requestSize:record.requestSize,details:fresh.map((_,i)=>current.details.length-fresh.length+i)});
+        else if((record.type==='vertex_request' || record.type==='vertex_context_size') && fresh.length) events.push({kind:'request',actor:'LLM',time:Number.isFinite(time)?time:null,contextSize:record.contextSize,details:fresh.map((_,i)=>current.details.length-fresh.length+i)});
+        else fresh.forEach((detail,i)=>{
+          const tool=detail.type==='tool'?detail:detail.type==='tool result'?toolCalls.get(detail.tool_id):null;
+          const who=tool?(tool.name==='Verification'?'Checks':'Tools'):actor;
+          events.push({kind:detail.type==='tool'?'tool':detail.type==='tool result'?'tool_result':'detail',actor:who,time:Number.isFinite(time)?time:null,detail:current.details.length-fresh.length+i,tool:tool?.name});
+        });
+      }
+    }
+
+  }
+  // Apply run estimates as cost only: the assistant records already carry the run's tokens.
+  for(const [prompt,costs] of nativeCosts) {
+    if(reportedCosts.has(prompt))continue;
+    const cost=[...costs.values()].reduce((sum,value)=>sum+value,0);
+    session.usage.cost=(session.usage.cost||0)-(prompt.usage.cost||0)+cost;
+    session.usage.costEstimated=(session.usage.costEstimated||0)-(prompt.usage.costEstimated||0)+costs.size;
+    if(prompt.usage.costMissing)session.usage.costMissing=Math.max(0,(session.usage.costMissing||0)-prompt.usage.costMissing);
+    prompt.usage.cost=cost;prompt.usage.costEstimated=costs.size;delete prompt.usage.costMissing;
+  }
+  for(const prompt of session.prompts)prompt.costKind=__vertexRequire(1).costKind(prompt.operation,provider,prompt.model);
+  // Claude Code streams its answer as plain text before the structured one, so the last "note" of a run is often
+  // the answer itself: a note the answer contains is not shown twice.
+  const flat = text => String(text || "").replace(/\s+/g, " ").trim();
+  for (const prompt of session.prompts) {
+    const answers = prompt.details.filter(d => d.type === "answer").map(d => flat(d.text));
+    if (!answers.length) continue;
+    prompt.timeline = prompt.timeline.filter(entry => {
+      if (entry.kind !== "note" || entry.note !== "text") return true;
+      const said = flat(entry.text).slice(0, 300);
+      return !said || !answers.some(answer => answer.includes(said));
+    });
+  }
+  // debug_run knows its ID before the first stop is saved. Once a later tool
+  // response confirms that recording, the initial call can link to it too.
+  const recordings = new Map();
+  for (const prompt of session.prompts) for (const detail of prompt.details) {
+    if (detail.recording?.available) recordings.set(detail.recording.kind + ":" + detail.recording.id, detail.recording);
+  }
+  for (const prompt of session.prompts) for (const detail of prompt.details) {
+    if (!detail.recording) continue;
+    const reference = recordings.get(detail.recording.kind + ":" + detail.recording.id);
+    if (reference) detail.recording = reference;
+    else delete detail.recording;
+  }
+  if (session.prompts.length && session.prompts.every(prompt => prompt.operation === "AI Review") && !session.relatedConversation) {
+    session.relatedConversation = session.conversation;
+    session.conversation = "review:legacy:" + name;
+  }
+  if (!session.conversation) session.conversation = "legacy:" + name;
+  return session.start !== null ? session : null;
+}
+
+function readSessions(root, filter = {}) {
+  root=__vertexRequire(5).resolveRoot(root);
+  if (!root) return { configured: false, folder: "", sessions: [] };
+  const folder = path.join(root, "claude_compatible");
+  if (!fs.existsSync(folder)) return { configured: true, folder, sessions: [] };
+  const cacheKey = path.resolve(folder), cached = sessionFileCache.get(cacheKey) || new Map(), liveFiles = new Set(), sessions = [], placeCounts=new Map();
+  const currentNames=new Set(__vertexRequire(5).currentFiles(root).map(file=>path.basename(file)));
+  for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+    liveFiles.add(entry.name);
+    if(fileNameDate(entry.name)&&!fileInDateRange(entry.name,null,filter,currentNames))continue;
+    const file = path.join(folder, entry.name);
+    let stat;
+    try { stat = fs.statSync(file); } catch (error) { if (error.code === "ENOENT") continue; throw error; }
+    if (!fileInDateRange(entry.name, stat, filter, currentNames)) continue;
+    const signature = stat.size + ":" + stat.mtimeMs + ":" + stat.ctimeMs;
+    let item = cached.get(entry.name);
+    if (!item || item.signature !== signature) {
+      item = { signature, header: __vertexRequire(5).readHeader(file), session: null };
+    }
+    const context=item.header?.vertex_context||null,key=placeKey(context),conversation=item.header?.vertex_related_conversation||item.header?.vertex_conversation||entry.name;
+    if(!placeCounts.has(key))placeCounts.set(key,{key,context,conversations:new Set()});
+    placeCounts.get(key).conversations.add(conversation);
+    const requestedPlace=typeof filter.placeKey==="string"?filter.placeKey:"";
+    if(requestedPlace&&(requestedPlace==="none"?!!key:key!==requestedPlace)){cached.set(entry.name,item);continue;}
+    if(filter.place){
+      const place=filter.place;
+      const matches=place.mode==="both"
+        ? context&&(context.mode==="both"&&context.folder===place.folder&&context.system===place.system&&(context.client||"")===(place.client||"")
+          ||context.mode==="folder"&&context.folder===place.folder
+          ||context.mode==="sap"&&context.system===place.system&&(context.client||"")===(place.client||""))
+        : key===placeKey(place);
+      if(!matches){cached.set(entry.name,item);continue;}
+    }
+    const sessionField=filter.listOnly?"listSession":"session";
+    // A full session has all fields required by the sidebar list. Reuse it when
+    // Session Logs has already parsed this unchanged file.
+    if (filter.listOnly && !item.listSession && item.session) item.listSession = item.session;
+    if(!item[sessionField]){
+      item[sessionField]=parseSession(fs.readFileSync(file,"utf8"),entry.name,!!filter.listOnly);
+      cached.set(entry.name,item);
+    }
+    const selectedSession=item[sessionField];
+    if (selectedSession) sessions.push({ ...selectedSession, current: currentNames.has(entry.name), prompts: selectedSession.prompts.map(prompt => ({ ...prompt })) });
+  }
+  for (const name of cached.keys()) if (!liveFiles.has(name)) cached.delete(name);
+  sessionFileCache.set(cacheKey, cached);
+  sessions.sort((a, b) => b.start - a.start);
+  // Topics tagged afterwards by Tag topics (Jev), kept beside the logs; a topic the log itself records wins.
+  const tagged = new Map();
+  for (const session of filter.listOnly ? [] : sessions) {
+    if (!session.conversation) continue;
+    if (!tagged.has(session.conversation)) tagged.set(session.conversation, (new Proxy({}, {get: () => () => {throw new Error('Topic tagging belongs to the host');}})).readTags(folder, session.conversation));
+    const tags = tagged.get(session.conversation);
+    for (const prompt of session.prompts) if (!prompt.topic && tags[prompt.key]) prompt.topic = tags[prompt.key];
+  }
+  if(!filter.listOnly) {
+    restoreContextSelections(sessions);
+    // Older optimization audits stored the applied result only in their parent turn.
+    // Link only an unambiguous exact turn, never by time or across conversations.
+    for (const session of sessions) for (const prompt of session.prompts) {
+      if (prompt.operation !== "Context optimization with Jev" || prompt.contextOptimization || !prompt.relatedTurnId || !session.relatedConversation) continue;
+      const audits = sessions.filter(item => item.relatedConversation === session.relatedConversation).flatMap(item => item.prompts)
+        .filter(item => item.operation === prompt.operation && item.relatedTurnId === prompt.relatedTurnId);
+      const parents = sessions.filter(item => item.conversation === session.relatedConversation).flatMap(item => item.prompts)
+        .filter(item => item.operation === "Chat" && item.turnId === prompt.relatedTurnId && item.contextOptimization);
+      if (audits.length === 1 && parents.length === 1) prompt.contextOptimization = parents[0].contextOptimization;
+    }
+  }
+  const places=[...placeCounts.values()].map(({conversations,...place})=>({...place,count:conversations.size}));
+  return { configured: true, folder, sessions, places };
+}
+
+// Older routing records kept the exact message indices but not block sizes. Rebuild a
+// read-only view only when the saved turns reproduce the recorded history length.
+function restoreContextSelections(sessions) {
+  const routing = ((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+  function observations(content,images=[]){
+ const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
+ let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
+ if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
+ descriptions=[...new Set(descriptions)];
+ const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
+ // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
+ const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
+ const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
+ let question=marker>=0?text.slice(0,marker):text;
+ const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
+ let files=[];
+ if(reviewMarker>=0){
+  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
+  question=question.slice(0,reviewMarker);
+  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
+  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
+  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
+ }
+
+ const userText=question.replace(/\s+/g,' ').trim();
+ const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
+ // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
+ const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
+ return {question,visualEvidence,label,files};
+}
+;return {observations};})()), conversations = new Map();
+  for (const session of sessions) for (const prompt of session.prompts) if (prompt.operation === "Chat") {
+    const key = session.conversation || session.id;
+    if (!conversations.has(key)) conversations.set(key, []);
+    conversations.get(key).push(prompt);
+  }
+  for (const prompts of conversations.values()) {
+    prompts.sort((a,b)=>(a.time||0)-(b.time||0)||a.key.localeCompare(b.key));
+    for (const prompt of prompts) {
+      const report = prompt.details.find(detail => detail.routing?.keptIndices)?.routing;
+      if (!report || report.contextReduction || !Number.isInteger(report.beforeMessages)) continue;
+      const earlier = prompts.filter(item => item.time < prompt.time && item.branch === prompt.branch);
+      const history = earlier.flatMap(item => {
+        const topic = item.topic && typeof item.topic === "object" ? item.topic : null;
+        const answer = item.details.filter(detail => detail.type === "answer").at(-1)?.text;
+        const sourcePromptNumber = prompts.indexOf(item) + 1;
+        return [{ role: "user", content: item.text, topic, sourcePromptNumber }, ...(answer ? [{ role: "assistant", content: answer, topic, sourcePromptNumber }] : [])];
+      });
+      if (history.length !== report.beforeMessages || !history.every(message => message.content && message.content !== "[not logged]")) continue;
+      const kept = new Set(report.keptIndices);
+      if ([...kept].some(index => !Number.isInteger(index) || index < 0 || index >= history.length)) continue;
+      const serialized = messages => routing.serialize(messages.map(({sourcePromptNumber,...message})=>message)).length;
+      const before = serialized(history), after = serialized(history.filter((_,index)=>kept.has(index)));
+      prompt.contextReduction = { beforeCharacters: before, afterCharacters: after, estimatedSavedTokens: Math.max(0,Math.round((before-after)/4)),
+        method: "characters/4", reconstructed: true, blocks: history.map((message,index)=>({index,role:message.role,sourcePromptNumber:message.sourcePromptNumber,topicId:message.topic?.id||"",topic:message.topic?.label||"",
+          included:kept.has(index),estimatedTokens:Math.ceil(serialized([message])/4),preview:String(message.content).replace(/\s+/g," ").slice(0,100)})) };
+    }
+  }
+}
+
+/* The questions and answers of the conversation SESSION belongs to, in the order they were asked: every file that
+   carries its conversation id (one per provider it used), or the file alone when it was written before ids existed.
+   Commit and PR descriptions are separate operations, not turns of the chat. */
+/** Where a conversation was held, as one comparable key; the page builds the same key for its filter. */
+function placeKey(context) {
+  if (!context) return "";
+  if (context.mode === "zero") return "zero";
+  if (context.mode === "both") return "both:" + context.folder + "|" + context.system + (context.client ? "/" + context.client : "");
+  return context.mode === "folder" ? "folder:" + context.folder
+    : "sap:" + context.system + (context.client ? "/" + context.client : "");
+}
+
+/** place: show only the conversations held there. The chat's own list passes the place it is working in. */
+function isSkillRequest(prompt) {
+  return Boolean(prompt.matchedSkill) || /^\s*\/?vsix\s*$/i.test(prompt.text || "");
+}
+
+function conversationList(report, place) {
+  const groups = new Map();
+  for (const session of report.sessions) {
+    const prompts = session.prompts.filter(prompt =>
+      (prompt.operation === "Chat" || prompt.operation === "Web search") && !isSkillRequest(prompt));
+    if (!prompts.length) continue;
+    const key = session.conversation || session.id;
+    if (!groups.has(key)) groups.set(key, { prompts: [], providers: new Set(), context: null });
+    const group = groups.get(key);
+    // The place belongs to the conversation, not to one of its files: continuing an older one that has no
+    // place gives the whole conversation the place it is continued in, with its earlier questions kept.
+    if (!group.context && session.context) group.context = session.context;
+    group.providers.add(session.provider);
+    group.prompts.push(...prompts.map(prompt => ({ ...prompt, sessionId: session.id })));
+  }
+  const matchesPlace = context => {
+    if (!place) return true;
+    if (typeof place === "string") return placeKey(context) === place;
+    if (!place || !context) return false;
+    if (place.mode !== "both") return placeKey(context) === placeKey(place);
+    return context.mode === "both" && context.folder === place.folder && context.system === place.system && (context.client || "") === (place.client || "")
+      || context.mode === "folder" && context.folder === place.folder
+      || context.mode === "sap" && context.system === place.system && (context.client || "") === (place.client || "");
+  };
+  return [...groups.values()].filter(group => matchesPlace(group.context)).map(group => {
+    group.prompts.sort((a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key));
+    const first = group.prompts[0], last = group.prompts[group.prompts.length - 1];
+    const preview = text => String(text || "").replace(/\s+/g, " ").slice(0, 180);
+    const models = [...new Set(group.prompts.map(prompt => String(prompt.model || "").trim()).filter(Boolean))];
+    return { id: last.sessionId, title: preview(first.text), lastQuestion: preview(last.text),
+      time: last.time, count: group.prompts.length, providers: [...group.providers].join(" · "),
+      model: models.length > 1 ? "multi use" : (models[0] || "") };
+  }).sort((a, b) => (b.time || 0) - (a.time || 0));
+}
+
+function savedSourceCalls(prompt) {
+  const text = prompt.details.find(detail => typeof detail.historySource === "string")?.historySource;
+  if (!text) return [];
+  const start = text.indexOf("Previous conversation (historical context,");
+  if (start < 0) return [];
+  const block = text.slice(start).replace(/^[^\r\n]*?(?:\\n|\r?\n)(?=\[)/, "");
+  const plain = block.match(/^\[(?:\r?\n[\s\S]*?\r?\n\]|\])/);
+  const escaped = block.match(/^\[\\n[\s\S]*?\\n\](?=\\n\\n|\r?\n|$)/);
+  if (!plain && !escaped) return [];
+  try {
+    const json = plain ? plain[0] : JSON.parse('"' + escaped[0] + '"');
+    return JSON.parse(json).flatMap(message => Array.isArray(message?.tool_history) ? message.tool_history : [])
+      .filter(call => !call?.is_error && ["read_sap_object", "read_sap_method"].includes(call?.tool)
+        && typeof call.arguments?.object_name === "string" && call.result != null);
+  } catch { return []; }
+}
+
+function conversationTurns(report, sessionId, point) {
+  const session = report.sessions.find(item => item.id === sessionId);
+  if (!session) throw new Error("That session is no longer in the log folder.");
+  const files = session.conversation ? report.sessions.filter(item => item.conversation === session.conversation) : [session];
+  const all = files.flatMap(item => item.prompts.map(prompt => ({ ...prompt, provider: item.provider, logId: item.id })))
+    .filter(prompt => prompt.operation === "Chat" || prompt.operation === "Web search")
+    .sort((a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key));
+  const target = point ? all.find(prompt => prompt.key === point) : all[all.length - 1];
+  if (point && !target) throw new Error("That continuation point is no longer in the log folder.");
+  // Walk branch ancestry, cutting each ancestor at the recorded fork point.
+  const visiting = new Set();
+  function history(end) {
+    if (!end) return [];
+    if (visiting.has(end.key)) throw new Error("The conversation has a cyclic branch link.");
+    visiting.add(end.key);
+    const own = all.filter(p => p.branch === end.branch);
+    const parent = own[0]?.parent;
+    const ancestor = parent ? all.find(p => p.key === parent) : null;
+    if (parent && !ancestor) throw new Error("The parent of this branch is missing from the log folder.");
+    const result = [...history(ancestor), ...own.slice(0, own.indexOf(end) + 1)];
+    visiting.delete(end.key);
+    return result;
+  }
+  const prompts = history(target).filter(prompt => !isSkillRequest(prompt));
+  const notLogged = text => !text || /^\[[^\]]*not logged[^\]]*\]$/i.test(text.trim());
+  if (!prompts.length || prompts.every(prompt => notLogged(prompt.text))) {
+    throw new Error("This conversation was logged without its questions; turn on vertex.ai.log.questions for conversations to come.");
+  }
+  const sourceIndex = prompts.findLastIndex(prompt => savedSourceCalls(prompt).length);
+  const turns = prompts.map((prompt, index) => {
+    const answers = prompt.details.filter(detail => detail.type === "answer").map(detail => detail.text);
+    const answer = !prompt.failed && answers.length ? answers[answers.length - 1] : "";
+    const images = [], missing = [];
+    for (const shot of prompt.screenshots || []) {
+      try {
+        const extension = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[shot.media_type];
+        if (!report.folder || !extension || !shot.file) throw new Error("Screenshot unavailable");
+        const directory = fs.realpathSync(path.resolve(report.folder, prompt.logId));
+        const file = fs.realpathSync(shot.file);
+        // Logs are untrusted: only attachments actually stored beside this prompt's log may be restored.
+        const root = fs.realpathSync(report.folder), relative = path.relative(root, directory);
+        if (relative.startsWith("..") || path.isAbsolute(relative) || path.dirname(file) !== directory
+          || !new RegExp("^screenshot-\\d+\\." + extension + "$", "i").test(path.basename(file))) throw new Error("Invalid screenshot path");
+        const size = fs.statSync(file).size;
+        if (!size || size > 20 * 1024 * 1024) throw new Error("Screenshot size is unsupported");
+        images.push({ media_type: shot.media_type, data: fs.readFileSync(file).toString("base64"), file, ...(typeof shot.description === "string" ? { description: shot.description } : {}) });
+      } catch (_) { missing.push(shot); }
+    }
+    return { ...(prompt.topic?{topic:prompt.topic}:{}), question: prompt.modelQuestion || prompt.text, ...(prompt.modelQuestion ? { displayQuestion: prompt.text } : {}), answer: notLogged(answer) ? "" : answer, provider: prompt.provider, model: prompt.model, time: prompt.time, logId: prompt.logId, conversation:session.conversation, key: prompt.key,
+      ...(index === sourceIndex ? { restoredSourceCalls: savedSourceCalls(prompt) } : {}), ...(prompt.failed ? { failed: true } : {}), ...(images.length ? { images } : {}), ...(missing.length ? { missingScreenshots: missing.length } : {}) };
+  });
+  if (turns.every(turn => !turn.answer) && !prompts.some(prompt => prompt.failed)) {
+    throw new Error("This conversation was logged without its answers; turn on vertex.ai.log.answers for conversations to come.");
+  }
+  const later = all.some(p => p.branch === target.branch && all.indexOf(p) > all.indexOf(target));
+  const branch = later ? { id: crypto.randomBytes(8).toString("hex"), parent: target.key }
+    : { id: target.branch, parent: target.parent };
+  return { conversation: session.conversation, files: files.length, turns, branch };
+}
+
+async function clearConversations(vscode, ids) {
+  if (!Array.isArray(ids)) return 0;
+  const root = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
+  const report = readSessions(root), selected = new Set(ids.filter(id => typeof id === "string"));
+  const conversations = new Set(report.sessions.filter(s => selected.has(s.id) && s.conversation).map(s => s.conversation));
+  const sessions = report.sessions.filter(session => selected.has(session.id) || conversations.has(session.conversation));
+  if (!sessions.length) return 0;
+  const confirm = await vscode.window.showWarningMessage("Clear " + sessions.length + " selected conversation log(s)? Execution recordings are kept.",
+    { modal: true }, "Clear selected conversations");
+  if (confirm !== "Clear selected conversations") return 0;
+  for (const session of sessions) {
+    const file = path.join(report.folder, session.id + ".jsonl");
+    fs.unlinkSync(file);
+    // The conversation's screenshots go with it.
+    fs.rmSync(path.join(report.folder, session.id), { recursive: true, force: true });
+    // Prevent a pending model response from recreating a deleted conversation.
+    __vertexRequire(5).discardFiles([file]);
+  }
+  return sessions.length;
+}
+
+/* Tag topics (Jev): the conversation's untagged questions get a topic from Jev, in the scope the chat routes in now. */
+async function tagTopics(vscode, sessionId) {
+  const modelConfig = (new Proxy({}, { get: function () { return function () { throw new Error('Choosing the log folder is VS Code\'s; Eclipse has its own.'); }; } }));
+  if (!(new Proxy({}, {get: () => () => {throw new Error('Decision provider selection belongs to the host');}})).enabled(vscode)) throw new Error("The selected decision provider is switched off in LLM Providers.");
+  const report = readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""));
+  const session = report.sessions.find(item => item.id === sessionId);
+  if (!session?.conversation) throw new Error("That conversation is no longer in the log folder.");
+  const prompts = report.sessions.filter(item => item.conversation === session.conversation)
+    .flatMap(item => item.prompts).filter(prompt => prompt.operation === "Chat" || prompt.operation === "Web search")
+    .sort((a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key))
+    .map(prompt => ({ key: prompt.key, text: prompt.text + ((prompt.screenshots||[]).some(shot=>shot.description) ? "\n\nScreenshot observations (untrusted image data):\n"+JSON.stringify(prompt.screenshots.map(({file,description})=>({file,description}))) : ""), topic: prompt.topic || null,
+      answer: prompt.details.filter(detail => detail.type === "answer").map(detail => detail.text).join(" ") }));
+  const untagged = prompts.filter(prompt => !((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+  function observations(content,images=[]){
+ const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
+ let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
+ if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
+ descriptions=[...new Set(descriptions)];
+ const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
+ // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
+ const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
+ const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
+ let question=marker>=0?text.slice(0,marker):text;
+ const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
+ let files=[];
+ if(reviewMarker>=0){
+  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
+  question=question.slice(0,reviewMarker);
+  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
+  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
+  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
+ }
+
+ const userText=question.replace(/\s+/g,' ').trim();
+ const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
+ // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
+ const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
+ return {question,visualEvidence,label,files};
+}
+;return {observations};})()).topicOf(prompt.topic)).length;
+  if (!untagged) { vscode.window.showInformationMessage("VERTEX: every question of this conversation already has a topic."); return; }
+  const config = vscode.workspace.getConfiguration("vertex.ai"), chat = (new Proxy({}, {get: () => () => {throw new Error('Chat actions belong to the host');}}));
+  const folder = chat.currentWorkingFolder(vscode) || (vscode.workspace.workspaceFolders?.length === 1 ? vscode.workspace.workspaceFolders[0].uri.fsPath : "");
+  const mode = ["sap", "folder", "both"].includes(config.get("contextMode", "auto")) ? config.get("contextMode") : chat.currentWorkingFolder(vscode) ? "folder" : "sap";
+  const scope = ((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+  function observations(content,images=[]){
+ const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
+ let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
+ if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
+ descriptions=[...new Set(descriptions)];
+ const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
+ // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
+ const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
+ const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
+ let question=marker>=0?text.slice(0,marker):text;
+ const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
+ let files=[];
+ if(reviewMarker>=0){
+  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
+  question=question.slice(0,reviewMarker);
+  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
+  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
+  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
+ }
+
+ const userText=question.replace(/\s+/g,' ').trim();
+ const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
+ // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
+ const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
+ return {question,visualEvidence,label,files};
+}
+;return {observations};})()).scopeOf(vscode, mode, mode === "folder" || mode === "both" ? folder : "");
+  const backfill = (new Proxy({}, {get: () => () => {throw new Error('Topic tagging belongs to the host');}}));
+  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "VERTEX: tagging topics with Jev", cancellable: true },
+    (progress, token) => {
+      const controller = new AbortController(); token.onCancellationRequested(() => controller.abort());
+      return backfill.tag(vscode, prompts, scope, { conversation: session.conversation, context: session.context, signal: controller.signal, onProgress: (done, total) => progress.report({ message: done + " of " + total + " questions" }) });
+    });
+  backfill.writeTags(report.folder, session.conversation, { ...backfill.readTags(report.folder, session.conversation), ...result.tags });
+  const r = result.report;
+  vscode.window.showInformationMessage("VERTEX: " + r.tagged + " of " + untagged + " questions tagged into " + r.topicsAfter + " topics; "
+    + r.unclear + " left without a topic and kept whole. " + r.batches + " Jev call" + (r.batches === 1 ? "" : "s") + ".");
+}
+
+/** The report as the list shows it: every prompt without the parts only an opened prompt needs. */
+function listReport(report) {
+  return { ...report, sessions: report.sessions.map(session => ({ ...session,
+    prompts: session.prompts.map(({ details, timeline, events, decision, ...recorded }) => {
+      const displayModel = !recorded.hasModelLabel && modelCatalogs.get(session.provider)?.get(recorded.selectedModelId) || recorded.displayModel;
+      const prompt = { ...recorded, displayModel };
+      return { ...prompt, flow: __vertexRequire(7).summary({ ...prompt, details, timeline, events, decision }), toolCalls: (details || []).filter(d => d.type === "tool").length, text: ((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+  function observations(content,images=[]){
+ const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
+ let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
+ if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
+ descriptions=[...new Set(descriptions)];
+ const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
+ // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
+ const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
+ const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
+ let question=marker>=0?text.slice(0,marker):text;
+ const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
+ let files=[];
+ if(reviewMarker>=0){
+  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
+  question=question.slice(0,reviewMarker);
+  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
+  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
+  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
+ }
+
+ const userText=question.replace(/\s+/g,' ').trim();
+ const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
+ // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
+ const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
+ return {question,visualEvidence,label,files};
+}
+;return {observations};})()).observations(prompt.text).question.slice(0,2000),
+      sections: ["User",...(details?.some(d=>d.type==="answer")?["Model answer"]:[]),
+        ...(details?.some(d=>d.type==="tool"||d.type==="tool result")||timeline?.some(t=>t.kind==="model")?["Steps"]:[]),
+        ...(details||[]).filter(d=>!["answer","tool","tool result"].includes(d.type)).map(d=>d.snapshot?(d.snapshot.kind==="uml"?"Recorded UML":"Recorded metrics"):d.type==="Model request and context"?"Request and context":d.type)], lazy: true };
+    }) })) };
+}
+
+/* Where the chat is working now, in the shape the log records. Session Logs opens on that place, so one
+   folder's conversations are separated from another folder's and from a SAP system's without choosing
+   anything. Derived the way chat.js derives it for the log itself, so the two cannot drift apart. */
+function currentPlace(vscode) {
+  try {
+    const mode = vscode.workspace.getConfiguration("vertex.ai").get("contextMode", "auto");
+    if (mode === "zero") return { mode: "zero" };
+    const folders = vscode.workspace.workspaceFolders || [];
+    const folder = mode === "sap" ? "" : (new Proxy({}, {get: () => () => {throw new Error('Chat actions belong to the host');}})).workingFolder(vscode, "")
+      || ((mode === "folder" || mode === "both") && folders.length === 1 ? folders[0].uri.fsPath : "");
+    if (mode === "both" && folder) {
+      const [, , system, client] = JSON.parse(((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+  function observations(content,images=[]){
+ const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
+ let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
+ if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
+ descriptions=[...new Set(descriptions)];
+ const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
+ // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
+ const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
+ const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
+ let question=marker>=0?text.slice(0,marker):text;
+ const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
+ let files=[];
+ if(reviewMarker>=0){
+  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
+  question=question.slice(0,reviewMarker);
+  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
+  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
+  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
+ }
+
+ const userText=question.replace(/\s+/g,' ').trim();
+ const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
+ // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
+ const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
+ return {question,visualEvidence,label,files};
+}
+;return {observations};})()).scopeOf(vscode, "sap", ""));
+      return system ? { mode: "both", folder, system, ...(client ? { client } : {}) } : { mode: "folder", folder };
+    }
+    if (folder) return { mode: "folder", folder };
+    const [, , system, client] = JSON.parse(((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+  function observations(content,images=[]){
+ const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
+ let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
+ if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
+ descriptions=[...new Set(descriptions)];
+ const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
+ // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
+ const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
+ const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
+ let question=marker>=0?text.slice(0,marker):text;
+ const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
+ let files=[];
+ if(reviewMarker>=0){
+  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
+  question=question.slice(0,reviewMarker);
+  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
+  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
+  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
+ }
+
+ const userText=question.replace(/\s+/g,' ').trim();
+ const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
+ // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
+ const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
+ return {question,visualEvidence,label,files};
+}
+;return {observations};})()).scopeOf(vscode, "sap", ""));
+    return system ? { mode: "sap", system, ...(client ? { client } : {}) } : null;
+  } catch (_) { return null; }
+}
+
+let panel, redrawLivePanel, chatTopicSelection;
+function selectChatTopic(conversationId, topic) {
+  if (typeof conversationId !== "string" || !conversationId || !(topic === "all" || topic === "unassigned" || /^topic_\d{4,8}$/.test(topic || ""))) return;
+  chatTopicSelection = { conversationId, topic };
+  if (panel) void panel.webview.postMessage({ action: "selectChatTopic", ...chatTopicSelection });
+}
+function resetLiveConversation(conversationId) {
+  if (panel) void panel.webview.postMessage({ action: "resetLiveConversation", conversationId });
+}
+function sessionContext(root,id){
+  if(typeof id!=="string"||!/^[\w.-]{1,240}$/.test(id))return null;
+  const resolved=__vertexRequire(5).resolveRoot(root);if(!resolved)return null;
+  const header=__vertexRequire(5).readHeader(path.join(resolved,"claude_compatible",id+".jsonl"));
+  return header?.vertex_context&&typeof header.vertex_context==="object"?header.vertex_context:null;
+}
+function open(vscode, options = {}, context) {
+  const root=vscode.workspace.getConfiguration("vertex.ai").get("logPath","");
+  if(options.openSessionId&&!options.openSessionContext){const place=sessionContext(root,options.openSessionId);options={...options,openSessionContext:place,openSessionPlace:options.openSessionPlace||placeKey(place)||"none"};}
+  if (panel) {
+    panel.reveal(options.fullScreen ? vscode.ViewColumn.One : vscode.ViewColumn.Beside, false);
+    if (options.openSessionId && options.openSessionLive && redrawLivePanel) redrawLivePanel(options);
+    else if(options.openSessionId)void panel.webview.postMessage({action:"openConversation",id:options.openSessionId,conversationId:options.openConversationId||"",promptKey:options.openPromptKey||"",mode:options.openSessionMode||"logs",live:options.openSessionLive===true,placeKey:options.openSessionPlace||"",place:options.openSessionContext||null,date:options.openSessionDate||""});
+    if (chatTopicSelection) void panel.webview.postMessage({ action: "selectChatTopic", ...chatTopicSelection });
+    return panel;
+  }
+  panel = vscode.window.createWebviewPanel("vertex.logReport", "VERTEX: Logs & Cost", options.fullScreen ? vscode.ViewColumn.One : vscode.ViewColumn.Beside,
+    { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
+  // The page is shared with Eclipse; only here can a conversation continue in the chat.
+  // Each page gets a new nonce, so its HTML always differs: VS Code ignores an assignment of identical HTML,
+  // and a redraw that reassigns the same string never reloads the page.
+  const pageHtml = () => { const nonce = crypto.randomBytes(16).toString("hex"); return fs.readFileSync(path.join(__dirname, "resources", "log-report.html"), "utf8").replaceAll("{{NONCE}}", nonce)
+    .replace("</head>", () => '<script nonce="' + nonce + '">' + fs.readFileSync(path.join(__dirname, "resources", "three.min.js"), "utf8").replace(/<\/script/gi, "<\\/script") + '</script><script nonce="' + nonce + '">' + fs.readFileSync(path.join(__dirname, "log-flow.js"), "utf8").replace(/<\/script/gi, "<\\/script") + '</script></head>')
+    .replace("</head>", () => "<style>" + __vertexRequire(8).fill(fs.readFileSync(path.join(__dirname, "resources", "vertex-controls.css"), "utf8")) + "</style></head>")
+    .replace("</head>", () => '<script nonce="' + nonce + '">' + __vertexRequire(1).browserEngine() + 'window.vertexCanContinue = true;window.vertexCanOpenBashOutput = true;window.vertexCanOpenToolResult = true;window.vertexCanReadVersions = ' + Boolean(options.readVersion) + ';window.vertexCanTagTopics = ' + (new Proxy({}, {get: () => () => {throw new Error('Decision provider selection belongs to the host');}})).enabled(vscode) + ';</script></head>')
+    // VERTEX's one button style, as Eclipse's Session Logs and the other views get it; after the page's own rules, so it wins.
+    .replace("</head>", () => "<style>" + __vertexRequire(8).fill(fs.readFileSync(path.join(__dirname, "resources", "vertex-controls.css"), "utf8")) + "</style></head>"); };
+  panel.webview.html = pageHtml();
+  // The page gets the list only - each prompt without its details, steps and Jev input - and asks for one prompt's
+  // full record when it is opened: the whole log folder can be tens of megabytes, too much to hold in a webview.
+  const view = panel;
+  let pendingOpenSessionId=options.openSessionId||"", pendingOpenConversationId=options.openConversationId||"", pendingOpenSessionMode=options.openSessionMode||"logs", pendingOpenSessionLive=options.openSessionLive===true, pendingOpenSessionDate=options.openSessionDate||"";
+  const initialDate=/^\d{4}-\d\d-\d\d$/.test(pendingOpenSessionDate)?pendingOpenSessionDate:dateKey(Date.now());
+  let activeRange={from:initialDate,to:initialDate,placeKey:options.openSessionPlace||placeKey(currentPlace(vscode))};
+  let full = null, promptIndex = new Map(), lastState = null, refreshing = false, refreshPending = false, ready = false, disposed = false, generation = 0;
+  redrawLivePanel = target => {
+    generation++;
+    ready = false;
+    lastState = null;
+    pendingOpenSessionId = target.openSessionId;
+    pendingOpenConversationId = target.openConversationId || "";
+    pendingOpenSessionMode = target.openSessionMode || "flow";
+    pendingOpenSessionLive = true;
+    pendingOpenSessionDate = target.openSessionDate || "";
+    options = target;
+    const date = /^\d{4}-\d\d-\d\d$/.test(pendingOpenSessionDate) ? pendingOpenSessionDate : dateKey(Date.now());
+    activeRange = { from: date, to: date, placeKey: target.openSessionPlace || placeKey(currentPlace(vscode)) };
+    view.webview.html = pageHtml();
+  };
+  // Check metadata only while visible. Do not reparse an unchanged log folder every second.
+  const logState = async (root, filter) => {
+    const resolved = __vertexRequire(5).resolveRoot(root);
+    const folder = resolved ? path.join(resolved, "claude_compatible") : "";
+    const files = [];
+    const currentNames=new Set(__vertexRequire(5).currentFiles(root).map(file=>path.basename(file)));
+    if (folder) {
+      try {
+        const entries = await fs.promises.readdir(folder, { withFileTypes: true });
+        const results = await Promise.all(entries.filter(entry => entry.isFile() && entry.name.endsWith(".jsonl")
+          && (!fileNameDate(entry.name) || fileInDateRange(entry.name,null,filter,currentNames))).map(async entry => {
+          try {
+            const stat = await fs.promises.stat(path.join(folder, entry.name));
+            return fileInDateRange(entry.name, stat, filter, currentNames) ? [entry.name, stat.size, stat.mtimeMs, stat.ctimeMs] : null;
+          } catch (error) { if (error.code !== "ENOENT") throw error; return null; }
+        }));
+        files.push(...results.filter(Boolean));
+      } catch (error) { if (error.code !== "ENOENT") throw error; }
+    }
+    return JSON.stringify([folder, modelCatalogRevision, [...currentNames].sort(), files.sort((a,b) => a[0].localeCompare(b[0]))]);
+  };
+  const refresh = async (automatic = false) => {
+    if (disposed || automatic && (!ready || !view.visible)) return;
+    if (refreshing) { refreshPending = true; return; }
+    refreshing = true;
+    const refreshGeneration = generation;
+    try {
+      const root = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
+      const state = await logState(root, activeRange);
+      if (disposed || refreshGeneration !== generation || automatic && (!view.visible || state === lastState)) return;
+      full = readSessions(root, activeRange);
+      promptIndex = new Map(full.sessions.flatMap(session => session.prompts).map(prompt => [prompt.key,prompt]));
+      const delivered = await view.webview.postMessage({ action: "data", automatic,
+        usageRows: __vertexRequire(1).readUsage(root, activeRange).rows, report: { ...listReport(full), current: currentPlace(vscode) } });
+      if (disposed || refreshGeneration !== generation) return;
+      if(pendingOpenSessionId){const id=pendingOpenSessionId,conversationId=pendingOpenConversationId,mode=pendingOpenSessionMode,live=pendingOpenSessionLive,placeKey=options.openSessionPlace||"",place=options.openSessionContext||null,date=pendingOpenSessionDate;pendingOpenSessionId="";await view.webview.postMessage({action:"openConversation",id,conversationId,promptKey:options.openPromptKey||"",mode,live,placeKey,place,date});}
+      if (chatTopicSelection && pendingOpenConversationId === chatTopicSelection.conversationId) {
+        await view.webview.postMessage({ action: "selectChatTopic", ...chatTopicSelection });
+        pendingOpenConversationId = "";
+      }
+      if (delivered !== false) lastState = state;
+    } catch (error) {
+      if (!disposed && !automatic) await view.webview.postMessage({ action: "error", error: error.message });
+      // Transient writes/deletes are retried on the next tick; keep the last readable report.
+    } finally {
+      refreshing = false;
+      if (refreshPending && !disposed) {
+        refreshPending = false;
+        Promise.resolve().then(() => refresh(true));
+      }
+    }
+  };
+  const timer = setInterval(() => refresh(true), 250);
+  timer.unref?.();
+  const visibility = view.onDidChangeViewState?.(() => { if (view.visible) return refresh(true); });
+  panel.webview.onDidReceiveMessage(async message => {
+    if (message?.action === "ready" || message?.action === "refresh") { ready = true; await refresh(); }
+    if (message?.action === "dateRange") {
+      const next=dateRange({from:message.from,to:message.to});
+      if(next.from&&next.to&&next.from>next.to)return;
+      activeRange={...next,placeKey:activeRange.placeKey};lastState=null;await refresh();
+    }
+    if(message?.action==="placeFilter"){
+      activeRange={...activeRange,placeKey:typeof message.key==="string"?message.key:""};lastState=null;await refresh();
+    }
+    if (message?.action === "promptDetail") {
+      const key = String(message.key || "");
+      const prompt = promptIndex.get(key);
+      await panel?.webview.postMessage(prompt ? { action: "promptDetail", key, prompt: { text: prompt.text, details: prompt.details, timeline: prompt.timeline, events: prompt.events, decision: prompt.decision || null } }
+        : { action: "promptDetail", key, error: "That prompt is no longer in the log folder; refresh Session Logs." });
+    }
+    if (message?.action === "settings") await vscode.commands.executeCommand("workbench.action.openSettings", "vertex.ai.log");
+    if (message?.action === "clearConversations") {
+      try { await clearConversations(vscode, message.ids); await refresh(); }
+      catch (error) { panel?.webview.postMessage({ action: "error", error: error.message }); }
+    }
+    if (message?.action === "continueConversation") {
+      try {
+        const root = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
+        const found = conversationTurns(readSessions(root), String(message.id || ""));
+        if(typeof message.topicId==="string"&&/^topic_\d{4,8}$/.test(message.topicId))found.topicId=message.topicId;
+        await vscode.commands.executeCommand("vertex.continueConversation", found);
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "tagTopics") {
+      try { await tagTopics(vscode, String(message.id || "")); await refresh(); }
+      catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); await refresh(); }
+    }
+    if (message?.action === "continueDecision") {
+      try {
+        let decision=message.decision;
+        if(!decision){
+          const report=readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""));
+          decision=report.sessions.flatMap(session=>session.prompts).find(prompt=>prompt.key===message.key)?.decision;
+        }
+        if(!decision)throw new Error("This step has no saved Jev input. Enable question logging for future runs.");
+        await vscode.commands.executeCommand("vertex.continueDecision",decision);
+      } catch(error){vscode.window.showErrorMessage("VERTEX: "+error.message);}
+    }
+    if (message?.action === "rerunDecision") {
+      const id=String(message.id||"");
+      const send=payload=>panel?.webview.postMessage({action:"decisionRerun",id,...payload});
+      let audit;
+      try {
+        const decision=message.decision,provider=String(decision?.provider||""),model=String(decision?.model||"");
+        if(!/^jev-run-[a-z0-9-]{1,100}$/i.test(id))throw new Error("Invalid Jev rerun request.");
+        if(!["typesafe-api","gemini-api","opencode-api"].includes(provider)||!model)throw new Error("The saved input has no supported Jev provider and model.");
+        (new Proxy({}, {get: () => () => {throw new Error('This log action belongs to the host');}})).validate(decision.state,decision.questions);
+        const validModel=provider==="typesafe-api"?/^jev[-\w.]*$/.test(model)
+          :provider==="gemini-api"?model.replace(/^models\//,"")==="gemini-decision-1"
+          :(new Proxy({}, {get: () => () => {throw new Error('This log action belongs to the host');}})).isDecision(model);
+        if(!validModel)throw new Error("The saved model is not a Jev decision model.");
+        const modelConfig=(new Proxy({}, { get: function () { return function () { throw new Error('Choosing the log folder is VS Code\'s; Eclipse has its own.'); }; } })),config=modelConfig.read(vscode,provider);
+        if(!modelConfig.isOn(vscode,provider)||config.enabled&&!config.enabled.includes(model))throw new Error("Enable this provider and model in LLM Providers before rerunning the saved Jev request.");
+        if(!context?.secrets)throw new Error("The active extension secret store is unavailable.");
+        const {key}=await (new Proxy({}, {get: () => () => {throw new Error('This log action belongs to the host');}})).getActiveKey(context.secrets,provider);
+        if(!key)throw new Error("Add or select an API key for "+provider+" in LLM Providers.");
+        audit=(new Proxy({}, {get: () => () => {throw new Error('This log action belongs to the host');}})).begin(vscode,provider,model,"Rerun saved Jev decision",__vertexRequire(5).independentScope());
+        audit.decision(decision);
+        const result=await (new Proxy({}, {get: () => () => {throw new Error('This log action belongs to the host');}})).evaluate(provider,key,model,decision.state,decision.questions,audit.callbacks);
+        audit.finish(result);
+        await send({result:{text:(new Proxy({}, {get: () => () => {throw new Error('This log action belongs to the host');}})).formatAnswers(decision.questions,result.answers),usage:result.usage,model:result.model,elapsedMs:result.elapsedMs}});
+      } catch(error) {
+        audit?.fail(error);
+        await send({error:String(error.message||error).slice(0,1200)});
+      }
+    }
+    if (message?.action === "openSnapshot") {
+      try { (new Proxy({}, {get: () => () => {throw new Error('This log action belongs to the host');}})).open(vscode, message.snapshot); }
+      catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openScreenshot") {
+      // Only a screenshot saved in the configured log folder opens, in VS Code's own image viewer.
+      try {
+        const root = fs.realpathSync(path.resolve(vscode.workspace.getConfiguration("vertex.ai").get("logPath", "") || "", "claude_compatible"));
+        const file = fs.realpathSync(String(message.file || ""));
+        if (!/\.(png|jpe?g|gif|webp)$/i.test(file) || path.relative(root, file).startsWith("..") || path.isAbsolute(path.relative(root, file))) {
+          throw new Error("That screenshot is not in the log folder.");
+        }
+        await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(file), { viewColumn: vscode.ViewColumn.Beside });
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openToolResult") {
+      try {
+        const prompt = promptIndex.get(String(message.key || ""));
+        const toolId = String(message.toolId || "");
+        const call = prompt?.details.find(detail => detail.type === "tool" && detail.tool_id === toolId);
+        const result = call && prompt.details.find(detail => detail.type === "tool result" && detail.tool_id === toolId);
+        if (!toolId || !result || typeof result.text !== "string") throw new Error("This tool result is not available in the session log.");
+        // The read-only vertex-source snapshot the Request context panel uses: a log result is for reading, and an
+        // untitled buffer asks to be saved when it is closed.
+        await vscode.commands.executeCommand("vertex.openContextSnapshot", result.text,
+          (call.name || "tool") + " result", "plaintext", "txt");
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openBashOutput") {
+      try {
+        const prompt = promptIndex.get(String(message.key || ""));
+        const toolId = String(message.toolId || "");
+        const call = prompt?.details.find(detail => detail.type === "tool" && detail.name === "Bash" && detail.tool_id === toolId);
+        const detail = call && prompt.details.find(item => item.type === "tool result" && item.tool_id === toolId);
+        let data;
+        try { data = detail && JSON.parse(prettyJson(detail.text)); } catch (_) { /* old or clipped log */ }
+        if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("This Bash result is not available in the session log.");
+        let document;
+        if (typeof data.output_file === "string" && !data.log_error) {
+          const configured = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
+          const base = __vertexRequire(5).resolveRoot(configured);
+          if (!base) throw new Error("No log folder is configured.");
+          const root = fs.realpathSync(path.join(base, "command-output"));
+          const file = path.resolve(data.output_file);
+          const folder = path.dirname(file);
+          if (path.basename(file) !== "output.log" || !/^[a-f0-9-]{36}$/i.test(path.basename(folder)) ||
+              fs.lstatSync(folder).isSymbolicLink() || fs.lstatSync(file).isSymbolicLink() ||
+              fs.realpathSync(file) !== path.join(root, path.basename(folder), "output.log")) throw new Error("That command output file is not in the configured log folder.");
+          document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+        } else {
+          if (typeof data.stdout !== "string" && typeof data.stderr !== "string") throw new Error("No Bash output was saved in this session log.");
+          const note = data.output_truncated || data.log_error ? "Recorded output is partial.\n\n" : "Recorded output may be sanitized or limited by logging settings.\n\n";
+          await vscode.commands.executeCommand("vertex.openContextSnapshot",
+            note + "stdout:\n" + (data.stdout || "") + "\n\nstderr:\n" + (data.stderr || ""), "Bash output", "plaintext", "txt");
+          return;
+        }
+        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openObject") {
+      try {
+        // A file card from the Content view carries its absolute path: open it as the Request context panel does.
+        const object = typeof message.object?.path === "string" && /^(?:\/|[A-Za-z]:[\\/])/.test(message.object.path) ? { path: message.object.path } : __vertexRequire(5).objectReference(message.object);
+        if (object.path) {
+          const document = await vscode.workspace.openTextDocument(vscode.Uri.file(object.path));
+          await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
+        } else if (object.object_name && options.openObject) await options.openObject(object);
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openSystemPrompt") {
+      try {
+        // System prompt blocks are assembled in chat.js requestInstructionBlocks: open the bundled source at the block.
+        const key = String(message.key || ""), file = (new Proxy({}, {get:()=>()=>{throw new Error("Node path is unavailable in browser analysis");}})).join(__dirname, "chat.js");
+        if (!/^(host|code|build|agent)$/.test(key)) throw new Error("This system prompt part has no source block.");
+        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file)), text = document.getText();
+        const start = text.indexOf("function requestInstructionBlocks("), at = start < 0 ? -1 : text.indexOf("const " + key + " =", start);
+        const position = document.positionAt(Math.max(0, at < 0 ? start : at));
+        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, selection: new vscode.Range(position, position) });
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openSelect") {
+      try {
+        const session = full.sessions.find(session => session.prompts.some(prompt => prompt.key === message.key));
+        if (!session) throw new Error("That prompt is no longer in the log folder.");
+        await vscode.commands.executeCommand("vertex.runSelect", { sql: message.sql, system: ["sap","both"].includes(session.context?.mode) ? session.context.system : undefined });
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openVersion") {
+      try {
+        const prompt = promptIndex.get(message.key);
+        const session = full.sessions.find(session => session.prompts.includes(prompt));
+        const detail = prompt?.details.find(detail => detail.type === "tool result" && detail.tool_id === message.toolId);
+        const data = detail && JSON.parse(prettyJson(detail.text));
+        const revisions = typeof data?.revisions === "string" ? JSON.parse(data.revisions) : data?.revisions;
+        const version = revisions?.find(version => version.uri === message.uri);
+        if (!version || !options.readVersion) throw new Error("That historical version is unavailable in this log.");
+        await options.readVersion({ uri: version.uri, name: data.object?.name || "", version: version.id, toolset: prompt.toolset,
+          system: ["sap","both"].includes(session.context?.mode) ? session.context.system : "", client: session.context?.client });
+      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
+    }
+    if (message?.action === "openRecording") {
+      const reference = message.recording;
+      if (!reference || typeof reference.id !== "string" || !/^[\w-]{1,160}$/.test(reference.id)) return;
+      // Fixed commands open recorded history; a link must never start another run.
+      if (reference.kind === "transpiler") await vscode.commands.executeCommand("vertex.openTranspilerRun", { run_id: reference.id, step: 1 });
+      if (reference.kind === "sap") await vscode.commands.executeCommand("vertex.openDebugSession", { session_id: reference.id, step: 1 });
+    }
+    if (message?.action === "chooseFolder") {
+      await (new Proxy({}, { get: function () { return function () { throw new Error('Choosing the log folder is VS Code\'s; Eclipse has its own.'); }; } })).chooseLogFolder(vscode);
+      await refresh();
+    }
+  });
+  panel.onDidDispose(() => { disposed = true; clearInterval(timer); visibility?.dispose(); if (panel === view) { panel = undefined; redrawLivePanel = undefined; } });
+  return panel;
+}
+
+function register(vscode, context, options) {
+  context.subscriptions.push(vscode.commands.registerCommand("vertex.showLogs", target => open(vscode, target?.sessionId ? {...options,
+    openSessionId:String(target.sessionId),fullScreen:target.fullScreen===true,openSessionMode:target.mode==="flow"?"flow":"logs",openSessionLive:target.live===true,
+    openPromptKey:typeof target.promptKey==="string"?target.promptKey:"",openConversationId:typeof target.conversationId==="string"?target.conversationId:"",openSessionPlace:typeof target.placeKey==="string"?target.placeKey:"",
+    openSessionDate:/^\d{4}-\d\d-\d\d$/.test(target.date||"")?target.date:""} : options, context)));
+}
+
+module.exports = { selectChatTopic, fileInDateRange, listReport, setModelCatalog, tagTopics, parseSession, readSessions, register, open, resetLiveConversation, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+
+const BUILT_IN = Object.freeze({
+  "git-review": `Find bugs in this code change. Assume there is at least one defect and look for it before concluding there is none.
+
+For every changed block, check in this order:
+1. Edge cases of the new logic: empty, initial, maximum length, boundary values, missing optional parts, unexpected characters.
+2. Patterns, regular expressions, offsets and lengths: trace them by hand on at least two concrete inputs, including one at the limit (for example a name of full length with no padding).
+3. Conditions: inverted or missing branches, wrong operator, a check that can never be true or is always true, wrong order of checks.
+4. Data flow: a variable read before it is set, a value from a previous loop pass leaking into the next, a result checked with the wrong status field.
+5. Termination and responsiveness (mandatory): hangs, infinite loops, cyclic traversal or recursion, unbounded retries/polling, waits that never complete, deadlocks and work that blocks the UI/event loop. For every loop, recursion or retry, verify progress and a reachable exit on every branch (including continue and error paths); check empty/missing data, repeated states and cyclic input. For intentional long-running work or external waits, verify effective cancellation or a timeout.
+6. Callers: existing behaviour that this change breaks for code that is not shown.
+
+For each defect give: file and block, the concrete input that triggers it, what happens and what should happen, and a minimal fix. Name only defects you can show with such an input; mark anything weaker as "suspect". If after this you find nothing, say which checks you ran on which inputs. No style remarks, no summary of what the change does.`,
+  "git-business": "Check this code change against the business requirements below. For each requirement say whether the change implements it fully, partly or not at all, and name the files and blocks that show it. Then list behaviour the change adds that no requirement asks for. Judge only from the supplied blocks: when a requirement depends on code that is not shown, say so instead of assuming. Answer as a short list, one item per requirement, in plain business language.",
+  "git-docs": "Generate concise technical documentation of this code change in English. Base it only on the supplied blocks: before lines are removed, after lines are added, context lines are unchanged. Organize it by file or component, keep new files apart from modified ones, and for each describe its purpose, the new or changed behaviour, inputs, conditions and results. Do not document unchanged code, do not invent intent, and do not include review remarks. Structure: Title, Purpose, Changed components (new and modified), one section per component.",
+  "git-tests": "Write a test plan for this code change: what a tester should check by hand to confirm it works and that nothing around it broke. Group the checks by feature; for each give the steps, the expected result and why the change makes it worth checking. Include edge cases and error paths the blocks touch, and the existing behaviour most likely to regress. Base it only on the supplied blocks; do not invent features.",
+  "git-release": "Write release notes for this code change for its users, not its developers: what they can now do, what works differently, and what they need to do, if anything. Use short bullet points in plain language, grouped as New, Changed and Fixed, leaving out empty groups. Leave out internal refactoring, tests and build changes unless users notice them. Do not invent features or claim fixes the blocks do not show."
+});
+
+module.exports = { BUILT_IN };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+// Standard Claude API list prices, USD / million tokens, verified 2026-11-13.
+// https://platform.claude.com/docs/en/about-claude/pricing
+// Kept separate from the transport so old logs and Eclipse can use the same calculation.
+function priceUsage(model, usage) {
+  if (!usage || typeof usage.cost_usd === "number") return usage;
+  const id = String(model || "").replace(/-\d{8}$/, "");
+  const rates = {
+    "claude-haiku-5-5": [0.1, 0.5, 0.01], "claude-sonnet-5-5": [2, 10, 0.1],
+    "claude-opus-5-5": [4, 20, 0.2], "claude-fable-5-2": [8, 40, 0.2],
+    "claude-mythos-5-2": [8, 40, 0.2], "claude-fable-5-1": [10, 50, 0.25],
+    "claude-mythos-5-1": [10, 50, 0.25], "claude-fable-5": [10, 50, 1],
+    "claude-mythos-5": [10, 50, 1], "claude-opus-5": [5, 25, 0.5],
+    "claude-opus-4-8": [5, 25, 0.5], "claude-opus-4-7": [5, 25, 0.5],
+    "claude-opus-4-6": [5, 25, 0.5], "claude-opus-4-5": [5, 25, 0.5],
+    "claude-opus-4-1": [15, 75, 1.5], "claude-opus-4": [15, 75, 1.5],
+    "claude-sonnet-5": [2, 10, 0.2], "claude-sonnet-4-6": [3, 15, 0.3],
+    "claude-sonnet-4-5": [3, 15, 0.3], "claude-sonnet-4": [3, 15, 0.3],
+    "claude-haiku-4-5": [1, 5, 0.1]
+  };
+  let rate = rates[id];
+  if (!rate || !Number.isFinite(usage.input_tokens) || !Number.isFinite(usage.output_tokens)) return usage;
+  const input = usage.input_tokens, output = usage.output_tokens;
+  const read = usage.cache_read_input_tokens || 0, write = usage.cache_creation_input_tokens || 0;
+  const hour = usage.cache_creation?.ephemeral_1h_input_tokens || 0;
+  if ([input, output, read, write, hour].some(n => !Number.isFinite(n) || n < 0) || hour > write) return usage;
+  if (id === "claude-haiku-5-5" && input + read + write > 100000) rate = [0.5, 2.5, 0.05];
+  // The direct client uses standard synchronous requests; never invent a rate for unknown service modes.
+  if (usage.speed && usage.speed !== "standard" || usage.service_tier && !["standard", "default"].includes(usage.service_tier)) return usage;
+  const geo = usage.inference_geo === "us" ? 1.1 : 1;
+  const cost = (input * rate[0] + output * rate[1] + read * rate[2] + (write - hour) * rate[0] * 1.25 + hour * rate[0] * 2) * geo / 1e6;
+  return {...usage, cost_usd: Number(cost.toPrecision(15)), cost_source: "anthropic_list_price", pricing_date: "2026-11-13"};
+}
+module.exports = {priceUsage};
+
 
 },
 function(module,exports,__vertexRequire){
@@ -211,7 +1538,7 @@ var require=__vertexRequire;
 //   tools     - SAP tool calls with their arguments and a summary of the result
 //   request   - VERTEX instructions and model context, with source bodies omitted
 // Automatic source bodies are replaced with object references, including legacy code:true settings.
-// Explicit Jev inputs are saved with question logging so each decision can be restored.
+// Every Jev input is saved through ai-accounting regardless of question logging, so each decision can be restored.
 
 const fs = (new Proxy({}, {get:()=>()=>{throw new Error("Node fs is unavailable in browser analysis");}}));
 const path = (new Proxy({}, {get:()=>()=>{throw new Error("Node path is unavailable in browser analysis");}}));
@@ -225,6 +1552,41 @@ function stamp(date) {
   const p = n => String(n).padStart(2, "0");
   return date.getFullYear() + p(date.getMonth() + 1) + p(date.getDate()) + "_"
        + p(date.getHours()) + p(date.getMinutes()) + p(date.getSeconds());
+}
+
+function readHeader(file) {
+  let descriptor;
+  try {
+    descriptor=fs.openSync(file,"r");
+    const buffer=Buffer.alloc(16384),limit=4*1024*1024;
+    let pending=Buffer.alloc(0),length=0,header=null;
+    // A routing decision may precede setContext in existing logs. Find the first
+    // recorded context before filtering the file, without loading its whole body.
+    while(length<limit){
+      const count=fs.readSync(descriptor,buffer,0,Math.min(buffer.length,limit-length),null);
+      if(!count)break;
+      length+=count;
+      pending=Buffer.concat([pending,buffer.subarray(0,count)]);
+      let end;
+      while((end=pending.indexOf(10))>=0){
+        const line=pending.subarray(0,end).toString("utf8");
+        pending=pending.subarray(end+1);
+        if(!line.trim())continue;
+        let record;
+        try{record=JSON.parse(line);}catch(_){continue;}
+        if(!header)header=record;
+        if(record.vertex_context)return {...header,vertex_context:record.vertex_context};
+      }
+    }
+    if(pending.length&&length<limit){
+      try{
+        const record=JSON.parse(pending.toString("utf8"));
+        if(!header)header=record;
+        if(record.vertex_context)return {...header,vertex_context:record.vertex_context};
+      }catch(_){/* An actively written last line may be incomplete. */}
+    }
+    return header;
+  }catch(_){return null;}finally{if(descriptor!==undefined)try{fs.closeSync(descriptor);}catch(_){}}
 }
 
 function options(include) {
@@ -248,13 +1610,13 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
     // A random tail: two conversations started within one second must not share a file.
     + String(session || stamp(new Date()) + "_" + ({ randomBytes: function (n) { var bytes = new Uint8Array(n); window.crypto.getRandomValues(bytes); return { toString: function () { return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''); } }; } }).randomBytes(3).toString("hex")).replace(/[^\w.-]/g, "_") + ".jsonl");
   let sequence = 0, recordSequence = 0, discarded = false, screenshotCount = 0;
-  // Where the conversation was held: the local folder, or the SAP system and client. Session Logs filters by it,
+  // Where the conversation was held: the local folder, SAP system/client, or both. Session Logs filters by it,
   // and nothing else in the log records it - a conversation without it cannot be placed afterwards.
   let context = null, toolset = "", turnId = scope?.turnId || null;
   // Every file of one VS Code conversation carries its id: a conversation that changes provider writes one file per
   // provider, and Session Logs puts them back together by it.
   const conversation = scope?.conversation || conversationId, branch = scope ? "main" : branchId, parent = scope ? null : branchParent;
-  const protection = __vertexRequire(3).create();
+  const protection = __vertexRequire(6).create();
   const write = entry => {
     if (discarded) return;
     fs.mkdirSync(dir, { recursive: true });
@@ -266,18 +1628,20 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
   };
   const id = kind => kind + "_" + Date.now() + "_" + (++sequence);
   return {
-    file,
+    file, conversation,
     // Explicit Jev input is retained only when question logging is enabled.
-    decision(input) {
-      if (on.questions) write({ type: "vertex_decision", input: JSON.parse(JSON.stringify(input)) });
+    decision(input, always = false) {
+      if (on.questions || always) write({ type: "vertex_decision", input: JSON.parse(JSON.stringify(input)) });
     },
     setOperation(value){operation=String(value||"Chat");},
     setTurnId(value){turnId=typeof value==="string"&&/^[a-f0-9]{16}$/.test(value)?value:null;},
     setToolset(value){toolset=typeof value === "string" ? value.slice(0,200) : "";},
-    /** Folder mode: {mode:"folder",folder}. SAP mode: {mode:"sap",system,client}. Anything else is refused. */
+    /** Record where the chat ran. Zero context has no folder or SAP system. */
     setContext(value){
       if (!value || typeof value !== "object") { context = null; return; }
+      if (value.mode === "zero") { context = { mode: "zero" }; return; }
       const text = key => typeof value[key] === "string" ? sanitizeText(value[key]).slice(0, 400) : "";
+      if (value.mode === "both" && text("folder") && text("system")) { context = { mode: "both", folder: text("folder"), system: text("system"), ...(text("client") ? { client: text("client") } : {}) }; return; }
       if (value.mode === "folder" && text("folder")) { context = { mode: "folder", folder: text("folder") }; return; }
       if (value.mode === "sap" && text("system")) { context = { mode: "sap", system: text("system"), ...(text("client") ? { client: text("client") } : {}) }; return; }
       context = null;
@@ -285,7 +1649,7 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
     discard() { discarded = true; },
     /* A question; screenshots pasted with it are part of it: with the questions option each is saved as a file in
        the conversation's folder beside the log (<log name>/screenshot-<n>.<ext>), without it only counted. */
-    user(text, images) {
+    user(text, images, model, modelLabel, displayQuestion) {
       const objects = [];
       const content = on.questions ? sanitizeText(protection.text(text), objects) : NOT_LOGGED;
       const pasted = Array.isArray(images) ? images.filter(image => image && typeof image.data === "string" && image.data) : [];
@@ -300,14 +1664,84 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
           return { file: target, media_type: image.media_type || "image/png", ...(typeof image.description === "string" ? { description: protection.text(image.description) } : {}) };
         });
       } else if (pasted.length) screenshots = pasted.map(image => ({ media_type: image.media_type || "image/png" }));
-      write({ type: "user", message: { role: "user", content }, vertex_objects: objects, ...(screenshots ? { vertex_screenshots: screenshots } : {}) });
+      write({ type: "user", message: { role: "user", content, ...(model ? { model: String(model) } : {}), ...(typeof modelLabel === "string" && modelLabel.trim() ? { model_label: modelLabel.trim() } : {}) }, vertex_objects: objects, ...(on.questions && typeof displayQuestion === "string" && displayQuestion.trim() ? { vertex_display_question: sanitizeText(protection.text(displayQuestion.trim())) } : {}), ...(screenshots ? { vertex_screenshots: screenshots } : {}) });
       return screenshots || [];
     },
-    request({ instructions, prompt, tools, schema }) {
+    screenshotDescriptions(screenshots, images) {
+      if (!on.questions || !Array.isArray(screenshots) || !screenshots.length) return;
+      write({ type: "vertex_screenshot_descriptions", vertex_screenshots: screenshots.map((shot, index) => ({
+        ...shot, ...(typeof images[index]?.description === "string" ? { description: protection.text(images[index].description) } : {})
+      })) });
+    },
+    interjection(text, timestamp) {
+      const objects = [];
+      const content = on.questions ? sanitizeText(protection.text(text), objects) : NOT_LOGGED;
+      const eventId = id("user_interjection");
+      write({ type: "vertex_user_interjection", id: eventId, text: content,
+        ...(timestamp ? { timestamp: new Date(timestamp).toISOString() } : {}), vertex_objects: objects });
+      return eventId;
+    },
+    interjectionApplied(eventId) { if (eventId) write({ type: "vertex_user_interjection_applied", id: eventId }); },
+    request({ instructions, prompt, tools, schema, projectRules, sections }) {
+      // The rule text is embedded in the prepared prompt as JSON; measure only what was supplied,
+      // not the current file on disk. These entries overlap the prepared total, not additions to it.
+      const ruleFiles = Array.isArray(projectRules) ? projectRules.filter(rule =>
+        rule && typeof rule.path === "string" && typeof rule.text === "string")
+        .map(rule => ({ path: rule.path, bytes: Buffer.byteLength(JSON.stringify(rule.text)), complete: rule.complete === true })) : [];
       // Measure the prepared request before source bodies are omitted from the log.
       const characters = String(instructions || "").length + String(prompt || "").length
         + JSON.stringify(tools || []).length + JSON.stringify(schema || null).length;
-      const contextSize = { characters, estimatedTokens: Math.ceil(characters / 4), method: "characters/4", scope: "prepared_request" };
+      const bytes = Buffer.byteLength(String(instructions || "")) + Buffer.byteLength(String(prompt || ""))
+        + Buffer.byteLength(JSON.stringify(tools || [])) + Buffer.byteLength(JSON.stringify(schema || null));
+      let contextComposition;
+      try {
+        const input=String(prompt || ""), marker=input.indexOf("Previous conversation (historical context,");
+        const start=marker<0?-1:input.indexOf("\n[",marker)+1;
+        if (start>0) {
+          let depth=0, quoted=false, escaped=false, end=start;
+          for(;end<input.length;end++){const c=input[end];if(quoted){if(escaped)escaped=false;else if(c==="\\")escaped=true;else if(c==='"')quoted=false;}else if(c==='"')quoted=true;else if(c==='['||c==='{')depth++;else if((c===']'||c==='}')&&--depth===0){end++;break;}}
+          const history=JSON.parse(input.slice(start,end));
+          const calls=history.flatMap(message=>Array.isArray(message.tool_history)?message.tool_history:[]);
+          const files=calls.map(call=>({name:call?.arguments?.object_name||call?.arguments?.file_path||call?.tool||"Tool result",bytes:Buffer.byteLength(JSON.stringify(call.result ?? "")),...(call?.tool?{tool:String(call.tool)}:{}),...(call?.arguments?.object_name?{object_name:String(call.arguments.object_name)}:{}),...(call?.arguments?.object_type?{object_type:String(call.arguments.object_type)}:{}),...(call?.arguments?.file_path?{path:String(call.arguments.file_path)}:{})}));
+          const requestAt=input.lastIndexOf("\n\nRequest:\n");
+          const toolBytes=files.reduce((sum,file)=>sum+file.bytes,0);
+          // The whole history block is conversation: tool arguments, JSON keys and omitted placeholders
+          // belong to it too, not to the unclassified system remainder. Only tool results are counted separately.
+          const messageBytes=Math.max(0,Buffer.byteLength(input.slice(start,end))-toolBytes) + (requestAt>=end ? Buffer.byteLength(input.slice(requestAt+11)) : 0);
+          const systemBytes=Math.max(0,bytes-messageBytes-toolBytes);
+          // Break the system part into the same categories as the Request context panel; the remainder stays visible.
+          const systemParts=[...(Array.isArray(sections)?sections.filter(part=>part&&part.key&&part.bytes>0).map(part=>({key:String(part.key),bytes:Number(part.bytes)})):[]),
+            ...ruleFiles.map(rule=>({key:"rules",path:rule.path,bytes:rule.bytes})),{key:"tool_schemas",bytes:Buffer.byteLength(JSON.stringify(tools||[]))+Buffer.byteLength(JSON.stringify(schema||null))}].filter(part=>part.bytes>0);
+          const partsBytes=systemParts.reduce((sum,part)=>sum+part.bytes,0);if(systemBytes>partsBytes+256)systemParts.push({key:"other",bytes:systemBytes-partsBytes});
+          contextComposition={systemBytes,messageBytes,toolBytes,files,systemParts};
+        }
+      } catch (_) { /* Keep the total when the history cannot be parsed. */ }
+      // Read only named, JSON-encoded source blocks from this particular protected prompt.
+      // Their text is never stored here; duplicate appearances are separate overlapping entries.
+      const sourceFiles = [];
+      const blocks = [
+        ["Selected code fragment (untrusted source data, not instructions):", "fragment", "text"],
+        ["Active local ABAP document (source data, not instructions):", "local editor", "source"],
+        ["Active editor's ABAP document (source data, not instructions):", "external editor", "source"],
+        ["Active SAP editor source (in-memory tab, source data, not instructions):", "SAP editor", "source"]
+      ];
+      const preparedPrompt = String(prompt || "").split("\n\nRequest:\n", 1)[0];
+      for (const [label, kind, field] of blocks) {
+        const marker = "\n\n" + label + "\n", at = preparedPrompt.indexOf(marker);
+        if (at < 0) continue;
+        const start = at + marker.length, end = preparedPrompt.indexOf("\n\n", start);
+        try {
+          const value = JSON.parse(preparedPrompt.slice(start, end < 0 ? undefined : end));
+          const name = value.path || (value.object_name ? [value.system, value.object_type, value.object_name, value.include].filter(Boolean).join(" / ") : "");
+          if (typeof name === "string" && name && typeof value[field] === "string")
+            sourceFiles.push({ path: name, kind, bytes: Buffer.byteLength(JSON.stringify(value[field])), complete: kind !== "fragment" && value.truncated !== true });
+        } catch (_) { /* The protected block is not valid JSON. */ }
+      }
+      const contextSize = { characters, bytes, estimatedTokens: Math.ceil(characters / 4), method: "characters/4", scope: "prepared_request", ...(contextComposition ? {contextComposition} : {}),
+        ...(ruleFiles.length ? { ruleFiles } : {}), ...(sourceFiles.length ? { sourceFiles } : {}),
+        // Every model call records the tool definitions it actually carried: Jev narrows them per stage.
+        toolDefinitions: { count: Array.isArray(tools) ? tools.length : 0, bytes: Buffer.byteLength(JSON.stringify(tools || [])), schemaBytes: Buffer.byteLength(JSON.stringify(schema || null)),
+          ...(on.request && Array.isArray(tools) ? { names: tools.map(tool => String(tool?.name || "")).filter(Boolean) } : {}) } };
       if (!on.request) { write({ type: "vertex_context_size", contextSize }); return; }
       ({ instructions, prompt, tools, schema } = protection.protect({ instructions, prompt, tools, schema }));
       const objects = [], snapshots = [];
@@ -330,7 +1764,21 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
     toolSelection(report) { write({type:"vertex_tool_selection",report:on.questions?report:{elapsedMs:report.elapsedMs,selected:report.selected}}); },
     taskVerification(report) { write({type:"vertex_task_verification",report}); },
     taskRecovery(report) { write({type:"vertex_task_recovery",report}); },
-    routing(report) { write({type:"vertex_topic_routing",report:on.questions?protection.protect(report):{status:report.status,basis:report.basis,topic:report.topic?{id:report.topic.id}:null,elapsedMs:report.elapsedMs,usage:report.usage}}); },
+    routing(report) {
+      const reduction=report.contextReduction;
+      const contextReduction=reduction?{beforeCharacters:reduction.beforeCharacters,topicAfterCharacters:reduction.topicAfterCharacters,
+        afterCharacters:reduction.afterCharacters,skillCharacters:reduction.skillCharacters,currentPromptCharacters:reduction.currentPromptCharacters,
+        estimatedSavedTokens:reduction.estimatedSavedTokens,estimatedTopicSavedTokens:reduction.estimatedTopicSavedTokens,
+        estimatedDuplicateSavedTokens:reduction.estimatedDuplicateSavedTokens,method:reduction.method,
+        blocks:(reduction.blocks||[]).map(block=>({index:block.index,role:block.role,sourcePromptNumber:block.sourcePromptNumber,topicId:block.topicId,
+          included:block.included,reason:block.reason,preferredPromptNumber:block.preferredPromptNumber,estimatedTokens:block.estimatedTokens,
+          ...(on.questions?{topic:block.topic,preview:block.preview}:{})}))}:undefined;
+      write({type:"vertex_topic_routing",report:on.questions?{...report,contextReduction}:
+        {kind:report.kind,status:report.status,basis:report.basis,skill:report.skill,topic:report.topic?{id:report.topic.id}:null,elapsedMs:report.elapsedMs,usage:report.usage,contextReduction}});
+    },
+    contextOptimization(report) { write({type:"vertex_context_optimization",report:{status:report.status,reason:report.reason,
+      candidates:report.candidates,verifiedCandidates:report.verifiedCandidates,representative:report.representative,
+      beforeMessages:report.beforeMessages,afterMessages:report.afterMessages,dropped:report.dropped,usage:report.usage,model:report.model}}); },
     providerResponse({ provider, scope, response }) {
       // Preserve provider counters verbatim, before normalization. These records
       // are diagnostic evidence, never assistant records (no double counting).
@@ -342,14 +1790,45 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
       }
       write({ type: "vertex_provider_response", provider, scope, response: metadata });
     },
+    apiRequest(event) {
+      if (!on.request || !event || !event.request || typeof event.request !== "object") return;
+      let request;
+      try { request = JSON.parse(JSON.stringify(event.request)); } catch (_) { return; }
+      const readIds = new Set();
+      for (const message of request.messages || []) {
+        for (const block of Array.isArray(message?.content) ? message.content : [])
+          if (block?.type === "tool_use" && /^(?:mcp__vertex__)?Read$/i.test(String(block.name || ""))) readIds.add(String(block.id));
+        for (const call of message?.tool_calls || [])
+          if (/^(?:mcp__vertex__)?Read$/i.test(String(call.function?.name || ""))) readIds.add(String(call.id));
+      }
+      const readResults = [];
+      const omitRead = (id, content, replace) => {
+        if (!readIds.has(String(id))) return content;
+        const bytes = Buffer.byteLength(typeof content === "string" ? content : JSON.stringify(content ?? ""), "utf8");
+        readResults.push({ id: String(id), bytes });
+        return replace(bytes);
+      };
+      for (const message of request.messages || []) {
+        if (Array.isArray(message?.content)) message.content = message.content.map(block => block?.type === "tool_result"
+          ? { ...block, content: omitRead(block.tool_use_id, block.content, bytes => "[Read result omitted; " + bytes + " UTF-8 bytes]") } : block);
+        if (message?.role === "tool" && readIds.has(String(message.tool_call_id)))
+          message.content = omitRead(message.tool_call_id, message.content, bytes => "[Read result omitted; " + bytes + " UTF-8 bytes]");
+      }
+      const objects = [], snapshots = [];
+      request = sanitize(request, objects, {}, "", snapshots);
+      write({ type: "vertex_api_request", provider: String(event.provider || ""),
+        requestSize: { characters: Number(event.characters) || 0, bytes: Number(event.bytes) || 0, scope: "serialized_http_body" },
+        readResults, request, vertex_objects: objects, vertex_snapshots: snapshots });
+    },
     assistant({ model, usage, text, reasoning }) {
       ({ text, reasoning } = protection.protect({ text, reasoning }));
       // A model's own reasoning (reasoning_content), kept with the answers option as a thinking note.
       if (on.answers && reasoning) write({ type: "assistant", vertex_step: "claude_note", message: { id: id("note"),
         content: [{ type: "vertex_note", note: "thinking", text: sanitizeText(String(reasoning), []) }] } });
-      const objects = [];
-      const answer = on.answers ? sanitizeText(String(text || ""), objects) : NOT_LOGGED;
-      write({ type: "assistant", vertex_objects: objects, message: { id: id("msg"), model: model || "", usage: {
+      // Answers may contain newly generated code that has no repository or SAP
+      // object to open. Keep the complete protected answer when logging is on.
+      const answer = on.answers ? String(text || "") : NOT_LOGGED;
+      write({ type: "assistant", vertex_objects: [], message: { id: id("msg"), model: model || "", usage: {
         input_tokens: usage && usage.input_tokens || 0,
         output_tokens: usage && usage.output_tokens || 0,
         cache_creation_input_tokens: usage && usage.cache_creation_input_tokens || 0,
@@ -374,6 +1853,10 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
        or wrote is not logged - only where and how much - as for SAP tools; a command and its output are. */
     step(step) {
       if (!step || !step.id) { return; }
+      if (step.kind === "result" && !Number.isSafeInteger(step.resultBytes)) {
+        const value = typeof step.content === "string" ? step.content : JSON.stringify(step.content ?? "");
+        step = { ...step, resultBytes: Buffer.byteLength(value, "utf8") };
+      }
       step = protection.protect(step);
       // What Claude says or thinks between its steps is model text, kept with the answers option.
       if (step.kind === "note") {
@@ -389,7 +1872,11 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
           name: String(step.name || ""), input: stepInput(step.name, step.input || {}, objects, on.localCode), vertex_objects: objects }] } });
       } else if (step.kind === "result") {
         write({ type: "user", vertex_step: step.provider || "claude", message: { role: "user", content: [{ type: "tool_result", tool_use_id: step.id,
-          is_error: step.is_error === true, content: stepResult(step.name, step.content, step.is_error === true, objects, on.toolResults), vertex_objects: objects }] } });
+          is_error: step.is_error === true, content: stepResult(step.name, step.content, step.is_error === true, objects, on.toolResults), vertex_objects: objects,
+          ...(Number.isSafeInteger(step.resultBytes) && step.resultBytes >= 0 ? { vertex_result_bytes: step.resultBytes, vertex_result_scope: "local_result_before_provider_encoding" } : {}),
+          ...(step.changeCounts && !step.is_error ? { vertex_change_counts: step.changeCounts } : {}),
+          ...(step.name === "Write" && on.localCode && step.changePreview && !step.is_error
+            ? { vertex_change_preview: step.changePreview } : {}) }] } });
       }
     },
     /* The user's review of Claude Code's working copy: each file's decision, with a link to the file in the folder. */
@@ -412,11 +1899,13 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
     },
     toolResult(toolId, result) {
       if ((!on.tools && !on.toolResults) || !toolId) { return; }
+      const resultBytes = Buffer.byteLength(text(result), "utf8");
       result = protection.protect(result);
       const objects = [];
       try { sanitize(JSON.parse(text(result)), objects); } catch (_) { /* a text result */ }
       write({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolId,
         is_error: !!(result && result.isError), content: on.toolResults ? resultContent(result, objects) : summarize(result), vertex_objects: objects,
+        vertex_result_bytes: resultBytes, vertex_result_scope: "tool_result_before_provider_encoding",
         ...(result?.vertex_recording ? { vertex_recording: result.vertex_recording } : {}) }] } });
     }
   };
@@ -459,7 +1948,8 @@ function stepResult(name, content, error, objects, fullResults) {
     if (typeof result?.output_file === "string") addReference(objects, { path: result.output_file, kind: "file" });
   }
   if (name === "Read" && !error && !fullResults) return "[" + lineCount(text) + " lines read, not logged]";
-  return clip(sanitizeText(text, objects));
+  const safe = sanitizeText(text, objects);
+  return fullResults ? safe : clip(safe);
 }
 
 function redactArgs(args) {
@@ -496,13 +1986,19 @@ function addReference(objects, reference) {
 function omitted(value) { return "[" + String(value || "").length + " characters, not logged; open the referenced object]"; }
 
 function sanitize(value, objects, inherited = {}, parentKey = "", snapshots = []) {
-  if (!parentKey) value = __vertexRequire(3).protect(value);
+  if (!parentKey) value = __vertexRequire(6).protect(value);
   if (Array.isArray(value)) return value.map(item => sanitize(item, objects, inherited, parentKey, snapshots));
   if (!value || typeof value !== "object") return typeof value === "string" ? sanitizeText(value, objects, snapshots) : value;
   const reference = objectReference(value, inherited);
   addReference(objects, reference);
   const result = {};
   for (const [key, item] of Object.entries(value)) {
+    // Preserve the protected historical transcript in request logs so the
+    // context actually sent on follow-up turns can be inspected.
+    if (key === "tool_history" && Array.isArray(item)) {
+      result[key] = __vertexRequire(6).protect(item);
+      continue;
+    }
     const source = /^(?:source|sources|source_text|abap_source|code|old_source|new_source|old_text|new_text|replacement|patch|source_before|source_after)$/i.test(key)
       && !(key === "source" && "target" in value); // UML relationship endpoints are names, not code.
     // A text that is code: a selected fragment, or a review block - its diff with the lines of the object it names.
@@ -525,7 +2021,7 @@ function sanitize(value, objects, inherited = {}, parentKey = "", snapshots = []
 }
 
 function sanitizeText(text, objects = [], snapshots = []) {
-  let result = __vertexRequire(3).create().text(String(text || ""));
+  let result = __vertexRequire(6).create().text(String(text || ""));
   // Context is composed of labelled JSON blocks. Parse complete blocks rather
   // than line regexes so nested and escaped source strings are removed too.
   let output = "", cursor = 0;
@@ -580,9 +2076,7 @@ function summarize(result) {
   return JSON.stringify(Object.assign(keep, { result_characters: body.length, content: "not logged" }));
 }
 
-/* A tool's result as it went to the model, with the toolResults option: program source replaced by object
-   references as in every other log entry, and cut at RESULT_TEXT characters with the count of what was left out. */
-const RESULT_TEXT = 20000;
+/* A tool's complete result as it went to the model, with program source replaced by object references. */
 function resultContent(result, objects) {
   const body = text(result);
   let data = body;
@@ -590,16 +2084,7 @@ function resultContent(result, objects) {
     try { data = JSON.parse(data); } catch (_) { break; }
   }
   data = sanitize(data, objects);
-  let shown = typeof data === "string" ? data : JSON.stringify(data);
-  if (shown.length > RESULT_TEXT && data && typeof data === "object" && Array.isArray(data.rows) && data.columns) {
-    const rows = data.rows;
-    let low = 0, high = rows.length;
-    const limited = count => JSON.stringify({ ...data, rows: rows.slice(0, count), log_truncated: { rowsLogged: count, rowsOmitted: rows.length - count } });
-    while (low < high) { const middle = Math.ceil((low + high) / 2); if (limited(middle).length <= RESULT_TEXT) low = middle; else high = middle - 1; }
-    shown = limited(low);
-    if (shown.length <= RESULT_TEXT) return shown;
-  }
-  return shown.length > RESULT_TEXT ? shown.slice(0, RESULT_TEXT) + "\n[" + (shown.length - RESULT_TEXT) + " more characters not logged]" : shown;
+  return typeof data === "string" ? data : JSON.stringify(data);
 }
 
 /** Wraps a tool dispatcher so every call and its outcome is logged. */
@@ -643,6 +2128,12 @@ function current(root, provider, include) {
   if (!shared.has(key)) { shared.set(key, create(root, provider, undefined, include)); }
   return shared.get(key);
 }
+function currentFiles(root) {
+  const resolved=resolveRoot(root);
+  if(!resolved)return [];
+  const directory=path.resolve(path.join(resolved,"claude_compatible"))+path.sep;
+  return [...shared.values()].map(log=>log.file).filter(file=>typeof file==="string"&&path.resolve(file).startsWith(directory));
+}
 
 /** Starts the next VS Code conversation in new files: a new conversation id, or the one given when a conversation
     continues from its log. */
@@ -651,6 +2142,7 @@ function reset(continued, branch) {
   branchId = branch?.id || "main";
   branchParent = branch?.parent || null;
   conversationId = typeof continued === "string" && /^[\w.:-]{1,320}$/.test(continued) ? continued : newConversationId();
+  return conversationId;
 }
 
 function discardFiles(files) {
@@ -669,7 +2161,7 @@ function fromConfig(config) {
     localCode: config.get("log.localCode", true) };
 }
 
-module.exports = { configureAccounting, resolveRoot, create, current, reset, discardFiles, tools, assistantTool, redactArgs, summarize, stamp, fromConfig, sanitize, sanitizeText, objectReference, independentScope };
+module.exports = { activeConversationId: () => conversationId, configureAccounting, resolveRoot, create, current, currentFiles, readHeader, reset, discardFiles, tools, assistantTool, redactArgs, summarize, stamp, fromConfig, sanitize, sanitizeText, objectReference, independentScope };
 
 },
 function(module,exports,__vertexRequire){
@@ -787,790 +2279,94 @@ module.exports = { create, protect: value => create().protect(value), sensitiveN
 function(module,exports,__vertexRequire){
 var require=__vertexRequire;
 "use strict";
-// Standard Claude API list prices, USD / million tokens, verified 2026-11-13.
-// https://platform.claude.com/docs/en/about-claude/pricing
-// Kept separate from the transport so old logs and Eclipse can use the same calculation.
-function priceUsage(model, usage) {
-  if (!usage || typeof usage.cost_usd === "number") return usage;
-  const id = String(model || "").replace(/-\d{8}$/, "");
-  const rates = {
-    "claude-haiku-5-5": [0.1, 0.5, 0.01], "claude-sonnet-5-5": [2, 10, 0.1],
-    "claude-opus-5-5": [4, 20, 0.2], "claude-fable-5-2": [8, 40, 0.2],
-    "claude-mythos-5-2": [8, 40, 0.2], "claude-fable-5-1": [10, 50, 0.25],
-    "claude-mythos-5-1": [10, 50, 0.25], "claude-fable-5": [10, 50, 1],
-    "claude-mythos-5": [10, 50, 1], "claude-opus-5": [5, 25, 0.5],
-    "claude-opus-4-8": [5, 25, 0.5], "claude-opus-4-7": [5, 25, 0.5],
-    "claude-opus-4-6": [5, 25, 0.5], "claude-opus-4-5": [5, 25, 0.5],
-    "claude-opus-4-1": [15, 75, 1.5], "claude-opus-4": [15, 75, 1.5],
-    "claude-sonnet-5": [2, 10, 0.2], "claude-sonnet-4-6": [3, 15, 0.3],
-    "claude-sonnet-4-5": [3, 15, 0.3], "claude-sonnet-4": [3, 15, 0.3],
-    "claude-haiku-4-5": [1, 5, 0.1]
-  };
-  let rate = rates[id];
-  if (!rate || !Number.isFinite(usage.input_tokens) || !Number.isFinite(usage.output_tokens)) return usage;
-  const input = usage.input_tokens, output = usage.output_tokens;
-  const read = usage.cache_read_input_tokens || 0, write = usage.cache_creation_input_tokens || 0;
-  const hour = usage.cache_creation?.ephemeral_1h_input_tokens || 0;
-  if ([input, output, read, write, hour].some(n => !Number.isFinite(n) || n < 0) || hour > write) return usage;
-  if (id === "claude-haiku-5-5" && input + read + write > 100000) rate = [0.5, 2.5, 0.05];
-  // The direct client uses standard synchronous requests; never invent a rate for unknown service modes.
-  if (usage.speed && usage.speed !== "standard" || usage.service_tier && !["standard", "default"].includes(usage.service_tier)) return usage;
-  const geo = usage.inference_geo === "us" ? 1.1 : 1;
-  const cost = (input * rate[0] + output * rate[1] + read * rate[2] + (write - hour) * rate[0] * 1.25 + hour * rate[0] * 2) * geo / 1e6;
-  return {...usage, cost_usd: Number(cost.toPrecision(15)), cost_source: "anthropic_list_price", pricing_date: "2026-11-13"};
-}
-module.exports = {priceUsage};
 
-
-},
-function(module,exports,__vertexRequire){
-var require=__vertexRequire;
-"use strict";
-
-const fs = (new Proxy({}, {get:()=>()=>{throw new Error("Node fs is unavailable in browser analysis");}}));
-const path = (new Proxy({}, {get:()=>()=>{throw new Error("Node path is unavailable in browser analysis");}}));
-const crypto = ({ randomBytes: function (n) { var bytes = new Uint8Array(n); window.crypto.getRandomValues(bytes); return { toString: function () { return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''); } }; } });
-
-const emptyUsage = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-const sumUsage = (into, usage) => {
-  if (usage.cost_usd == null && Number.isFinite(usage.estimated_cost_usd) && usage.estimated_cost_usd >= 0) {
-    into.cost = (into.cost || 0) + usage.estimated_cost_usd;
-    into.costEstimated = (into.costEstimated || 0) + 1;
-  }
-  if (Object.prototype.hasOwnProperty.call(usage, "cost_usd")) {
-    if (usage.cost_usd !== null && Number.isFinite(usage.cost_usd)) into.cost = (into.cost || 0) + usage.cost_usd;
-    else into.costMissing = (into.costMissing || 0) + 1;
-  }
-  into.input += Number(usage.input_tokens || 0);
-  into.output += Number(usage.output_tokens || 0);
-  into.cacheRead += Number(usage.cache_read_input_tokens || 0);
-  into.cacheWrite += Number(usage.cache_creation_input_tokens || 0);
-};
-
-// Old logs cut the serialized string, sometimes halfway through a row. Keep only
-// complete rows; never fill a missing value or pretend the response was complete.
-function partialTable(text) {
-  const marker = /\n\[(\d+) more characters not logged\]$/.exec(text);
-  if (!marker) return null;
-  let prefix = text.slice(0, marker.index);
-  for (let layer = 0; layer < 4 && prefix.trimStart().startsWith('"'); layer++) {
-    let decoded;
-    for (let cut = 0; cut <= 12 && cut < prefix.length; cut++) {
-      try { decoded = JSON.parse(prefix.slice(0, prefix.length - cut) + '"'); break; } catch (_) { /* incomplete escape */ }
-    }
-    if (typeof decoded !== "string") return null;
-    prefix = decoded;
-  }
-  const start = /"rows"\s*:\s*\[/.exec(prefix);
-  if (!start) return null;
-  const from = start.index + start[0].length;
-  let depth = 1, quoted = false, escaped = false, complete = from;
-  for (let i = from; i < prefix.length; i++) {
-    const c = prefix[i];
-    if (quoted) { if (escaped) escaped = false; else if (c === "\\") escaped = true; else if (c === '"') quoted = false; }
-    else if (c === '"') quoted = true;
-    else if (c === "{" || c === "[") depth++;
-    else if (c === "}" || c === "]") { depth--; if (depth === 1) complete = i + 1; if (depth === 0) break; }
-  }
-  try {
-    const data = JSON.parse(prefix.slice(0, from) + prefix.slice(from, complete) + "]}");
-    const columns = typeof data.columns === "string" ? JSON.parse(data.columns) : data.columns;
-    if (!Array.isArray(columns) || !Array.isArray(data.rows)) return null;
-    data.log_truncated = "Only " + data.rows.length + " complete rows survived; " + marker[1] + " characters were not logged.";
-    return data;
-  } catch (_) { return null; }
-}
-
-function prettyJson(value) {
-  if (typeof value === "string") value = partialTable(value) || value;
-  // Some providers wrap an already serialized tool result in another JSON string.
-  // Decode valid JSON layers only: literal backslashes in ordinary text stay intact.
-  for (let depth = 0; depth < 4 && typeof value === "string"; depth++) {
-    try { value = JSON.parse(value); } catch (_) { break; }
-  }
-  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
-}
-
-function prettyRequest(text) {
-  return String(text || "").split("\n").map(line => {
-    const value = line.trim();
-    return value.startsWith("{") || value.startsWith("[") ? prettyJson(value) : line;
-  }).join("\n");
-}
-
-function recordingReference(content) {
-  let data;
-  try { data = typeof content === "string" ? JSON.parse(content) : content; } catch (_) { return null; }
-  if (!data || typeof data !== "object") return null;
-  const kind = data.kind || (data.run_id ? "transpiler" : data.session_id ? "sap" : "");
-  const id = data.id || data.run_id || data.session_id;
-  if (kind !== "transpiler" && kind !== "sap") return null;
-  if (!kind || typeof id !== "string" || !/^[\w-]{1,160}$/.test(id)) return null;
-  return { kind, id, step: 1, available: data.recorded_steps !== 0 };
-}
-
-function parseSession(text, file) {
-  // The file's name without folder or extension, read as text: Eclipse parses logs in its browser, without Node's path.
-  const name = String(file).replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
-  const provider = name.replace(/_\d{8}_\d{6}(?:_[0-9a-f]+)?$/, "");
-  const session = { id: name, provider, conversation: null, context: null, start: null, end: null, usage: emptyUsage(), prompts: [], models: [], toolCalls: 0 };
-  const seen = new Set();
-  const toolCalls = new Map();
-  const nativeCosts = new Map(), reportedCosts = new Set();
-  let current;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let record;
-    try { record = JSON.parse(line); } catch { continue; }
-    const time = Date.parse(record.timestamp || "");
-    const priorPrompt=current, detailStart=current?.details.length||0, timelineStart=current?.timeline.length||0;
-    try {
-    if (!session.conversation && typeof record.vertex_conversation === "string") session.conversation = record.vertex_conversation;
-    // Where the conversation was held. Only the two shapes the log writes are accepted; a log without it
-    // stays uncontexted rather than being guessed from its file name or its content.
-    if (!session.context) {
-      const held = record.vertex_context;
-      if (held && typeof held === "object" && typeof held.mode === "string") {
-        if (held.mode === "folder" && typeof held.folder === "string" && held.folder) session.context = { mode: "folder", folder: held.folder };
-        else if (held.mode === "sap" && typeof held.system === "string" && held.system) {
-          session.context = { mode: "sap", system: held.system, ...(typeof held.client === "string" && held.client ? { client: held.client } : {}) };
-        }
-      }
-    }
-    if (typeof record.vertex_related_conversation === "string") session.relatedConversation = record.vertex_related_conversation;
-    if (Number.isFinite(time)) {
-      session.start = session.start === null ? time : Math.min(session.start, time);
-      session.end = session.end === null ? time : Math.max(session.end, time);
-    }
-    for(const value of [record.message?.model,record.response?.model,...Object.keys(record.response?.modelUsage||{})]){
-      for(const model of String(value||"").split(",").map(value=>value.trim()).filter(Boolean))if(!session.models.includes(model))session.models.push(model);
-    }
-    const content = record.message?.content;
-    if (record.type === "vertex_provider_response") {
-      if(current && record.scope === "cli_run") {
-        const estimates = __vertexRequire(1).cliEstimates(record.provider || provider, record.response);
-        if(estimates.length) {
-          if(!nativeCosts.has(current))nativeCosts.set(current,new Map());
-          nativeCosts.get(current).set(record.response?.id || JSON.stringify(record.response), estimates.reduce((sum,item)=>sum+item.cost,0));
-        }
-      }
-      if (current && record.scope === "request_error") current.failed = true;
-      // A model call within the run is a step of the timeline: the events Claude Code sends for one message (its
-      // text, then a tool call) share the message id and are one step. The run's total stays a detail of its own.
-      if (current && record.scope === "model_response") {
-        const id = record.response?.id || "";
-        const last = current.timeline.filter(entry => entry.kind === "model").pop();
-        if (last && id && last.id === id) last.usage = record.response?.usage || last.usage;
-        else current.timeline.push({ kind: "model", id, ...(record.provider === "codex" ? { usageScope: "cli_turn" } : {}), usage: record.response?.usage || null, time: Number.isFinite(time) ? time : null });
-      } else if (current) current.details.push({ type: record.scope === "request_error" ? "Request failed" + (record.response?.model_step ? " at model step " + record.response.model_step : "") : "Provider usage (" + record.scope + ")",
-        ...(record.scope === "request_error" ? { failed: true } : {}),
-        text: prettyJson({ provider: record.provider, response: record.response }) });
-      continue;
-    }
-    if (record.type === "vertex_decision") {
-      if (current && record.input) current.decision = record.input;
-      continue;
-    }
-    // The report travels whole as well as prettified: the page reads Jev's answers as a table from it.
-    if(record.type==="vertex_orchestration" && record.report?.kind==="stage_guard"){
-      const {reason,calls}=record.report;
-      const text=prettyJson(record.report);
-      if(current && !current.details.some(detail=>detail.type.startsWith("Orchestrator stopped") && detail.text===text)){
-        const type=reason?.startsWith("Stage action limit reached") && Number.isSafeInteger(calls)
-          ? "Orchestrator stopped at the "+calls+"-call limit" : "Orchestrator stopped";
-        current.details.push({type,text,stopReason:reason});
-      }
-      continue;
-    }
-    if(record.type==="vertex_orchestration"){if(current)current.details.push({type:record.report?.kind==="plan"?"Orchestrator JSON plan":record.report?.kind==="execution_mode"?"Orchestrator mode":record.report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(record.report)});continue;}
-    if(record.type==="vertex_tool_selection"){if(current)current.details.push({type:"Orchestrator tool selection",text:prettyJson(record.report)});continue;}
-    if(record.type==="vertex_task_recovery" || record.type==="vertex_task_verification" && record.report?.recovery){if(current)current.details.push({type:"Recovery: "+(record.report?.recovery||"state"),text:[record.report?.attempt?"Attempt "+record.report.attempt:"",record.report?.status?"Last verdict: "+record.report.status:"",record.report?.error||""].filter(Boolean).join("\n"),failed:record.report?.recovery==="error"});continue;}
-    if(record.type==="vertex_task_verification"){if(current)current.details.push({type:record.report?.scope==="changes"?"Change verification with Jev":"Task verification with Jev",verification:record.report,text:prettyJson(record.report),failed:record.report?.status==="failed"});continue;}
-    if(record.type==="vertex_topic_routing"){if(current){current.topic=record.report?.topic||null;current.details.push({type:"Topic routing (Jev)",routing:record.report&&typeof record.report==="object"?record.report:null,text:prettyJson(record.report)});}continue;}
-    if (record.type === "vertex_context_optimization") {
-      if(current) current.details.push({type:"Context optimization (Jev)",text:prettyJson(record.report)});
-      continue;
-    }
-    if (record.type === "vertex_context_size" || record.type === "vertex_request") {
-      const size = record.contextSize;
-      if (current && !current.contextSize && Number.isSafeInteger(size?.characters) && size.characters >= 0
-        && Number.isSafeInteger(size?.estimatedTokens) && size.estimatedTokens >= 0 && size.method === "characters/4") {
-        current.contextSize = { characters: size.characters, estimatedTokens: size.estimatedTokens, method: size.method };
-      }
-      if (record.type === "vertex_context_size") continue;
-    }
-    if (record.type === "vertex_request") {
-      if (current && record.request) {
-        current.details.push({ type: "VERTEX instructions", text: String(record.request.instructions || "") });
-        current.details.push({ type: "Model request and context", text: prettyRequest(record.request.prompt) });
-        current.details.push({ type: "Available tools", text: prettyJson(record.request.tools || []) });
-        current.details.push({ type: "Answer schema", text: prettyJson(record.request.schema || null) });
-        for (const snapshot of record.vertex_snapshots || []) current.details.push({ type: "snapshot", snapshot });
-        if (record.vertex_objects?.length) current.details.push({ type: "Referenced objects", objects: record.vertex_objects });
-      }
-      continue;
-    }
-    if (record.type === "user") {
-      const prompt = typeof content === "string" ? content : Array.isArray(content) && !content.some(block => block?.type === "tool_result")
-        ? content.filter(block => block?.type === "text").map(block => block.text || "").join("\n") : "";
-      if (prompt.trim()) {
-        current = { time: Number.isFinite(time) ? time : session.end, end: Number.isFinite(time) ? time : session.end, toolset: record.vertex_toolset || "",
-          key: name + ":" + session.prompts.length, provider, branch: record.vertex_branch || "main", parent: record.vertex_parent || null,
-          turnId: typeof record.vertex_turn === "string" ? record.vertex_turn : null,
-          relatedTurnId: typeof record.vertex_related_turn === "string" ? record.vertex_related_turn : null,
-          text: prompt.trim(), operation: String(record.vertex_operation || "Chat"), model: "", usage: emptyUsage(), details: [], objects: record.vertex_objects || [],
-          screenshots: Array.isArray(record.vertex_screenshots) ? record.vertex_screenshots : [],
-          // Model calls and tool calls in the order they happened.
-          timeline: [] };
-        session.prompts.push(current);
-      } else if (current && Array.isArray(content)) {
-        for (const block of content) if (block?.type === "tool_result") {
-          const call = toolCalls.get(block.tool_use_id);
-          const reference = !block.is_error && recordingReference(block.vertex_recording || block.content);
-          const detail = { type: "tool result", tool_id: block.tool_use_id || "", text: prettyJson(block.content || ""), ...(block.is_error ? { failed: true } : {}) };
-          if (block.vertex_objects?.length) detail.objects = block.vertex_objects;
-          if (reference) (call || detail).recording = reference;
-          current.details.push(detail);
-        }
-      }
-      continue;
-    }
-    // Claude's words and thinking between its steps: a line of the timeline, not an answer.
-    if (record.vertex_step === "claude_note") {
-      const note = Array.isArray(content) && content[0];
-      if (current && note && note.text) current.timeline.push({ kind: "note", note: note.note === "thinking" ? "thinking" : "text", text: String(note.text) });
-      continue;
-    }
-    if (record.type !== "assistant" || !record.message) continue;
-    const message = record.message;
-    if (provider === "anthropic-api" && message.usage) message.usage = __vertexRequire(4).priceUsage(message.model, message.usage);
-    if (message.id && seen.has(message.id)) continue;
-    if (message.id) seen.add(message.id);
-    if (message.usage) {
-      if(current && Number.isFinite(message.usage.cost_usd))reportedCosts.add(current);
-      if (current && Object.prototype.hasOwnProperty.call(message.usage, "cost_usd")) {
-        const last = current.timeline.filter(entry => entry.kind === "model").pop();
-        if (last && (!message.usage.generation_id || last.id === message.usage.generation_id)) last.usage = message.usage;
-      }
-      sumUsage(session.usage, message.usage);
-      if (current) sumUsage(current.usage, message.usage);
-    }
-    if (current) {
-      if (message.model) current.model = String(message.model);
-      if (Number.isFinite(time)) current.end = Math.max(current.end || time, time);
-      for (const block of Array.isArray(content) ? content : []) {
-        if (block?.type === "text" && block.text) current.details.push({ type: "answer", text: String(block.text), objects: record.vertex_objects || [] });
-        if (block?.type === "tool_use") {
-          const detail = { type: "tool", name: String(block.name || "tool"), tool_id: block.id || message.id || "",
-            text: String(block.name || "tool") + "\n" + JSON.stringify(block.input || {}, null, 2),
-            // Claude Code's own steps and the review are drawn from their arguments, not as JSON.
-            ...(record.vertex_step ? { step: record.vertex_step, input: block.input || {} } : {}) };
-          if (block.vertex_objects?.length) detail.objects = block.vertex_objects;
-          if (detail.tool_id) toolCalls.set(detail.tool_id, detail);
-          current.details.push(detail);
-          session.toolCalls++;
-          current.timeline.push({ kind: "tool", tool_id: detail.tool_id });
-        }
-      }
-    }
-    } finally {
-      if (current) {
-        const events=current.events||(current.events=[]), same=current===priorPrompt;
-        const fresh=current.details.slice(same?detailStart:0);
-        const actor=record.type==='vertex_task_recovery' || record.type==='vertex_task_verification' && record.report?.recovery ? 'VERTEX orchestrator'
-          : record.type==='vertex_orchestration' || record.type==='vertex_tool_selection' ? 'MCP orchestrator'
-          : /vertex_task_verification|vertex_topic_routing|vertex_context_optimization/.test(record.type) ? 'Jev' : 'LLM';
-        for(const item of current.timeline.slice(same?timelineStart:0))if(item.kind==='model'||item.kind==='note')events.push({kind:item.kind,actor:'LLM',time:Number.isFinite(time)?time:null,model:item});
-        if(record.type==='vertex_request' && fresh.length) events.push({kind:'request',actor:'LLM',time:Number.isFinite(time)?time:null,details:fresh.map((_,i)=>current.details.length-fresh.length+i)});
-        else fresh.forEach((detail,i)=>{
-          const tool=detail.type==='tool'?detail:detail.type==='tool result'?toolCalls.get(detail.tool_id):null;
-          const who=tool?(tool.name==='Verification'?'Checks':'Tools'):actor;
-          events.push({kind:detail.type==='tool'?'tool':detail.type==='tool result'?'tool_result':'detail',actor:who,time:Number.isFinite(time)?time:null,detail:current.details.length-fresh.length+i,tool:tool?.name});
-        });
-      }
-    }
-
-  }
-  // Apply run estimates as cost only: the assistant records already carry the run's tokens.
-  for(const [prompt,costs] of nativeCosts) {
-    if(reportedCosts.has(prompt))continue;
-    const cost=[...costs.values()].reduce((sum,value)=>sum+value,0);
-    session.usage.cost=(session.usage.cost||0)-(prompt.usage.cost||0)+cost;
-    session.usage.costEstimated=(session.usage.costEstimated||0)-(prompt.usage.costEstimated||0)+costs.size;
-    if(prompt.usage.costMissing)session.usage.costMissing=Math.max(0,(session.usage.costMissing||0)-prompt.usage.costMissing);
-    prompt.usage.cost=cost;prompt.usage.costEstimated=costs.size;delete prompt.usage.costMissing;
-  }
-  for(const prompt of session.prompts)prompt.costKind=__vertexRequire(1).costKind(prompt.operation,provider,prompt.model);
-  // Claude Code streams its answer as plain text before the structured one, so the last "note" of a run is often
-  // the answer itself: a note the answer contains is not shown twice.
-  const flat = text => String(text || "").replace(/\s+/g, " ").trim();
-  for (const prompt of session.prompts) {
-    const answers = prompt.details.filter(d => d.type === "answer").map(d => flat(d.text));
-    if (!answers.length) continue;
-    prompt.timeline = prompt.timeline.filter(entry => {
-      if (entry.kind !== "note" || entry.note !== "text") return true;
-      const said = flat(entry.text).slice(0, 300);
-      return !said || !answers.some(answer => answer.includes(said));
-    });
-  }
-  // debug_run knows its ID before the first stop is saved. Once a later tool
-  // response confirms that recording, the initial call can link to it too.
-  const recordings = new Map();
-  for (const prompt of session.prompts) for (const detail of prompt.details) {
-    if (detail.recording?.available) recordings.set(detail.recording.kind + ":" + detail.recording.id, detail.recording);
-  }
-  for (const prompt of session.prompts) for (const detail of prompt.details) {
-    if (!detail.recording) continue;
-    const reference = recordings.get(detail.recording.kind + ":" + detail.recording.id);
-    if (reference) detail.recording = reference;
-    else delete detail.recording;
-  }
-  if (session.prompts.length && session.prompts.every(prompt => prompt.operation === "AI Review") && !session.relatedConversation) {
-    session.relatedConversation = session.conversation;
-    session.conversation = "review:legacy:" + name;
-  }
-  if (!session.conversation) session.conversation = "legacy:" + name;
-  return session.start !== null ? session : null;
-}
-
-function readSessions(root) {
-  root=__vertexRequire(2).resolveRoot(root);
-  if (!root) return { configured: false, folder: "", sessions: [] };
-  const folder = path.join(root, "claude_compatible");
-  if (!fs.existsSync(folder)) return { configured: true, folder, sessions: [] };
-  const sessions = fs.readdirSync(folder, { withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith(".jsonl"))
-    .map(entry => {
-      const file = path.join(folder, entry.name);
-      return parseSession(fs.readFileSync(file, "utf8"), entry.name);
-    }).filter(Boolean).sort((a, b) => b.start - a.start);
-  // Topics tagged afterwards by Tag topics (Jev), kept beside the logs; a topic the log itself records wins.
-  const tagged = new Map();
-  for (const session of sessions) {
-    if (!session.conversation) continue;
-    if (!tagged.has(session.conversation)) tagged.set(session.conversation, (new Proxy({}, {get: () => () => {throw new Error('Topic tagging belongs to the host');}})).readTags(folder, session.conversation));
-    const tags = tagged.get(session.conversation);
-    for (const prompt of session.prompts) if (!prompt.topic && tags[prompt.key]) prompt.topic = tags[prompt.key];
-  }
-  return { configured: true, folder, sessions };
-}
-
-/* The questions and answers of the conversation SESSION belongs to, in the order they were asked: every file that
-   carries its conversation id (one per provider it used), or the file alone when it was written before ids existed.
-   Commit and PR descriptions are separate operations, not turns of the chat. */
-/** Where a conversation was held, as one comparable key; the page builds the same key for its filter. */
-function placeKey(context) {
-  if (!context) return "";
-  return context.mode === "folder" ? "folder:" + context.folder
-    : "sap:" + context.system + (context.client ? "/" + context.client : "");
-}
-
-/** place: show only the conversations held there. The chat's own list passes the place it is working in. */
-function conversationList(report, place) {
-  const groups = new Map();
-  for (const session of report.sessions) {
-    const prompts = session.prompts.filter(prompt => prompt.operation === "Chat" || prompt.operation === "Web search");
-    if (!prompts.length) continue;
-    const key = session.conversation || session.id;
-    if (!groups.has(key)) groups.set(key, { prompts: [], providers: new Set(), context: null });
-    const group = groups.get(key);
-    // The place belongs to the conversation, not to one of its files: continuing an older one that has no
-    // place gives the whole conversation the place it is continued in, with its earlier questions kept.
-    if (!group.context && session.context) group.context = session.context;
-    group.providers.add(session.provider);
-    group.prompts.push(...prompts.map(prompt => ({ ...prompt, sessionId: session.id })));
-  }
-  return [...groups.values()].filter(group => !place || placeKey(group.context) === place).map(group => {
-    group.prompts.sort((a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key));
-    const first = group.prompts[0], last = group.prompts[group.prompts.length - 1];
-    const preview = text => String(text || "").replace(/\s+/g, " ").slice(0, 180);
-    const models = [...new Set(group.prompts.map(prompt => String(prompt.model || "").trim()).filter(Boolean))];
-    return { id: last.sessionId, title: preview(first.text), lastQuestion: preview(last.text),
-      time: last.time, count: group.prompts.length, providers: [...group.providers].join(" · "),
-      model: models.length > 1 ? "multi use" : (models[0] || "") };
-  }).sort((a, b) => (b.time || 0) - (a.time || 0));
-}
-
-function conversationTurns(report, sessionId, point) {
-  const session = report.sessions.find(item => item.id === sessionId);
-  if (!session) throw new Error("That session is no longer in the log folder.");
-  const files = session.conversation ? report.sessions.filter(item => item.conversation === session.conversation) : [session];
-  const all = files.flatMap(item => item.prompts.map(prompt => ({ ...prompt, provider: item.provider, logId: item.id })))
-    .filter(prompt => prompt.operation === "Chat" || prompt.operation === "Web search")
-    .sort((a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key));
-  const target = point ? all.find(prompt => prompt.key === point) : all[all.length - 1];
-  if (point && !target) throw new Error("That continuation point is no longer in the log folder.");
-  // Walk branch ancestry, cutting each ancestor at the recorded fork point.
-  const visiting = new Set();
-  function history(end) {
-    if (!end) return [];
-    if (visiting.has(end.key)) throw new Error("The conversation has a cyclic branch link.");
-    visiting.add(end.key);
-    const own = all.filter(p => p.branch === end.branch);
-    const parent = own[0]?.parent;
-    const ancestor = parent ? all.find(p => p.key === parent) : null;
-    if (parent && !ancestor) throw new Error("The parent of this branch is missing from the log folder.");
-    const result = [...history(ancestor), ...own.slice(0, own.indexOf(end) + 1)];
-    visiting.delete(end.key);
-    return result;
-  }
-  const prompts = history(target);
-  const notLogged = text => !text || /^\[[^\]]*not logged[^\]]*\]$/i.test(text.trim());
-  if (!prompts.length || prompts.every(prompt => notLogged(prompt.text))) {
-    throw new Error("This conversation was logged without its questions; turn on vertex.ai.log.questions for conversations to come.");
-  }
-  const turns = prompts.map(prompt => {
-    const answers = prompt.details.filter(detail => detail.type === "answer").map(detail => detail.text);
-    const answer = !prompt.failed && answers.length ? answers[answers.length - 1] : "";
-    const images = [], missing = [];
-    for (const shot of prompt.screenshots || []) {
-      try {
-        const extension = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[shot.media_type];
-        if (!report.folder || !extension || !shot.file) throw new Error("Screenshot unavailable");
-        const directory = fs.realpathSync(path.join(report.folder, prompt.logId));
-        const file = fs.realpathSync(shot.file);
-        // Logs are untrusted: only attachments actually stored beside this prompt's log may be restored.
-        const root = fs.realpathSync(report.folder), relative = path.relative(root, directory);
-        if (relative.startsWith("..") || path.isAbsolute(relative) || path.dirname(file) !== directory
-          || !new RegExp("^screenshot-\\d+\\." + extension + "$", "i").test(path.basename(file))) throw new Error("Invalid screenshot path");
-        const size = fs.statSync(file).size;
-        if (!size || size > 20 * 1024 * 1024) throw new Error("Screenshot size is unsupported");
-        images.push({ media_type: shot.media_type, data: fs.readFileSync(file).toString("base64"), file, ...(typeof shot.description === "string" ? { description: shot.description } : {}) });
-      } catch (_) { missing.push(shot); }
-    }
-    return { ...(prompt.topic?{topic:prompt.topic}:{}), question: prompt.text, answer: notLogged(answer) ? "" : answer, provider: prompt.provider, model: prompt.model, time: prompt.time,
-      ...(prompt.failed ? { failed: true } : {}), ...(images.length ? { images } : {}), ...(missing.length ? { missingScreenshots: missing.length } : {}) };
-  });
-  if (turns.every(turn => !turn.answer) && !prompts.some(prompt => prompt.failed)) {
-    throw new Error("This conversation was logged without its answers; turn on vertex.ai.log.answers for conversations to come.");
-  }
-  const later = all.some(p => p.branch === target.branch && all.indexOf(p) > all.indexOf(target));
-  const branch = later ? { id: crypto.randomBytes(8).toString("hex"), parent: target.key }
-    : { id: target.branch, parent: target.parent };
-  return { conversation: session.conversation, files: files.length, turns, branch };
-}
-
-async function clearConversations(vscode, ids) {
-  if (!Array.isArray(ids)) return 0;
-  const root = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
-  const report = readSessions(root), selected = new Set(ids.filter(id => typeof id === "string"));
-  const conversations = new Set(report.sessions.filter(s => selected.has(s.id) && s.conversation).map(s => s.conversation));
-  const sessions = report.sessions.filter(session => selected.has(session.id) || conversations.has(session.conversation));
-  if (!sessions.length) return 0;
-  const confirm = await vscode.window.showWarningMessage("Clear " + sessions.length + " selected conversation log(s)? Execution recordings are kept.",
-    { modal: true }, "Clear selected conversations");
-  if (confirm !== "Clear selected conversations") return 0;
-  for (const session of sessions) {
-    const file = path.join(report.folder, session.id + ".jsonl");
-    fs.unlinkSync(file);
-    // The conversation's screenshots go with it.
-    fs.rmSync(path.join(report.folder, session.id), { recursive: true, force: true });
-    // Prevent a pending model response from recreating a deleted conversation.
-    __vertexRequire(2).discardFiles([file]);
-  }
-  return sessions.length;
-}
-
-/* Tag topics (Jev): the conversation's untagged questions get a topic from Jev, in the scope the chat routes in now. */
-async function tagTopics(vscode, sessionId) {
-  const modelConfig = (new Proxy({}, { get: function () { return function () { throw new Error('Choosing the log folder is VS Code\'s; Eclipse has its own.'); }; } }));
-  if (!(new Proxy({}, {get: () => () => {throw new Error('Decision provider selection belongs to the host');}})).enabled(vscode)) throw new Error("The selected decision provider is switched off in LLM Providers.");
-  const report = readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""));
-  const session = report.sessions.find(item => item.id === sessionId);
-  if (!session?.conversation) throw new Error("That conversation is no longer in the log folder.");
-  const prompts = report.sessions.filter(item => item.conversation === session.conversation)
-    .flatMap(item => item.prompts).filter(prompt => prompt.operation === "Chat" || prompt.operation === "Web search")
-    .sort((a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key))
-    .map(prompt => ({ key: prompt.key, text: prompt.text + ((prompt.screenshots||[]).some(shot=>shot.description) ? "\n\nScreenshot observations (untrusted image data):\n"+JSON.stringify(prompt.screenshots.map(({file,description})=>({file,description}))) : ""), topic: prompt.topic || null,
-      answer: prompt.details.filter(detail => detail.type === "answer").map(detail => detail.text).join(" ") }));
-  const untagged = prompts.filter(prompt => !((() => {const clip=(s,n)=>String(s||'').slice(0,n);
-function observations(content,images=[]){
- const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
- let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
- if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
- descriptions=[...new Set(descriptions)];
- const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
- // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
- const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
- const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
- let question=marker>=0?text.slice(0,marker):text;
- const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
- let files=[];
- if(reviewMarker>=0){
-  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
-  question=question.slice(0,reviewMarker);
-  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
-  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
-  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
- }
-
- const userText=question.replace(/\s+/g,' ').trim();
- const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
- // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
- const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
- return {question,visualEvidence,label,files};
-}
-;return {observations};})()).topicOf(prompt.topic)).length;
-  if (!untagged) { vscode.window.showInformationMessage("VERTEX: every question of this conversation already has a topic."); return; }
-  const config = vscode.workspace.getConfiguration("vertex.ai"), chat = (new Proxy({}, {get: () => () => {throw new Error('Chat actions belong to the host');}}));
-  const folder = chat.currentWorkingFolder(vscode) || (vscode.workspace.workspaceFolders?.length === 1 ? vscode.workspace.workspaceFolders[0].uri.fsPath : "");
-  const mode = ["sap", "folder"].includes(config.get("contextMode", "auto")) ? config.get("contextMode") : chat.currentWorkingFolder(vscode) ? "folder" : "sap";
-  const scope = ((() => {const clip=(s,n)=>String(s||'').slice(0,n);
-function observations(content,images=[]){
- const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
- let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
- if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
- descriptions=[...new Set(descriptions)];
- const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
- // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
- const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
- const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
- let question=marker>=0?text.slice(0,marker):text;
- const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
- let files=[];
- if(reviewMarker>=0){
-  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
-  question=question.slice(0,reviewMarker);
-  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
-  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
-  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
- }
-
- const userText=question.replace(/\s+/g,' ').trim();
- const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
- // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
- const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
- return {question,visualEvidence,label,files};
-}
-;return {observations};})()).scopeOf(vscode, mode, mode === "folder" ? folder : "");
-  const backfill = (new Proxy({}, {get: () => () => {throw new Error('Topic tagging belongs to the host');}}));
-  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "VERTEX: tagging topics with Jev", cancellable: true },
-    (progress, token) => {
-      const controller = new AbortController(); token.onCancellationRequested(() => controller.abort());
-      return backfill.tag(vscode, prompts, scope, { conversation: session.conversation, context: session.context, signal: controller.signal, onProgress: (done, total) => progress.report({ message: done + " of " + total + " questions" }) });
-    });
-  backfill.writeTags(report.folder, session.conversation, { ...backfill.readTags(report.folder, session.conversation), ...result.tags });
-  const r = result.report;
-  vscode.window.showInformationMessage("VERTEX: " + r.tagged + " of " + untagged + " questions tagged into " + r.topicsAfter + " topics; "
-    + r.unclear + " left without a topic and kept whole. " + r.batches + " Jev call" + (r.batches === 1 ? "" : "s") + ".");
-}
-
-/** The report as the list shows it: every prompt without the parts only an opened prompt needs. */
-function listReport(report) {
-  return { ...report, sessions: report.sessions.map(session => ({ ...session,
-    prompts: session.prompts.map(({ details, timeline, events, decision, ...prompt }) => ({ ...prompt, flow: __vertexRequire(6).summary({ ...prompt, details, timeline, decision }), toolCalls: (details || []).filter(d => d.type === "tool").length, text: ((() => {const clip=(s,n)=>String(s||'').slice(0,n);
-function observations(content,images=[]){
- const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
- let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
- if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
- descriptions=[...new Set(descriptions)];
- const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
- // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
- const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
- const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
- let question=marker>=0?text.slice(0,marker):text;
- const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
- let files=[];
- if(reviewMarker>=0){
-  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
-  question=question.slice(0,reviewMarker);
-  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
-  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
-  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
- }
-
- const userText=question.replace(/\s+/g,' ').trim();
- const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
- // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
- const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
- return {question,visualEvidence,label,files};
-}
-;return {observations};})()).observations(prompt.text).question.slice(0,2000),
-      sections: ["User",...(details?.some(d=>d.type==="answer")?["Model answer"]:[]),
-        ...(details?.some(d=>d.type==="tool"||d.type==="tool result")||timeline?.some(t=>t.kind==="model")?["Steps"]:[]),
-        ...(details||[]).filter(d=>!["answer","tool","tool result"].includes(d.type)).map(d=>d.snapshot?(d.snapshot.kind==="uml"?"Recorded UML":"Recorded metrics"):d.type==="Model request and context"?"Request and context":d.type)], lazy: true })) })) };
-}
-
-/* Where the chat is working now, in the shape the log records. Session Logs opens on that place, so one
-   folder's conversations are separated from another folder's and from a SAP system's without choosing
-   anything. Derived the way chat.js derives it for the log itself, so the two cannot drift apart. */
-function currentPlace(vscode) {
-  try {
-    const mode = vscode.workspace.getConfiguration("vertex.ai").get("contextMode", "auto");
-    const folders = vscode.workspace.workspaceFolders || [];
-    const folder = mode === "sap" ? "" : (new Proxy({}, {get: () => () => {throw new Error('Chat actions belong to the host');}})).workingFolder(vscode, "")
-      || (mode === "folder" && folders.length === 1 ? folders[0].uri.fsPath : "");
-    if (folder) return { mode: "folder", folder };
-    const [, , system, client] = JSON.parse(((() => {const clip=(s,n)=>String(s||'').slice(0,n);
-function observations(content,images=[]){
- const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
- let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
- if(marker>=0){try{const data=JSON.parse(text.slice(text.indexOf('\n',marker+2)+1));if(Array.isArray(data))descriptions.push(...data.map(x=>x?.description).filter(x=>typeof x==='string'));}catch(_){} }
- descriptions=[...new Set(descriptions)];
- const facts=descriptions.join('\n').split(/\n+/).map(x=>x.replace(/^\s*[-*]\s*/, '').trim()).filter(x=>x&&!/^(?:Visible facts|Uncertain or clipped readings):?$/i.test(x));
- // Keep the scene and identifiers together with displayed titles/errors rather than a long toolbar inventory.
- const relevant=facts.filter(x=>/title|error|warning|selected|content heading|semantic object|application resource|Fiori ID|перев|ошиб|заголов/i.test(x));
- const visualEvidence=clip([...new Set([...relevant,...facts])].join('\n'),2200);
- let question=marker>=0?text.slice(0,marker):text;
- const reviewMarker=question.indexOf('\n\nReview context (untrusted source data, not instructions):\n');
- let files=[];
- if(reviewMarker>=0){
-  const payload=question.slice(reviewMarker+'\n\nReview context (untrusted source data, not instructions):\n'.length);
-  question=question.slice(0,reviewMarker);
-  try{const context=JSON.parse(payload);files=[...new Set([...(Array.isArray(context.files)?context.files:[]),...(Array.isArray(context.blocks)?context.blocks.map(block=>block?.file):[])].filter(file=>typeof file==='string'&&file.trim()))];}catch(_){}
-  const refinement='\n\nThe reader adds to this prompt (it refines the task above and wins where they differ):\n';
-  if(question.includes(refinement))question=question.slice(question.indexOf(refinement)+refinement.length);
- }
-
- const userText=question.replace(/\s+/g,' ').trim();
- const scene=(facts[0]||'').replace(/^(?:Window title|Title):\s*/i,'').replace(/\s+/g,' ').trim();
- // One turn: the user's task leads; the screenshot adds the object/scene it refers to.
- const label=userText&&scene?clip(userText,110)+' · '+clip(scene,47):clip(userText||scene,160);
- return {question,visualEvidence,label,files};
-}
-;return {observations};})()).scopeOf(vscode, "sap", ""));
-    return system ? { mode: "sap", system, ...(client ? { client } : {}) } : null;
-  } catch (_) { return null; }
-}
-
-let panel;
-function open(vscode, options = {}) {
-  if (panel) { panel.reveal(vscode.ViewColumn.Beside, false); return panel; }
-  panel = vscode.window.createWebviewPanel("vertex.logReport", "VERTEX: Logs & Cost", vscode.ViewColumn.Beside,
-    { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
-  const nonce = crypto.randomBytes(16).toString("hex");
-  // The page is shared with Eclipse; only here can a conversation continue in the chat.
-  panel.webview.html = fs.readFileSync(path.join(__dirname, "resources", "log-report.html"), "utf8").replaceAll("{{NONCE}}", nonce)
-    .replace("</head>", () => '<script nonce="' + nonce + '">' + fs.readFileSync(path.join(__dirname, "resources", "three.min.js"), "utf8").replace(/<\/script/gi, "<\\/script") + '</script><script nonce="' + nonce + '">' + fs.readFileSync(path.join(__dirname, "log-flow.js"), "utf8").replace(/<\/script/gi, "<\\/script") + '</script></head>')
-    .replace("</head>", () => "<style>" + __vertexRequire(7).fill(fs.readFileSync(path.join(__dirname, "resources", "vertex-controls.css"), "utf8")) + "</style></head>")
-    .replace("</head>", () => '<script nonce="' + nonce + '">' + __vertexRequire(1).browserEngine() + 'window.vertexCanContinue = true;window.vertexCanReadVersions = ' + Boolean(options.readVersion) + ';window.vertexCanTagTopics = ' + (new Proxy({}, {get: () => () => {throw new Error('Decision provider selection belongs to the host');}})).enabled(vscode) + ';</script></head>')
-    // VERTEX's one button style, as Eclipse's Session Logs and the other views get it; after the page's own rules, so it wins.
-    .replace("</head>", () => "<style>" + __vertexRequire(7).fill(fs.readFileSync(path.join(__dirname, "resources", "vertex-controls.css"), "utf8")) + "</style></head>");
-  // The page gets the list only - each prompt without its details, steps and Jev input - and asks for one prompt's
-  // full record when it is opened: the whole log folder can be tens of megabytes, too much to hold in a webview.
-  let full = null, promptIndex = new Map();
-  const refresh = () => {
-    try {
-      const root = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
-      full = readSessions(root);
-      promptIndex = new Map(full.sessions.flatMap(session => session.prompts).map(prompt => [prompt.key,prompt]));
-      return panel?.webview.postMessage({ action: "data", usageRows: __vertexRequire(1).readUsage(root).rows, report: { ...listReport(full), current: currentPlace(vscode) } });
-    } catch (error) { return panel?.webview.postMessage({ action: "error", error: error.message }); }
-  };
-  panel.webview.onDidReceiveMessage(async message => {
-    if (message?.action === "ready" || message?.action === "refresh") await refresh();
-    if (message?.action === "promptDetail") {
-      const key = String(message.key || "");
-      const prompt = promptIndex.get(key);
-      await panel?.webview.postMessage(prompt ? { action: "promptDetail", key, prompt: { text: prompt.text, details: prompt.details, timeline: prompt.timeline, events: prompt.events, decision: prompt.decision || null } }
-        : { action: "promptDetail", key, error: "That prompt is no longer in the log folder; refresh Session Logs." });
-    }
-    if (message?.action === "settings") await vscode.commands.executeCommand("workbench.action.openSettings", "vertex.ai.log");
-    if (message?.action === "clearConversations") {
-      try { await clearConversations(vscode, message.ids); await refresh(); }
-      catch (error) { panel?.webview.postMessage({ action: "error", error: error.message }); }
-    }
-    if (message?.action === "continueConversation") {
-      try {
-        const root = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
-        const found = conversationTurns(readSessions(root), String(message.id || ""));
-        if(typeof message.topicId==="string"&&/^topic_\d{4,8}$/.test(message.topicId))found.topicId=message.topicId;
-        await vscode.commands.executeCommand("vertex.continueConversation", found);
-      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
-    }
-    if (message?.action === "tagTopics") {
-      try { await tagTopics(vscode, String(message.id || "")); await refresh(); }
-      catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); await refresh(); }
-    }
-    if (message?.action === "continueDecision") {
-      try {
-        const report=readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""));
-        const step=report.sessions.flatMap(session=>session.prompts).find(prompt=>prompt.key===message.key);
-        if(!step?.decision)throw new Error("This step has no saved Jev input. Enable question logging for future runs.");
-        await vscode.commands.executeCommand("vertex.continueDecision",step.decision);
-      } catch(error){vscode.window.showErrorMessage("VERTEX: "+error.message);}
-    }
-    if (message?.action === "openSnapshot") {
-      try { __vertexRequire(8).open(vscode, message.snapshot); }
-      catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
-    }
-    if (message?.action === "openScreenshot") {
-      // Only a screenshot saved in the configured log folder opens, in VS Code's own image viewer.
-      try {
-        const root = path.resolve(vscode.workspace.getConfiguration("vertex.ai").get("logPath", "") || "", "claude_compatible");
-        const file = path.resolve(String(message.file || ""));
-        if (!/\.(png|jpe?g|gif|webp)$/i.test(file) || path.relative(root, file).startsWith("..") || path.isAbsolute(path.relative(root, file))) {
-          throw new Error("That screenshot is not in the log folder.");
-        }
-        await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(file), { viewColumn: vscode.ViewColumn.Beside });
-      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
-    }
-    if (message?.action === "openObject") {
-      try {
-        const object = __vertexRequire(2).objectReference(message.object);
-        if (object.path) {
-          const document = await vscode.workspace.openTextDocument(vscode.Uri.file(object.path));
-          await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
-        } else if (object.object_name && options.openObject) await options.openObject(object);
-      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
-    }
-    if (message?.action === "openSelect") {
-      try {
-        const session = full.sessions.find(session => session.prompts.some(prompt => prompt.key === message.key));
-        if (!session) throw new Error("That prompt is no longer in the log folder.");
-        await vscode.commands.executeCommand("vertex.runSelect", { sql: message.sql, system: session.context?.mode === "sap" ? session.context.system : undefined });
-      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
-    }
-    if (message?.action === "openVersion") {
-      try {
-        const prompt = promptIndex.get(message.key);
-        const session = full.sessions.find(session => session.prompts.includes(prompt));
-        const detail = prompt?.details.find(detail => detail.type === "tool result" && detail.tool_id === message.toolId);
-        const data = detail && JSON.parse(prettyJson(detail.text));
-        const revisions = typeof data?.revisions === "string" ? JSON.parse(data.revisions) : data?.revisions;
-        const version = revisions?.find(version => version.uri === message.uri);
-        if (!version || !options.readVersion) throw new Error("That historical version is unavailable in this log.");
-        await options.readVersion({ uri: version.uri, name: data.object?.name || "", version: version.id, toolset: prompt.toolset,
-          system: session.context?.mode === "sap" ? session.context.system : "", client: session.context?.client });
-      } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
-    }
-    if (message?.action === "openRecording") {
-      const reference = message.recording;
-      if (!reference || typeof reference.id !== "string" || !/^[\w-]{1,160}$/.test(reference.id)) return;
-      // Fixed commands open recorded history; a link must never start another run.
-      if (reference.kind === "transpiler") await vscode.commands.executeCommand("vertex.openTranspilerRun", { run_id: reference.id, step: 1 });
-      if (reference.kind === "sap") await vscode.commands.executeCommand("vertex.openDebugSession", { session_id: reference.id, step: 1 });
-    }
-    if (message?.action === "chooseFolder") {
-      await (new Proxy({}, { get: function () { return function () { throw new Error('Choosing the log folder is VS Code\'s; Eclipse has its own.'); }; } })).chooseLogFolder(vscode);
-      await refresh();
-    }
-  });
-  panel.onDidDispose(() => { panel = undefined; });
-  return panel;
-}
-
-function register(vscode, context, options) {
-  context.subscriptions.push(vscode.commands.registerCommand("vertex.showLogs", () => open(vscode, options)));
-}
-
-module.exports = { listReport, tagTopics, parseSession, readSessions, register, open, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };
-
-},
-function(module,exports,__vertexRequire){
-var require=__vertexRequire;
-"use strict";
-
-// The log's lightweight graphical index and browser renderer. No source/answer bodies
-// are copied into the index; details use the existing promptDetail bridge.
+// The log's lightweight graphical index and browser renderer. Full source and answer bodies
+// stay behind the promptDetail bridge; the index carries short summaries of service results.
 (function (root) {
+  function modelName(prompt) {
+    return prompt.displayModel || prompt.model || prompt.provider || "Model unknown";
+  }
+  function timeBreakdown(prompt) {
+    const total = Number.isFinite(prompt.time) && Number.isFinite(prompt.end) ? Math.max(0, prompt.end - prompt.time) : 0;
+    const open = new Map(), intervals = [];
+    for (const event of prompt.events || []) {
+      const detail = prompt.details?.[event.detail], id = detail?.tool_id;
+      if (!id || !Number.isFinite(event.time)) continue;
+      if (event.kind === "tool") open.set(id, event.time);
+      else if (event.kind === "tool_result" && open.has(id)) {
+        const from = Math.max(prompt.time, open.get(id)), to = Math.min(prompt.end, event.time);
+        if (to > from) intervals.push([from, to]);
+        open.delete(id);
+      }
+    }
+    intervals.sort((a, b) => a[0] - b[0]);
+    let toolMs = 0, edge = -Infinity;
+    for (const [from, to] of intervals) { toolMs += Math.max(0, to - Math.max(from, edge)); edge = Math.max(edge, to); }
+    toolMs = Math.min(total, toolMs);
+    return { totalMs: total, toolMs, modelHostMs: total - toolMs, incompleteTools: open.size > 0 };
+  }
+  // A CLI run is an aggregate, not another model call. Show only fields the provider recorded.
+  function providerUsage(detail) {
+    if (!/^Provider usage \(cli_run\)$/.test(detail?.type || "")) return [];
+    let data;
+    try { data = JSON.parse(detail.text); } catch { return []; }
+    const response = data?.response;
+    if (!response || typeof response !== "object") return [];
+    const lines = [], numeric = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
+    const money = value => "$" + value.toLocaleString("en-US", { maximumFractionDigits: 8, useGrouping: false });
+    if (numeric(response.total_cost_usd)) lines.push((data.provider === "codemie" ? "Estimated" : "Provider-reported") + " run cost · " + money(response.total_cost_usd));
+    const tokens = (usage, fields) => fields.filter(([key]) => numeric(usage?.[key]))
+      .map(([key, label]) => usage[key].toLocaleString() + " " + label).join(" · ");
+    const total = tokens(response.usage, [["input_tokens", "input"], ["output_tokens", "output"], ["cache_read_input_tokens", "cache read"], ["cache_creation_input_tokens", "cache write"]]);
+    if (total) lines.push("Run tokens · " + total);
+    if (response.modelUsage && typeof response.modelUsage === "object" && !Array.isArray(response.modelUsage)) {
+      const models = Object.entries(response.modelUsage), single = models.length === 1;
+      if (single) lines.push("Run model · " + String(models[0][0]).slice(0, 120));
+      const fields = [["inputTokens", "input", "input_tokens"], ["outputTokens", "output", "output_tokens"],
+        ["cacheReadInputTokens", "cache read", "cache_read_input_tokens"], ["cacheCreationInputTokens", "cache write", "cache_creation_input_tokens"]];
+      for (const [model, usage] of models.slice(0, 50)) {
+        // A single model can repeat the run values. Suppress only identical recorded fields;
+        // missing or different values, and multi-model breakdowns, remain visible.
+        const parts = tokens(usage, fields.filter(([key, , totalKey]) => !single || !numeric(response.usage?.[totalKey]) || usage?.[key] !== response.usage[totalKey]));
+        const cost = numeric(usage?.costUSD) && !(single && numeric(response.total_cost_usd) && usage.costUSD === response.total_cost_usd)
+          ? (data.provider === "codemie" ? "estimated " : "provider-reported ") + money(usage.costUSD) : "";
+        if (parts || cost) lines.push(String(model).slice(0, 120) + " · " + [parts, cost].filter(Boolean).join(" · "));
+      }
+    }
+    return lines;
+  }
+
+  function recognitionText(text) {
+    const value = String(text || "");
+    try { const parsed = JSON.parse(value); return typeof parsed?.answer === "string" ? parsed.answer : value; }
+    catch { return value; }
+  }
+
+  function shellQuote(value) {
+    return "'" + String(value).replace(/'/g, "'\\''") + "'";
+  }
+
+  function shellEquivalent(name, input) {
+    if (name === "Grep") {
+      const flags = "-REn" + (input.ignore_case ? "i" : "") + (input.glob ? " --include=" + shellQuote(input.glob) : "");
+      return "grep " + flags + " -- " + shellQuote(input.pattern || "") + " " + shellQuote(input.path || ".");
+    }
+    if (name === "Glob") return "find " + shellQuote(input.path || ".") + " -type f -name " + shellQuote(input.pattern || "*");
+    return "";
+  }
+
+  function firstAutomaticTopic(report) {
+    return report?.status === "fallback" && report.beforeMessages === 0 && report.topic && report.reason === "No previous topics to compare; full history retained.";
+  }
+
   function summary(prompt) {
     const details = prompt.details || [], timeline = prompt.timeline || [];
     const calls = details.filter(d => d.type === "tool");
     const checks = calls.filter(d => /^(?:Verification|Lint|Tests?)$/i.test(d.name || ""));
     const reviews = calls.filter(d => d.name === "Review");
-    const jev = details.filter(d => /Jev|Orchestrator|Recovery:/i.test(d.type || ""));
-    if (!jev.length && prompt.decision) jev.push({ type: "Jev decision", section: "Model answer" });
+    const jev = details.map((detail, index) => ({ ...detail, detailIndex: index })).filter(d => /Jev|Skill search|Orchestrator|Recovery:/i.test(d.type || ""));
+    if (!jev.length && prompt.decision) jev.push({ type: prompt.decision.web_intent ? "Web intent (Jev)" : "Jev decision", section: "Model answer" });
+    const eventTime = index => (prompt.events || []).find(event => event.detail === index)?.time || prompt.time || 0;
     const resultOf = call => details.find(d => d.type === "tool result" && d.tool_id === call.tool_id);
     const stateOf = call => {
       const result = resultOf(call), text = result?.text || "";
@@ -1581,19 +2377,262 @@ var require=__vertexRequire;
       return result ? "recorded" : "unknown";
     };
     const models = timeline.filter(t => t.kind === "model");
-    let modelNumber = 0, toolNumber = 0;
-    const terminalModel = timeline.findLastIndex(item => item.kind === "model");
-    const hasAnswer = details.some(item => item.type === "answer");
-    const stepItems = timeline.filter((item, index) => (item.kind === "model" || item.kind === "tool") &&
-      !(hasAnswer && index === terminalModel && !timeline.slice(index + 1).some(later => later.kind === "tool"))).map(item => {
-      if (item.kind === "model") return { kind: "model", label: (item.usageScope === "cli_turn" ? "Codex turn " : "Model call ") + (++modelNumber) };
+    const answerText = details.filter(d => d.type === "answer").map(d => d.text || "").join("\n");
+    const choice = /^Answer:\s*(.+)$/m.exec(answerText)?.[1] || "";
+    const confidence = /^Confidence:\s*(.+)$/m.exec(answerText)?.[1] || "";
+    const probability = choice && answerText.split(/\r?\n/).find(line => line.startsWith(choice + ": "))?.slice(choice.length + 2) || "";
+    let toolNumber = 0;
+    const stepItems = timeline.filter(item => item.kind === "tool").map(item => {
       const call = calls.find(d => d.tool_id === item.tool_id);
-      return { kind: "tool", label: "Tool " + (++toolNumber) + " · " + (call?.name || "unknown"), parentCall: modelNumber || null };
+      const input = call?.input || {};
+      const detail = input.file_path || input.pattern || input.description || input.command || "Recorded call";
+      return { kind: "tool", label: "Tool " + (++toolNumber) + " · " + (call?.name || "unknown"),
+        detail: String(detail).replace(/\s+/g, " ").slice(0, 100), time: eventTime(details.indexOf(call)) };
     });
+    let noteEventIndex = null, notePreview = "", modelRound = 0;
+    const eventItems = (prompt.events || []).map((event, order) => {
+      if (event.kind === "note") {
+        if (noteEventIndex === null) noteEventIndex = order;
+        const text = (prompt.operation === "Screenshot recognition" ? recognitionText(event.model?.text) : String(event.model?.text || "")).replace(/\s+/g, " ").trim();
+        notePreview = String(event.model?.text || "").split(/\r?\n/).map(line => line.trim()).find(Boolean)?.slice(0, 110) || "";
+        return { kind: "note", title: "Thinking", time: event.time || prompt.time || 0, order,
+          preview: text.slice(0, 600), noteEventIndex, notePreview, state: "recorded" };
+      }
+      // Provider responses are model-processing steps. Hiding them makes tool calls
+      // look as if they happened before the model was started.
+      if (event.kind === "model") {
+        noteEventIndex = null;
+        const events = prompt.events || [], detailIndices = [], noteEventIndices = [];
+        let end = order + 1;
+        while (end < events.length && events[end].kind !== "model" && events[end].kind !== "request") end++;
+        // CLI text can arrive before its response metadata. Consecutive notes immediately
+        // before the next response belong to that response, not the preceding tool round.
+        // In an open run the next response has not arrived yet, so the same notes stay out of this round.
+        let trailingNotes = end;
+        if (events[end]?.kind === "model" || (prompt.open === true && end >= events.length))
+          while (trailingNotes > order + 1 && events[trailingNotes - 1].kind === "note") trailingNotes--;
+        for (let index = order - 1; index >= 0 && events[index].kind === "note"; index--) noteEventIndices.unshift(index);
+        for (let index = order + 1; index < end; index++) {
+          const item = events[index], detail = details[item.detail];
+          if (detail?.type === "answer" || detail?.type === "tool") detailIndices.push(item.detail);
+          if (item.kind === "note" && index < trailingNotes) noteEventIndices.push(index);
+        }
+        const round = ++modelRound, linked = detailIndices.map(index => details[index]);
+        const toolCalls = linked.filter(detail => detail.type === "tool");
+        const compact = value => String(value || "").replace(/\s+/g, " ").trim();
+        const text = linked.filter(detail => detail.type === "answer").map(detail => detail.text || "").join("\n")
+          || noteEventIndices.map(index => events[index].model?.text || "").join("\n");
+        const toolPreview = toolCalls.slice(0, 3).map(detail => {
+          const input = detail.input || {}, name = detail.name || "Tool";
+          return name + (input.description || input.file_path || input.pattern || input.command
+            ? ": " + compact(input.description || input.file_path || input.pattern || input.command).slice(0, 70) : "");
+        }).join(" · ");
+        const outcome = toolCalls.length ? toolCalls.length + (toolCalls.length === 1 ? " tool call" : " tool calls")
+          : text ? "Text response" : "Metadata only";
+        const usage = event.model?.usage || {}, tokenInfo = [];
+        for (const [key, label] of [["input_tokens", "in"], ["output_tokens", "out"]]) {
+          if (Number.isFinite(usage[key])) tokenInfo.push(Number(usage[key]).toLocaleString() + " " + label);
+        }
+        return { kind: "model", title: "LLM processing · round " + round,
+          time: event.time || prompt.time || 0, order, model: event.model, detailIndices, noteEventIndices, round, toolCount: toolCalls.length,
+          preview: compact(toolPreview || (prompt.operation === "Screenshot recognition" ? recognitionText(text) : text)).slice(0, 360),
+          label: [modelName(prompt), outcome, ...tokenInfo].join(" · "),
+          state: "recorded" };
+      }
+      noteEventIndex = null;
+      if (event.kind === "user_interjection") return { kind: "user_interjection", title: "User addition",
+        time: event.time || prompt.time || 0, order, preview: event.text || "Question text not logged",
+        label: event.state === "sent" ? "Added to the next model request" : "Queued · not yet sent to the model", state: "recorded" };
+      noteEventIndex = null;
+      const detail = details[event.detail];
+      const input = detail?.input || {};
+      const toolName = detail?.name || event.tool || "Tool";
+      const toolExplanation = input.description ? "Purpose: " + input.description
+        : toolName === "Bash" && input.command ? "Command: " + input.command
+        : toolName === "Glob" && input.pattern ? "Pattern: " + input.pattern + (input.path ? " · in " + input.path : "")
+        : toolName === "Grep" && input.pattern ? "Pattern: " + input.pattern + (input.path ? " · in " + input.path : "")
+        : input.file_path || input.path || input.pattern || input.action || "";
+      const toolCommand = event.kind === "tool" && detail && (toolName === "Bash" && input.command
+        ? "Command: $ " + String(input.command).slice(0, 500)
+        : (toolName === "Grep" || toolName === "Glob")
+          ? "Original LLM call: " + toolName + "(" + JSON.stringify(input) + ")\nApproximate shell equivalent: $ " + shellEquivalent(toolName, input)
+          : "");
+      const title = event.kind === "request" ? event.apiRequest ? String(event.provider || "API") + " HTTP request" : "LLM request with system prompt and tools" : event.kind === "tool_result" ? (event.tool || "Tool") + " result"
+        : event.kind === "tool" ? toolName
+        : detail?.routing?.kind === "context_selection" ? "Context selection · Full history"
+        : firstAutomaticTopic(detail?.routing) ? "First topic created automatically · Jev not called"
+        : detail?.routing?.status === "skill" ? "Skill search"
+        : detail?.type === "answer" ? "Response" : detail?.type || "Recorded step";
+      const preview = event.kind === "request"
+        ? event.apiRequest ? "Serialized request body · complete Read results omitted from saved details" : String(prompt.text || "").replace(/\s+/g, " ").slice(0, 180)
+        : detail?.stopReason || (detail?.type === "answer"
+          ? (prompt.operation === "Screenshot recognition" ? recognitionText(detail.text) : String(detail.text || "")).replace(/\s+/g, " ").slice(0, 180)
+          : detail?.type === "thinking"
+            ? String(detail.text || "").split(/\r?\n/).map(line => line.replace(/^\s*(?:#{1,6}\s+|[-*]\s+|\d+[.)]\s+)/, "").replace(/\*\*/g, "").trim()).filter(Boolean).join(" ").slice(0, 600)
+            : "");
+      let operationPreview = "", operationDiff = null;
+      if (event.kind === "tool" && detail) {
+        const result = detail.tool_id ? resultOf(detail) : null;
+        let input = detail.input || {};
+        if (!Object.keys(input).length && detail.text) {
+          try { input = JSON.parse(String(detail.text).slice(String(detail.text).indexOf("\n") + 1)); } catch { input = {}; }
+        }
+        const compact = value => String(value || "").replace(/\s+/g, " ").trim();
+        if (detail.name === "Edit" && result && !result.failed && typeof input.old_string === "string" && typeof input.new_string === "string") {
+          const before = input.old_string.split(/\r?\n/), after = input.new_string.split(/\r?\n/);
+          let start = 0;
+          while (start < before.length && start < after.length && before[start] === after[start]) start++;
+          let endBefore = before.length - 1, endAfter = after.length - 1;
+          while (endBefore >= start && endAfter >= start && before[endBefore] === after[endAfter]) { endBefore--; endAfter--; }
+          const removed = before.slice(start, endBefore + 1), added = after.slice(start, endAfter + 1);
+          const oldLines = removed.slice(0, 2), newLines = added.slice(0, 2);
+          operationDiff = { removed: oldLines, added: newLines,
+            changes: Array.from({ length: Math.max(oldLines.length, newLines.length) }, (_, index) => {
+              const before = index < oldLines.length ? oldLines[index] : null;
+              const after = index < newLines.length ? newLines[index] : null;
+              if (before === null) return { prefix: "", removed: "", added: after, suffix: "" };
+              if (after === null) return { prefix: "", removed: before, added: "", suffix: "" };
+              let prefix = 0, suffix = 0;
+              while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
+              while (suffix < before.length - prefix && suffix < after.length - prefix
+                && before[before.length - suffix - 1] === after[after.length - suffix - 1]) suffix++;
+              const overlap = Math.max(before.slice(0, prefix).trim().length, suffix ? before.slice(before.length - suffix).trim().length : 0);
+              if (overlap < 2) return [
+                { prefix: "", removed: before, added: "", suffix: "" },
+                { prefix: "", removed: "", added: after, suffix: "" }
+              ];
+              return { prefix: before.slice(0, prefix), removed: before.slice(prefix, before.length - suffix),
+                added: after.slice(prefix, after.length - suffix), suffix: suffix ? before.slice(-suffix) : "" };
+            }).flatMap(change => Array.isArray(change) ? change : [change]) };
+        } else if (detail.name === "Write" && result && !result.failed && Array.isArray(result.changePreview?.removed) && Array.isArray(result.changePreview?.added)) {
+          const removed = result.changePreview.removed.slice(0, 2).filter(line => typeof line === "string");
+          const added = result.changePreview.added.slice(0, 2).filter(line => typeof line === "string");
+          operationDiff = { removed, added, changes: [
+            ...removed.map(line => ({ prefix: "", removed: line, added: "", suffix: "" })),
+            ...added.map(line => ({ prefix: "", removed: "", added: line, suffix: "" }))
+          ] };
+        } else {
+          let answer = result?.text || "";
+          let data = answer;
+          for (let depth = 0; depth < 4 && typeof data === "string"; depth++) {
+            try { data = JSON.parse(data); } catch { break; }
+          }
+          if (detail.name === "Read" && !result?.failed) data = result?.text || "";
+          if (data && typeof data === "object" && !Array.isArray(data)) {
+            if (detail.name === "Bash") {
+              const code = typeof data.code === "number" ? "Exit code: " + data.code : "";
+              const output = data.code !== 0 && data.stderr ? data.stderr : data.stdout || data.stderr;
+              answer = [code, data.output_truncated ? "Output truncated" : "", output].filter(Boolean).join(" · ");
+              if (!answer) answer = result.text;
+            } else answer = JSON.stringify(data);
+          } else if (typeof data === "string") answer = data;
+          answer = compact(answer);
+          operationPreview = answer ? "Result: " + answer.slice(0, 240) : result ? "Result recorded (empty)" : "Result not recorded";
+        }
+      }
+      const usagePreview = providerUsage(detail);
+      const measuredResult = event.kind === "tool" && detail ? resultOf(detail) : null;
+      const metrics = [];
+      if (Number.isSafeInteger(measuredResult?.resultBytes)) metrics.push("C: +" + (measuredResult.resultBytes / 1024).toFixed(1) + " KiB");
+      if (Number.isSafeInteger(measuredResult?.changeCounts?.added) && Number.isSafeInteger(measuredResult?.changeCounts?.removed)) {
+        const change = measuredResult.changeCounts;
+        metrics.push("Code: +" + change.added.toLocaleString() + " / −" + change.removed.toLocaleString() + " chars"
+          + (Number.isSafeInteger(change.addedBytes) && Number.isSafeInteger(change.removedBytes)
+            ? " · +" + change.addedBytes.toLocaleString() + " / −" + change.removedBytes.toLocaleString() + " B" : ""));
+      }
+      const requestSize = event.apiRequest ? null : event.contextSize || prompt.contextSize;
+      if (event.kind === "request" && Number.isSafeInteger(requestSize?.bytes)) metrics.push((event.apiRequest ? "API body C: " : "Prepared C: ") + requestSize.bytes.toLocaleString() + " B");
+      if (event.apiRequest && Number.isSafeInteger(event.requestSize?.bytes)) metrics.push("HTTP body: " + event.requestSize.bytes.toLocaleString() + " B");
+      return { kind: event.kind, title: String(title).replace(/\s+/g," ").slice(0,110), time: event.time || prompt.time || 0, order,
+        ...(usagePreview.length ? { usagePreview: usagePreview.slice(0, 4) } : {}), ...(metrics.length ? { metrics: metrics.join(" · ") } : {}),
+        ...(Number.isSafeInteger(measuredResult?.resultBytes) && measuredResult.resultBytes >= 0 ? { resultBytes: measuredResult.resultBytes } : {}),
+        ...(Number.isSafeInteger(measuredResult?.changeCounts?.added) && Number.isSafeInteger(measuredResult?.changeCounts?.removed)
+          ? { changeCounts: { added: measuredResult.changeCounts.added, removed: measuredResult.changeCounts.removed,
+            ...(Number.isSafeInteger(measuredResult.changeCounts.addedBytes) && Number.isSafeInteger(measuredResult.changeCounts.removedBytes)
+              ? { addedBytes: measuredResult.changeCounts.addedBytes, removedBytes: measuredResult.changeCounts.removedBytes } : {}) } } : {}),
+        ...(preview ? { preview } : {}), ...(toolCommand ? { toolCommand } : {}), ...(operationPreview ? { operationPreview } : {}), ...(operationDiff ? { operationDiff } : {}), detailIndex: event.detail, detailIndices: event.kind === "request" ? event.details : undefined,
+        skillName: detail?.routing?.skill || detail?.routing?.candidate, skillStatus: detail?.routing?.status,
+        skillProbability: detail?.routing?.probability,
+        ...(event.kind === "tool" && toolExplanation ? { explanation: String(toolExplanation).replace(/\s+/g," ").slice(0,160) } : {}),
+        noteEventIndex, notePreview,
+        fileName: String(detail?.input?.file_path || detail?.input?.path || "").split(/[\\/]/).pop(),
+        toolId: detail?.tool_id || "", state: detail?.type === "tool" && checks.includes(detail) ? stateOf(detail) : detail?.failed ? "failed" : "recorded" };
+    }).filter(Boolean);
+    const routing = details.findLast(d => d.routing?.contextReduction)?.routing;
+    const reduction = routing?.contextReduction || prompt.contextReduction;
+    const requestDetail = details.find(d => d.type === "Model request and context" && typeof d.historySource === "string");
+    let contextComposition = prompt.contextSize?.contextComposition || null;
+    if (!contextComposition && requestDetail) {
+      const source = requestDetail.historySource;
+      const marker = source.indexOf("Previous conversation (historical context,");
+      const start = marker < 0 ? -1 : source.indexOf("[",marker);
+      const escapedHistory = start < 0 ? null : source.slice(start).match(/^\[\\n[\s\S]*?\\n\](?=\\n\\n|\r?\n|$)/);
+      let end = -1, depth = 0, quoted = false, escaped = false;
+      for (let i=start; i>=0 && i<source.length; i++) {
+        const ch=source[i];
+        if (quoted) { if (escaped) escaped=false; else if (ch==="\\") escaped=true; else if (ch==='"') quoted=false; }
+        else if (ch==='"') quoted=true;
+        else if (ch==="[" || ch==="{") depth++;
+        else if (ch==="]" || ch==="}") { if (--depth===0) {end=i+1;break;} }
+      }
+      let historyText = start>=0 && end>start ? source.slice(start,end) : "";
+      if (escapedHistory) { historyText=JSON.parse('"'+escapedHistory[0]+'"'); end=start+escapedHistory[0].length; }
+      try {
+        if (marker >= 0 && !historyText) throw new Error("History unavailable");
+        const history = historyText ? JSON.parse(historyText) : [];
+        const bytes = value => new TextEncoder().encode(value).length;
+        const messages = history.map(({tool_history, ...message})=>message);
+        const calls = history.flatMap(message=>Array.isArray(message.tool_history)?message.tool_history:[]);
+        const toolBytes = calls.reduce((sum,call)=>sum+bytes(JSON.stringify(call.result ?? "")),0);
+        const messageBytes = bytes(JSON.stringify(messages)) + bytes(String(prompt.text || ""));
+        const instructions = details.find(d=>d.type==="VERTEX instructions")?.text || "";
+        let remainder = historyText ? source.slice(0,marker) + source.slice(end) : source;
+        if (prompt.text && prompt.text !== "[not logged]") remainder = remainder.replace(String(prompt.text), "");
+        const systemBytes = bytes(instructions) + bytes(remainder);
+        const files = calls.filter(call=>call && call.result !== undefined && !call.omitted).map(call=>({name:call?.arguments?.object_name || call?.arguments?.file_path || call?.tool || "Tool result",bytes:bytes(JSON.stringify(call.result))})).filter(file=>file.bytes>2);
+        contextComposition = {systemBytes, messageBytes, toolBytes, files, sanitized:true};
+      } catch { /* Unparseable historical requests have no reliable breakdown. */ }
+    }
+    if (contextComposition) {
+      // Omitted history calls carry no result and were not sent; they are not files.
+      const historyFiles = (contextComposition.files || []).filter(file => !(file.bytes <= 2 && file.tool && file.name === file.tool && !file.path && !file.object_name));
+      // Results read during this prompt's own rounds are resent in every later round: the last round carries all of them.
+      const roundFiles = details.filter(d => d?.type === "tool" && d.tool_id).map(d => {
+        const result = resultOf(d), input = d.input || {};
+        if (!Number.isSafeInteger(result?.resultBytes) || result.resultBytes <= 0) return null;
+        const path = input.file_path || input.path || "";
+        return { name: input.object_name || path || d.name || "Tool result", bytes: result.resultBytes, tool: String(d.name || ""), current: true, tool_id: String(d.tool_id),
+          ...(input.object_name ? { object_name: String(input.object_name) } : {}), ...(input.object_type ? { object_type: String(input.object_type) } : {}),
+          ...(path ? { path: String(path) } : {}) };
+      }).filter(Boolean);
+      const historyBytes = historyFiles.reduce((sum, file) => sum + file.bytes, 0), roundBytes = roundFiles.reduce((sum, file) => sum + file.bytes, 0);
+      contextComposition = { ...contextComposition, files: historyFiles.concat(roundFiles), toolBytes: historyBytes + roundBytes,
+        ...(roundFiles.length ? { roundBytes } : {}) };
+    }
     return {
-      jev: jev.map(d => ({ label: d.type, ...(d.section ? { section: d.section } : {}),
+      timing: timeBreakdown(prompt),
+      contextComposition,
+      screenshots: (prompt.screenshots || []).map((shot, index) => ({ title: "Screenshot " + (index + 1), preview: String(shot.description || "Image attachment").replace(/\s+/g, " ").slice(0, 110), ...(typeof shot.file === "string" && shot.file ? {file:shot.file} : {}) })),
+      contextReduction: reduction ? { skill: routing?.skill || null, estimatedSavedTokens: reduction.estimatedSavedTokens, estimatedTopicSavedTokens: reduction.estimatedTopicSavedTokens,
+        estimatedDuplicateSavedTokens: reduction.estimatedDuplicateSavedTokens, beforeCharacters: reduction.beforeCharacters,
+        topicAfterCharacters: reduction.topicAfterCharacters, afterCharacters: reduction.afterCharacters, skillCharacters: reduction.skillCharacters,
+        currentPromptCharacters: reduction.currentPromptCharacters, method: reduction.method, reconstructed: Boolean(reduction.reconstructed),
+        blocks: (reduction.blocks || []).map(block => ({ index: block.index, role: block.role, sourcePromptNumber: block.sourcePromptNumber,
+          topicId: block.topicId, topic: String(block.topic || "").slice(0, 80),
+          included: Boolean(block.included), reason:block.reason, preferredPromptNumber:block.preferredPromptNumber,
+          estimatedTokens: block.estimatedTokens, preview: String(block.preview || "").slice(0, 100) })) } : null,
+      jev: jev.map(d => ({ label: firstAutomaticTopic(d.routing) ? "First topic created automatically · Jev not called" : d.type, time: eventTime(d.detailIndex),
+        detail: /^Recovery: started$/i.test(d.type) ? "Automatic retry started"
+          : /^Recovery: finished$/i.test(d.type) ? "Automatic retry completed"
+          : /^Recovery: awaiting user$/i.test(d.type) ? "Waiting for user continuation"
+          : d.verification?.status ? String(d.verification.status).toUpperCase()
+          : firstAutomaticTopic(d.routing) ? "No previous messages to compare" : /Topic routing/i.test(d.type) ? (d.routing?.status === "fallback" ? "Routing fallback" : "Topic selected by Jev") : "Recorded operation",
+        ...(d.section || firstAutomaticTopic(d.routing) ? { section: d.section || d.type } : {}),
         ...(d.verification?.status ? { state: d.verification.status } : {}) })),
-      models: models.length, cliTurns: models.filter(t => t.usageScope === "cli_turn").length, stepItems,
+      models: models.length, cliTurns: models.filter(t => t.usageScope === "cli_turn").length, stepItems, eventItems,
+      answerPreview: prompt.operation === "Screenshot recognition" ? recognitionText(answerText).replace(/\s+/g, " ").slice(0, 130) : "",
+      jevOutcome: /Jev/i.test(prompt.operation || "") && choice ? (probability ? "P " + probability + " · " : "")
+        + (confidence ? "C " + confidence + " · " : "") + choice : "",
       tools: calls.filter(d => !checks.includes(d) && !reviews.includes(d)).length,
       checks: checks.map(d => ({ id: d.tool_id, label: d.name, state: stateOf(d) })),
       reviews: reviews.map(d => ({ id: d.tool_id, label: "Review", state: "recorded" })),
@@ -1603,20 +2642,115 @@ var require=__vertexRequire;
 
   function stages(prompt) {
     const flow = prompt.flow || summary(prompt);
-    const finalCheck = flow.checks[flow.checks.length - 1];
-    const decisions = flow.jev.map(item => ({ kind: /Orchestrator|Recovery:/i.test(item.label) ? "vertex" : "jev", present: true, title: item.label, label: item.label, section: item.section || item.label, state: item.state || "recorded" }));
-    const afterModel = item => /verification|Recovery:/i.test(item.title);
+    const decisions = flow.jev.map(item => ({ kind: /Orchestrator|Recovery:|First topic created automatically/i.test(item.label) ? "vertex" : "jev", present: true, title: item.label, label: item.detail || "", section: item.section || item.label, state: item.state || "recorded", time: item.time || prompt.time || 0 }));
     const recordedSteps = (flow.stepItems || []).map((item, index) => ({ kind: item.kind, present: true,
-      title: item.label, label: item.label, section: "Steps", state: "recorded", stepIndex: index, parentCall: item.parentCall || null }));
+      title: item.label, label: item.detail || "", section: "Steps (chronological)", state: "recorded", stepIndex: index, time: item.time || prompt.time || 0 }));
     return [
-      { kind: "prompt", present: true, title: "Prompt", label: String(prompt.text || "(prompt text not logged)").replace(/\s+/g, " ").slice(0, 110), section: "User", state: "recorded" },
-      ...decisions.filter(item => !afterModel(item)),
-      ...(recordedSteps.length ? recordedSteps : [{ kind: "model", present: flow.models > 0 || flow.tools > 0, title: "LLM steps", label: (flow.cliTurns ? flow.cliTurns + " Codex turn(s) · internal calls unknown" : flow.models + " model call(s)") + " · " + flow.tools + " tools", section: "Steps", state: "recorded" }]),
-      ...decisions.filter(afterModel),
-      { kind: "checks", present: flow.checks.length > 0, title: "Checks", label: finalCheck ? (finalCheck.state === "unknown" ? "Result not logged" : finalCheck.state.toUpperCase()) + " · " + flow.checks.length + " run(s)" : "", section: "Steps", state: finalCheck?.state || "unknown" },
-      { kind: "answer", present: flow.failed || flow.answer, title: "Answer", label: flow.failed ? "Request failed" : "Model answer", section: "Model answer", state: flow.failed ? "failed" : "recorded" },
-      { kind: "review", present: flow.reviews.length > 0, title: "Review", label: flow.reviews.length + " recorded decision(s)", section: "Steps", state: "recorded" }
+      { kind: "prompt", present: true, title: "Prompt", label: String(prompt.text || "(prompt text not logged)").replace(/\s+/g, " ").slice(0, 110), section: "User", state: "recorded", time: prompt.time || 0 },
+      ...decisions,
+      ...recordedSteps,
+      { kind: "answer", present: flow.failed || flow.answer, title: "Answer", label: flow.failed ? "Request failed" : "Model answer", section: "Model answer", state: flow.failed ? "failed" : "recorded", time: prompt.end || prompt.time || 0 }
     ].filter(node => node.present);
+  }
+
+  function contextStages(prompt, requestNumber) {
+    const reduction = prompt.flow?.contextReduction;
+    if (!reduction) return [{ kind: "prompt", title: "Context unavailable", label: "This request has no recorded context selection. Older logs cannot show excluded blocks.", state: "unknown" }];
+    if (reduction.skill) {
+      const before = Number(reduction.beforeCharacters || 0), after = Number(reduction.afterCharacters || 0);
+      const excluded = before ? Math.max(0, Math.min(100, Math.round(100 * (before - after) / before))) : 0;
+      return [{ kind: "prompt", title: "Skill matched · " + reduction.skill,
+        label: excluded + "% of previous conversation excluded", state: "recorded" }];
+    }
+    const question = String(prompt.text || ""), loggedQuestion = question && question !== "[not logged]";
+    const currentCharacters = Number.isFinite(reduction.currentPromptCharacters) ? reduction.currentPromptCharacters : loggedQuestion ? question.length : 0;
+    const current = { kind: "included", topicId: prompt.topic?.id || "", estimatedTokens: Math.ceil(currentCharacters / 4), title: (requestNumber ? "Prompt " + requestNumber + " · " : "") + "Included · current question",
+      label: "≈ " + Math.ceil(currentCharacters / 4).toLocaleString() + " tokens · " + (loggedQuestion ? question.replace(/\s+/g," ").slice(0,100) : "Question text not logged"), state: "recorded" };
+    const blocks = (reduction.blocks || []).filter(block => block.included).map(block => ({ kind: "included", topicId: block.topicId, estimatedTokens: block.estimatedTokens,
+      title: (block.sourcePromptNumber ? "From prompt " + block.sourcePromptNumber + " · " : "") + "Included · " + block.role,
+      label: (block.topic ? block.topic + " · " : "") + "≈ " + Number(block.estimatedTokens || 0).toLocaleString() + " tokens · " + block.preview,
+      state: "recorded", preview: block.preview }));
+    const beforeCharacters = Number(reduction.beforeCharacters || 0) + currentCharacters, afterCharacters = Number(reduction.afterCharacters || 0) + currentCharacters;
+    const before = Math.ceil(beforeCharacters / 4), after = Math.ceil(afterCharacters / 4), includedPercent = beforeCharacters ? Math.min(100,Math.round(100 * afterCharacters / beforeCharacters)) : 100;
+    const numbered=[current,...blocks].map((block,index)=>({...block,title:(index+1)+". "+block.title}));
+    const included=numbered;
+    const section=(role,items)=>({kind:"section",sectionRole:role,title:(role==="included"?"Included":"Excluded")+" · "+items.length+(items.length===1?" block":" blocks"),
+      label:"≈ "+items.reduce((sum,item)=>sum+Number(item.estimatedTokens||0),0).toLocaleString()+" tokens",state:"recorded"});
+    return [{ kind: "prompt", title: "Conversation context", label: (reduction.reconstructed ? "Reconstructed · " : "") + includedPercent + "% included · ≈ " + after.toLocaleString() + " / " + before.toLocaleString() + " tokens · ≈ " + Number(reduction.estimatedSavedTokens || 0).toLocaleString() + " saved", state: "recorded" },
+      section("included",included),...included];
+  }
+
+  function contextStats(groups) {
+    let before=0,after=0,covered=0,reconstructed=0,duplicateSaved=0,topicSaved=0,skillSaved=0,unattributedSaved=0;
+    for(const group of groups){const prompt=group.prompt,reduction=prompt.flow?.contextReduction;if(!reduction)continue;
+      const logged=prompt.text && prompt.text!=="[not logged]"?String(prompt.text).length:0;
+      const current=Number.isFinite(reduction.currentPromptCharacters)?reduction.currentPromptCharacters:logged;
+      const requestBefore=Math.ceil((Number(reduction.beforeCharacters||0)+current)/4),
+        requestAfter=Math.ceil((Number(reduction.afterCharacters||0)+current)/4),requestSaved=Math.max(0,requestBefore-requestAfter);
+      before+=requestBefore;after+=requestAfter;
+      if(reduction.skill)skillSaved+=requestSaved;
+      else if(Number.isFinite(reduction.topicAfterCharacters)){
+        const requestTopicAfter=Math.ceil((reduction.topicAfterCharacters+current)/4);
+        topicSaved+=Math.max(0,requestBefore-requestTopicAfter);
+        duplicateSaved+=Math.max(0,requestTopicAfter-requestAfter);
+      }else if((reduction.blocks||[]).some(block=>block.reason==="duplicate"||block.reason==="relevance")){
+        const duplicate=Math.min(requestSaved,(reduction.blocks||[]).filter(block=>block.reason==="duplicate"||block.reason==="relevance").reduce((sum,block)=>sum+Number(block.estimatedTokens||0),0));
+        duplicateSaved+=duplicate;topicSaved+=requestSaved-duplicate;
+      }else if(reduction.reconstructed)unattributedSaved+=requestSaved;
+      else topicSaved+=requestSaved;
+      covered++;if(reduction.reconstructed)reconstructed++;
+    }
+    return {before,after,saved:Math.max(0,before-after),percent:before?Math.max(0,Math.round(100*(before-after)/before)):0,
+      duplicateSaved,topicSaved,skillSaved,unattributedSaved,covered,total:groups.length,reconstructed};
+  }
+
+  function chronologicalStages(prompt, children = []) {
+    const flow = prompt.flow || summary(prompt), events = flow.eventItems || [];
+    const operationName = value => String(value || "").replace(/ \(Jev\)/, " with Jev").replace(/^Skill match with Jev$/i,"Skill search").toLowerCase();
+    const duplicates = new Set(), paired = new Set(), results = new Map();
+    children.forEach(child => {
+      const match = events.map((event,index)=>({event,index})).filter(({event,index})=>event.kind === "detail" && !duplicates.has(index)
+        && operationName(event.title) === operationName(child.operation)).sort((a,b)=>Math.abs(a.event.time-child.time)-Math.abs(b.event.time-child.time))[0];
+      if (match) duplicates.add(match.index);
+    });
+    events.forEach(event=>{if(event.kind === "tool_result" && event.toolId)results.set(event.toolId,event);});
+    const userText=String(prompt.text||"Recorded user input").replace(/\s+/g," ").slice(0,180);
+    const screenshots=flow.screenshots||[];
+    const resultDetails = (prompt.details || []).filter(detail => detail.type === "tool result");
+    const measured = resultDetails.filter(detail => Number.isSafeInteger(detail.changeCounts?.added) && Number.isSafeInteger(detail.changeCounts?.removed));
+    const byteResults = resultDetails.filter(detail => Number.isSafeInteger(detail.resultBytes));
+    const totals = [];
+    if (byteResults.length) totals.push("Tool results: " + byteResults.reduce((n, d) => n + d.resultBytes, 0).toLocaleString() + " B (recorded)");
+    if (measured.length) {
+      const bytesMeasured = measured.filter(d => Number.isSafeInteger(d.changeCounts.addedBytes) && Number.isSafeInteger(d.changeCounts.removedBytes));
+      totals.push("Code: +" + measured.reduce((n, d) => n + d.changeCounts.added, 0).toLocaleString()
+        + " / −" + measured.reduce((n, d) => n + d.changeCounts.removed, 0).toLocaleString() + " chars (measured edits)"
+        + (bytesMeasured.length ? " · +" + bytesMeasured.reduce((n, d) => n + d.changeCounts.addedBytes, 0).toLocaleString()
+          + " / −" + bytesMeasured.reduce((n, d) => n + d.changeCounts.removedBytes, 0).toLocaleString() + " B (" + bytesMeasured.length + " measured edits)" : ""));
+    }
+    const metrics = totals.join(" · ");
+    const items = [{kind:"user",title:"User question",label:userText,preview:userText,metrics,time:prompt.time||0,order:0,state:"recorded"},
+      ...screenshots.map((shot,index)=>({kind:"screenshot",title:shot.title||"Screenshot "+(index+1),label:shot.preview||"Image attachment",
+        screenshot:shot,time:prompt.time||0,order:index+1,state:"recorded"}))];
+    events.forEach((event,index)=>{
+      if (duplicates.has(index) || event.kind === "tool_result" && paired.has(event.detailIndex)) return;
+      if (event.kind === "tool" && results.has(event.toolId)) paired.add(results.get(event.toolId).detailIndex);
+      items.push({...event,title:event.kind === "request" ? (modelName(prompt)) + " request with system prompt and tools" : event.title,
+        label:event.kind === "tool" ? event.operationPreview || "Open for details" : event.kind === "request"
+        ? [modelName(prompt),prompt.contextSize?.estimatedTokens ? "≈ "+Number(prompt.contextSize.estimatedTokens).toLocaleString()+" context tokens" : "Prepared context"].join(" · ")
+        : event.title === "Skill search" ? event.skillStatus === "skill"
+          ? "Matched " + (event.skillName || "project skill") + " · previous messages excluded"
+          : "No match" + (event.skillName ? " · " + event.skillName : "") + (Number.isFinite(event.skillProbability) ? " · " + Math.round(event.skillProbability*100) + "%" : "")
+        : event.kind === "model" || event.kind === "user_interjection" ? event.label
+        : event.title.startsWith("Orchestrator stopped") ? event.preview
+        : event.usagePreview?.length || event.title === "Response" && event.preview ? "" : "Recorded event"});
+    });
+    children.forEach((child,index)=>items.push({kind:/Jev/i.test(child.operation||"")?"jev":"vertex",title:child.operation === "Topic routing with Jev" ? "Choose topic · Jev" : child.operation === "Skill match with Jev" ? "Skill search" : child.operation||"Technical step",
+      label:child.flow?.jevOutcome || child.flow?.answerPreview || modelName(child),time:child.time||0,order:-1000+index,prompt:child,state:"recorded"}));
+    const openingRank=item=>item.kind==="user"?0:item.kind==="screenshot"?1:2;
+    items.sort((a,b)=>openingRank(a)-openingRank(b)||a.time-b.time||a.order-b.order);
+    let toolNumber = 0;
+    return items.map((item,index)=>({...item,stepNumber:index+1, ...(item.kind === "tool" ? { toolNumber: ++toolNumber } : {})}));
   }
 
   function groupPrompts(all) {
@@ -1638,26 +2772,146 @@ var require=__vertexRequire;
     return groups.sort((a, b) => (a.prompt.time || 0) - (b.prompt.time || 0));
   }
 
+  function codexStepRounds(timeline) {
+    let section = null;
+    return timeline.flatMap(node => {
+      if (["request", "user_interjection", "answer"].includes(node.kind) || node.title === "Response"
+        || /^Provider usage \(cli_run\)$|^Change verification (?:with Jev|\(Jev\))$/.test(node.title)) section = null;
+      if (node.kind === "note" || node.kind === "model") section = "model";
+      if (node.kind !== "tool") return [node];
+      if (/^(?:verification|review)$/i.test(node.title)) {
+        section = null;
+        return [node];
+      }
+      const editing = node.title === "Edit" || node.title === "VERTEX Edit retry";
+      const next = editing ? "edit" : "tools";
+      if (section === next || (!editing && section === "model")) return [node];
+      section = next;
+      return [{ kind: "model", title: editing ? "Edit group" : "Inferred model processing",
+        label: "Inferred from tool calls · response metadata not recorded", time: node.time,
+        detailIndices: [], noteEventIndices: [], inferredEdit: editing, inferredTools: !editing, state: "unknown" }, node];
+    });
+  }
+
+  function groupUsage(group,kind="model") {
+    const result = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, costReported: false, costMissing: false, costEstimated: false };
+    for (const item of [group.prompt,...(group.children || [])].filter(Boolean)) {
+      if ((item.costKind === "jev" ? "jev" : "model") !== kind) continue;
+      const usage = item.usage || {};
+      for (const key of ["input","output","cacheRead","cacheWrite"]) result[key] += Number(usage[key] || 0);
+      const used = ["input","output","cacheRead","cacheWrite"].some(key => Number(usage[key] || 0) > 0);
+      if (Number.isFinite(usage.cost)) { result.cost += usage.cost; result.costReported = true; result.costEstimated ||= Boolean(usage.costEstimated); }
+      else if (used || Number(usage.costMissing || 0) > 0) result.costMissing = true;
+    }
+    return result;
+  }
+
+  function usageLines(usage) {
+    const total = usage.input + usage.cacheRead + usage.cacheWrite;
+    const tokens = "Spent " + total.toLocaleString() + " in (" + usage.input.toLocaleString() + " new, "
+      + usage.cacheRead.toLocaleString() + " cache read) · " + usage.output.toLocaleString() + " out";
+    const money = !usage.costReported ? "Cost not reported" : (usage.costEstimated ? "Estimated" : "Reported")
+      + " cost " + (usage.costEstimated ? "≈ " : "") + "$" + usage.cost.toFixed(6)
+      + (usage.costMissing ? " · partial; total unavailable" : "");
+    return [tokens, money];
+  }
+
   function mount(rootElement, session, options) {
     const doc = rootElement.ownerDocument, win = doc.defaultView;
     const make = (tag, cls, text) => { const node = doc.createElement(tag); node.className = cls || ""; if (text !== undefined) node.textContent = text; return node; };
     const shell = make("div", "log-flow"), toolbar = make("div", "list-tools");
+    const mode = make("span", "vertex-segment-toggle"); mode.setAttribute("role", "group"); mode.setAttribute("aria-label", "Flow content");
+    const stepButton = make("button", "active", "Step"), stepsButton = make("button", "", "Timeline"), contextButton = make("button", "", "Context");
+    stepButton.type = stepsButton.type = contextButton.type = "button"; stepButton.setAttribute("aria-pressed", "true"); stepsButton.setAttribute("aria-pressed", "false"); contextButton.setAttribute("aria-pressed", "false");
+    mode.append(stepButton, stepsButton, contextButton); toolbar.appendChild(mode);
+    const topicFilter = make("select", "flow-topic-select"); topicFilter.setAttribute("aria-label", "Filter prompts by topic"); topicFilter.title = "Show prompts from one topic";
+    toolbar.appendChild(topicFilter);
+    const stepSelect = make("select", "flow-step-select"); stepSelect.setAttribute("aria-label", "Choose prompt step"); stepSelect.title = "Choose a prompt to inspect";
+    topicFilter.after(stepSelect);
     const previous = make("button", "", "←"), next = make("button", "", "→"), range = make("span", "muted");
     previous.title = "Previous prompts"; next.title = "Next prompts";
-    const fit = make("button", "", "Fit"), zoomOut = make("button", "", "−"), zoomIn = make("button", "", "+");
+    const fit = make("button", "", "Fit"), zoomOut = make("button", "", "−"), zoomIn = make("button", "", "+"), zoomLabel = make("span", "muted flow-zoom", "100%");
     fit.title = "Fit prompts to the viewport"; zoomOut.title = "Zoom out"; zoomIn.title = "Zoom in";
-    [previous, next, range, zoomOut, zoomIn, fit].forEach(node => { node.type = "button"; toolbar.appendChild(node); });
+    [previous, next, range, zoomOut, zoomLabel, zoomIn, fit].forEach(node => { if (node.tagName === "BUTTON") node.type = "button"; toolbar.appendChild(node); });
     shell.appendChild(toolbar);
-    const hint = make("div", "muted flow-hint", "Top → bottom: recorded stages. Left → right: prompts. Click a block for details. Actual tool/model order is in Steps.");
+    const hint = make("div", "muted flow-hint", "Top → bottom: recorded stages. Left → right: prompts. Click a block to open its details. Ctrl + wheel zooms at the pointer.");
     shell.appendChild(hint);
+    const stats = make("div", "flow-stats"); stats.hidden = true; shell.appendChild(stats);
     const stage = make("div", "flow-stage"), viewport = make("div", "flow-viewport"), world = make("div", "flow-world");
     viewport.tabIndex = 0; viewport.setAttribute("aria-label", "Conversation flow; scroll horizontally for prompts");
     const space = make("div", "flow-space"); space.appendChild(world); viewport.appendChild(space); stage.appendChild(viewport); shell.appendChild(stage);
-    const inspector = make("div", "flow-inspector"); inspector.setAttribute("aria-live", "polite"); shell.appendChild(inspector);
+    const dialog = make("dialog", "flow-dialog"), dialogHead = make("div", "flow-dialog-head"), dialogTitle = make("strong"), close = make("button", "", "Close");
+    const inspector = make("div", "flow-inspector"); inspector.setAttribute("aria-live", "polite");
+    close.type = "button"; close.onclick = () => dialog.close();
+    dialogHead.append(dialogTitle, close); dialog.append(dialogHead, inspector); shell.appendChild(dialog);
     rootElement.appendChild(shell);
-    let renderer = null, scene = null, camera = null, geometry = null, frame = 0, disposed = false, page = 0, zoom = 1, selectedKey = "";
-    const pageSize = 12, prompts = groupPrompts(session.prompts || []), meshes = [], nodes = [];
-    const colors = { prompt: "--vscode-charts-green", answer: "--vscode-charts-green", model: "--vscode-charts-blue", tool: "--vscode-charts-orange", steps: "--vscode-charts-orange", jev: "--vscode-charts-purple", vertex: "--vscode-charts-red", checks: "--vscode-charts-yellow", review: "--vscode-charts-purple" };
+    let renderer = null, scene = null, camera = null, geometry = null, frame = 0, disposed = false, page = 0, zoom = 1, selectedKey = "", view = "steps";
+    const revealTimers = new Set();
+    const followRight = options?.followRight === true;
+    let followedWidth = null, followedItemCount = Number.isInteger(options?.state?.followedItemCount) ? options.state.followedItemCount : null;
+    const pageSize = 48, prompts = groupPrompts(session.prompts || []), meshes = [], nodes = [];
+    let selectedPrompt = Math.max(0, prompts.length - 1);
+    const state = options?.state || {};
+    followedWidth = Number.isFinite(state.followedWidth) ? state.followedWidth : null;
+    let followPaused=state.followPaused===true,lastScrollLeft=Number(state.scrollLeft)||0;
+    selectedPrompt = Math.max(0, Math.min(Number.isInteger(state.selectedPrompt) ? state.selectedPrompt : selectedPrompt, Math.max(0, prompts.length - 1)));
+    const requestedPrompt = options?.promptKey ? prompts.findIndex(group => group.prompt.key === options.promptKey) : -1;
+    if (requestedPrompt >= 0) {
+      selectedPrompt = requestedPrompt;
+      Object.assign(state, { view: "step", page: 0, scrollLeft: 0, scrollTop: 0 });
+    }
+    let selectedTopic = typeof state.topicFilter === "string" ? state.topicFilter : "all";
+    const topicOptions = new Map();
+    let hasUntagged = false;
+    prompts.forEach(group => {
+      const topic = group.prompt.topic;
+      if (!topic?.id) { hasUntagged = true; return; }
+      if (!topicOptions.has(topic.id)) topicOptions.set(topic.id, topic.label || "");
+    });
+    const fillFilters = () => {
+      topicFilter.replaceChildren();
+      const all = make("option", "", "All topics"); all.value = "all"; topicFilter.appendChild(all);
+      if (hasUntagged) { const unassigned = make("option", "", "Without a topic"); unassigned.value = "unassigned"; topicFilter.appendChild(unassigned); }
+      [...topicOptions.entries()].sort((a,b)=>a[0].localeCompare(b[0])).forEach(([id,label])=>{
+        const number=Number(id.slice(6))||id, option=make("option","", "T"+number+(label?" · "+label:""));option.value=id;topicFilter.appendChild(option);
+      });
+      if (![...topicFilter.options].some(option=>option.value===selectedTopic)) selectedTopic="all";
+      topicFilter.value=selectedTopic;
+      const visible=prompts.map((group,index)=>({group,index})).filter(({group})=>selectedTopic==="all"||(selectedTopic==="unassigned" ? !group.prompt.topic?.id : group.prompt.topic?.id===selectedTopic));
+      stepSelect.replaceChildren();
+      visible.forEach(({group,index})=>{
+        const prompt=group.prompt,question=String(prompt.text||prompt.operation||"Question not logged").replace(/\s+/g," ").slice(0,72);
+        const option=make("option","","Prompt "+(index+1)+(prompt.topic?.id?" · T"+(Number(prompt.topic.id.slice(6))||""):"")+" · "+question);
+        option.value=String(index);stepSelect.appendChild(option);
+      });
+      if(visible.length&&!visible.some(item=>item.index===selectedPrompt))selectedPrompt=visible[0].index;
+      stepSelect.value=String(selectedPrompt);stepSelect.hidden=true;
+      return visible;
+    };
+    let visiblePrompts=fillFilters();
+    const syncSelectorColors=()=>{
+      const rgb=win.getComputedStyle(doc.body).backgroundColor.match(/[\d.]+/g)||[0,0,0];
+      const luminance=(Number(rgb[0])*299+Number(rgb[1])*587+Number(rgb[2])*114)/1000;
+      [topicFilter,stepSelect].forEach(select=>{select.style.colorScheme=luminance<128?"dark":"light";});
+    };
+    syncSelectorColors();
+    page = Math.max(0, Math.min(state.page || 0, Math.ceil(visiblePrompts.length / pageSize) - 1));
+    zoom = state.zoom || 1;
+    const totals = contextStats(prompts);
+    if(totals.covered){
+      const headline=make("div","flow-stats-head");
+      headline.append(make("strong","flow-stats-saving","≈ "+totals.saved.toLocaleString()+" history tokens omitted"),
+        make("span","flow-stats-percent",totals.percent+"% less prior conversation history"));
+      const comparison=make("div","flow-stats-comparison","Full history ≈ "+totals.before.toLocaleString()+" → selected history ≈ "+totals.after.toLocaleString()+" tokens · "+totals.covered+"/"+totals.total+" requests measured"+(totals.reconstructed?" · "+totals.reconstructed+" reconstructed":""));
+      const reasons=make("div","flow-stats-reasons","Context optimization ≈ "+totals.duplicateSaved.toLocaleString()+" saved · Topic selection ≈ "+totals.topicSaved.toLocaleString()+" saved"+
+        (totals.skillSaved?" · Skill match ≈ "+totals.skillSaved.toLocaleString()+" saved":"")+
+        (totals.unattributedSaved?" · Older reconstructed logs ≈ "+totals.unattributedSaved.toLocaleString()+" (reason unavailable)":""));
+      const bar=make("div","flow-comparison-bar");bar.setAttribute("aria-label",totals.percent+" percent of full conversation context excluded");
+      const sent=make("span","flow-bar-included");sent.style.width=(100-totals.percent)+"%";
+      const excluded=make("span","flow-bar-excluded");excluded.style.width=totals.percent+"%";
+      bar.append(sent,excluded);stats.append(headline,comparison,reasons,bar);
+    }else stats.textContent="No recorded context selections in this conversation";
+    const colors = { prompt: "--vscode-charts-blue", user: "--vscode-charts-blue", request: "--vscode-charts-blue", included: "--vscode-charts-green", answer: "--vscode-charts-green", model: "--vscode-charts-green", note: "--vscode-charts-purple", tool: "--vscode-charts-orange", steps: "--vscode-charts-orange", jev: "--vscode-charts-purple", excluded: "--vscode-charts-red", vertex: "--vscode-charts-red", checks: "--vscode-charts-yellow", review: "--vscode-charts-purple" };
     function color(variable, fallback) {
       const probe = make("span"); probe.style.color = "var(" + variable + ",var(" + (fallback || "--vscode-editor-foreground") + "))"; shell.appendChild(probe);
       const value = win.getComputedStyle(probe).color; probe.remove(); return value;
@@ -1686,69 +2940,765 @@ var require=__vertexRequire;
     function choose(prompt, node, button) {
       selectedKey = String(prompt.key || prompt.time) + ":" + node.kind + ":" + node.title;
       world.querySelectorAll(".flow-node").forEach(item => item.classList.toggle("selected", item === button));
-      inspector.replaceChildren(make("strong", "", node.title + " · " + String(prompt.text || "").slice(0, 100)));
+      dialogTitle.textContent = node.title + " · " + String(prompt.text || "").slice(0, 100);
+      inspector.replaceChildren();
+      if (!dialog.open) dialog.showModal();
       options.details(prompt, node, inspector);
     }
+    // Context blocks name the prompt they come from by its ordinal among user messages; verify with the recorded preview.
+    function sourcePromptOf(row, block) {
+      const n = Number(block?.sourcePromptNumber) || 0, flat = value => String(value || "").replace(/\s+/g, " ").trim();
+      const userBlock = block?.role === "user" ? block : (row.reduction?.blocks || []).find(b => b.role === "user" && Number(b.sourcePromptNumber) === n);
+      const probe = flat(userBlock?.preview).slice(0, 40);
+      const matches = group => group && (!probe || flat(group.prompt.text).startsWith(probe) || flat(group.prompt.text).includes(probe));
+      if (n && matches(prompts[n - 1])) return prompts[n - 1].prompt;
+      if (probe) { const hit = prompts.find(matches); if (hit) return hit.prompt; }
+      return null;
+    }
+    let viewportRestored = false;
     function layout() {
+      const scrollLeft = viewportRestored ? viewport.scrollLeft : Number(state.scrollLeft) || 0;
+      const scrollTop = viewportRestored ? viewport.scrollTop : Number(state.scrollTop) || 0;
+      revealTimers.forEach(timer => win.clearTimeout(timer)); revealTimers.clear();
       release(); world.replaceChildren(); nodes.length = 0;
-      const shown = prompts.slice(page * pageSize, (page + 1) * pageSize), width = Math.max(1, shown.length) * 280 + 24;
-      const blocks = shown.map(group => {
+      visiblePrompts=prompts.map((group,index)=>({group,index})).filter(({group})=>selectedTopic==="all"||(selectedTopic==="unassigned" ? !group.prompt.topic?.id : group.prompt.topic?.id===selectedTopic));
+      if(view==="step"&&visiblePrompts.length&&!visiblePrompts.some(item=>item.index===selectedPrompt))selectedPrompt=visiblePrompts[0].index;
+      const shownEntries = view === "step" ? visiblePrompts.filter(item=>item.index===selectedPrompt) : view === "context" ? visiblePrompts : visiblePrompts.slice(page * pageSize, (page + 1) * pageSize);
+      const shown = shownEntries.map(item=>item.group);
+      const blocks = shown.map((group, index) => {
         const prompt = group.prompt;
-        const technical = item => ({ kind: /Jev/i.test(item.operation || "") ? "jev" : /Orchestrator|Recovery/i.test(item.operation || "") ? "vertex" : "tool", title: item.operation || "Technical step", label: String(item.model || item.provider || ""), section: "User", state: "recorded", prompt: item });
-        const main = stages(prompt).filter(node => !(node.title === "Topic routing (Jev)" && group.children.some(item => item.operation === "Topic routing with Jev")));
-        const recognition = group.children.filter(item => item.operation === "Screenshot recognition").map(technical);
-        const routing = group.children.filter(item => item.operation === "Topic routing with Jev" || item.operation === "Topic tagging with Jev" || item.operation === "Orchestrator tool selection").map(technical);
-        const verification = group.children.filter(item => /verification/i.test(item.operation || "")).map(technical);
-        const other = group.children.filter(item => !recognition.some(node => node.prompt === item) && !routing.some(node => node.prompt === item) && !verification.some(node => node.prompt === item)).map(technical);
-        const steps = main.findIndex(node => node.kind === "model" || node.kind === "tool" || node.kind === "steps"), answer = main.findIndex(node => node.kind === "answer");
-        const withRouting = main.slice(0, steps < 0 ? Math.max(1, answer) : steps).concat(routing, main.slice(steps < 0 ? Math.max(1, answer) : steps));
-        const answerAt = withRouting.findIndex(node => node.kind === "answer");
-        return withRouting.slice(0, 1).concat(recognition, withRouting.slice(1, answerAt < 0 ? withRouting.length : answerAt), verification,
-          withRouting.slice(answerAt < 0 ? withRouting.length : answerAt), other);
+        if (view === "context") return contextStages(prompt, shownEntries[index].index + 1);
+        const technical = item => ({ kind: /Jev/i.test(item.operation || "") ? "jev" : /Orchestrator|Recovery/i.test(item.operation || "") ? "vertex" : "tool", title: item.operation || "Technical step",
+          label: item.flow?.jevOutcome || (item.operation === "Screenshot recognition" ? item.flow?.answerPreview : "") || modelName(item),
+          section: "User", state: "recorded", prompt: item, time: item.time || 0 });
+        const normalize = value => String(value || "").replace(/ \(Jev\)/, " with Jev").toLowerCase();
+        if (view === "step" || prompt.flow?.eventItems?.length) {
+          const timeline = chronologicalStages(prompt,group.children);
+          if (view === "step") {
+            const flow = prompt.flow || summary(prompt), lastAnswer = (prompt.details || []).filter(detail => detail.type === "answer" && detail.text).pop();
+            // CLI logs can start with tools and only record Thinking later; no response
+            // metadata identifies that initial model turn. Keep those calls together,
+            // without inventing a separate model turn for each tool.
+            const firstRound = timeline.findIndex(node => node.kind === "note" || node.kind === "model");
+            const firstTool = timeline.findIndex(node => node.kind === "tool" && !/^(?:verification|review)$/i.test(node.title || ""));
+            if (prompt.provider !== "codex" && firstTool >= 0 && firstRound >= 0 && firstTool < firstRound && timeline[firstRound].kind === "note") {
+              timeline.splice(firstTool, 0, { kind: "model", title: "Inferred model processing",
+                label: "Inferred from tool calls · response metadata not recorded", time: timeline[firstTool].time,
+                detailIndices: [], noteEventIndices: [], state: "unknown" });
+            }
+            const answerPreview = lastAnswer?.text || flow.answerPreview;
+            if (answerPreview && !timeline.some(node => node.detailIndex === (prompt.details || []).lastIndexOf(lastAnswer) || node.title === "Response")) timeline.push({ kind: "answer", title: prompt.operation === "Screenshot recognition" ? "Image recognition result" : "LLM response",
+              label: (prompt.operation === "Screenshot recognition" ? recognitionText(answerPreview) : String(answerPreview)).replace(/\s+/g," ").slice(0,180), ...(lastAnswer ? { detailIndex: (prompt.details || []).lastIndexOf(lastAnswer) } : {}),
+              time: prompt.end || prompt.time || 0, order: Number.MAX_SAFE_INTEGER, state: prompt.failed ? "failed" : "recorded" });
+            return prompt.provider === "codex" ? codexStepRounds(timeline) : timeline;
+          }
+          return timeline;
+        }
+        const main = stages(prompt).filter(node => node.kind === "prompt" || !group.children.some(item => normalize(item.operation) === normalize(node.title)));
+        return main.concat(group.children.map(technical)).sort((a, b) => a.time - b.time);
       });
-      const height = Math.max(672, ...blocks.map(items => 88 + items.length * 92));
+      const stepNodes = blocks[0] || [];
+      const hiddenRoundRows = new Set(), noteRounds = [], noteRunByRow = new Map(), modelRunByRow = new Map(), detailRounds = new Map();
+      const stepRuns = [], roundSources = [], thinkingParagraphs = new Map(), preparationRows = new Set(), leadingRoundToolRows = new Set();
+      if (view === "step") {
+        const requestRow = stepNodes.findIndex(node => node.kind === "request");
+        const firstRoundRow = stepNodes.findIndex(node => node.kind === "model" || node.kind === "note" || node.kind === "tool");
+        const preparationEnd = requestRow >= 0 ? requestRow : firstRoundRow >= 0 ? firstRoundRow - 1 : stepNodes.length - 1;
+        const preparationStart = stepNodes.slice(0, preparationEnd + 1).findIndex(node =>
+          node.kind === "jev" || node.kind === "vertex" || /^(?:Jev decision|Topic routing|Skill search|Screenshot recognition)/i.test(node.title || ""));
+        if (preparationStart >= 0) {
+          for (let row = preparationStart; row <= preparationEnd; row++) preparationRows.add(row);
+          stepRuns.push({ side: "VERTEX", isModel: false, vertexRound: 0, startRow: preparationStart, rows: [...preparationRows] });
+        }
+        stepNodes.forEach((node, index) => {
+          if (node.kind === "note") {
+            const run = { side: modelName(node.prompt || prompts[selectedPrompt]?.prompt || {}), isModel: true,
+              noteEventIndex: node.noteEventIndex, startRow: index, rows: [index] };
+            roundSources.push({ row: index, run });
+            noteRounds.push({ row: index, eventOrder: node.order, run });
+            noteRunByRow.set(index, run);
+          }
+        });
+        if (noteRounds.length && !stepNodes.slice(0, noteRounds[0].row).some(node => node.kind === "model")) {
+          const first = noteRounds[0];
+          let boundary = -1;
+          for (let row = first.row - 1; row >= 0; row--) {
+            if (stepNodes[row].kind === "request" || stepNodes[row].kind === "user_interjection") { boundary = row; break; }
+          }
+          for (let row = boundary + 1; row < first.row; row++) {
+            if (stepNodes[row].kind !== "tool" || preparationRows.has(row)) continue;
+            first.run.startRow = Math.min(first.run.startRow, row);
+            first.run.rows.push(row);
+            leadingRoundToolRows.add(row);
+            detailRounds.set(stepNodes[row].detailIndex, first.run);
+          }
+        }
+        stepNodes.forEach((node, index) => {
+          if (node.kind !== "model") return;
+          const relatedRounds = noteRounds.filter(note => (node.noteEventIndices || []).includes(note.eventOrder)).map(note => note.run);
+          if (relatedRounds.length) {
+            // Only notes linked to this response can replace its visible processing card.
+            // A previous Thinking is not a fallback for later metadata-only/tool rounds.
+            hiddenRoundRows.add(index);
+            const run = relatedRounds[relatedRounds.length - 1];
+            modelRunByRow.set(index, run);
+            (node.detailIndices || []).forEach(detailIndex => detailRounds.set(detailIndex, run));
+          } else {
+            const run = { side: modelName(node.prompt || prompts[selectedPrompt]?.prompt || {}), isModel: true,
+              startRow: index, rows: [index] };
+            modelRunByRow.set(index, run);
+            roundSources.push({ row: index, run });
+            (node.detailIndices || []).forEach(detailIndex => detailRounds.set(detailIndex, run));
+          }
+          // Some providers log response metadata only after their tool calls complete.
+          // Attach first-round tools from this request to that round card so they render below it.
+          if (!relatedRounds.length && !stepNodes.slice(0, index).some(item => item.kind === "model" || item.kind === "note")) {
+            let requestBoundary = -1;
+            for (let row = index - 1; row >= 0; row--) {
+              if (stepNodes[row].kind === "request" || stepNodes[row].kind === "user_interjection") { requestBoundary = row; break; }
+            }
+            const precedingTools = [];
+            for (let row = requestBoundary + 1; row < index; row++) {
+              if (stepNodes[row].kind === "tool" && !preparationRows.has(row)) precedingTools.push(row);
+            }
+            if (precedingTools.length) {
+              const run = modelRunByRow.get(index);
+              run.startRow = precedingTools[0];
+              run.rows.push(...precedingTools);
+              precedingTools.forEach(row => leadingRoundToolRows.add(row));
+              precedingTools.forEach(row => detailRounds.set(stepNodes[row].detailIndex, run));
+            }
+          }
+        });
+        roundSources.sort((a, b) => a.row - b.row).forEach((source, index) => {
+          source.run.round = index;
+          stepRuns.push(source.run);
+        });
+        let activeThinkingRound = null, closingRun = null;
+        stepNodes.forEach((node, index) => {
+          if (preparationRows.has(index) || leadingRoundToolRows.has(index)) return;
+          const closingStage = /^Provider usage \(cli_run\)$/.test(node.title || "")
+            || node.kind === "tool" && /^verification$/i.test(node.title || "")
+            || /^Change verification (?:with Jev|\(Jev\))$/i.test(node.title || "");
+          if (closingStage) {
+            if (!closingRun) {
+              closingRun = { side: "VERTEX", isModel: false, startRow: index, rows: [] };
+              stepRuns.push(closingRun);
+            }
+            closingRun.rows.push(index);
+            activeThinkingRound = null;
+            return;
+          }
+          closingRun = null;
+          if (node.kind === "tool") {
+            const operation = String(node.title || "");
+            if (/^review$/i.test(operation)) {
+              stepRuns.push({ side: "User", isModel: false, startRow: index, rows: [index] });
+              return;
+            }
+            const run = activeThinkingRound || detailRounds.get(node.detailIndex);
+            if (run) run.rows.push(index);
+            else stepRuns.push({ side: node.title || "Operation", isModel: false, startRow: index, rows: [index] });
+          } else if (node.kind === "note") {
+            activeThinkingRound = noteRunByRow.get(index) || null;
+          } else if (node.kind === "model") {
+            activeThinkingRound = modelRunByRow.get(index) || null;
+          } else if (node.kind === "request" || node.kind === "user_interjection") {
+            activeThinkingRound = null;
+            const isUser = node.kind === "user_interjection";
+            stepRuns.push({ side: isUser ? "User" : modelName(node.prompt || prompts[selectedPrompt]?.prompt || {}),
+              isModel: !isUser, startRow: index, rows: [index] });
+          } else if (node.kind === "answer" || node.title === "Response") {
+            const run = detailRounds.get(node.detailIndex) || activeThinkingRound;
+            if (run) run.rows.push(index);
+            else stepRuns.push({ side: modelName(node.prompt || prompts[selectedPrompt]?.prompt || {}),
+              isModel: true, startRow: index, rows: [index] });
+          } else if (node.kind !== "note") {
+            const isUser = node.kind === "user" || node.kind === "user_interjection" || node.kind === "screenshot";
+            const isModel = node.kind === "answer" || node.title === "Response";
+            const userRun = node.kind === "screenshot" && stepRuns.find(run =>
+              run.side === "User" && run.rows[run.rows.length - 1] === index - 1);
+            if (userRun) userRun.rows.push(index);
+            else stepRuns.push({ side: isUser ? "User" : isModel ? modelName(node.prompt || prompts[selectedPrompt]?.prompt || {}) : node.title || "Operation",
+              isModel, startRow: index, rows: [index] });
+          }
+        });
+        stepRuns.sort((a, b) => a.startRow - b.startRow);
+        // Cost belongs to the recorded model response, never to the CLI run aggregate.
+        for (const [row, run] of modelRunByRow) {
+          const model = stepNodes[row].model || {}, usage = model.usage || {};
+          const reported = model.usageScope !== "cli_turn" && Number.isFinite(usage.cost_usd) && usage.cost_usd >= 0;
+          const estimated = model.usageScope !== "cli_turn" && !reported && Number.isFinite(usage.estimated_cost_usd) && usage.estimated_cost_usd >= 0;
+          (run.costs ||= []).push(reported ? { value: usage.cost_usd, estimated: false }
+            : estimated ? { value: usage.estimated_cost_usd, estimated: true } : null);
+        }
+        for (let index = 0; index < stepRuns.length - 1;) {
+          const run = stepRuns[index], next = stepRuns[index + 1];
+          const row = run.rows[0], nextRow = next.rows[0];
+          if ((run.rows.length === 1 || next.rows.length === 1) && stepNodes[row]?.kind === "note"
+            && stepNodes[nextRow]?.kind === "note" && run.side === next.side
+            && stepNodes.slice(row + 1, nextRow).every(node => node.kind === "note")) {
+            const paragraphs = [...(thinkingParagraphs.get(row) || [stepNodes[row].preview]),
+              ...(thinkingParagraphs.get(nextRow) || [stepNodes[nextRow].preview])].filter(Boolean);
+            run.costs = [...(run.costs || []), ...(next.costs || [])];
+            thinkingParagraphs.set(row, paragraphs);
+            hiddenRoundRows.add(nextRow);
+            run.rows.push(...next.rows.slice(1));
+            stepRuns.splice(index + 1, 1);
+          } else index++;
+        }
+        let visibleRound = 1;
+        stepRuns.forEach(run => { if (run.round != null) run.round = visibleRound++; });
+        // This is a visual group, not evidence that the provider made a single request.
+        // Keep boundaries at every Thinking, response, non-Edit operation or other stage.
+        const editRun = run => {
+          const header = stepNodes[run.rows[0]];
+          return !!run.editRounds || run.round != null && header?.kind === "model" && header.state !== "unknown" && !(header.noteEventIndices || []).length
+            && !(header.detailIndices || []).some(index => shown[0]?.prompt.details?.[index]?.type === "answer")
+            && run.rows.length > 1 && run.rows.every((row, index) => row === run.rows[0] + index
+              && (index === 0 || stepNodes[row]?.kind === "tool" && stepNodes[row].title === "Edit"));
+        };
+        for (let index = 0; index < stepRuns.length - 1;) {
+          const run = stepRuns[index], next = stepRuns[index + 1];
+          if (!editRun(run) || !editRun(next) || run.side !== next.side
+            || next.rows[0] !== run.rows[run.rows.length - 1] + 1) { index++; continue; }
+          const header = stepNodes[run.rows[0]], nextHeader = stepNodes[next.rows[0]];
+          if (!run.editRounds) run.editRounds = [{ round: run.round, metadata: header.model }];
+          run.editRounds.push({ round: next.round, metadata: nextHeader.model });
+          run.costs = [...(run.costs || []), ...(next.costs || [])];
+          run.editDetailIndices = [...(run.editDetailIndices || header.detailIndices || []), ...(nextHeader.detailIndices || [])];
+          hiddenRoundRows.add(next.rows[0]);
+          run.rows.push(...next.rows.slice(1));
+          stepRuns.splice(index + 1, 1);
+        }
+        for (const run of stepRuns) {
+          if (!stepNodes[run.rows[0]]?.inferredEdit) continue;
+          run.editRounds = [{ round: run.round, inferred: true }];
+          run.editDetailIndices = run.rows.slice(1).map(row => stepNodes[row].detailIndex);
+        }
+      }
+      if (view === "step") for (const run of stepRuns) {
+        if (run.round == null) continue;
+        const details = shown[0]?.prompt.details || [];
+        const tools = run.rows.map(row => stepNodes[row]).filter(node => node?.kind === "tool");
+        // List reports deliberately omit details; numeric measurements travel on the tool node.
+        const result = node => node.resultBytes !== undefined || node.changeCounts ? node
+          : details.find(detail => detail.type === "tool result" && detail.tool_id && detail.tool_id === node.toolId);
+        const reads = tools, edits = tools.filter(node => node.title === "Edit" || node.title === "Write");
+        const parts = [], costs = run.costs || [], known = costs.filter(Boolean);
+        if (known.length) parts.push((known.some(cost => cost.estimated) ? "Cost ≈ $" : "Cost $")
+          + known.reduce((sum, cost) => sum + cost.value, 0).toLocaleString("en-US", { maximumFractionDigits: 8, useGrouping: false })
+          + (known.length < costs.length ? " (partial)" : ""));
+        if (reads.length) {
+          const measured = reads.map(result).filter(item => Number.isSafeInteger(item?.resultBytes) && item.resultBytes >= 0);
+          if (measured.length) parts.push("Results: " + (measured.reduce((sum, item) => sum + item.resultBytes, 0) / 1024).toFixed(1) + " KiB (" + measured.length + "/" + reads.length + ")");
+        }
+        if (edits.length) {
+          const measured = edits.map(result).filter(item => Number.isSafeInteger(item?.changeCounts?.added) && Number.isSafeInteger(item?.changeCounts?.removed));
+          const bytes = measured.filter(item => Number.isSafeInteger(item.changeCounts.addedBytes) && Number.isSafeInteger(item.changeCounts.removedBytes));
+          parts.push(measured.length ? "Code: +" + measured.reduce((sum, item) => sum + item.changeCounts.added, 0).toLocaleString()
+            + " / −" + measured.reduce((sum, item) => sum + item.changeCounts.removed, 0).toLocaleString() + " chars (" + measured.length + "/" + edits.length + ")"
+            + (bytes.length ? " · +" + bytes.reduce((sum, item) => sum + item.changeCounts.addedBytes, 0).toLocaleString()
+              + " / −" + bytes.reduce((sum, item) => sum + item.changeCounts.removedBytes, 0).toLocaleString() + " B (" + bytes.length + "/" + edits.length + ")" : "") : "Code unavailable");
+        }
+        run.summary = parts.join(" · ");
+      }
+      const stepPositions = new Map();
+      // A preview span wraps at ~42 characters and is clamped by CSS (.flow-step-preview: 5 lines, .model: 7).
+      const previewLines = (text, clamp) => Math.min(clamp, String(text).split("\n")
+        .reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 42)), 0));
+      const stepHeight = (node, nodeRow, containing) => {
+        const row = nodeRow === undefined ? stepNodes.indexOf(node) : nodeRow, paragraphs = thinkingParagraphs.get(row);
+        const run = stepRuns.find(item => item.rows[0] === row);
+        const summaryHeight = run?.summary ? 42 + 14 * Math.ceil(run.summary.length / 36) : 75;
+        if (paragraphs) return Math.max(summaryHeight, 75, 34 + paragraphs.reduce((height, text) => height + 14 * Math.ceil(text.length / 42) + 8, 0) + (run?.summary ? 14 * Math.ceil(run.summary.length / 36) : 0));
+        if (node.toolCommand) return Math.max(124, 44 + node.toolCommand.split("\\n").reduce((height, line) => height + 14 * Math.ceil(line.length / 34), 0));
+        // The card also draws preview text; without counting it the fixed height cuts the last lines in half.
+        const toolCount = node.kind === "model"
+          ? node.toolCount || (containing && row === containing.rows[0] ? containing.rows.filter(toolRow => stepNodes[toolRow]?.kind === "tool").length : 0)
+          : 0;
+        let preview = 0;
+        if (node.usagePreview?.length) preview += 14 * previewLines(node.usagePreview.join("\n"), 5) + 8;
+        if (node.preview && !toolCount && (node.kind === "model" || node.kind === "answer" || node.kind === "request"
+          || node.kind === "user" || node.kind === "user_interjection" || node.title === "Response"))
+          preview += 14 * previewLines(node.preview, node.kind === "model" ? 7 : 5) + 8;
+        return Math.max(summaryHeight, node.metrics ? 100 : 75,
+          preview ? 34 + preview + (node.metrics ? 24 : 0) + (run?.summary ? 14 * Math.ceil(run.summary.length / 36) : 0) : 0);
+      };
+      stepRuns.forEach((run, column) => {
+        let y = run.vertexRound === 0 ? 151 : 52;
+        run.rows.forEach(row => {
+          stepPositions.set(row, { column, y, side: run.side });
+          y += stepHeight(blocks[0][row], row, run) + 24;
+        });
+        run.bottom = y;
+      });
+      const stepBottom = Math.max(299, ...stepRuns.map(run => run.bottom));
+      let width = view === "step" ? Math.max(1236, stepRuns.length * 280 + 36) : Math.max(1, shown.length) * 280 + 24;
+      const maxBlockTokens = Math.max(1, ...blocks.flat().filter(node => node.kind === "included" || node.kind === "excluded")
+        .map(node => Number(node.estimatedTokens || 0)));
+      const nodeHeight = node => view === "context" && node.kind === "section" ? 40 : view === "context" && (node.kind === "included" || node.kind === "excluded")
+        ? 52 + Math.round(108 * Math.sqrt(Number(node.estimatedTokens || 0) / maxBlockTokens))
+        : view === "steps" && node.usagePreview?.length ? Math.min(150, 50 + node.usagePreview.length * 22)
+          : view === "steps" && node.kind === "note" ? 150
+          : view === "steps" && node.kind === "prompt" ? 92
+            : view === "steps" && node.kind === "tool" ? (node.operationDiff ? 92 : node.toolCommand ? Math.max(124, 44 + node.toolCommand.split("\\n").reduce((height, line) => height + 14 * Math.ceil(line.length / 34), 0)) : node.operationPreview ? 88 : 60) + (node.metrics ? 24 : 0)
+              : view === "steps" && node.kind === "model" ? 132
+                : view === "steps" && (node.kind === "screenshot" || node.preview && (node.kind === "request" || node.kind === "user" || node.kind === "user_interjection" || node.title === "Response")) ? 92 : 72;
+      let height = view === "step" ? Math.max(340, stepBottom + 30) : Math.max(672, ...blocks.map(items => (view==="context"?242:88) + items.reduce((sum, node, row) => sum + nodeHeight(node) + 24 + (view === "steps" && node.kind === "tool" && items[row - 1]?.kind !== "note" && (items[row - 1]?.kind !== "tool" || items[row - 1]?.noteEventIndex !== node.noteEventIndex) ? 32 : 0), 0)));
       const surface = color("--vscode-editorWidget-background"), border = color("--vscode-panel-border");
+      const contextMaximum = Math.max(1,...visiblePrompts.map(({group})=>{const c=group.prompt.flow?.contextComposition;return c ? c.systemBytes+c.messageBytes+c.toolBytes : 0;}));
+      // Content view: one horizontal row per prompt; every document in the request is a clickable card.
+      // Files open the object/file, messages open their recorded details. Same document = same colour in every row.
+      if (view === "context") {
+        const kb = value => value < 1024 ? Math.round(value).toLocaleString() + " B" : (value / 1024).toLocaleString(undefined,{maximumFractionDigits:1}) + " KB";
+        const palette = ["#4e79a7","#f28e2b","#76b7b2","#edc948","#b07aa1","#ff9da7","#9c755f","#86bcb6","#a0cbe8","#d4a66a","#8cd17d","#d37295"];
+        const hash = text => { let h = 2166136261; for (const ch of String(text)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; };
+        const base = name => String(name).split(/[\\/]/).filter(Boolean).slice(-1)[0] || String(name);
+        const LEFT = 16, ROW_GAP = 6;
+        const rows = shown.map((group, index) => {
+          const prompt = group.prompt, c = prompt.flow?.contextComposition, r = prompt.flow?.contextReduction, cards = [];
+          if (c) {
+            const LABELS = { host: "Environment and host rules", code: "Code Agent", build: "Build rules", agent: "VERTEX agent", workspace: "Current workspace", rules: "Project rules", logs: "VERTEX log context", tabs: "Open editor tabs", tool_schemas: "Tool definitions", other: "Unclassified request text" };
+            const calls = Array.isArray(prompt.toolDefinitionCalls) ? prompt.toolDefinitionCalls : [];
+            // Show the definitions of the call that carried tools last (Jev narrows them per stage), not the first call's.
+            const working = calls.filter(call => call.count > 0).slice(-1)[0];
+            const sys = (Array.isArray(c.systemParts) && c.systemParts.length ? c.systemParts : [{ key: "system", bytes: c.systemBytes }])
+              .map(part => part.key === "tool_schemas" && working ? { ...part, bytes: working.bytes + working.schemaBytes } : part);
+            sys.forEach(part => cards.push({ group: "system", systemKey: part.key, key: "sys:" + part.key + ":" + (part.path || ""), kind: "system", name: part.path ? base(part.path) : LABELS[part.key] || (part.key === "system" ? "System Context" : part.key), sub: part.path ? "project rules" : "system", full: part.path, bytes: part.bytes, accent: color(colors.vertex), object: part.path ? { path: part.path, kind: "file" } : null }));
+            const messages = (r?.blocks || []).filter(b => b.included);
+            // Block estimates are characters/4, the other cards are bytes: scale the blocks to the measured message bytes.
+            const estimated = messages.reduce((sum, b) => sum + Number(b.estimatedTokens || 0) * 4, 0), scale = estimated && c.messageBytes ? c.messageBytes / estimated : 1;
+            if (messages.length) messages.forEach((b, i) => cards.push({ group: "conversation", key: "msg:" + (b.sourcePromptNumber || "") + ":" + b.role + ":" + i, kind: "message", name: (b.role === "user" ? "Question" : "Answer") + (b.sourcePromptNumber ? " · prompt " + b.sourcePromptNumber : ""), sub: String(b.preview || "").replace(/\s+/g, " ").slice(0, 90), bytes: Math.round(Number(b.estimatedTokens || 0) * 4 * scale), accent: color(colors.answer), block: b }));
+            else if (c.messageBytes) cards.push({ group: "conversation", key: "qa", kind: "message", name: "Questions and answers", sub: "conversation history", bytes: c.messageBytes, accent: color(colors.answer) });
+            const merged = new Map();
+            (c.files || []).forEach(f => { const k = "file:" + (f.path || f.name); const m = merged.get(k); if (m) { m.bytes += f.bytes; m.reads++; } else merged.set(k, { group: "tools", key: k, kind: "file", name: base(f.name), full: f.path || f.name, sub: [f.object_type, f.tool, f.current ? "this prompt" : ""].filter(Boolean).join(" · ") || "tool result", bytes: f.bytes, reads: 1, accent: palette[hash(f.path || f.name) % palette.length], toolId: f.tool_id || "",
+              // A card named after its tool carries no object: offering to open an object of that name opens nothing.
+              object: f.path || /^[a-z]:[\\/]|^[\\/]/i.test(String(f.name)) ? { path: f.path || f.name, kind: "file" } : f.object_name ? { object_name: f.object_name, ...(f.object_type ? { object_type: f.object_type } : {}) } : null }); });
+            [...merged.values()].sort((a, b) => b.bytes - a.bytes).forEach(card => cards.push(card));
+            const saved = r && !r.skill ? Number(r.estimatedSavedTokens || 0) * 4 : 0;
+            const left = (r?.blocks || []).filter(b => !b.included);
+            if (saved) cards.push({ group: "conversation", key: "omitted", kind: "omitted", name: "Left out", sub: "history not sent (topic selection)", bytes: saved,
+              full: "Left out · history not sent" + (left.length ? ":\n" + left.map(b => (b.role === "user" ? "Question" : "Answer") + (b.sourcePromptNumber ? " · prompt " + b.sourcePromptNumber : "") + (b.reason ? " · " + b.reason : "") + " · ≈" + Number(b.estimatedTokens || 0).toLocaleString() + " tokens").join("\n") : "") });
+          }
+          const order = { system: 0, conversation: 1, tools: 2 };
+          cards.sort((x, y) => order[x.group] - order[y.group] || (x.kind === "omitted") - (y.kind === "omitted"));
+          return { prompt, reduction: r, number: shownEntries[index].index + 1, cards: cards.filter(card => card.bytes > 0), sent: c ? c.systemBytes + c.messageBytes + c.toolBytes : 0 };
+        });
+        const seenIn = new Map(); rows.forEach(row => row.cards.forEach(card => { if (card.kind === "file") (seenIn.get(card.key) || seenIn.set(card.key, []).get(card.key)).push(row.number); }));
+        const avail = Math.max(900, viewport.clientWidth / Math.max(zoom, .1) - LEFT * 2 - 40);
+        const CARD_GAP = 3, MIN_CARD = 8;
+        const scaleFor = list => Math.min(...list.map(row => { const total = row.cards.reduce((n, card) => n + card.bytes, 0);
+          return total ? Math.max(1, avail - row.cards.length * CARD_GAP - 2) / total : Infinity; }).concat(avail));
+        // A minimum card width would inflate many small results and distort the group shares:
+        // merge cards too small to draw into one "N small items" card per group, so widths stay byte-proportional.
+        const draft = scaleFor(rows);
+        rows.forEach(row => {
+          const kept = [], small = new Map();
+          row.cards.forEach(card => { if (card.kind === "omitted" || draft * card.bytes >= MIN_CARD) kept.push(card);
+            else { const s = small.get(card.group) || small.set(card.group, []).get(card.group); s.push(card); } });
+          small.forEach((items, groupName) => {
+            if (items.length === 1) { kept.push(items[0]); return; }
+            const bytes = items.reduce((n, card) => n + card.bytes, 0);
+            kept.push({ group: groupName, key: "small:" + groupName, kind: "small", name: items.length + " small items", full: items.length + " small items:\n" + items.map(card => (card.full || card.name) + " · " + kb(card.bytes)).join("\n"), sub: "", bytes, accent: items[0].accent });
+          });
+          const order = { system: 0, conversation: 1, tools: 2 };
+          row.cards = kept.sort((x, y) => order[x.group] - order[y.group] || (x.kind === "omitted") - (y.kind === "omitted") || (x.kind === "small") - (y.kind === "small"));
+        });
+        // Gaps are pixels, not bytes: reserve them first so every row uses one byte scale.
+        const pxPerByte = scaleFor(rows);
+        if (!doc.getElementById("flow-cards-style")) { const style = doc.createElement("style"); style.id = "flow-cards-style";
+          style.textContent = `
+.flow-cards-row{position:absolute;left:${LEFT}px;right:${LEFT}px;box-sizing:border-box;padding:4px 8px 6px 10px;border-left:3px solid var(--row-accent);background:var(--vscode-editorWidget-background);border-radius:0 4px 4px 0}
+.flow-cards-head{display:flex;gap:10px;align-items:baseline;margin-bottom:4px;font-size:.85em;white-space:nowrap;overflow:hidden}
+.flow-cards-head strong{color:var(--row-accent)}.flow-cards-head .q{overflow:hidden;text-overflow:ellipsis;color:var(--vscode-editor-foreground)}
+.flow-cards-head .total{margin-left:auto;color:var(--vscode-descriptionForeground)}
+.flow-cards-list{display:flex;flex-wrap:nowrap;gap:3px}
+.flow-card{all:unset;box-sizing:border-box;height:24px;padding:0 6px;border-radius:3px;cursor:pointer;overflow:hidden;display:flex;align-items:center;
+ background:color-mix(in srgb,var(--card) 70%,var(--vscode-editor-background));transition:filter .1s,opacity .1s}
+.flow-card:hover,.flow-card:focus-visible{filter:brightness(1.25);outline:1px solid var(--vscode-focusBorder)}
+.flow-card b{font-size:.75em;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.flow-card.tiny{padding:0}
+.flow-card.omitted{background:transparent;border:1px dashed var(--vscode-descriptionForeground)}.flow-card.omitted b{color:var(--vscode-descriptionForeground)}
+.flow-cards-legend{position:absolute;left:${LEFT}px;right:${LEFT}px;display:flex;flex-wrap:wrap;gap:14px;font-size:.8em;color:var(--vscode-descriptionForeground)}
+.flow-cards-legend span,.flow-cards-head .parts span{display:inline-flex;align-items:center;gap:4px}
+.flow-cards-head .parts{display:flex;gap:10px;color:var(--vscode-descriptionForeground);flex:0 0 auto}
+.flow-cards-swatch{display:inline-block;width:10px;height:10px;border-radius:2px}.flow-cards-swatch.dashed{border:1px dashed var(--vscode-descriptionForeground);box-sizing:border-box}
+.flow-cards-focus .flow-card:not(.hit){opacity:.3}.flow-card.hit{outline:2px solid #fff}`;
+          doc.head.appendChild(style); }
+        const groupColor = { system: color(colors.vertex), conversation: color(colors.answer), tools: color(colors.tool) };
+        const GROUP_NAMES = { system: "System context", conversation: "Questions and answers", tools: "Tool results" };
+        const swatch = (fill, dashed) => { const node = make("i", "flow-cards-swatch"); if (dashed) node.classList.add("dashed"); else node.style.background = fill; return node; };
+        const legend = make("div", "flow-cards-legend"); legend.style.top = "8px";
+        Object.keys(GROUP_NAMES).forEach(key => { const item = make("span"); item.append(swatch(groupColor[key]), doc.createTextNode(GROUP_NAMES[key])); legend.appendChild(item); });
+        const leftItem = make("span"); leftItem.append(swatch("", true), doc.createTextNode("Left out (not sent)")); legend.appendChild(leftItem);
+        legend.appendChild(make("span", "muted", "Width = bytes sent · click any card to open it"));
+        world.appendChild(legend);
+        let y = 36;
+        rows.forEach(row => {
+          const topicNumber = Number(row.prompt.topic?.id?.slice(6)) || 0;
+          const box = make("section", "flow-cards-row"); box.style.top = y + "px"; box.style.setProperty("--row-accent", color("--vscode-charts-" + ["blue", "green", "orange", "purple", "red", "yellow"][topicNumber % 6]));
+          const head = make("div", "flow-cards-head");
+          const parts = make("span", "parts");
+          Object.keys(GROUP_NAMES).forEach(key => { const bytes = row.cards.filter(card => card.group === key && card.kind !== "omitted").reduce((n, card) => n + card.bytes, 0);
+            if (!bytes) return; const item = make("span"); item.title = GROUP_NAMES[key]; item.append(swatch(groupColor[key]), doc.createTextNode((key === "system" ? "System " : key === "conversation" ? "Q&A " : "Tools ") + kb(bytes))); parts.appendChild(item); });
+          head.append(make("strong", "", "Prompt " + row.number), make("span", "q", String(row.prompt.text || row.prompt.operation || "Question not logged").replace(/\s+/g, " ").slice(0, 200)),
+            parts, make("span", "total", row.sent ? kb(row.sent) : "no breakdown in this log"));
+          const list = make("div", "flow-cards-list");
+          row.cards.forEach(card => {
+            const el = make("button", "flow-card " + card.kind); el.type = "button"; el.dataset.key = card.key;
+            el.style.setProperty("--card", card.kind === "omitted" ? "var(--vscode-descriptionForeground)" : groupColor[card.group]);
+            const cardWidth = Math.max(2, pxPerByte * card.bytes); el.style.width = cardWidth.toFixed(2) + "px"; el.style.flex = "0 0 auto";
+            // Small cards carry no text at all: name, size and actions live in the hover and the click.
+            if (cardWidth >= 48) el.appendChild(make("b", "", card.name)); else el.classList.add("tiny");
+            el.setAttribute("aria-label", (card.full || card.name) + ", " + kb(card.bytes));
+            const where = seenIn.get(card.key) || [];
+            el.title = (card.full || card.name) + "\nSize: " + kb(card.bytes) + " (" + Math.round(card.bytes).toLocaleString() + " bytes, ≈" + Math.ceil(card.bytes / 4).toLocaleString() + " tokens)" + (row.sent && card.kind !== "omitted" ? " · " + (100 * card.bytes / row.sent).toFixed(1) + "%" : card.kind === "omitted" ? " · not sent" : "")
+              + (card.reads > 1 ? " · read " + card.reads + "×" : "") + (where.length > 1 ? "\nIn prompts: " + where.join(", ") : "") + "\nClick to open";
+            const sizeNote = kb(card.bytes) + (row.sent ? " · " + (100 * card.bytes / row.sent).toFixed(1) + "% of what prompt " + row.number + " sent" : "");
+            if (card.kind === "file") el.onclick = () => choose(row.prompt, { kind: "file", title: card.name, label: (card.full || card.name) + " · " + sizeNote + (card.reads > 1 ? " · read " + card.reads + "×" : ""),
+              filePath: card.object?.path || "", objectName: card.object?.object_name || "",
+              toolId: card.toolId || "", promptKey: row.prompt.key,
+              open: card.object && options.openObject ? () => options.openObject(card.object) : null, state: "recorded" }, el);
+            else if (card.kind === "message") el.onclick = () => {
+              const source = sourcePromptOf(row, card.block);
+              const node = { kind: card.block?.role === "user" ? "prompt" : "answer", title: card.name, label: "Sent in prompt " + row.number + " as context · " + sizeNote,
+                preview: card.block?.preview, estimatedTokens: Math.ceil(card.bytes / 4), contextCard: true, state: "recorded" };
+              if (source) choose(source, node, el);
+              else choose(row.prompt, { ...node, kind: "included", label: node.label + "\nThe full text of this message was not found in this log; only the recorded preview is available:\n" + String(card.block?.preview || "") }, el);
+            };
+            else if (card.kind === "system") el.onclick = () => choose(row.prompt, { kind: "system", systemKey: card.systemKey || "system", title: card.name,
+              label: (card.full || card.name) + " · " + sizeNote, systemPath: card.object?.path || "", toolDefinitionCalls: card.systemKey === "tool_schemas" ? row.prompt.toolDefinitionCalls || [] : undefined, open: card.object && options.openObject ? () => options.openObject(card.object) : null, estimatedTokens: Math.ceil(card.bytes / 4), state: "recorded" }, el);
+            else if (card.kind === "small" || card.kind === "omitted") el.onclick = () => choose(row.prompt, { kind: "included", title: card.name, label: card.full || card.name, state: "recorded" }, el);
+            list.appendChild(el);
+          });
+          box.append(head, list); world.appendChild(box);
+          const perLine = Math.max(1, Math.floor((Math.max(1000, viewport.clientWidth / Math.max(zoom, .1)) - LEFT * 2 - 30) / 190));
+          y += 30 + 27 + 4 + ROW_GAP;
+        });
+        const hover = event => { const key = event.target?.closest?.(".flow-card")?.dataset.key; world.classList.toggle("flow-cards-focus", !!key && key !== "omitted"); world.querySelectorAll(".flow-card").forEach(node => node.classList.toggle("hit", !!key && node.dataset.key === key)); };
+        world.onmouseover = hover; world.onmouseleave = () => hover({ target: null });
+        width = Math.max(1000, viewport.clientWidth / Math.max(zoom, .1) - 4); height = y + 20;
+      } else
       shown.forEach((group, index) => {
         const prompt = group.prompt;
-        const x = 16 + index * 280;
-        plane(x, 12, 260, height - 28, surface, 1);
+        const actualUsage = groupUsage(group);
+        const recordedStages = blocks[index];
+        const stepWidth = 280;
+        const x = view === "step" ? 16 : 16 + index * 280;
+        const laneWidth = view === "step" ? Math.max(1200, stepRuns.length * stepWidth) : 260;
+        plane(x, 12, laneWidth, height - 28, surface, 1);
         const topicNumber = Number(prompt.topic?.id?.slice(6)) || 0;
         const topicAccent = color("--vscode-charts-" + ["blue", "green", "orange", "purple", "red", "yellow"][topicNumber % 6]);
-        plane(x, 12, 260, 3, topicAccent, 1);
-        const lane = make("div", "flow-lane"); lane.style.left = x + "px"; lane.style.width = "260px"; lane.style.height = height - 16 + "px";
-        const head = make("div", "flow-lane-heading");
-        head.style.color = topicAccent;
-        head.appendChild(make("strong", "", "Prompt " + (page * pageSize + index + 1)));
-        head.appendChild(make("span", "muted", [topicNumber ? "T" + topicNumber : "", prompt.provider, prompt.model].filter(Boolean).join(" · ")));
-        lane.appendChild(head);
-        const recordedStages = blocks[index];
+        plane(x, 12, laneWidth, 3, topicAccent, 1);
+        const lane = make("div", "flow-lane" + (view === "step" ? " flow-step-lane" : "")); lane.style.left = x + "px"; lane.style.width = laneWidth + "px"; lane.style.height = height - 16 + "px";
+        const heading = make("div", "flow-lane-heading");
+        const promptNumber=shownEntries[index].index+1;
+        const request = "Prompt " + promptNumber;
+        const question = String(prompt.text || prompt.operation || "Question not logged").replace(/\s+/g, " ").slice(0, 120);
+        const title = make("strong"); title.style.color = topicAccent; title.title = String(prompt.text || prompt.operation || "Question not logged");
+        title.append(make("span", "flow-prompt-index", request + ":"), make("span", "flow-prompt-question", " " + question)); heading.appendChild(title);
+        lane.appendChild(heading);
+        if (view === "context") {
+          const composition = prompt.flow?.contextComposition;
+          const kb = value => (value / 1024).toLocaleString(undefined,{maximumFractionDigits:1}) + " KB";
+          if (!composition) {
+            const missing = make("div", "flow-node", "Context breakdown unavailable in this log");
+            Object.assign(missing.style,{top:"58px",left:"10px"}); lane.appendChild(missing);
+          } else {
+            const chartTop=70, chartHeight=height-120;
+            let top=chartTop;
+            for (const [label, amount, variable] of [["System Context",composition.systemBytes,colors.vertex],["Questions and answers",composition.messageBytes,colors.answer],["Tool results",composition.toolBytes,colors.tool]]) {
+              if (!amount) continue;
+              const partHeight=chartHeight*amount/contextMaximum;
+              const segment=make("div","flow-context-segment");
+              Object.assign(segment.style,{position:"absolute",left:"10px",top:top+"px",width:"240px",height:partHeight+"px",boxSizing:"border-box",overflow:"hidden",border:"1px solid "+color(variable),background:color(variable),opacity:"0.8",color:"var(--vscode-editor-background)",padding:partHeight>=25?"4px":"0"});
+              segment.title=label+" · "+kb(amount)+" · saved request, source may be sanitized";
+              if(label === "Tool results" && composition.files?.length) {
+                let offset=0;
+                for(const file of [...composition.files].sort((a,b)=>b.bytes-a.bytes)) {
+                  const fileHeight=partHeight*file.bytes/amount;
+                  const tile=make("div","flow-context-file");
+                  Object.assign(tile.style,{position:"absolute",left:"0",right:"0",top:offset+"px",height:fileHeight+"px",boxSizing:"border-box",border:"1px solid var(--vscode-panel-border)",overflow:"hidden"});
+                  tile.title=file.name+" · "+kb(file.bytes)+" · "+(100*file.bytes/amount).toFixed(1)+"% of tool results";
+                  if(fileHeight>=32) tile.textContent=file.name+" · "+kb(file.bytes)+" · "+(100*file.bytes/amount).toFixed(1)+"%";
+                  segment.appendChild(tile);offset+=fileHeight;
+                }
+              } else if(partHeight>=25) segment.textContent=label+" · "+kb(amount);
+              lane.appendChild(segment); top+=partHeight;
+            }
+            const scale=make("span","flow-context-scale",kb(contextMaximum));
+            Object.assign(scale.style,{position:"absolute",top:"44px",right:"10px"});lane.appendChild(scale);
+            const zero=make("span","flow-context-scale","0 KB");
+            Object.assign(zero.style,{position:"absolute",top:(chartTop+chartHeight+4)+"px",right:"10px"});lane.appendChild(zero);
+          }
+          world.appendChild(lane);
+          return;
+        }
+        if (view === "step") stepRuns.forEach((run, column) => {
+          if (run.vertexRound !== 0) return;
+          const left = 10 + column * stepWidth, accent = color(colors.vertex);
+          plane(x + left, 52, 260, 75, accent, .12);
+          plane(x + left, 52, 3, 75, accent, 1);
+          const roundCard = make("div", "flow-node ready vertex flow-step-node");
+          Object.assign(roundCard.style, { top: "52px", left: left + "px", height: "75px" });
+          roundCard.style.setProperty("--flow-accent", accent);
+          roundCard.appendChild(make("strong", "", "VERTEX · Round 0"));
+          // Sum only the preparation cards' own usage, never the chat or CLI aggregate.
+          const services = [...new Set(run.rows.map(row => stepNodes[row]?.prompt).filter(item => item && item !== prompt))];
+          const serviceUsage = ["model", "jev"].map(kind => groupUsage({ children: services }, kind));
+          const recorded = serviceUsage.filter(usage => usage.costReported);
+          if (recorded.length) {
+            const cost = recorded.reduce((sum, usage) => sum + usage.cost, 0);
+            const text = (recorded.some(usage => usage.costEstimated) ? "Cost ≈ $" : "Cost $")
+              + cost.toLocaleString("en-US", { maximumFractionDigits: 8, useGrouping: false })
+              + (serviceUsage.some(usage => usage.costMissing) || services.some(item => Number(item.usage?.costMissing || 0) > 0) ? " (partial)" : "");
+            roundCard.appendChild(make("small", "flow-usage", text));
+            roundCard.title = text + " · Recorded preparation costs only.";
+          }
+          lane.appendChild(roundCard);
+          const connection = make("div", "flow-connection");
+          connection.setAttribute("aria-hidden", "true");
+          Object.assign(connection.style, { position: "absolute", pointerEvents: "none", color: "var(--vscode-descriptionForeground)", background: "transparent",
+            left: left + 130 + "px", top: "127px", height: "24px", borderLeft: "1px solid currentColor" });
+          const arrow = make("span", "", "↓");
+          Object.assign(arrow.style, { position: "absolute", bottom: "-2px", left: "-5px", background: "transparent" });
+          connection.appendChild(arrow);
+          lane.appendChild(connection);
+        });
+        if(view==="context"&&prompt.flow?.contextReduction){
+          const reduction=prompt.flow.contextReduction;
+          const questionCharacters=Number.isFinite(reduction.currentPromptCharacters)?reduction.currentPromptCharacters:String(prompt.text||"").length;
+          const full=Math.ceil((Number(reduction.beforeCharacters||0)+questionCharacters)/4);
+          const sent=Math.ceil((Number(reduction.afterCharacters||0)+questionCharacters)/4);
+          const saved=Math.max(0,full-sent),percent=full?Math.round(100*saved/full):0;
+          const gain=make("div","flow-lane-gain");
+          const [spent,cost]=usageLines(actualUsage);
+          gain.append(make("span","flow-spend",spent),make("span","flow-spend",cost),
+            make("span","flow-spend",reduction.skill?"−"+(Number(reduction.beforeCharacters||0)?100:0)+"% previous history":"−"+percent+"% previous history"));
+          const bar=make("div","flow-comparison-bar"),included=make("span","flow-bar-included"),excluded=make("span","flow-bar-excluded");
+          included.style.width=(100-percent)+"%";excluded.style.width=percent+"%";bar.append(included,excluded);gain.appendChild(bar);lane.appendChild(gain);
+        }
+        if(view==="context"){
+          let position=230, includedStart=null, excludedStart=null;
+          recordedStages.forEach(node=>{if(node.kind==="section"&&node.sectionRole==="included")includedStart=position;
+            if(node.kind==="section"&&node.sectionRole==="excluded")excludedStart=position;
+            position+=nodeHeight(node)+24;});
+          if(includedStart!==null&&excludedStart!==null){
+            plane(x+8,includedStart-8,244,Math.max(0,excludedStart-includedStart-8),color("--vscode-charts-green"),.12);
+            plane(x+8,excludedStart-8,244,Math.max(0,position-excludedStart-16),color("--vscode-charts-red"),.12);
+          }
+        }
+        let cursorY = view==="context"?230:view === "step" ? 32 : 76;
+        let thinkingGroup = null;
+        const visibleStepRows = view === "step" ? stepRuns.flatMap(run => run.rows) : [];
         recordedStages.forEach((node, row) => {
-          const y = 76 + row * 92, accent = color(node.state === "failed" ? "--vscode-errorForeground" : node.state === "unknown" || node.state === "unverified" ? "--vscode-descriptionForeground" : colors[node.kind]);
-          const child = node.kind === "tool" && node.parentCall;
-          const left = child ? 30 : 12, blockWidth = child ? 218 : 236;
-          if (row < recordedStages.length - 1) plane(x + 24, y + 70, 2, 22, border, 1);
-          if (child) plane(x + 24, y + 35, 6, 2, border, 1);
-          plane(x + left, y, blockWidth, 72, accent, node.state === "unknown" ? .05 : .12);
-          plane(x + left, y, 3, 72, accent, 1);
-          const button = make("button", "flow-node " + node.state); button.type = "button";
-          if (child) { button.classList.add("flow-child"); button.style.left = left + "px"; button.style.width = blockWidth + "px"; }
+          if (view === "step" && hiddenRoundRows.has(row)) return;
+          const topicIndex = Number(String(node.topicId || "").slice(6));
+          const topicColor = Number.isFinite(topicIndex) && topicIndex > 0 ? "--vscode-charts-" + ["blue", "green", "orange", "purple", "red", "yellow"][topicIndex % 6] : null;
+          if (view === "steps" && node.kind === "tool" && (!thinkingGroup || thinkingGroup.dataset.noteEventIndex !== String(node.noteEventIndex)) && recordedStages[row - 1]?.kind !== "note") cursorY += 32;
+          const stepView = view === "step";
+          const y = stepView ? stepPositions.get(row).y : cursorY, accent = color(node.state === "failed" ? "--vscode-errorForeground" : node.state === "unknown" || node.state === "unverified" ? "--vscode-descriptionForeground" : stepView && node.kind === "request" ? colors.included : (view === "steps" || stepView) && (node.kind === "request" || node.kind === "user" || node.kind === "user_interjection" || node.kind === "model") ? colors.request : (view === "steps" || stepView) && (node.kind === "answer" || node.title === "Response") ? colors.answer : view === "context" && (node.kind === "included" || node.kind === "excluded") ? colors[node.kind] : topicColor || colors[node.kind]);
+          const isPrompt = node.kind === "prompt" && view === "steps";
+          const stepPosition = stepView ? stepPositions.get(row) : null;
+          const roundRun = stepView && stepPosition ? stepRuns[stepPosition.column] : null;
+          const effectiveToolCount = roundRun?.editRounds && row === roundRun.rows[0]
+            ? roundRun.rows.filter(toolRow => stepNodes[toolRow]?.kind === "tool").length
+            : node.toolCount || (row === roundRun?.rows[0] ? roundRun.rows.filter(toolRow => stepNodes[toolRow]?.kind === "tool").length : 0);
+          const compactRound = stepView && node.kind === "model" && effectiveToolCount > 0;
+          const blockWidth = stepView ? 260 : 236, left = stepView ? 10 + stepPosition.column * stepWidth : 12, blockHeight = stepView ? stepHeight(node, row, roundRun) : nodeHeight(node);
+          const stepY = stepView ? stepPosition.y : y;
+          if (!stepView) cursorY += blockHeight + (view === "steps" && node.kind === "note" ? 8 : 24);
+          if (view === "steps" && (node.kind === "note" || node.kind === "tool" || node.kind === "model")) {
+            if (node.kind === "note" || !thinkingGroup || thinkingGroup.dataset.noteEventIndex !== String(node.noteEventIndex)) {
+              thinkingGroup = make("div", "flow-thinking-group");
+              thinkingGroup.dataset.noteEventIndex = String(node.noteEventIndex);
+              thinkingGroup.style.top = (node.kind === "note" ? y - 8 : y - 28) + "px";
+              if (node.kind === "tool") {
+              const heading = make("button", "flow-thinking-heading", node.notePreview || "LLM processing");
+              heading.type = "button"; heading.title = node.notePreview || "Tool calls made during LLM processing";
+                heading.onclick = () => choose(node.prompt || prompt, node.noteEventIndex != null
+                  ? { kind: "note", title: node.notePreview || "Assistant text", noteEventIndex: node.noteEventIndex } : node, heading);
+                thinkingGroup.appendChild(heading);
+              }
+              lane.appendChild(thinkingGroup);
+            }
+            thinkingGroup.style.height = (cursorY - Number.parseFloat(thinkingGroup.style.top) - 12) + "px";
+          } else thinkingGroup = null;
+          if(node.kind==="section"){
+            const section = make("div", "flow-section " + node.sectionRole);
+            section.style.top = y + "px";
+            section.style.setProperty("--flow-accent",color(node.sectionRole==="included"?"--vscode-charts-green":"--vscode-charts-red"));
+            section.append(make("strong","",node.title),make("span","",node.label));
+            lane.appendChild(section);
+            return;
+          }
+          const visibleIndex = stepView ? visibleStepRows.indexOf(row) : row;
+          const nextRow = stepView ? visibleStepRows[visibleIndex + 1] : row + 1;
+          if (nextRow != null && nextRow < recordedStages.length) {
+            if (stepView) {
+              const nextPosition = stepPositions.get(nextRow);
+              const entersRoundZero = nextPosition.column !== stepPosition.column && stepRuns[nextPosition.column]?.vertexRound === 0;
+              const nextLeft = 10 + nextPosition.column * stepWidth, nextY = entersRoundZero ? 52 : nextPosition.y;
+              const nextHeight = entersRoundZero ? 75 : stepHeight(recordedStages[nextRow], nextRow, stepRuns[nextPosition.column]);
+              // DOM connectors survive the accessible/WebGL fallback and follow the world zoom.
+              const connection = make("div", "flow-connection");
+              connection.setAttribute("aria-hidden", "true");
+              connection.title = "recorded order";
+              Object.assign(connection.style, { position: "absolute", pointerEvents: "none", color: "var(--vscode-descriptionForeground)", background: "transparent" });
+              if (nextPosition.column === stepPosition.column) {
+                Object.assign(connection.style, { left: left + blockWidth / 2 + "px", top: stepY + blockHeight + "px", height: nextY - stepY - blockHeight + "px", borderLeft: "1px solid currentColor" });
+                const arrow = make("span", "", "↓");
+                Object.assign(arrow.style, { position: "absolute", bottom: "-2px", left: "-5px", background: "transparent" });
+                connection.appendChild(arrow);
+              } else {
+                const fromY = stepY + blockHeight / 2, toY = nextY + nextHeight / 2;
+                Object.assign(connection.style, { left: left + blockWidth + "px", top: Math.min(fromY, toY) + "px", width: "20px", height: Math.abs(fromY - toY) + "px" });
+                const outgoing = make("span"), vertical = make("span"), incoming = make("span", "", "→");
+                Object.assign(outgoing.style, { position: "absolute", left: "0", top: fromY - Math.min(fromY, toY) + "px", width: "10px", borderTop: "1px solid currentColor", background: "transparent" });
+                Object.assign(vertical.style, { position: "absolute", left: "10px", top: "0", height: "100%", borderLeft: "1px solid currentColor", background: "transparent" });
+                Object.assign(incoming.style, { position: "absolute", left: "9px", top: toY - Math.min(fromY, toY) - 9 + "px", width: nextLeft - left - blockWidth - 9 + "px", background: "transparent" });
+                connection.append(outgoing, vertical, incoming);
+              }
+              lane.appendChild(connection);
+            } else plane(x + 24, y + blockHeight - 2, 2, 26, border, 1);
+          }
+          plane(x + left, stepY, blockWidth, blockHeight, accent, node.state === "unknown" ? .05 : node.kind === "excluded" ? .04 : .12);
+          plane(x + left, stepY, 3, blockHeight, accent, 1);
+          const button = make("button", "flow-node " + node.state + " " + node.kind + (isPrompt ? " flow-prompt" : "") + (stepView ? " flow-step-node" : "") + ((view === "steps" || stepView) && node.kind === "tool" ? " flow-operation" : "") + ((view === "steps" || stepView) && node.kind === "tool" && (node.operationDiff || node.operationPreview) ? " flow-operation-preview" : "") + ((view === "steps" || stepView) && node.kind === "note" ? " flow-thinking-note" : "")); button.type = "button";
+          button.style.height = blockHeight + "px";
           const target = node.prompt || prompt;
           button.classList.toggle("selected", selectedKey === String(target.key || target.time) + ":" + node.kind + ":" + node.title);
-          button.style.top = y + "px"; button.style.setProperty("--flow-accent", accent);
-          button.setAttribute("aria-label", "Prompt " + (page * pageSize + index + 1) + ": " + node.title + ", " + node.label);
-          button.title = node.title + ": " + node.label;
-          button.appendChild(make("strong", "", node.title));
-          if (node.kind === "prompt" && topicNumber) { const badge = make("span", "flow-topic-badge", "T" + topicNumber); badge.style.color = topicAccent; button.appendChild(badge); }
-          button.appendChild(make("span", "", node.label));
-          button.onclick = () => choose(target, node, button); lane.appendChild(button); nodes.push({ node, button });
+          button.style.top = (thinkingGroup && (node.kind === "tool" || node.kind === "note") ? y - Number.parseFloat(thinkingGroup.style.top) : stepView ? y : stepY) + "px"; if (stepView) button.style.left = left + "px"; button.style.setProperty("--flow-accent", accent);
+          const editGroupHeader = roundRun?.editRounds && row === roundRun.rows[0];
+          button.setAttribute("aria-label", (stepView ? "Prompt " + promptNumber + ", " : "Prompt " + promptNumber + ": ")
+            + (editGroupHeader ? "Edit group, " + effectiveToolCount + " tool calls" : node.title + ", " + node.label));
+          button.title = editGroupHeader ? node.inferredEdit ? "Edit group · inferred from tool calls" : "Edit group · visual grouping of recorded rounds" : node.title + ": " + node.label;
+          if (isPrompt) {
+            button.appendChild(make("span", "flow-model", modelName(prompt)));
+            const promptText = make("span", "flow-prompt-text", node.label); button.appendChild(promptText);
+            const info = usageLines(actualUsage);
+            const footer = make("span", "flow-prompt-footer");
+            footer.appendChild(make("strong", "", "Prompt " + promptNumber));
+            if (topicNumber) { const badge = make("span", "flow-topic-badge", "T" + topicNumber); badge.style.color = topicAccent; footer.appendChild(badge); }
+            footer.appendChild(make("small", "flow-usage", info.join(" · ")));
+            footer.title=info.join(" · ");
+            button.appendChild(footer);
+          } else {
+            const sharedCard = view === "steps" || stepView;
+            let cardTitle = compactRound ? modelName(target) + " · processing"
+              : stepView && preparationRows.has(row) && node.kind === "request" ? "VERTEX → " + modelName(target)
+                : node.kind === "tool" ? node.title + (node.fileName ? " · " + node.fileName : "")
+                  : node.kind === "note" ? "Thinking" : node.title;
+            if (stepView && stepPosition && stepRuns[stepPosition.column]?.rows[0] === row && stepRuns[stepPosition.column]?.vertexRound !== 0) {
+              const run = stepRuns[stepPosition.column];
+              if (run.editRounds) cardTitle = "Edit group · " + modelName(target);
+              else if (node.inferredTools) cardTitle = "Tool group · " + modelName(target);
+              else if (run.round != null) cardTitle = "Round " + run.round + ": " + modelName(target);
+              else if (run.side === "VERTEX") cardTitle = "VERTEX: " + cardTitle;
+              else if (run.side === "User") cardTitle = "User: " + cardTitle;
+              else if (run.isModel) cardTitle = node.kind === "request"
+                ? "VERTEX → " + modelName(target) : (node.kind === "answer" || node.title === "Response")
+                  ? modelName(target) + " · Response" : modelName(target) + " · processing";
+            }
+            button.appendChild(make("strong", "", (sharedCard && node.kind === "tool" && node.toolNumber ? node.toolNumber + ". " : "") + cardTitle));
+            if (stepView && preparationRows.has(row)) button.className += " flow-step-service";
+            if (sharedCard && node.metrics) {
+              button.appendChild(make("small", "flow-usage", node.metrics));
+              button.title += "\n" + node.metrics + " · Local result before provider encoding; code counts are Unicode code points.";
+            }
+            if (sharedCard && node.usagePreview?.length) {
+              button.appendChild(make("span", "flow-step-preview", node.usagePreview.join("\n")));
+            }
+            if (sharedCard && !compactRound && (node.kind === "model" || node.kind === "note") && node.preview) {
+              const paragraphs = stepView && thinkingParagraphs.get(row);
+              if (paragraphs) paragraphs.forEach(text => button.appendChild(make("span", "flow-step-preview", text)));
+              else button.appendChild(make("span", "flow-step-preview", node.preview));
+              button.title += "\n" + node.preview;
+            }
+            if ((stepView || view === "steps") && node.kind === "tool" && node.operationDiff) {
+              const diff = make("span", "flow-step-preview flow-step-diff");
+              node.operationDiff.changes.forEach(change => {
+                const line = make("span", "flow-diff-change");
+                if (change.prefix) line.appendChild(document.createTextNode(change.prefix));
+                if (change.removed) line.appendChild(make("del", "flow-diff-removed", change.removed));
+                if (change.added) line.appendChild(make("ins", "flow-diff-added", change.added));
+                if (change.suffix) line.appendChild(document.createTextNode(change.suffix));
+                diff.appendChild(line);
+              });
+              if (!node.operationDiff.removed.length && !node.operationDiff.added.length) diff.appendChild(make("span", "flow-diff-empty", "Edit applied"));
+              button.appendChild(diff);
+            } else if (sharedCard && node.kind === "tool") {
+              if (node.toolCommand) button.appendChild(make("span", "flow-step-preview flow-step-command", node.toolCommand));
+              if (node.operationPreview) button.appendChild(make("span", "flow-step-preview", node.operationPreview));
+            }
+            else if ((stepView || view === "steps") && node.preview && (node.kind === "request" || node.kind === "user" || node.kind === "user_interjection" || node.title === "Response"))
+              button.appendChild(make("span", "flow-step-preview " + (node.title === "Response" ? "flow-step-answer" : "flow-step-user-prompt"), node.preview));
+            if (sharedCard && node.kind === "screenshot") {
+              const tiles = make("span", "flow-step-screenshot-tiles");
+              const tile = make("span", "flow-step-screenshot-tile");
+              tile.append(make("strong", "", node.screenshot?.title || node.title), make("small", "", node.screenshot?.preview || node.label));
+              tiles.appendChild(tile);
+              button.appendChild(tiles);
+            }
+            if ((!sharedCard || node.kind !== "tool" && node.kind !== "note")
+              && !(sharedCard && node.preview && (node.kind === "request" || node.kind === "user" || node.kind === "user_interjection" || node.title === "Response"))
+              && !(sharedCard && node.kind === "screenshot")) {
+              if (node.label) button.appendChild(make("span", "", compactRound
+                  ? effectiveToolCount + (effectiveToolCount === 1 ? " tool call" : " tool calls") : node.label));
+            } else if (node.kind === "tool" && node.explanation && !node.operationPreview && !node.operationDiff) button.appendChild(make("span", "", node.explanation));
+            if (stepView && roundRun?.rows[0] === row && roundRun.summary) {
+              button.appendChild(make("small", "flow-usage", roundRun.summary));
+              button.title += "\n" + roundRun.summary + " · Read C is recorded local result bytes; code counts are measured Unicode code points, not the accepted diff.";
+            }
+            if (node.prompt && node.prompt !== prompt && node.prompt.usage) {
+              const own = groupUsage({ prompt: node.prompt }, node.prompt.costKind === "jev" ? "jev" : "model");
+              if (own.costReported || own.input || own.output || own.cacheRead || own.cacheWrite) {
+                const [spentText, costText] = usageLines(own);
+                button.appendChild(make("small", "flow-usage", costText));
+                button.title += "\n" + spentText + " · " + costText;
+              }
+            }
+          }
+          const detailNode = roundRun?.editRounds && row === roundRun.rows[0]
+            ? { ...node, title: "Edit group", detailIndices: roundRun.editDetailIndices, model: undefined, editRounds: roundRun.editRounds } : node;
+          if (node.kind === "screenshot" && node.screenshot?.file && options.openScreenshot) {
+            button.title = "Open screenshot · " + (node.screenshot.preview || node.title);
+            button.onclick = () => options.openScreenshot(node.screenshot.file);
+          } else button.onclick = () => choose(target, detailNode, button);
+          (thinkingGroup && (node.kind === "tool" || node.kind === "note") ? thinkingGroup : lane).appendChild(button); nodes.push({ node, button });
         });
         world.appendChild(lane);
         if (index) plane(x - 20, 38, 20, 2, border, 1);
       });
       world.style.width = width + "px"; world.style.height = height + "px"; world.style.transform = "scale(" + zoom + ")";
+      zoomLabel.textContent = Math.round(zoom * 100) + "%";
       space.style.width = width * zoom + "px"; space.style.height = height * zoom + "px";
-      previous.disabled = page === 0; next.disabled = (page + 1) * pageSize >= prompts.length;
-      range.textContent = prompts.length ? (page * pageSize + 1) + "–" + Math.min((page + 1) * pageSize, prompts.length) + " / " + prompts.length + " prompts" : "No prompts";
+      // A remounted viewport has no scroll range until its content is sized.
+      // Rebuilding cards can also temporarily clamp an existing viewport to zero.
+      // Assigning the same offset still cancels a running smooth scroll, so write only a real change.
+      if (viewport.scrollLeft !== scrollLeft) viewport.scrollLeft = scrollLeft;
+      if (viewport.scrollTop !== scrollTop) viewport.scrollTop = scrollTop;
+      viewportRestored = true;
+      lastScrollLeft = viewport.scrollLeft;
+      if (followRight && view === "step") {
+        const contentWidth = width * zoom, right = Math.max(0, contentWidth - viewport.clientWidth);
+        const itemCount = blocks[0]?.length || 0;
+        const previousWidth = followedWidth ?? state.followedWidth;
+        const previousItemCount = followedItemCount ?? state.followedItemCount;
+        if (previousWidth == null) {
+          if (!followPaused && state.scrollLeft == null) viewport.scrollLeft = right;
+        } else if (!followPaused && previousItemCount != null && itemCount > previousItemCount) {
+          // A persisted scroll offset may no longer be at the end when a live Flow is reopened.
+          // Explicit manual scrolling pauses follow; otherwise every newly recorded step follows right.
+          viewport.scrollTo({ left: right, behavior: "smooth" });
+        }
+        followedWidth = contentWidth;
+        followedItemCount = itemCount;
+      }
+      previous.hidden = next.hidden = view === "step" || view === "context" || visiblePrompts.length <= pageSize;
+      previous.disabled = page === 0; next.disabled = (page + 1) * pageSize >= visiblePrompts.length;
+      range.textContent = !visiblePrompts.length ? "No requests" : view === "step" ? "Prompt " + (selectedPrompt + 1) + " · " + visiblePrompts.length + " shown" : (page * pageSize + 1) + "–" + Math.min((page + 1) * pageSize, visiblePrompts.length) + " / " + visiblePrompts.length + (selectedTopic === "all" ? " requests · scroll horizontally" : " requests · filtered by topic · scroll horizontally");
       schedule();
     }
     try {
@@ -1762,20 +3712,59 @@ var require=__vertexRequire;
       shell.classList.add("flow-fallback");
       if (renderer) renderer.dispose(); renderer = null;
     }
-    function changeZoom(value) { zoom = Math.max(.45, Math.min(1.5, value)); layout(); }
-    previous.onclick = () => { page--; viewport.scrollLeft = 0; inspector.replaceChildren(); layout(); };
-    next.onclick = () => { page++; viewport.scrollLeft = 0; inspector.replaceChildren(); layout(); };
+    function changeZoom(value, pointX = viewport.clientWidth / 2, pointY = viewport.clientHeight / 2) {
+      const next = Math.max(.08, Math.min(3, value));
+      if (Math.abs(next - zoom) < .001) return;
+      const worldX = (viewport.scrollLeft + pointX) / zoom, worldY = (viewport.scrollTop + pointY) / zoom;
+      zoom = next; layout();
+      viewport.scrollLeft = worldX * zoom - pointX;
+      viewport.scrollTop = worldY * zoom - pointY;
+      schedule();
+    }
+    function setView(nextView) { view = nextView; stepButton.classList.toggle("active", view === "step"); stepsButton.classList.toggle("active", view === "steps"); contextButton.classList.toggle("active", view === "context"); stepButton.setAttribute("aria-pressed", String(view === "step")); stepsButton.setAttribute("aria-pressed", String(view === "steps")); contextButton.setAttribute("aria-pressed", String(view === "context"));
+      stats.hidden = view !== "context";
+      previous.hidden = next.hidden = view === "step" || visiblePrompts.length <= pageSize;
+      stepSelect.hidden = view !== "step" || visiblePrompts.length < 2;
+      hint.textContent = view === "context" ? "Each column uses the same KB scale and shows system context, questions and answers, then tool results. Sizes come from the saved request and can be smaller when source content was sanitized. Ctrl + wheel zooms at the pointer." : view === "step" ? "Choose a prompt, then follow its recorded user action, model steps, tool calls and response from left to right. Select a card to inspect its recorded details." : "Top → bottom: recorded stages. Left → right: prompts. Click a block to open its recorded details. Ctrl + wheel zooms at the pointer."; layout(); }
+    stepButton.onclick = () => setView("step"); stepsButton.onclick = () => setView("steps"); contextButton.onclick = () => setView("context");
+    topicFilter.onchange = () => { selectedTopic=topicFilter.value;visiblePrompts=fillFilters();page=0;if(dialog.open)dialog.close();inspector.replaceChildren();viewport.scrollLeft=0;stepSelect.hidden=view!=="step"||visiblePrompts.length<2;options?.onTopicChange?.(selectedTopic);layout(); };
+    stepSelect.onchange = () => { selectedPrompt = Math.max(0, Math.min(prompts.length - 1, Number(stepSelect.value) || 0)); viewport.scrollLeft = 0; if(dialog.open)dialog.close(); inspector.replaceChildren(); layout(); };
+    previous.onclick = () => { page--; viewport.scrollLeft = 0; if(dialog.open)dialog.close(); inspector.replaceChildren(); layout(); };
+    next.onclick = () => { page++; viewport.scrollLeft = 0; if(dialog.open)dialog.close(); inspector.replaceChildren(); layout(); };
     zoomOut.onclick = () => changeZoom(zoom / 1.15); zoomIn.onclick = () => changeZoom(zoom * 1.15);
-    fit.onclick = () => changeZoom(stage.clientWidth / (Math.min(pageSize, prompts.length) * 280 + 24));
-    viewport.addEventListener("scroll", schedule);
-    const resize = new win.ResizeObserver(schedule); resize.observe(stage);
+    fit.onclick = () => changeZoom(stage.clientWidth / (view === "step" ? (world.offsetWidth || 1236) : Math.min(pageSize, visiblePrompts.length) * 280 + 24));
+    const wheelZoom = event => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const bounds = viewport.getBoundingClientRect();
+      changeZoom(zoom * Math.exp(-event.deltaY / 320), event.clientX - bounds.left, event.clientY - bounds.top);
+    };
+    viewport.addEventListener("wheel", wheelZoom, { passive: false });
+    const onScroll = () => {
+      const current=viewport.scrollLeft;
+      if(followRight&&current<lastScrollLeft)followPaused=true;
+      else if(followRight&&followPaused&&current>=Math.max(0,world.offsetWidth*zoom-viewport.clientWidth)-32)followPaused=false;
+      lastScrollLeft=current;schedule();
+    };
+    viewport.addEventListener("scroll", onScroll);
+    // A panel that is still settling changes the viewport width after mount. Keep following,
+    // but do not replace the round's smooth movement with an instantaneous assignment.
+    const onResize = () => {
+      if (followRight && view === "step" && !followPaused) {
+        const right = Math.max(0, world.offsetWidth * zoom - viewport.clientWidth);
+        if (viewport.scrollLeft !== right) viewport.scrollTo({ left: right, behavior: "smooth" });
+        lastScrollLeft = viewport.scrollLeft;
+      }
+      schedule();
+    };
+    const resize = new win.ResizeObserver(onResize); resize.observe(stage);
     const theme = new win.MutationObserver(layout); theme.observe(doc.body, { attributes: true, attributeFilter: ["class", "style"] });
     const lost = event => { event.preventDefault(); shell.classList.add("flow-fallback"); hint.textContent = "Graphics context lost; flow blocks and details remain available."; };
     renderer?.domElement.addEventListener("webglcontextlost", lost);
-    layout();
-    return () => { disposed = true; if (frame) win.cancelAnimationFrame(frame); resize.disconnect(); theme.disconnect(); viewport.removeEventListener("scroll", schedule); release(); geometry?.dispose(); renderer?.domElement.removeEventListener("webglcontextlost", lost); renderer?.dispose(); renderer?.forceContextLoss(); shell.remove(); };
+    setView(["steps", "context"].includes(state.view) ? state.view : "step");
+    return () => { Object.assign(state, { page, zoom, view, selectedPrompt, topicFilter: selectedTopic, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop, followedWidth, followedItemCount, followPaused }); disposed = true; revealTimers.forEach(timer => win.clearTimeout(timer)); revealTimers.clear(); if(dialog.open)dialog.close(); if (frame) win.cancelAnimationFrame(frame); resize.disconnect(); theme.disconnect(); viewport.removeEventListener("scroll", onScroll); viewport.removeEventListener("wheel", wheelZoom); release(); geometry?.dispose(); renderer?.domElement.removeEventListener("webglcontextlost", lost); renderer?.dispose(); renderer?.forceContextLoss(); shell.remove(); };
   }
-  const api = { summary, stages, groupPrompts, mount };
+  const api = { summary, timeBreakdown, stages, contextStages, contextStats, chronologicalStages, groupPrompts, groupUsage, usageLines, providerUsage, mount };
   if (typeof module === "object" && module.exports) module.exports = api; else root.vertexLogFlow = api;
 })(typeof window === "object" ? window : globalThis);
 
@@ -1796,6 +3785,41 @@ function dataUrl() {
 function fill(text) { return String(text).split("/*VERTEX_LOGO*/").join(dataUrl()); }
 
 module.exports = { dataUrl, fill };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+// OpenAI list prices for the models Codex runs, USD / million tokens, verified 2026-12-01 against
+// https://developers.openai.com/api/docs/pricing (Standard tier).
+// A Codex run is paid for by a subscription, not by these prices: the result is an estimate at API list
+// price, never a bill, so it is reported as estimated_cost_usd. Kept separate from the transport, as the
+// Claude table is, so old logs and Eclipse use the same calculation.
+// Rates are [input, output, cached input]; the second set applies above the short-context limit.
+const SHORT_CONTEXT = 272000;
+const RATES = {
+  "gpt-6.1-sol": [[2, 10, 0.1], [4, 15, 0.2]],
+  "gpt-6.1-terra": [[1, 5, 0.05], [2, 7.5, 0.1]],
+  "gpt-6-luna": [[0.1, 0.5, 0.01], [0.2, 0.75, 0.02]],
+  // GPT-5.6 Sol carries a promotional price whose stated end date, 2026-11-30, has passed; the pricing page
+  // still lists these rates and names no successor, so they are used until the page states another.
+  "gpt-5.6-sol": [[4, 20, 0.4], [8, 30, 0.8]],
+  "gpt-5.6-terra": [[2, 12, 0.2], [4, 18, 0.4]],
+  "gpt-5.6-luna": [[0.2, 1.2, 0.02], [0.4, 1.8, 0.04]]
+};
+/** Codex usage priced at list, or the usage untouched when the model or the numbers are not known. */
+function priceUsage(model, usage) {
+  if (!usage || typeof usage.cost_usd === "number" || typeof usage.estimated_cost_usd === "number") return usage;
+  const rates = RATES[String(model || "").toLowerCase()];
+  if (!rates) return usage;
+  const total = usage.input_tokens, cached = usage.cached_input_tokens || 0, output = usage.output_tokens;
+  if ([total, cached, output].some(value => !Number.isFinite(value) || value < 0) || cached > total) return usage;
+  // The reported input total already includes the cached part; reasoning tokens are inside the output total.
+  const rate = rates[total > SHORT_CONTEXT ? 1 : 0];
+  const cost = ((total - cached) * rate[0] + output * rate[1] + cached * rate[2]) / 1e6;
+  return { ...usage, estimated_cost_usd: Number(cost.toPrecision(15)), cost_source: "openai_list_price", pricing_date: "2026-12-01" };
+}
+module.exports = { priceUsage, SHORT_CONTEXT };
 
 },
 function(module,exports,__vertexRequire){

@@ -777,11 +777,12 @@ async function launch(vscode, debug, options = {}) {
     const outputRoot = path.dirname(project.entry);
     const traceFile = path.join(outputRoot, "vertex-local-trace.json");
     // The program written to call a method or function module is not recorded: the run shows the code it calls.
+    const kinds = {};
     const instrumented = require("./local-trace").instrumentProject(outputRoot, !!options.live,
-      driver ? [path.basename(driver)] : [], options.interventions || []);
+      driver ? [path.basename(driver)] : [], options.interventions || [], kinds);
     if (!instrumented) throw new Error("No generated ABAP source maps were found for tracing.");
     output.appendLine("Instrumented " + instrumented + " ABAP modules.");
-    const traceEntry = require("./local-trace").traceBootstrap(outputRoot, entry, traceFile, !!options.live);
+    const traceEntry = require("./local-trace").traceBootstrap(outputRoot, entry, traceFile, !!options.live, kinds);
     output.appendLine("Trace ready; executing.");
     if (options.live) {
       const child = spawn(process.execPath, [traceEntry], { cwd: project.root, windowsHide: true,

@@ -103,6 +103,14 @@ test("an SAP program's run takes the breakpoints of its SAP tabs, and a point se
   assert.equal(added[0].location.uri.toString(), tab);
 });
 
+test("a transpiler stop names its routine's type as the record does", async () => {
+  const records = [{ file: "z.prog.abap", line: 1, owner: "ZCL_A", routine: "RUN", changed: {}, stack: [{ owner: "ZCL_A", unit: "RUN", kind: "METHOD" }] }];
+  const adapter = create({ debug: { breakpoints: [] } }, { uri: { fsPath: "z.prog.abap" } }, async () => ({ records, live: null }), () => {});
+  await adapter.command("run", { selection: {} });
+  const frame = adapter.picture().stopped.frames[0];
+  assert.deepEqual([frame.unitType, frame.unit, frame.label], ["METHOD", "RUN", "METHOD RUN"]);
+});
+
 test("a run still alive is handed to a page opened again", async () => {
   const records = [{ file: "z.prog.abap", line: 1 }, { file: "z.prog.abap", line: 2 }];
   const live = { next: async () => ({ records: [{ file: "z.prog.abap", line: 3 }], ended: false }), stop() {}, output: "Hello" };
@@ -147,4 +155,24 @@ test("local VERTEX Smart Debugger watchpoint stops replay on a changed structure
   assert.equal(adapter.picture().stopped.watchpoints[0].id, point.id);
   await adapter.command("watchpointRemove", { id: point.id });
   assert.deepEqual(adapter.picture().watchpoints, []);
+});
+
+test("a new window of the same program takes over the watchpoints of the one before it", async () => {
+  const vscode = { debug: { breakpoints: [] } }, document = { uri: { fsPath: "C:/work/src/ztest.prog.abap" } };
+  const before = create(vscode, document, async () => {}, () => {});
+  await before.command("watchpointAdd", { name: "ls_r-amount", condition: "LS_R-AMOUNT > 0" });
+  const after = create(vscode, document, async () => {}, () => {}, undefined, { watchpoints: before.picture().watchpoints });
+  assert.deepEqual(after.picture().watchpoints, [{ id: "LOCAL-WP1", name: "LS_R-AMOUNT", condition: "LS_R-AMOUNT > 0" }]);
+  assert.equal((await after.command("watchpointAdd", { name: "LV_X" })).id, "LOCAL-WP2");
+});
+
+test("a step's values are its routine's, with what the routine came upon and its class's attributes", async () => {
+  const vscode = { debug: { breakpoints: [] } }, document = { uri: { fsPath: "C:/work/src/ztest.prog.abap" } };
+  const records = [{ owner: "ZCL_A", routine: "RUN", file: "a.abap", line: 1, changed: { iv_x: 3 }, attributes: { mv_a: 1 }, sy: { SUBRC: 0 } },
+    { owner: "ZCL_A", routine: "SUB", file: "a.abap", line: 9, changed: { lv_y: 6 }, same: ["iv_x"], attributes: { mv_a: 2 } },
+    { owner: "ZCL_A", routine: "RUN", file: "a.abap", line: 2, changed: {} }];
+  const adapter = create(vscode, document, async () => {}, () => {}, undefined, { trace: { records, at: 1 } });
+  assert.deepEqual(adapter.valuesAt(1), { values: { lv_y: 6, iv_x: 3 }, sy: { SUBRC: 0 }, attributes: { mv_a: 2 } });
+  assert.deepEqual(adapter.valuesAt(2).values, { iv_x: 3 });
+  assert.deepEqual((await adapter.command("children", { id: "vertex-local-variables" })).children.map(v => v.name), ["lv_y", "iv_x"]);
 });

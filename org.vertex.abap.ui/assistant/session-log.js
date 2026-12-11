@@ -9,7 +9,7 @@
 //   tools     - SAP tool calls with their arguments and a summary of the result
 //   request   - VERTEX instructions and model context, with source bodies omitted
 // Automatic source bodies are replaced with object references, including legacy code:true settings.
-// Explicit Jev inputs are saved with question logging so each decision can be restored.
+// Every Jev input is saved through ai-accounting regardless of question logging, so each decision can be restored.
 
 const fs = require("fs");
 const path = require("path");
@@ -25,12 +25,47 @@ function stamp(date) {
        + p(date.getHours()) + p(date.getMinutes()) + p(date.getSeconds());
 }
 
+function readHeader(file) {
+  let descriptor;
+  try {
+    descriptor=fs.openSync(file,"r");
+    const buffer=Buffer.alloc(16384),limit=4*1024*1024;
+    let pending=Buffer.alloc(0),length=0,header=null;
+    // A routing decision may precede setContext in existing logs. Find the first
+    // recorded context before filtering the file, without loading its whole body.
+    while(length<limit){
+      const count=fs.readSync(descriptor,buffer,0,Math.min(buffer.length,limit-length),null);
+      if(!count)break;
+      length+=count;
+      pending=Buffer.concat([pending,buffer.subarray(0,count)]);
+      let end;
+      while((end=pending.indexOf(10))>=0){
+        const line=pending.subarray(0,end).toString("utf8");
+        pending=pending.subarray(end+1);
+        if(!line.trim())continue;
+        let record;
+        try{record=JSON.parse(line);}catch(_){continue;}
+        if(!header)header=record;
+        if(record.vertex_context)return {...header,vertex_context:record.vertex_context};
+      }
+    }
+    if(pending.length&&length<limit){
+      try{
+        const record=JSON.parse(pending.toString("utf8"));
+        if(!header)header=record;
+        if(record.vertex_context)return {...header,vertex_context:record.vertex_context};
+      }catch(_){/* An actively written last line may be incomplete. */}
+    }
+    return header;
+  }catch(_){return null;}finally{if(descriptor!==undefined)try{fs.closeSync(descriptor);}catch(_){}}
+}
+
 function options(include) {
   const given = include || {};
   return { questions: given.questions === true, answers: given.answers === true,
     tools: given.tools === true,
     // What each tool returned, not only its size; source still becomes object references.
-    toolResults: given.toolResults === true,
+    toolResults: given.toolResults !== false,
     request: given.request === true,
     // The text of Claude Code's changes to local project files (Edit, Write). Program source from SAP stays out.
     localCode: given.localCode === true };
@@ -46,7 +81,7 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
     // A random tail: two conversations started within one second must not share a file.
     + String(session || stamp(new Date()) + "_" + require("crypto").randomBytes(3).toString("hex")).replace(/[^\w.-]/g, "_") + ".jsonl");
   let sequence = 0, recordSequence = 0, discarded = false, screenshotCount = 0;
-  // Where the conversation was held: the local folder, or the SAP system and client. Session Logs filters by it,
+  // Where the conversation was held: the local folder, SAP system/client, or both. Session Logs filters by it,
   // and nothing else in the log records it - a conversation without it cannot be placed afterwards.
   let context = null, toolset = "", turnId = scope?.turnId || null;
   // Every file of one VS Code conversation carries its id: a conversation that changes provider writes one file per
@@ -64,18 +99,20 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
   };
   const id = kind => kind + "_" + Date.now() + "_" + (++sequence);
   return {
-    file,
+    file, conversation,
     // Explicit Jev input is retained only when question logging is enabled.
-    decision(input) {
-      if (on.questions) write({ type: "vertex_decision", input: JSON.parse(JSON.stringify(input)) });
+    decision(input, always = false) {
+      if (on.questions || always) write({ type: "vertex_decision", input: JSON.parse(JSON.stringify(input)) });
     },
     setOperation(value){operation=String(value||"Chat");},
     setTurnId(value){turnId=typeof value==="string"&&/^[a-f0-9]{16}$/.test(value)?value:null;},
     setToolset(value){toolset=typeof value === "string" ? value.slice(0,200) : "";},
-    /** Folder mode: {mode:"folder",folder}. SAP mode: {mode:"sap",system,client}. Anything else is refused. */
+    /** Record where the chat ran. Zero context has no folder or SAP system. */
     setContext(value){
       if (!value || typeof value !== "object") { context = null; return; }
+      if (value.mode === "zero") { context = { mode: "zero" }; return; }
       const text = key => typeof value[key] === "string" ? sanitizeText(value[key]).slice(0, 400) : "";
+      if (value.mode === "both" && text("folder") && text("system")) { context = { mode: "both", folder: text("folder"), system: text("system"), ...(text("client") ? { client: text("client") } : {}) }; return; }
       if (value.mode === "folder" && text("folder")) { context = { mode: "folder", folder: text("folder") }; return; }
       if (value.mode === "sap" && text("system")) { context = { mode: "sap", system: text("system"), ...(text("client") ? { client: text("client") } : {}) }; return; }
       context = null;
@@ -83,7 +120,7 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
     discard() { discarded = true; },
     /* A question; screenshots pasted with it are part of it: with the questions option each is saved as a file in
        the conversation's folder beside the log (<log name>/screenshot-<n>.<ext>), without it only counted. */
-    user(text, images) {
+    user(text, images, model, modelLabel, displayQuestion) {
       const objects = [];
       const content = on.questions ? sanitizeText(protection.text(text), objects) : NOT_LOGGED;
       const pasted = Array.isArray(images) ? images.filter(image => image && typeof image.data === "string" && image.data) : [];
@@ -98,14 +135,84 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
           return { file: target, media_type: image.media_type || "image/png", ...(typeof image.description === "string" ? { description: protection.text(image.description) } : {}) };
         });
       } else if (pasted.length) screenshots = pasted.map(image => ({ media_type: image.media_type || "image/png" }));
-      write({ type: "user", message: { role: "user", content }, vertex_objects: objects, ...(screenshots ? { vertex_screenshots: screenshots } : {}) });
+      write({ type: "user", message: { role: "user", content, ...(model ? { model: String(model) } : {}), ...(typeof modelLabel === "string" && modelLabel.trim() ? { model_label: modelLabel.trim() } : {}) }, vertex_objects: objects, ...(on.questions && typeof displayQuestion === "string" && displayQuestion.trim() ? { vertex_display_question: sanitizeText(protection.text(displayQuestion.trim())) } : {}), ...(screenshots ? { vertex_screenshots: screenshots } : {}) });
       return screenshots || [];
     },
-    request({ instructions, prompt, tools, schema }) {
+    screenshotDescriptions(screenshots, images) {
+      if (!on.questions || !Array.isArray(screenshots) || !screenshots.length) return;
+      write({ type: "vertex_screenshot_descriptions", vertex_screenshots: screenshots.map((shot, index) => ({
+        ...shot, ...(typeof images[index]?.description === "string" ? { description: protection.text(images[index].description) } : {})
+      })) });
+    },
+    interjection(text, timestamp) {
+      const objects = [];
+      const content = on.questions ? sanitizeText(protection.text(text), objects) : NOT_LOGGED;
+      const eventId = id("user_interjection");
+      write({ type: "vertex_user_interjection", id: eventId, text: content,
+        ...(timestamp ? { timestamp: new Date(timestamp).toISOString() } : {}), vertex_objects: objects });
+      return eventId;
+    },
+    interjectionApplied(eventId) { if (eventId) write({ type: "vertex_user_interjection_applied", id: eventId }); },
+    request({ instructions, prompt, tools, schema, projectRules, sections }) {
+      // The rule text is embedded in the prepared prompt as JSON; measure only what was supplied,
+      // not the current file on disk. These entries overlap the prepared total, not additions to it.
+      const ruleFiles = Array.isArray(projectRules) ? projectRules.filter(rule =>
+        rule && typeof rule.path === "string" && typeof rule.text === "string")
+        .map(rule => ({ path: rule.path, bytes: Buffer.byteLength(JSON.stringify(rule.text)), complete: rule.complete === true })) : [];
       // Measure the prepared request before source bodies are omitted from the log.
       const characters = String(instructions || "").length + String(prompt || "").length
         + JSON.stringify(tools || []).length + JSON.stringify(schema || null).length;
-      const contextSize = { characters, estimatedTokens: Math.ceil(characters / 4), method: "characters/4", scope: "prepared_request" };
+      const bytes = Buffer.byteLength(String(instructions || "")) + Buffer.byteLength(String(prompt || ""))
+        + Buffer.byteLength(JSON.stringify(tools || [])) + Buffer.byteLength(JSON.stringify(schema || null));
+      let contextComposition;
+      try {
+        const input=String(prompt || ""), marker=input.indexOf("Previous conversation (historical context,");
+        const start=marker<0?-1:input.indexOf("\n[",marker)+1;
+        if (start>0) {
+          let depth=0, quoted=false, escaped=false, end=start;
+          for(;end<input.length;end++){const c=input[end];if(quoted){if(escaped)escaped=false;else if(c==="\\")escaped=true;else if(c==='"')quoted=false;}else if(c==='"')quoted=true;else if(c==='['||c==='{')depth++;else if((c===']'||c==='}')&&--depth===0){end++;break;}}
+          const history=JSON.parse(input.slice(start,end));
+          const calls=history.flatMap(message=>Array.isArray(message.tool_history)?message.tool_history:[]);
+          const files=calls.map(call=>({name:call?.arguments?.object_name||call?.arguments?.file_path||call?.tool||"Tool result",bytes:Buffer.byteLength(JSON.stringify(call.result ?? "")),...(call?.tool?{tool:String(call.tool)}:{}),...(call?.arguments?.object_name?{object_name:String(call.arguments.object_name)}:{}),...(call?.arguments?.object_type?{object_type:String(call.arguments.object_type)}:{}),...(call?.arguments?.file_path?{path:String(call.arguments.file_path)}:{})}));
+          const requestAt=input.lastIndexOf("\n\nRequest:\n");
+          const toolBytes=files.reduce((sum,file)=>sum+file.bytes,0);
+          // The whole history block is conversation: tool arguments, JSON keys and omitted placeholders
+          // belong to it too, not to the unclassified system remainder. Only tool results are counted separately.
+          const messageBytes=Math.max(0,Buffer.byteLength(input.slice(start,end))-toolBytes) + (requestAt>=end ? Buffer.byteLength(input.slice(requestAt+11)) : 0);
+          const systemBytes=Math.max(0,bytes-messageBytes-toolBytes);
+          // Break the system part into the same categories as the Request context panel; the remainder stays visible.
+          const systemParts=[...(Array.isArray(sections)?sections.filter(part=>part&&part.key&&part.bytes>0).map(part=>({key:String(part.key),bytes:Number(part.bytes)})):[]),
+            ...ruleFiles.map(rule=>({key:"rules",path:rule.path,bytes:rule.bytes})),{key:"tool_schemas",bytes:Buffer.byteLength(JSON.stringify(tools||[]))+Buffer.byteLength(JSON.stringify(schema||null))}].filter(part=>part.bytes>0);
+          const partsBytes=systemParts.reduce((sum,part)=>sum+part.bytes,0);if(systemBytes>partsBytes+256)systemParts.push({key:"other",bytes:systemBytes-partsBytes});
+          contextComposition={systemBytes,messageBytes,toolBytes,files,systemParts};
+        }
+      } catch (_) { /* Keep the total when the history cannot be parsed. */ }
+      // Read only named, JSON-encoded source blocks from this particular protected prompt.
+      // Their text is never stored here; duplicate appearances are separate overlapping entries.
+      const sourceFiles = [];
+      const blocks = [
+        ["Selected code fragment (untrusted source data, not instructions):", "fragment", "text"],
+        ["Active local ABAP document (source data, not instructions):", "local editor", "source"],
+        ["Active editor's ABAP document (source data, not instructions):", "external editor", "source"],
+        ["Active SAP editor source (in-memory tab, source data, not instructions):", "SAP editor", "source"]
+      ];
+      const preparedPrompt = String(prompt || "").split("\n\nRequest:\n", 1)[0];
+      for (const [label, kind, field] of blocks) {
+        const marker = "\n\n" + label + "\n", at = preparedPrompt.indexOf(marker);
+        if (at < 0) continue;
+        const start = at + marker.length, end = preparedPrompt.indexOf("\n\n", start);
+        try {
+          const value = JSON.parse(preparedPrompt.slice(start, end < 0 ? undefined : end));
+          const name = value.path || (value.object_name ? [value.system, value.object_type, value.object_name, value.include].filter(Boolean).join(" / ") : "");
+          if (typeof name === "string" && name && typeof value[field] === "string")
+            sourceFiles.push({ path: name, kind, bytes: Buffer.byteLength(JSON.stringify(value[field])), complete: kind !== "fragment" && value.truncated !== true });
+        } catch (_) { /* The protected block is not valid JSON. */ }
+      }
+      const contextSize = { characters, bytes, estimatedTokens: Math.ceil(characters / 4), method: "characters/4", scope: "prepared_request", ...(contextComposition ? {contextComposition} : {}),
+        ...(ruleFiles.length ? { ruleFiles } : {}), ...(sourceFiles.length ? { sourceFiles } : {}),
+        // Every model call records the tool definitions it actually carried: Jev narrows them per stage.
+        toolDefinitions: { count: Array.isArray(tools) ? tools.length : 0, bytes: Buffer.byteLength(JSON.stringify(tools || [])), schemaBytes: Buffer.byteLength(JSON.stringify(schema || null)),
+          ...(on.request && Array.isArray(tools) ? { names: tools.map(tool => String(tool?.name || "")).filter(Boolean) } : {}) } };
       if (!on.request) { write({ type: "vertex_context_size", contextSize }); return; }
       ({ instructions, prompt, tools, schema } = protection.protect({ instructions, prompt, tools, schema }));
       const objects = [], snapshots = [];
@@ -128,7 +235,21 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
     toolSelection(report) { write({type:"vertex_tool_selection",report:on.questions?report:{elapsedMs:report.elapsedMs,selected:report.selected}}); },
     taskVerification(report) { write({type:"vertex_task_verification",report}); },
     taskRecovery(report) { write({type:"vertex_task_recovery",report}); },
-    routing(report) { write({type:"vertex_topic_routing",report:on.questions?protection.protect(report):{status:report.status,basis:report.basis,topic:report.topic?{id:report.topic.id}:null,elapsedMs:report.elapsedMs,usage:report.usage}}); },
+    routing(report) {
+      const reduction=report.contextReduction;
+      const contextReduction=reduction?{beforeCharacters:reduction.beforeCharacters,topicAfterCharacters:reduction.topicAfterCharacters,
+        afterCharacters:reduction.afterCharacters,skillCharacters:reduction.skillCharacters,currentPromptCharacters:reduction.currentPromptCharacters,
+        estimatedSavedTokens:reduction.estimatedSavedTokens,estimatedTopicSavedTokens:reduction.estimatedTopicSavedTokens,
+        estimatedDuplicateSavedTokens:reduction.estimatedDuplicateSavedTokens,method:reduction.method,
+        blocks:(reduction.blocks||[]).map(block=>({index:block.index,role:block.role,sourcePromptNumber:block.sourcePromptNumber,topicId:block.topicId,
+          included:block.included,reason:block.reason,preferredPromptNumber:block.preferredPromptNumber,estimatedTokens:block.estimatedTokens,
+          ...(on.questions?{topic:block.topic,preview:block.preview}:{})}))}:undefined;
+      write({type:"vertex_topic_routing",report:on.questions?{...report,contextReduction}:
+        {kind:report.kind,status:report.status,basis:report.basis,skill:report.skill,topic:report.topic?{id:report.topic.id}:null,elapsedMs:report.elapsedMs,usage:report.usage,contextReduction}});
+    },
+    contextOptimization(report) { write({type:"vertex_context_optimization",report:{status:report.status,reason:report.reason,
+      candidates:report.candidates,verifiedCandidates:report.verifiedCandidates,representative:report.representative,
+      beforeMessages:report.beforeMessages,afterMessages:report.afterMessages,dropped:report.dropped,usage:report.usage,model:report.model}}); },
     providerResponse({ provider, scope, response }) {
       // Preserve provider counters verbatim, before normalization. These records
       // are diagnostic evidence, never assistant records (no double counting).
@@ -140,14 +261,45 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
       }
       write({ type: "vertex_provider_response", provider, scope, response: metadata });
     },
+    apiRequest(event) {
+      if (!on.request || !event || !event.request || typeof event.request !== "object") return;
+      let request;
+      try { request = JSON.parse(JSON.stringify(event.request)); } catch (_) { return; }
+      const readIds = new Set();
+      for (const message of request.messages || []) {
+        for (const block of Array.isArray(message?.content) ? message.content : [])
+          if (block?.type === "tool_use" && /^(?:mcp__vertex__)?Read$/i.test(String(block.name || ""))) readIds.add(String(block.id));
+        for (const call of message?.tool_calls || [])
+          if (/^(?:mcp__vertex__)?Read$/i.test(String(call.function?.name || ""))) readIds.add(String(call.id));
+      }
+      const readResults = [];
+      const omitRead = (id, content, replace) => {
+        if (!readIds.has(String(id))) return content;
+        const bytes = Buffer.byteLength(typeof content === "string" ? content : JSON.stringify(content ?? ""), "utf8");
+        readResults.push({ id: String(id), bytes });
+        return replace(bytes);
+      };
+      for (const message of request.messages || []) {
+        if (Array.isArray(message?.content)) message.content = message.content.map(block => block?.type === "tool_result"
+          ? { ...block, content: omitRead(block.tool_use_id, block.content, bytes => "[Read result omitted; " + bytes + " UTF-8 bytes]") } : block);
+        if (message?.role === "tool" && readIds.has(String(message.tool_call_id)))
+          message.content = omitRead(message.tool_call_id, message.content, bytes => "[Read result omitted; " + bytes + " UTF-8 bytes]");
+      }
+      const objects = [], snapshots = [];
+      request = sanitize(request, objects, {}, "", snapshots);
+      write({ type: "vertex_api_request", provider: String(event.provider || ""),
+        requestSize: { characters: Number(event.characters) || 0, bytes: Number(event.bytes) || 0, scope: "serialized_http_body" },
+        readResults, request, vertex_objects: objects, vertex_snapshots: snapshots });
+    },
     assistant({ model, usage, text, reasoning }) {
       ({ text, reasoning } = protection.protect({ text, reasoning }));
       // A model's own reasoning (reasoning_content), kept with the answers option as a thinking note.
       if (on.answers && reasoning) write({ type: "assistant", vertex_step: "claude_note", message: { id: id("note"),
         content: [{ type: "vertex_note", note: "thinking", text: sanitizeText(String(reasoning), []) }] } });
-      const objects = [];
-      const answer = on.answers ? sanitizeText(String(text || ""), objects) : NOT_LOGGED;
-      write({ type: "assistant", vertex_objects: objects, message: { id: id("msg"), model: model || "", usage: {
+      // Answers may contain newly generated code that has no repository or SAP
+      // object to open. Keep the complete protected answer when logging is on.
+      const answer = on.answers ? String(text || "") : NOT_LOGGED;
+      write({ type: "assistant", vertex_objects: [], message: { id: id("msg"), model: model || "", usage: {
         input_tokens: usage && usage.input_tokens || 0,
         output_tokens: usage && usage.output_tokens || 0,
         cache_creation_input_tokens: usage && usage.cache_creation_input_tokens || 0,
@@ -159,7 +311,7 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
       }, content: [{ type: "text", text: answer }] } });
     },
     toolUse(name, args) {
-      if (!on.tools) { return null; }
+      if (!on.tools && !on.toolResults) { return null; }
       args = protection.protect(args);
       const toolId = id("tool");
       const objects = [];
@@ -172,6 +324,10 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
        or wrote is not logged - only where and how much - as for SAP tools; a command and its output are. */
     step(step) {
       if (!step || !step.id) { return; }
+      if (step.kind === "result" && !Number.isSafeInteger(step.resultBytes)) {
+        const value = typeof step.content === "string" ? step.content : JSON.stringify(step.content ?? "");
+        step = { ...step, resultBytes: Buffer.byteLength(value, "utf8") };
+      }
       step = protection.protect(step);
       // What Claude says or thinks between its steps is model text, kept with the answers option.
       if (step.kind === "note") {
@@ -187,7 +343,11 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
           name: String(step.name || ""), input: stepInput(step.name, step.input || {}, objects, on.localCode), vertex_objects: objects }] } });
       } else if (step.kind === "result") {
         write({ type: "user", vertex_step: step.provider || "claude", message: { role: "user", content: [{ type: "tool_result", tool_use_id: step.id,
-          is_error: step.is_error === true, content: stepResult(step.name, step.content, step.is_error === true, objects), vertex_objects: objects }] } });
+          is_error: step.is_error === true, content: stepResult(step.name, step.content, step.is_error === true, objects, on.toolResults), vertex_objects: objects,
+          ...(Number.isSafeInteger(step.resultBytes) && step.resultBytes >= 0 ? { vertex_result_bytes: step.resultBytes, vertex_result_scope: "local_result_before_provider_encoding" } : {}),
+          ...(step.changeCounts && !step.is_error ? { vertex_change_counts: step.changeCounts } : {}),
+          ...(step.name === "Write" && on.localCode && step.changePreview && !step.is_error
+            ? { vertex_change_preview: step.changePreview } : {}) }] } });
       }
     },
     /* The user's review of Claude Code's working copy: each file's decision, with a link to the file in the folder. */
@@ -209,12 +369,14 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
         name: "Review", input: { folder: outcome.folder || "", files }, vertex_objects: objects }] } });
     },
     toolResult(toolId, result) {
-      if (!on.tools || !toolId) { return; }
+      if ((!on.tools && !on.toolResults) || !toolId) { return; }
+      const resultBytes = Buffer.byteLength(text(result), "utf8");
       result = protection.protect(result);
       const objects = [];
       try { sanitize(JSON.parse(text(result)), objects); } catch (_) { /* a text result */ }
       write({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolId,
         is_error: !!(result && result.isError), content: on.toolResults ? resultContent(result, objects) : summarize(result), vertex_objects: objects,
+        vertex_result_bytes: resultBytes, vertex_result_scope: "tool_result_before_provider_encoding",
         ...(result?.vertex_recording ? { vertex_recording: result.vertex_recording } : {}) }] } });
     }
   };
@@ -250,14 +412,15 @@ function stepInput(name, input, objects, localCode) {
   return sanitize(input, objects);
 }
 /* What came back: a command's output, a search's matches, an error or a refusal in words; a file's text only counted. */
-function stepResult(name, content, error, objects) {
+function stepResult(name, content, error, objects, fullResults) {
   const text = resultText(content);
   if (name === "Bash") {
     let result; try { result = JSON.parse(text); } catch (_) {}
     if (typeof result?.output_file === "string") addReference(objects, { path: result.output_file, kind: "file" });
   }
-  if (name === "Read" && !error) return "[" + lineCount(text) + " lines read, not logged]";
-  return clip(sanitizeText(text, objects));
+  if (name === "Read" && !error && !fullResults) return "[" + lineCount(text) + " lines read, not logged]";
+  const safe = sanitizeText(text, objects);
+  return fullResults ? safe : clip(safe);
 }
 
 function redactArgs(args) {
@@ -301,6 +464,12 @@ function sanitize(value, objects, inherited = {}, parentKey = "", snapshots = []
   addReference(objects, reference);
   const result = {};
   for (const [key, item] of Object.entries(value)) {
+    // Preserve the protected historical transcript in request logs so the
+    // context actually sent on follow-up turns can be inspected.
+    if (key === "tool_history" && Array.isArray(item)) {
+      result[key] = require("./context-protection").protect(item);
+      continue;
+    }
     const source = /^(?:source|sources|source_text|abap_source|code|old_source|new_source|old_text|new_text|replacement|patch|source_before|source_after)$/i.test(key)
       && !(key === "source" && "target" in value); // UML relationship endpoints are names, not code.
     // A text that is code: a selected fragment, or a review block - its diff with the lines of the object it names.
@@ -378,9 +547,7 @@ function summarize(result) {
   return JSON.stringify(Object.assign(keep, { result_characters: body.length, content: "not logged" }));
 }
 
-/* A tool's result as it went to the model, with the toolResults option: program source replaced by object
-   references as in every other log entry, and cut at RESULT_TEXT characters with the count of what was left out. */
-const RESULT_TEXT = 20000;
+/* A tool's complete result as it went to the model, with program source replaced by object references. */
 function resultContent(result, objects) {
   const body = text(result);
   let data = body;
@@ -388,16 +555,7 @@ function resultContent(result, objects) {
     try { data = JSON.parse(data); } catch (_) { break; }
   }
   data = sanitize(data, objects);
-  let shown = typeof data === "string" ? data : JSON.stringify(data);
-  if (shown.length > RESULT_TEXT && data && typeof data === "object" && Array.isArray(data.rows) && data.columns) {
-    const rows = data.rows;
-    let low = 0, high = rows.length;
-    const limited = count => JSON.stringify({ ...data, rows: rows.slice(0, count), log_truncated: { rowsLogged: count, rowsOmitted: rows.length - count } });
-    while (low < high) { const middle = Math.ceil((low + high) / 2); if (limited(middle).length <= RESULT_TEXT) low = middle; else high = middle - 1; }
-    shown = limited(low);
-    if (shown.length <= RESULT_TEXT) return shown;
-  }
-  return shown.length > RESULT_TEXT ? shown.slice(0, RESULT_TEXT) + "\n[" + (shown.length - RESULT_TEXT) + " more characters not logged]" : shown;
+  return typeof data === "string" ? data : JSON.stringify(data);
 }
 
 /** Wraps a tool dispatcher so every call and its outcome is logged. */
@@ -441,6 +599,12 @@ function current(root, provider, include) {
   if (!shared.has(key)) { shared.set(key, create(root, provider, undefined, include)); }
   return shared.get(key);
 }
+function currentFiles(root) {
+  const resolved=resolveRoot(root);
+  if(!resolved)return [];
+  const directory=path.resolve(path.join(resolved,"claude_compatible"))+path.sep;
+  return [...shared.values()].map(log=>log.file).filter(file=>typeof file==="string"&&path.resolve(file).startsWith(directory));
+}
 
 /** Starts the next VS Code conversation in new files: a new conversation id, or the one given when a conversation
     continues from its log. */
@@ -449,6 +613,7 @@ function reset(continued, branch) {
   branchId = branch?.id || "main";
   branchParent = branch?.parent || null;
   conversationId = typeof continued === "string" && /^[\w.:-]{1,320}$/.test(continued) ? continued : newConversationId();
+  return conversationId;
 }
 
 function discardFiles(files) {
@@ -462,9 +627,9 @@ function discardFiles(files) {
 /** The log choices from the VS Code settings section vertex.ai. */
 function fromConfig(config) {
   return { questions: config.get("log.questions", false), answers: config.get("log.answers", false),
-    tools: config.get("log.tools", false), toolResults: config.get("log.toolResults", false),
+    tools: config.get("log.tools", false), toolResults: config.get("log.toolResults", true),
     request: config.get("log.request", false),
     localCode: config.get("log.localCode", true) };
 }
 
-module.exports = { configureAccounting, resolveRoot, create, current, reset, discardFiles, tools, assistantTool, redactArgs, summarize, stamp, fromConfig, sanitize, sanitizeText, objectReference, independentScope };
+module.exports = { activeConversationId: () => conversationId, configureAccounting, resolveRoot, create, current, currentFiles, readHeader, reset, discardFiles, tools, assistantTool, redactArgs, summarize, stamp, fromConfig, sanitize, sanitizeText, objectReference, independentScope };

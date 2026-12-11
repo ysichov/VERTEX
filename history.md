@@ -1,3 +1,41 @@
+## VSIX 0.9.134
+
+The VS Code extension version is 0.9.134. The VSIX is built after the version changes are approved.
+
+## A simpler Smart Debugger panel
+
+The panel shows one tab at a time over its full height: Variables, Flow and Breakpoints, and Dump, Output and Log once there is something in them. Run, the steps and the player share one line; everything used less often - Recompile, Exit program, Detach, Clear, Visual, Z only, the record, the replay, diagnostics and help - is in the **⋯** menu at its end. The stack is one line with the calls and the current line, and **Stack** opens the table. Watched variables stand first in Variables, with **+ add** for a new one, and the groups shown are chosen under **Show**. The same in VS Code and Eclipse.
+
+## Variables and stack at a recorded stop
+
+**Filter** and **Initials** in Smart Debugger now work at recorded stops too, in a transpiler run and in a saved SAP recording. As at a live SAP stop, a SAP recording hides variables with an initial value until **Initials** is switched on. The heading of the variables names the stop they were read at. The stack of a transpiler run shows whether a routine is a method, a form, a function module or an event. Setting or clearing a breakpoint no longer replaces the stack of the recorded stop shown.
+
+## Watch window in Smart Debugger
+
+**Watch** tracks variables in Variables. A double click on a variable adds it, and another removes it. It lists each watched variable with its condition, value and state. **Search** finds the recorded stops where the variable changed, and a click on a result opens that stop. The eye beside a variable (**Watch Follow**) also watches the other names of the same value, without starting the program; they are folded under the variable until its arrow opens them. The transpiler stops once for each new value, whichever name gets it first. A click on a condition changes it. Watches stay when a run reloads the window. A transpiler run stops at them from its start; in SAP they are set again at the next stop. **Clear** removes every watch.
+
+## The debugger uses the source tab already open
+
+A stop is shown in the tab its source is already open in, also when the program window or another tab covers it, instead of in a second copy beside it. Classes the program calls open in the same column. A run that ends without a stop leaves the list of the program window in front.
+
+## Variable values in the debugged source
+
+In VS Code, hovering a variable in the source the debugger stands in shows its value at that step: in a transpiler run, at a stop in SAP and in a SAP recording. The transpiler now also records parameters passed on unchanged, field symbols, class attributes and every variable of a `DATA:` chain.
+
+**Show Values in Lines** in the editor's context menu writes the values at the ends of the lines, **Hide Values in Lines** removes them. **Watch Variable...** in the same menu, and **Watch** in the menu of Variables, ask for the condition of the watch in one window.
+
+## Empty chat footer without a usable model
+
+When no chat model can be used in VS Code, the chat footer no longer shows the provider list (when it is the only one), the context bar, the context settings, **Jev Decisions** or the provider error. The error stays in LLM Providers. **Jev Decisions** is also hidden whenever no decision model is enabled.
+
+## Code review without a review folder
+
+When reviews are saved to files and `vertex.review.folder` is not set, the VS Code review page says so before the build: the built review is not saved and has to be built again every time. **Build review** now shows the built review instead of replacing it with the folder error.
+
+## Metrics: open local classes of a program in Eclipse
+
+In Eclipse, double-clicking a program's local class method in the metrics map or table opens it in the program again instead of failing with "MAIN (Include) does not exist". Opening a unit from the map no longer redraws the map.
+
 ## VSIX 0.9.133
 
 The VS Code extension version is 0.9.133. The VSIX is built after the version changes are approved.

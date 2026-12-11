@@ -28,7 +28,7 @@ without an Output of its own, as the list is in the window: **See flow history**
 brings it to the front - its steps, values and flow - and a run that reaches a breakpoint opens it there by
 itself, to step on - the source it follows opens beside the window, which stays in sight; Run in that VERTEX Smart Debugger
 brings the window to the front again. A transpiler run has no session
-to leave, so its panel has no Detach: Exit program ends a stopped run. For an SAP program the toolbar has **Recompile** too. A method or a function module opens the same window on the
+to leave, so its panel has no Detach: Exit program ends a stopped run. For an SAP program the **⋯** menu has **Recompile** too. A method or a function module opens the same window on the
 screen of its parameters, with its variants; its results follow the list - a value as a line, a structure as a tree
 and a table as a grid, both opening and closing (in VERTEX Smart Debugger's Output, as indented text). The panel counts the breakpoints of its own object and the sources it uses - a point in another object's file
 neither shows nor stops it, and Clear all leaves it; **All BP** in the Breakpoints header counts every ABAP breakpoint
@@ -40,7 +40,7 @@ variables a step shows **SY** - the fields the run has set (SY-SUBRC, SY-TABIX, 
 where in the ABAP: the error, then the object and line it happened on and each call that led there; Node's own text
 is in the VERTEX Local ABAP channel. A run stays alive while
 the panel is closed: opened again, the panel shows it as it stands - the steps, where it stopped, the output - and
-**Clear** starts a new one.
+**Clear** in the **⋯** menu starts a new one.
 
 For an SAP object, the saved build includes the source and the SAP Dictionary definitions it used. Opening the same successful build can reuse that snapshot. **Recompile** reads the sources and dictionary again, including changes made in SAP by someone else; a failed build also requires a fresh read before the next attempt. When the snapshot format changes, each older build is refreshed when its object is next opened. Other saved objects are not compiled in advance.
 
@@ -68,7 +68,7 @@ instruments generated program and class modules: the program pauses before each
 mapped statement, and its line and changed variables are recorded. Run stops at the
 first breakpoint; Single Step, Execute, Return and Continue (F5-F8, in the panel or
 the editor) run the program on to the next stop, and the history slider replays what
-was recorded so far. The **Output** section shows what the program wrote with `WRITE` up to where it stands. Some
+was recorded so far. The **Output** tab shows what the program wrote with `WRITE` up to where it stands. Some
 ABAP constructs still need broader instrumentation.
 Breakpoints on standalone declarations such as `DATA x TYPE i` are removed because
 they are not calculation steps; an inline declaration such as `DATA(x) = ...` is a

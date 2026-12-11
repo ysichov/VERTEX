@@ -12,15 +12,22 @@ button{--accent:var(--vscode-focusBorder,#0a66c2);cursor:pointer;padding:1px 8px
 button:hover:not(:disabled){color:var(--vscode-editor-foreground,CanvasText)}
 button.on{color:var(--vscode-editor-foreground,CanvasText);border-bottom-color:var(--accent);box-shadow:0 3px 8px -3px var(--accent)}
 button:disabled{opacity:.45;cursor:default}
-#analysis-copy{position:absolute;right:44px;top:6px;width:28px;height:28px;padding:2px;border:1px solid var(--vscode-panel-border);background:var(--vscode-button-secondaryBackground,var(--vscode-editorWidget-background));color:var(--vscode-button-secondaryForeground,var(--vscode-editor-foreground))}header{position:relative;flex:none;padding:6px 80px 6px 8px;border-bottom:1px solid var(--vscode-panel-border,GrayText);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+header{flex:none;padding:6px 8px;border-bottom:1px solid var(--vscode-panel-border,GrayText);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+/* A display of their own would show a hidden part again. */
+header [hidden],#place [hidden],section[hidden]{display:none!important}
 .grp{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
 .grp+.grp{padding-left:8px;border-left:1px solid var(--vscode-panel-border,GrayText)}
 #title{font-weight:600;margin-right:6px}
 #program{width:150px;font-family:var(--vscode-editor-font-family,monospace)}
-#state{color:var(--vscode-descriptionForeground,GrayText);margin-left:6px}
-#runline{flex:none;display:flex;gap:10px;align-items:baseline;padding:2px 8px;color:var(--vscode-descriptionForeground,GrayText);border-bottom:1px solid var(--vscode-panel-border,GrayText);white-space:nowrap;overflow:hidden}
-#runline:empty,#runline.empty{display:none}
-#runline #why{overflow:hidden;text-overflow:ellipsis}
+/* Where the program stands: its path of calls, what it is doing, and the stack behind a button. */
+#place{flex:none;display:flex;gap:10px;align-items:center;min-height:26px;padding:2px 8px;white-space:nowrap;overflow:hidden;border-bottom:1px solid var(--vscode-panel-border,GrayText)}
+#path{display:flex;flex:0 1 auto;min-width:0;font-family:var(--vscode-editor-font-family,monospace)}
+#path>*{flex:0 1000 auto;min-width:2em;overflow:hidden;text-overflow:ellipsis;color:var(--vscode-descriptionForeground,GrayText)}
+#path>:last-child{flex:none;max-width:100%;color:var(--vscode-editor-foreground,CanvasText);font-weight:600}
+#path>*+*::before{content:"\203A";margin:0 6px;font-weight:400;color:var(--vscode-descriptionForeground,GrayText)}
+#state{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--vscode-descriptionForeground,GrayText)}
+/* What the path and the player say already. */
+#state.repeats{visibility:hidden}
 #notice{flex:none;padding:4px 8px;display:none;color:var(--vscode-charts-green,#23794a);border-bottom:1px solid var(--vscode-panel-border,GrayText);white-space:pre-wrap}
 #notice.on{display:block}
 /* While a flow path is analysed, the VERTEX logo turns at the start of the progress line, before its text, as the chat's
@@ -70,11 +77,10 @@ section h3{margin:0;padding:4px 8px;font-size:12px;font-weight:600;background:va
 section h3 .grow{flex:1}
 section h3 label{font-weight:400;display:flex;gap:3px;align-items:center}
 .list{overflow:auto;font-family:var(--vscode-editor-font-family,monospace)}
-#stack,#bps,#vars,#logbox{flex:1;min-height:0}
+#bps,#varlist,#dumpbox,#outbox,#logbox{flex:1;min-height:0}
+#stacksec{flex:none}
+#stack{max-height:40vh}
 #run,#into,#over,#out,#cont{display:inline-flex;align-items:center;gap:5px}
-/* Clear, the debugger icon and ? stand in the header's top right corner: the first row leaves them room, and the title
-   is cut with an ellipsis rather than run under them. */
-header .grp:has(#run){padding-right:170px;box-sizing:border-box;max-width:100%;min-width:0}
 #title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 svg.dbg{width:16px;height:16px;flex:none}
 #run svg.clock{width:15px;height:15px;flex:none}
@@ -176,23 +182,48 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 #tip .tipmore{margin-top:2px;color:var(--vscode-descriptionForeground,GrayText)}
 #flowpane{display:flex;flex-direction:column;min-height:0}
 #right [hidden]{display:none!important}
-/* Out of #right, the switches need their own: a button's style would show a hidden one again. */
+/* Out of #right, the tabs need their own: a button's style would show a hidden one again. */
 #panes [hidden]{display:none!important}
-#runsec[hidden]{display:none}
-#varsec h3{flex-wrap:wrap}
-#varsec.full{position:fixed;inset:0;z-index:300;background:var(--vscode-editor-background,Canvas)}
-#panes{flex:none;display:flex;gap:4px;flex-wrap:wrap;padding:4px 6px;border-bottom:1px solid var(--vscode-panel-border,GrayText);background:var(--vscode-sideBar-background,var(--vscode-editor-background,Canvas))}
-#panes #title{align-self:center;margin-left:8px;flex:0 1 auto}
-.hsplit{flex:none;height:4px;cursor:row-resize;background:var(--vscode-panel-border,GrayText)}
-.hsplit:hover,.hsplit.drag{background:var(--vscode-sash-hoverBorder,Highlight)}
-body.vdrag{cursor:row-resize;user-select:none}
+/* One section at a time, over the whole height. */
+#right>section,#right>#flowpane{flex:1 1 0}
+/* The value followed, when there is one: the line is there for it alone. */
+#varsec h3{display:none;flex-wrap:wrap}
+#varsec h3:has(#chosenvalue:not([hidden])),#varsec h3:has(#partial:not(:empty)){display:flex}
+#watchhead{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:2px 6px;font-weight:600;font-family:system-ui,sans-serif;background:var(--vscode-editorWidget-background,var(--vscode-editor-background,Canvas))}
+#watchhead .grow{flex:1}
+#watchbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 8px}
+#watchsec tr.heads td{font-weight:600;font-family:system-ui,sans-serif}
+#watchpoints button{padding:0 5px;line-height:1.2}
+#watchpoints button svg{width:14px;height:12px;vertical-align:-1px;fill:none;stroke:currentColor;stroke-width:1.3}
+#watchpoints tr.from td.n{padding-left:52px}
+#watchpoints td.other,#watchpoints tr.from td,#watchpoints tr.from input,#watchpoints tr.from select{color:var(--vscode-charts-purple,var(--vscode-descriptionForeground,GrayText))}
+#watchask select,#watchask input{margin-right:6px}
+#watchask .problem{margin-top:6px;color:var(--vscode-errorForeground)}
+#watchpoints select{width:58%;box-sizing:border-box}
+#watchpoints input{width:40%;box-sizing:border-box;margin-left:2%}
+#watchpoints td:last-child{position:relative;padding-right:26px}
+#watchpoints td:last-child .x{position:absolute;right:2px;top:0}
+#watchpoints tr.reached td{background:var(--vscode-editor-stackFrameHighlightBackground,rgba(255,200,0,.25))}
+#watchhits tr.hit{cursor:pointer}
+/* The variables take the whole window: what stands around them gives way, but not their own tools. */
+body:has(#varsec.full) :is(header,#place,#stacksec,#left,.split){display:none!important}
+body:has(#varsec.full) #right{width:100%!important}
+#panes{flex:none;display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:4px 8px;border-bottom:1px solid var(--vscode-panel-border,GrayText);background:var(--vscode-sideBar-background,var(--vscode-editor-background,Canvas))}
+#panes .grow{flex:1}
+#vartools{display:inline-flex;gap:6px;align-items:center}
+/* A small panel under its button, in the colours of the theme's menus. */
+.dropbox{position:relative;display:inline-flex}
+header .dropbox{margin-left:auto}
+.drop{position:absolute;right:0;top:calc(100% + 4px);z-index:60;display:flex;flex-direction:column;gap:8px;padding:8px;max-width:min(460px,90vw);max-height:75vh;overflow:auto;background:var(--vscode-menu-background,var(--vscode-editorWidget-background,Canvas));color:var(--vscode-menu-foreground,var(--vscode-foreground,CanvasText));border:1px solid var(--vscode-menu-border,var(--vscode-editorWidget-border,GrayText));box-shadow:0 2px 8px var(--vscode-widget-shadow,rgba(0,0,0,.3))}
+.drop>div{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#moremenu{width:max-content}
 #logsec .logbar{padding:4px 6px}
 #flowbar{flex:none;display:flex;gap:4px;padding:2px 4px;background:var(--vscode-sideBar-background,var(--vscode-editor-background,Canvas))}
 #flowbar .grow{flex:1}
 #flowbar{align-items:center}
 #fzoom{min-width:3.5em;text-align:center;color:var(--vscode-descriptionForeground,GrayText);font-family:var(--vscode-editor-font-family,monospace)}
 #fspeed{background:var(--vscode-dropdown-background,Canvas);color:var(--vscode-dropdown-foreground,CanvasText);border:1px solid var(--vscode-dropdown-border,GrayText)}
-#fslide{appearance:none;-webkit-appearance:none;width:120px;height:4px;padding:0;border:1px solid var(--vscode-input-border,var(--vscode-panel-border));border-radius:3px;background:var(--vscode-input-background)}
+#fslide{appearance:none;-webkit-appearance:none;flex:1 1 60px;min-width:40px;width:60px;height:4px;padding:0;border:1px solid var(--vscode-input-border,var(--vscode-panel-border));border-radius:3px;background:var(--vscode-input-background)}
 #fslide::-webkit-slider-runnable-track{height:4px;background:var(--vscode-input-background);border-radius:3px}
 #fslide::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;margin-top:-4px;border-radius:50%;background:var(--vscode-focusBorder);border:1px solid var(--vscode-editor-background)}
 #flowpane.full{position:fixed;inset:0;height:auto;z-index:300;background:var(--vscode-editor-background,Canvas)}
@@ -201,9 +232,7 @@ body.vdrag{cursor:row-resize;user-select:none}
 #fdepthbox[hidden]{display:none}
 .fdepth{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 #fdepth{width:90px;vertical-align:middle}
-#recbar{display:flex;align-items:center;gap:4px;padding:2px 6px;border-bottom:1px solid var(--vscode-panel-border,GrayText)}
-#recbar[hidden]{display:none}
-#recmode[hidden]{display:none}
+#recbar{display:flex;flex:1 1 180px;align-items:center;gap:6px}
 #bpscope[hidden]{display:none}
 #vmenu button[hidden]{display:none}
 /* The view sizes itself to a whole page; here it sizes itself to the section,
@@ -216,12 +245,11 @@ body.vdrag{cursor:row-resize;user-select:none}
 #chosenvalue{display:inline-flex;gap:4px;align-items:center;padding:1px 6px;border-radius:6px;
   border:1px solid var(--vscode-focusBorder);white-space:nowrap}
 #chosenvalue[hidden]{display:none}
-#clearpanel{position:absolute;right:80px;top:6px;height:28px;padding:2px 10px;border:1px solid var(--vscode-panel-border);border-radius:5px;background:var(--vscode-button-secondaryBackground,var(--vscode-editorWidget-background));color:var(--vscode-button-secondaryForeground,var(--vscode-editor-foreground))}
-#selscreen{min-width:320px;padding:10px 14px;color:var(--vscode-foreground);background:var(--vscode-editorWidget-background,var(--vscode-editor-background));border:1px solid var(--vscode-widget-border,var(--vscode-panel-border,GrayText));border-radius:6px}
-#selscreen::backdrop{background:rgba(0,0,0,.35)}
-#selscreen h3{margin:0 0 8px;font-size:13px}
-#selscreen .selbar{display:flex;gap:6px;justify-content:flex-end;margin-top:10px}
-#selscreen .selbar button.primary{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
+#selscreen,#watchask{min-width:320px;padding:10px 14px;color:var(--vscode-foreground);background:var(--vscode-editorWidget-background,var(--vscode-editor-background));border:1px solid var(--vscode-widget-border,var(--vscode-panel-border,GrayText));border-radius:6px}
+#selscreen::backdrop,#watchask::backdrop{background:rgba(0,0,0,.35)}
+#selscreen h3,#watchask h3{margin:0 0 8px;font-size:13px}
+#selscreen .selbar,#watchask .selbar{display:flex;gap:6px;justify-content:flex-end;margin-top:10px}
+#selscreen .selbar button.primary,#watchask .selbar button.primary{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
 #selscreen .entry-fold>summary{cursor:pointer;color:var(--vscode-descriptionForeground)}
 #selscreen .entry-table tr.chosen td{background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground)}
 #selscreen .entry-row-form{margin:4px 0 0 12px}
@@ -257,9 +285,10 @@ body.vdrag{cursor:row-resize;user-select:none}
 #selscreen .entry-error{color:var(--vscode-errorForeground)}
 /* A transpiler run with no breakpoint is a run, not a debug: the selection screen and the output, nothing else. A
    breakpoint set turns the panel into the debugger. */
-body.vx-run-only header .grp:has(#into),body.vx-run-only header .grp:has(#zonly),body.vx-run-only #stop,body.vx-run-only #terminate,
-body.vx-run-only #recbar,body.vx-run-only #runline,body.vx-run-only #panes button:not([data-pane="outsec"]),
+body.vx-run-only header .grp:has(#into),body.vx-run-only .drop div:has(>#zonly),body.vx-run-only #stop,body.vx-run-only #terminate,
+body.vx-run-only #recbar,body.vx-run-only #recmore,body.vx-run-only #panes,body.vx-run-only #path,body.vx-run-only #stackopen,
 body.vx-run-only #stacksec,body.vx-run-only #bpsec,body.vx-run-only #varsec,body.vx-run-only #dumpsec,body.vx-run-only #flowpane,body.vx-run-only #logsec{display:none!important}
+body.vx-run-only #title{display:inline!important}
 body.vx-run-only #outsec{display:flex!important;flex:1 1 auto;height:auto!important;max-height:none!important}
 /* A run with no breakpoint is one program: its selection screen, then its list, and back. */
 body.vx-run-only.vx-screen #outsec{display:none!important}
@@ -316,26 +345,34 @@ body.vertex-docked-debug #right{width:100%}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-thumb{border-radius:4px;background:var(--vscode-scrollbarSlider-background,rgba(128,128,128,.4))}
 ::-webkit-scrollbar-thumb:hover{background:var(--vscode-scrollbarSlider-hoverBackground,rgba(128,128,128,.6))}
-.debug-help{position:absolute;right:8px;top:6px;z-index:60}.debug-help>summary{cursor:pointer;list-style:none;padding:3px 9px;border:1px solid var(--vscode-panel-border);border-radius:5px;background:var(--vscode-button-secondaryBackground,var(--vscode-editorWidget-background))}.debug-help>div{position:absolute;right:0;width:min(440px,85vw);max-height:65vh;overflow:auto;padding:14px;border:1px solid var(--vscode-panel-border);background:var(--vscode-editorWidget-background,var(--vscode-editor-background));color:var(--vscode-editor-foreground);box-shadow:0 4px 18px var(--vscode-widget-shadow)}
+.debug-help>summary{cursor:pointer}.debug-help>div{margin-top:6px}
 </style></head><body>
-<!-- The section switches stand at the very top: the Run controls are one of them. -->
-<div id="panes" title="Show or hide a section; drag the line between two sections to resize them">
-      <button data-pane="runsec" class="on" title="The main controls: Clear, help, diagnostics, Run in SAP, the steps, Visual, Z only and the record">Main</button><button data-pane="stacksec" class="on">Stack</button><button data-pane="bpsec">Breakpoints</button><button data-pane="varsec" class="on">Variables</button><button data-pane="flowpane">Code Flow Analysis</button><button data-pane="dumpsec">Dump</button><button data-pane="outsec" hidden title="What the program wrote (WRITE), up to where it stands">Output</button><button data-pane="logsec">Log</button>
-      <!-- What is being debugged stands above everything, beside the section switches. -->
-      <span id="title">VERTEX Smart Debugger</span>
-</div>
-<header id="runsec"><button id="clearpanel" title="Start this panel again: the record, the analysed path, the values followed and the output are dropped; the breakpoints and a SAP debug session stay">Clear</button><details class="debug-help"><summary aria-label="VERTEX Smart Debugger help" title="VERTEX Smart Debugger help">?</summary><div><strong>VERTEX Smart Debugger</strong><p>Understand before you debug. One window for three ways to see what ABAP code does: <b>analysis</b> from the source, without running it - every place that may change a value and how it is computed; the <b>ABAP transpiler</b>, which runs the code on this machine, fast and with no SAP round trips, and records every step with its values; and <b>debugging in SAP</b> through ADT - breakpoints, watchpoints and a run recorded step by step. A recorded run, from either, is evidence: the formula shows its values, and the VERTEX chat can read it and link each claim to its step.</p><p><b>Sections.</b> The switches at the top show or hide Main, Stack, Breakpoints, Variables, Code Flow Analysis, Dump, Output and Log; drag the line between two sections to resize them.</p><p><b>Run.</b> <b>Run in SAP</b> starts the program in WebGUI and the breakpoints catch it there; a class or a function module is run by the program named beside it, or on its test screen. <b>Run with ABAP Transpiler</b> runs it on this machine: a program opens its selection screen, Execute (F8), the list and Back (F3); a method or a function module asks its parameters first. <b>Recompile</b> reads the object and what it uses from SAP again. <b>Exit program</b> ends a stopped program; <b>Detach</b> lets an SAP run go on and stops listening.</p><p><b>Steps.</b> Single Step, Execute, Return and Continue (F5-F8, here or in the editor). <b>Z only</b> passes SAP's own code in one go. The record - <b>No record</b>, <b>Rec steps</b>, <b>Steps &amp; values</b> - makes Continue a run of steps kept for the player; with values, every stop's parameters and locals are read too. <b>Visual</b> draws where the program is at every step; off, when the run stops. The player's slider and buttons replay a recorded run; <b>Save session</b> keeps an SAP session in a file.</p><p><b>Breakpoints.</b> A breakpoint can carry a condition SAP evaluates, or log instead of stopping. <b>Analyze flow path</b> shows how the program reaches it without running; <b>Where used</b> lists its callers. <b>All BP</b> takes every ABAP breakpoint in VS Code, not only this object's; <b>Deactivate all</b> turns them off and keeps them; <b>Clear all</b> removes them here and in SAP.</p><p><b>Variables.</b> Globals, locals, parameters, SY and initial values, each on its own switch. <b>+ Watch</b> stops the run when the variable changes and its optional condition holds; <b>Watch Follow</b> watches every name of the selected value's calculation.</p><p><b>Code Flow Analysis</b> - choose a value (in Variables, or Analyze flow path on a breakpoint) and see, before any run, every class, method and statement that may change it, as a tree or a diagram; <b>BSE</b> keeps only the code that really affects it. <b>Derivation</b> shows the fields and tables it comes from; <b>Formula</b> writes the whole calculation out. After a run recorded with Steps &amp; values (a transpiler run always is), the formula carries the run's values: <b>Recorded</b> is the path this run took, <b>Optimized</b> only what can define the value, and a value shown red is a suspect - one read before it was set, say. The arrows step to where a value was made. <b>Classes</b>, <b>Methods</b>, <b>Logic</b> (branches, loops, calls) and <b>Statements</b> set the level of detail.</p><p><b>Dump</b> asks ST22 whether the run ended in a short dump, shows it in full and opens it in SAP. <b>Output</b> is what the program wrote. <b>Log</b> is what each step cost and how it was decided.</p><p>Click a linked label or a breakpoint's place to open its source; Alt+Left returns. 🐞 copies the latest path and value analysis. Clear starts this panel again; the breakpoints and an SAP session stay.</p></div></details><button id="analysis-copy" aria-label="Copy analysis log" title="Copy the latest path and value analysis, including FLOW, Formula and Expression">🐞</button>
-  <!-- Three groups, because they answer three questions: what to do with the
-       program, how to step, and how a run behaves. -->
-  <span class="grp"><button id="run" title="Start the program in SAP (WebGUI) - the breakpoints catch it there"><svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="#fff" stroke="#3a3a3a" stroke-width="1.2"/><path d="M8 3.8V8l2.6 1.6" fill="none" stroke="#3a3a3a" stroke-width="1.3" stroke-linecap="round"/><path d="M9.2 12.2l1.8 1.8 3.6-4" fill="none" stroke="#2e9e3e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Run in SAP</button><button id="recompile" hidden>Recompile</button><button id="sapTranspile" hidden title="Read this program, the class of the method the cursor is in or this function module's group, and what it uses from SAP, and run it with the ABAP transpiler">Run with ABAP Transpiler</button><input id="program" placeholder="Program, or empty for a test" title="A class or a function module is not run by itself: name the program that calls it, started in WebGUI" spellcheck="false"><button id="terminate" title="End the program here, as the debugger's Exit does; the breakpoints stay for the next run" disabled>Exit program</button><button id="stop" title="Let the program go and stop listening; the breakpoints stay here for the next run" disabled>Detach</button></span>
-  <span class="grp"><button id="into" title="Single Step (F5)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M2 2v8h5" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 8l2 2-2 2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Single Step</span></button><button id="over" title="Execute (F6)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M2 2v11h5" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 11l2 2-2 2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Execute</span></button><button id="out" title="Return (F7)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M3 14V4h4" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 2l2 2-2 2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Return</span></button><button id="cont" title="Continue to the next breakpoint (F8)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M4 1.5v12" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 11.5l2 2 2-2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Continue</span></button></span>
-  <span class="grp"><button id="visual" title="Draw where the program is at every step of a run (F8 with recording); off, the window is drawn when the run stops">Visual</button><button id="zonly" class="on" title="In a run of F5 steps, a step that lands outside Z/Y code returns at once (F7): SAP's own code is passed in one go">Z only</button><span class="vertex-segment-toggle" id="recmode" role="group" aria-label="Record" title="Continue (F8) as a run of F5 steps, keeping every stop for the player. Values are the expensive half of a stop - with Steps &amp; values the parameters and locals are read at every stop, so Formula and Expression can say which statement changed a value"><button data-rec="off">No record</button><button class="active" data-rec="steps">Rec steps</button><button data-rec="values">Steps &amp; values</button></span></span>
-  <span id="state">Click beside a line number to set a breakpoint; right-click for a condition.</span>
+<!-- One line of controls: start, step, and the recorded run stop by stop. What is needed once in a while stands behind its last button. -->
+<header id="runsec"><span class="grp"><button id="run" title="Start the program in SAP (WebGUI) - the breakpoints catch it there"><svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="#fff" stroke="#3a3a3a" stroke-width="1.2"/><path d="M8 3.8V8l2.6 1.6" fill="none" stroke="#3a3a3a" stroke-width="1.3" stroke-linecap="round"/><path d="M9.2 12.2l1.8 1.8 3.6-4" fill="none" stroke="#2e9e3e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Run in SAP</button><button id="sapTranspile" hidden title="Read this program, the class of the method the cursor is in or this function module's group, and what it uses from SAP, and run it with the ABAP transpiler">Run with ABAP Transpiler</button><input id="program" placeholder="Program, or empty for a test" title="A class or a function module is not run by itself: name the program that calls it, started in WebGUI" spellcheck="false"></span>
+  <span class="grp"><button id="into" aria-label="Single Step" title="Single Step (F5)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M2 2v8h5" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 8l2 2-2 2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">F5</span></button><button id="over" aria-label="Execute" title="Execute (F6)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M2 2v11h5" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 11l2 2-2 2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">F6</span></button><button id="out" aria-label="Return" title="Return (F7)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M3 14V4h4" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 2l2 2-2 2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">F7</span></button><button id="cont" aria-label="Continue" title="Continue to the next breakpoint (F8)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M4 1.5v12" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 11.5l2 2 2-2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">F8</span></button></span>
+  <!-- The record belongs to the whole window, not to the diagram: the player moves the stack, the variables and the source as well. -->
+  <span id="recbar" class="grp" hidden><button id="fprev" title="One stop back in the recorded run">&#9664;</button><input type="range" id="fslide" min="1" max="1" value="1" title="Any recorded stop"><span id="fpos" class="dim"></span><button id="fnext" title="One stop forward; past the last one the chart goes live again">&#9654;</button></span>
+  <span class="dropbox"><button id="more" aria-label="More" title="More: end or clear the run, how it is recorded and replayed, help" aria-expanded="false">&#8943;</button><div class="drop" id="moremenu" hidden>
+    <div class="actions"><button id="recompile" hidden>Recompile</button><button id="terminate" title="End the program here, as the debugger's Exit does; the breakpoints stay for the next run" disabled>Exit program</button><button id="stop" title="Let the program go and stop listening; the breakpoints stay here for the next run" disabled>Detach</button><button id="clearpanel" title="Start this panel again: the record, the analysed path, the values followed and the output are dropped; the breakpoints and a SAP debug session stay">Clear</button></div>
+    <div><button id="visual" title="Draw where the program is at every step of a run (F8 with recording); off, the window is drawn when the run stops">Visual</button><button id="zonly" class="on" title="In a run of F5 steps, a step that lands outside Z/Y code returns at once (F7): SAP's own code is passed in one go">Z only</button><span class="vertex-segment-toggle" id="recmode" role="group" aria-label="Record" title="Continue (F8) as a run of F5 steps, keeping every stop for the player. Values are the expensive half of a stop - with Steps &amp; values the parameters and locals are read at every stop, so Formula and Expression can say which statement changed a value"><button data-rec="off">No record</button><button class="active" data-rec="steps">Rec steps</button><button data-rec="values">Steps &amp; values</button></span></div>
+    <div id="recmore" hidden><button id="ffirst" title="The first recorded stop">&#9198;</button><button id="fplay" title="Replay the recorded run as fast as the chart draws">&#9205;</button><button id="flast" title="The last recorded stop">&#9197;</button><select id="fspeed" title="Replay speed, stops per second"><option value="1">1/s</option><option value="2">2/s</option><option value="3" selected>3/s</option><option value="5">5/s</option><option value="10">10/s</option><option value="0">max</option></select><button id="saveRecord" hidden title="Save this SAP debug session and its source snapshots to a file">Save session</button></div>
+    <div class="actions"><button id="dumptab" hidden title="Short dumps: ask ST22 whether the run ended in one">Dump</button><button id="analysis-copy" aria-label="Copy analysis log" title="Copy the latest path and value analysis, including FLOW, Formula and Expression">🐞 Copy analysis log</button></div>
+    <details class="debug-help"><summary>Help</summary><div><strong>VERTEX Smart Debugger</strong><p>Understand before you debug. One window for three ways to see what ABAP code does: <b>analysis</b> from the source, without running it - every place that may change a value and how it is computed; the <b>ABAP transpiler</b>, which runs the code on this machine, fast and with no SAP round trips, and records every step with its values; and <b>debugging in SAP</b> through ADT - breakpoints, watchpoints and a run recorded step by step. A recorded run, from either, is evidence: the formula shows its values, and the VERTEX chat can read it and link each claim to its step.</p><p><b>The window.</b> The top line starts, steps and replays; its last button holds the rest. Under it stands where the program is: its path of calls and the line, with <b>Stack</b> for the whole table. The tabs show one section at a time: Variables, Flow, Breakpoints and, once there is something in them, Dump, Output and Log.</p><p><b>Run.</b> <b>Run in SAP</b> starts the program in WebGUI and the breakpoints catch it there; a class or a function module is run by the program named beside it, or on its test screen. <b>Run with ABAP Transpiler</b> runs it on this machine: a program opens its selection screen, Execute (F8), the list and Back (F3); a method or a function module asks its parameters first. <b>Recompile</b> reads the object and what it uses from SAP again. <b>Exit program</b> ends a stopped program; <b>Detach</b> lets an SAP run go on and stops listening.</p><p><b>Steps.</b> Single Step, Execute, Return and Continue (F5-F8, here or in the editor). <b>Z only</b> passes SAP's own code in one go. The record - <b>No record</b>, <b>Rec steps</b>, <b>Steps &amp; values</b> - makes Continue a run of steps kept for the player; with values, every stop's parameters and locals are read too. <b>Visual</b> draws where the program is at every step; off, when the run stops. The player's slider and buttons replay a recorded run; <b>Save session</b> keeps an SAP session in a file.</p><p><b>Breakpoints.</b> A breakpoint can carry a condition SAP evaluates, or log instead of stopping. <b>Analyze flow path</b> shows how the program reaches it without running; <b>Where used</b> lists its callers. <b>All BP</b> takes every ABAP breakpoint in VS Code, not only this object's; <b>Deactivate all</b> turns them off and keeps them; <b>Clear all</b> removes them here and in SAP.</p><p><b>Variables.</b> Globals, locals, parameters, SY and initial values, chosen under <b>Show</b>. What is watched stands first: <b>+ add</b>, or a double click on a variable, stops the run when the variable changes and its optional condition holds; <b>Watch Follow</b> watches every name of the selected value's calculation.</p><p><b>Flow</b>, the code flow analysis - choose a value (in Variables, or Analyze flow path on a breakpoint) and see, before any run, every class, method and statement that may change it, as a tree or a diagram; <b>BSE</b> keeps only the code that really affects it. <b>Derivation</b> shows the fields and tables it comes from; <b>Formula</b> writes the whole calculation out. After a run recorded with Steps &amp; values (a transpiler run always is), the formula carries the run's values: <b>Recorded</b> is the path this run took, <b>Optimized</b> only what can define the value, and a value shown red is a suspect - one read before it was set, say. The arrows step to where a value was made. <b>Classes</b>, <b>Methods</b>, <b>Logic</b> (branches, loops, calls) and <b>Statements</b> set the level of detail.</p><p><b>Dump</b> asks ST22 whether the run ended in a short dump, shows it in full and opens it in SAP. <b>Output</b> is what the program wrote. <b>Log</b> is what each step cost and how it was decided.</p><p>Click a linked label or a breakpoint's place to open its source; Alt+Left returns. 🐞 Copy analysis log copies the latest path and value analysis. Clear starts this panel again; the breakpoints and an SAP session stay.</p></div></details>
+  </div></span>
 </header>
+<div id="place"><span id="title">VERTEX Smart Debugger</span><span id="path"></span><span id="state">Click beside a line number to set a breakpoint; right-click for a condition.</span><button id="stackopen" hidden title="Show or hide the whole stack" aria-expanded="false">Stack</button></div>
+<section id="stacksec" hidden><h3><span>Stack</span><span id="depth" class="dim"></span><span class="grow"></span><button id="callers" hidden></button></h3><div class="list" id="stack"></div></section>
+<!-- One section at a time; Dump, Output and Log have a tab while there is something in them. -->
+<div id="panes"><span class="vertex-segment-toggle" role="group" aria-label="Section"><button data-pane="varsec" class="active">Variables</button><button data-pane="flowpane" title="Code Flow Analysis: how a value comes about">Flow</button><button data-pane="bpsec">Breakpoints</button><button data-pane="dumpsec" hidden>Dump</button><button data-pane="outsec" hidden title="What the program wrote (WRITE), up to where it stands">Output</button><button data-pane="logsec" hidden>Log</button></span><span class="grow"></span>
+  <span id="vartools"><input id="filter" placeholder="Filter" spellcheck="false"><span class="dropbox"><button id="varshow" title="Which variables are read and shown" aria-expanded="false">Show &#9662;</button><div class="drop" id="varmenu" hidden>
+      <button id="globals" class="on" title="Read the global variables">Globals</button>
+      <button id="locals" class="on" title="Read the local variables">Locals</button>
+      <button id="params" class="on" title="Read the parameters">Params</button>
+      <button id="syst" title="Show the system fields SY">SYST</button>
+      <button id="initials" title="Show variables with an initial value">Initials</button>
+    </div></span><button id="varfull" title="The whole window (Esc to leave)">&#10530;</button></span>
+</div>
 <div id="local-selection" hidden></div>
-<!-- What the run is doing and what it just did: a line of its own under the
-     toolbar, not among the buttons. The Log keeps the whole of it. -->
-<div id="runline"><span id="stats" title="What the run did: steps, how many of them came from the statement map, the depth it reached and how long it took. What a step cost, and how it was decided, is in the Log."></span></div>
 <div id="notice"></div>
 <main>
   <div id="left">
@@ -345,22 +382,12 @@ body.vertex-docked-debug #right{width:100%}
   </div>
   <div class="split" id="split" title="Drag to resize"></div>
   <div id="right">
-    <!-- The record belongs to the whole window, not to the diagram: the
-         player moves the stack, the variables and the source as well, and it
-         is there whether a diagram is open or not. -->
-    <div id="recbar" hidden><button id="ffirst" title="The first recorded stop">&#9198;</button><button id="fprev" title="One stop back in the recorded run">&#9664;</button><input type="range" id="fslide" min="1" max="1" value="1" title="Any recorded stop"><span id="fpos" class="dim"></span><button id="fnext" title="One stop forward; past the last one the chart goes live again">&#9654;</button><button id="flast" title="The last recorded stop">&#9197;</button><button id="fplay" title="Replay the recorded run as fast as the chart draws">&#9205;</button><select id="fspeed" title="Replay speed, stops per second"><option value="1">1/s</option><option value="2">2/s</option><option value="3" selected>3/s</option><option value="5">5/s</option><option value="10">10/s</option><option value="0">max</option></select><button id="saveRecord" hidden title="Save this SAP debug session and its source snapshots to a file">Save session</button></div>
-    <section id="stacksec"><h3><span>Stack</span><span id="depth" class="dim"></span><span class="grow"></span><button id="callers" hidden></button></h3><div class="list" id="stack"></div></section>
     <section id="bpsec" hidden><h3><span>Breakpoints</span><span class="grow"></span><button id="bpscope" class="vertex-toggle" hidden title="Off: only the breakpoints in this object and the sources it uses. On: every ABAP breakpoint in VS Code - for a run that should stop in other objects too">All BP</button><button id="bpall" title="Turn every breakpoint off, or on again, keeping them">Deactivate all</button><button id="bpclear" title="Remove every breakpoint, here and in SAP">Clear all</button></h3><div class="list" id="bps"></div></section>
-    <section id="varsec"><h3><span>Variables</span><span id="partial" class="dim"></span><span class="grow"></span>
-      <input id="watchname" placeholder="Watch variable" title="Variable whose change should stop the run" spellcheck="false"><input id="watchwhen" placeholder="When (e.g. >= 10)" title="Optional condition on the new value: = 10, >= 10 or = 'DONE'" spellcheck="false"><button id="watchadd" title="Stop when this variable changes and its optional condition is true">+ Watch</button><button id="watchfollow" title="Watch every variable name in the selected value's Follow calculation, with the same condition">Watch Follow</button>
-      <button id="globals" class="on" title="Read the global variables">Globals</button>
-      <button id="locals" class="on" title="Read the local variables">Locals</button>
-      <button id="params" class="on" title="Read the parameters">Params</button>
-      <button id="syst" title="Show the system fields SY">SYST</button>
-      <button id="initials" title="Show variables with an initial value">Initials</button>
-      <span id="chosenvalue" hidden></span>
-      <input id="filter" placeholder="Filter" spellcheck="false"><button id="varfull" title="The whole window (Esc to leave)">&#10530;</button></h3>
-      <div class="list" id="watchpoints"></div><div class="list" id="vars"></div></section>
+    <section id="varsec"><h3><span id="partial" class="dim"></span><span id="chosenvalue" hidden></span></h3>
+      <div class="list" id="varlist">
+        <div id="watchsec"><div id="watchhead"><span>Watch<span id="watchcount"></span></span><button id="watchadd" title="Watch a variable: enter its name here, or double-click it in the list">+ add</button><span class="grow"></span><button id="watchsearch" hidden title="Find the recorded stops where a watched variable changed and its condition is true; at a stop, also set the watches that are not set yet">Search</button><button id="watchclear" hidden title="Remove every watched variable and its watchpoint">Clear</button></div>
+          <div id="watchbar" hidden><input id="watchname" placeholder="Watch variable" title="Variable whose change should stop the run; Enter adds it" spellcheck="false"><input id="watchwhen" placeholder="When (e.g. >= 10)" title="Optional condition on the new value: = 10, >= 10 or = 'DONE'" spellcheck="false"></div><div id="watchpoints"></div><div id="watchhits"></div></div>
+        <div id="vars"></div></div></section>
     <section id="dumpsec" hidden><h3><span>Dump</span><span id="dumpwhen" class="dim"></span><span class="grow"></span>
       <button id="dumpcheck" title="Ask ST22 now whether this user has a new short dump since the run started">Check ST22</button>
       <button id="dumpfull" hidden title="Show the whole dump as SAP wrote it">Whole dump</button>
@@ -368,8 +395,8 @@ body.vertex-docked-debug #right{width:100%}
       <div class="list" id="dumpbox"></div></section>
     <section id="runscreen" hidden><h3><span id="runscreentitle">Selection screen</span><span class="grow"></span><button id="runexecute" class="primary">Execute (F8)</button></h3><div id="runscreenbody"></div></section>
     <section id="outsec" hidden><h3><span>Output</span><span class="grow"></span><button id="runback" hidden title="Back to the selection screen, to run again (F3)">Back (F3)</button></h3><pre id="outbox" class="list"></pre></section>
-    <div id="flowpane" hidden><div id="flowbar"><button id="fvalues" class="vertex-toggle on" hidden title="Show the value a recorded run holds for each name of Formula and Expression, in brackets after it. The values come from a run recorded with Steps &amp; values (a transpiler run always has them); before a run there are none to show">With values</button><span id="fexpressionmodes" class="vertex-segment-toggle" role="group" aria-label="Flow source" hidden><button id="fanalysis" class="active" title="Show the statically analysed path">Static</button><button id="frecorded" title="Show the path and formulas from the recorded run">History</button></span><button id="foptimized" class="vertex-toggle" hidden title="Optimized Expression, for Analyze and for Recorded: each value by its name, opened under where - for a recorded run its last step, where, and the same as one rule of the first value and the rates. Off: the derivation written out as one line">Optimized</button><span id="fstepnav" class="vertex-segment-toggle" role="group" aria-label="Formula steps" hidden><button id="fprevstep" title="The previous step of the run at which a value of this formula was made">&#9664;</button><button id="fnextstep" title="The next step of the run at which a value of this formula was made">&#9654;</button></span><button id="fclasses" class="active">Classes</button><button id="fmethods">Methods</button><button id="flogic" title="Branches, loops, calls and control transfers">Logic</button><button id="fsteps" hidden title="The recorded run as statements: one node per statement, however many times it ran">Statements</button><span id="fdepthbox" hidden><span class="vertex-segment-toggle" id="fexpand" role="group" aria-label="Branches"><button class="active" data-open="collapse">Collapse all</button><button data-open="expand">Expand all</button></span><label class="fdepth" title="How deep the statements are shown - the program is 0, a class 1, a routine 2">Depth <input type="range" id="fdepth" min="1" max="1" value="1" step="1" aria-label="Depth"><output id="fdepthvalue" class="dim">all</output></label></span><span class="grow"></span><button id="ffull" title="The whole window (Esc to leave)">&#10530;</button><button id="fclose" class="x" title="Hide the diagram">&#215;</button></div><div id="bse-workspace" class="bse-workspace"></div></div>
-    <section id="logsec" hidden><h3><span>Log</span><span id="logtime" class="dim"></span></h3><div id="logbox" class="list"></div></section>
+    <div id="flowpane" hidden><div id="flowbar"><button id="fvalues" class="vertex-toggle on" hidden title="Show the value a recorded run holds for each name of Formula and Expression, in brackets after it. The values come from a run recorded with Steps &amp; values (a transpiler run always has them); before a run there are none to show">With values</button><span id="fexpressionmodes" class="vertex-segment-toggle" role="group" aria-label="Flow source" hidden><button id="fanalysis" class="active" title="Show the statically analysed path">Static</button><button id="frecorded" title="Show the path and formulas from the recorded run">History</button></span><button id="foptimized" class="vertex-toggle" hidden title="Optimized Expression, for Analyze and for Recorded: each value by its name, opened under where - for a recorded run its last step, where, and the same as one rule of the first value and the rates. Off: the derivation written out as one line">Optimized</button><span id="fstepnav" class="vertex-segment-toggle" role="group" aria-label="Formula steps" hidden><button id="fprevstep" title="The previous step of the run at which a value of this formula was made">&#9664;</button><button id="fnextstep" title="The next step of the run at which a value of this formula was made">&#9654;</button></span><button id="fclasses" class="active">Classes</button><button id="fmethods">Methods</button><button id="flogic" title="Branches, loops, calls and control transfers">Logic</button><button id="fsteps" hidden title="The recorded run as statements: one node per statement, however many times it ran">Statements</button><span id="fdepthbox" hidden><span class="vertex-segment-toggle" id="fexpand" role="group" aria-label="Branches"><button class="active" data-open="collapse">Collapse all</button><button data-open="expand">Expand all</button></span><label class="fdepth" title="How deep the statements are shown - the program is 0, a class 1, a routine 2">Depth <input type="range" id="fdepth" min="1" max="1" value="1" step="1" aria-label="Depth"><output id="fdepthvalue" class="dim">all</output></label></span><span class="grow"></span><button id="ffull" title="The whole window (Esc to leave)">&#10530;</button></div><div id="bse-workspace" class="bse-workspace"></div></div>
+    <section id="logsec" hidden><h3><span>Log</span><span id="logtime" class="dim"></span><span id="stats" title="What the run did: steps, how many of them came from the statement map, the depth it reached and how long it took."></span></h3><div id="logbox" class="list"></div></section>
   </div>
 </main>
 <div id="dumppage" hidden><div id="dumpbar"><b>Short dump</b><span id="dumppagename" class="dim"></span><span class="grow"></span><button id="dumppageclose" class="x" title="Close (Esc)">&#215;</button></div><div id="dumppagebody"></div></div>
@@ -444,7 +471,11 @@ function debug(command,args){if(typeof sdeDebug!=="function")return Promise.reje
    anything else is written there. */
 var stateWaitText="";
 function waitState(text){stateWaitText=text;$("state").textContent=text;}
-new MutationObserver(function(){var line=$("state");line.classList.toggle("vertex-busy",!!stateWaitText&&line.textContent===stateWaitText);}).observe($("state"),{childList:true,characterData:true,subtree:true});
+/* Where the program stands is in the path and the player already: said again here it is kept, but not shown. */
+var statePlaceText="";
+function placeState(text){statePlaceText=text;$("state").textContent=text;}
+new MutationObserver(function(){var line=$("state");line.title=line.textContent;line.classList.toggle("vertex-busy",!!stateWaitText&&line.textContent===stateWaitText);
+  line.classList.toggle("repeats",!!statePlaceText&&line.textContent===statePlaceText);}).observe($("state"),{childList:true,characterData:true,subtree:true});
 function notice(text){var n=$("notice");text=text||(typeof runFailure!=="undefined"?runFailure:"");n.textContent=text||"";n.classList.toggle("on",!!text);}
 /* How the run ended. SAP ends a program the same way whether it finished or
    died of a short dump, so the counter of endings cannot tell them apart -
@@ -453,7 +484,7 @@ function endedNotice(p){
   var end=p.ending||{},list=end.dumped||[];
   if(!list.length){notice(endedWithout()||"The program ended.");return;}
   notice("The program did not finish - short dump: "+list[0].error
-    +(list.length>1?" (+"+(list.length-1)+" more)":"")+". See the Dump section.");
+    +(list.length>1?" (+"+(list.length-1)+" more)":"")+". See the Dump tab.");
   drawDump(end);
 }
 /* The dump in a section of its own, because a short dump is not a notice that
@@ -492,8 +523,8 @@ function drawDump(end){
   whole.hidden=!first;
   if(first)whole.onclick=function(){showDumpPage(first.id,first.error||"");};
   // Shown, not merely available: a dump nobody noticed is a dump that did not
-  // happen. The reader can close the section again.
-  if(!paneOn("dumpsec"))setPane("dumpsec",true);
+  // happen.
+  setPane("dumpsec");
 }
 /* A step that ended the run says itself what it ended of: the answer to it
    carries the dump the debugger has already read from ST22. A Visual, Rec or
@@ -746,7 +777,7 @@ function analyzePathNow(b){
     var shown=end?sequence.indexOf(end)+1:sequence.length;
     bpPaths[b.id]={count:shown,to:end?end.name+":"+end.line:"the end of the flow"};
     pointFocus={object_name:b.name,object_type:type,line:b.line};autoVariables();
-    setPane("flowpane",true);showFlow();drawBreakpoints();publishDebugContext();
+    setPane("flowpane");showFlow();drawBreakpoints();publishDebugContext();
   });
 }
 /* An SAP object's panel shows the breakpoints of that object; All BP shows every one. A local run's host chooses its own
@@ -792,7 +823,7 @@ function drawBreakpoints(){
       box.appendChild(r);
       if(path){var c=document.createElement("div");c.className="row child dim";c.style.paddingLeft="34px";
         c.textContent="flow to "+path.to+": "+path.count+" statements - in the diagram";c.title="Show the diagram";
-        c.onclick=function(){setPane("flowpane",true);showFlow();};box.appendChild(c);}
+        c.onclick=function(){setPane("flowpane");showFlow();};box.appendChild(c);}
     });
   });
 }
@@ -810,50 +841,40 @@ if(!(INITIAL&&INITIAL.local))$("bpscope").hidden=false;
 if(INITIAL&&INITIAL.noSapDebugger)["run","program"].forEach(function(id){var el=$(id);if(el)el.style.display="none";});
 $("bpall").onclick=function(){var anyOn=picture.breakpoints.some(function(b){return b.active!==false;});notice("");debug("activate",{active:!anyOn}).then(refresh).catch(failed);};
 $("bpclear").onclick=function(){notice("");debug("clear",{}).then(refresh).catch(failed);};
-/* The right column's sections: each shown or hidden by its switch, the
-   visible ones stacked with a line between two that drags to resize them. */
-var PANES=["stacksec","bpsec","varsec","dumpsec","outsec","flowpane","logsec"],paneSize={stacksec:130,bpsec:70,varsec:300,dumpsec:120,outsec:120,flowpane:320,logsec:200};
+/* The tabs: one section at a time, over the whole height. */
+var PANES=["varsec","flowpane","bpsec","dumpsec","outsec","logsec"];
 function paneOn(id){return !$(id).hidden;}
-/* Breakpoints is as tall as its list, up to 40% of the column, and scrolls past that - until the reader drags its
-   line, when it keeps the size they gave it like any other section. */
-var paneFit={bpsec:true};
-function sizePane(id){var el=$(id);
-  if(paneFit[id]){el.style.flex="0 0 auto";el.style.maxHeight="40%";el.style.overflow="auto";}
-  else{el.style.flex="1 1 "+paneSize[id]+"px";el.style.maxHeight="";}}
-function layoutPanes(){
-  document.querySelectorAll("#right>.hsplit").forEach(function(x){x.remove();});
-  var shown=PANES.filter(paneOn);
-  shown.forEach(function(id,i){
-    sizePane(id);
-    if(i===0)return;
-    var line=document.createElement("div");line.className="hsplit";$(id).parentNode.insertBefore(line,$(id));
-    line.onmousedown=function(e){
-      e.preventDefault();var a=shown[i-1],b=id,ha=$(a).offsetHeight,hb=$(b).offsetHeight,y0=e.clientY;
-      // Dragged: from now on these two keep the size the reader gives them.
-      [a,b].forEach(function(p){if(paneFit[p]){paneFit[p]=false;paneSize[p]=$(p).offsetHeight;sizePane(p);}});
-      line.classList.add("drag");document.body.classList.add("vdrag");
-      function move(ev){var dy=Math.max(40-ha,Math.min(hb-40,ev.clientY-y0));
-        paneSize[a]=ha+dy;paneSize[b]=hb-dy;$(a).style.flex="1 1 "+paneSize[a]+"px";$(b).style.flex="1 1 "+paneSize[b]+"px";}
-      function up(){line.classList.remove("drag");document.body.classList.remove("vdrag");document.removeEventListener("mousemove",move);document.removeEventListener("mouseup",up);}
-      document.addEventListener("mousemove",move);document.addEventListener("mouseup",up);
-    };
-  });
+function tabOf(id){return document.querySelector('#panes [data-pane="'+id+'"]');}
+function setPane(id){
+  PANES.forEach(function(p){$(p).hidden=p!==id;tabOf(p).classList.toggle("active",p===id);});
+  tabOf(id).hidden=false;
+  // The filter and what is read are the variables' own.
+  $("vartools").hidden=id!=="varsec";
+  if(id==="logsec")drawLog();
+  if(id==="varsec"){drawWatchpoints();readWatched();}
 }
-function setPane(id,on){
-  $(id).hidden=!on;
-  document.querySelectorAll('#panes button[data-pane="'+id+'"]').forEach(function(b){b.classList.toggle("on",on);});
-  layoutPanes();
-  if(on&&id==="logsec")drawLog();
-  if(on&&id==="flowpane"&&!$("bse-workspace").children.length)showFlow();
+/* A tab that is there only while its section holds something; when it goes, the variables are shown in its place. */
+function offerTab(id,on){tabOf(id).hidden=!on;if(!on&&paneOn(id))setPane("varsec");}
+document.querySelectorAll("#panes [data-pane]").forEach(function(b){b.onclick=function(){tabChosen=true;setPane(b.dataset.pane);
+  if(b.dataset.pane==="flowpane"&&(flowStale||!$("bse-workspace").children.length))showFlow();};});
+/* A button with a small panel under it: a click beside it, Escape or one of its actions closes it. */
+function dropDown(button,panel){
+  button=$(button);panel=$(panel);
+  function open(on){panel.hidden=!on;button.setAttribute("aria-expanded",String(on));}
+  button.onclick=function(){open(panel.hidden);};
+  panel.addEventListener("click",function(e){if(e.target.closest(".actions button"))open(false);});
+  document.addEventListener("mousedown",function(e){if(!panel.contains(e.target)&&!button.contains(e.target))open(false);});
+  document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!panel.hidden)open(false);});
 }
-document.querySelectorAll("#panes button").forEach(function(b){b.onclick=function(){var open=!paneOn(b.dataset.pane);readerClosed[b.dataset.pane]=!open;setPane(b.dataset.pane,open);};});
-/* A section is shown or hidden by its button above, and that is the only way:
-   folding it by its heading was a second control for the same thing, and two
-   controls for one state can only disagree. */
+dropDown("more","moremenu");dropDown("varshow","varmenu");
+// ST22 is SAP's: a transpiler run and a saved record have none to ask.
+$("dumptab").hidden=!INITIAL||!!INITIAL.local||!!INITIAL.savedRecord;
+$("dumptab").onclick=function(){tabChosen=true;setPane("dumpsec");};
+$("stackopen").onclick=function(){var open=$("stackopen").getAttribute("aria-expanded")!=="true";
+  $("stackopen").setAttribute("aria-expanded",String(open));$("stacksec").hidden=!open;};
 // The shared toggle styles are needed from the first paint: the record control
 // in the toolbar is one of them.
 loadControls().catch(function(){});
-layoutPanes();
 /* The stack as SAP's debugger shows it: a table, the deepest level on top,
    numbered by depth. */
 /* How many frames at the bottom are the caller's, not the object's: SE37 or
@@ -907,10 +928,32 @@ function drawCallers(frames){
   button.title=showCaller?"Leave out what started "+(object.name||"the object")
     :"Show what started "+(object.name||"the object");
   button.onclick=function(){showCaller=!showCaller;
-    drawStack(replayAt!=null&&flow.timeline&&flow.timeline[replayAt]?flow.timeline[replayAt].stack:undefined);};
+    drawStack(recordedStack());};
+}
+/* The stack of the recorded stop the player stands at; none while the window shows the program itself. */
+function recordedStack(){var t=replayAt!=null&&(flow.timeline||[])[replayAt];return t&&t.stack||undefined;}
+/* Whether the program stands where it stood: what differs between the two pictures is something else. */
+function samePlace(a,b){return a.ended===b.ended&&(a.stopped?a.stopped.at:"")===(b.stopped?b.stopped.at:"");}
+/* Where the program stands, in one line: the program or class at the bottom, the routines called from it, the line. */
+function drawPath(frames){
+  frames=frames||[];
+  var box=$("path"),path=frames.slice(0,shownDepth(frames)).reverse(),button=$("stackopen");
+  box.textContent="";
+  $("title").hidden=!!path.length;button.hidden=!path.length;button.textContent="Stack "+path.length+" \u25BE";
+  $("stacksec").hidden=!path.length||button.getAttribute("aria-expanded")!=="true";
+  if(!path.length)return;
+  function part(text,title){var e=document.createElement("span");e.textContent=text;e.title=title;box.appendChild(e);return e;}
+  if(picture.system&&!INITIAL.local&&!INITIAL.savedRecord)part(picture.system,"SAP system");
+  var root=poolName(path[0].program),last=part(root,root);
+  path.forEach(function(f,i){var unit=String(f.unit||"");
+    // The main event of the program at the bottom says no more than its name.
+    if(!unit||unit===root||i===0&&unit==="START-OF-SELECTION")return;
+    last=part(unit.split("~").pop(),poolName(f.program)+" \u00b7 "+unit);});
+  var line=path[path.length-1].line;if(line){last.textContent+=" : "+line;last.title+=":"+line;}
 }
 function drawStack(recorded){
   var box=$("stack");box.textContent="";
+  drawPath(recorded||picture.stopped&&picture.stopped.frames);
   // A recorded stop from the player: its stack as it was, not clickable -
   // the debugger is not there.
   if(recorded){$("depth").textContent=" · depth "+shownDepth(recorded)+" · recorded";drawCallers(recorded);box.appendChild(stackTable(recorded,0,null));return;}
@@ -927,7 +970,8 @@ function drawButtons(){
   $("stop").disabled=!stopped&&!picture.listening;
   $("stop").title=stopped?"Let the program continue and disconnect; breakpoints are kept":picture.listening?"Stop waiting for a run; breakpoints are kept":"No debugger connection to detach";
   var s=picture.stopped;
-  $("state").textContent=(picture.system?picture.system+" · ":"")+(s?"stopped at "+(placeName(currentFrame())||s.at)+(s.problem?" · "+s.problem:""):picture.listening?"listening for a run":"not listening");
+  var said=(picture.system?picture.system+" · ":"")+(s?"stopped at "+(placeName(currentFrame())||s.at)+(s.problem?" · "+s.problem:""):picture.listening?"listening for a run":"not listening");
+  if(s&&!s.problem)placeState(said);else $("state").textContent=said;
   if(INITIAL.local&&picture.error&&!s)$("state").textContent=picture.error;
 }
 var STEP={into:"into",over:"over",out:"out",cont:"continue"};
@@ -953,6 +997,7 @@ Object.keys(STEP).forEach(function(id){$(id).onclick=function(){
         var at=flow.timeline[j].at;
         if((picture.breakpoints||[]).some(function(bp){return bp.active&&bp.line===at.line&&String(bp.url).toLowerCase()===String(at.url).toLowerCase();})){to=j;break;}
       }
+      var watched=watchStop(from);if(watched!=null&&(to==null||watched<to))to=watched;
     }
     if(to!=null||localEnded){replay(to==null?last:to);return;}
     // The record ends before the target: the paused program runs on to it.
@@ -964,7 +1009,7 @@ Object.keys(STEP).forEach(function(id){$(id).onclick=function(){
       if(result.picture)picture=result.picture;
       localPush(result.records||[]);localEnded=!!result.ended;drawButtons();setOutput(result.output);localRunMs+=result.durationMs||0;localStats();
       replay(flow.timeline.length-1);showFlow();if(localEnded)analyzeFollowed();
-      $("state").textContent=localEnded?"Program finished. "+flow.timeline.length+" recorded steps.":"Paused at step "+flow.timeline.length+".";
+      if(localEnded)$("state").textContent="Program finished. "+flow.timeline.length+" recorded steps.";else placeState("Paused at step "+flow.timeline.length+".");
     }).catch(failed).then(function(){localFetching=false;});
     return;
   }
@@ -1136,11 +1181,13 @@ function stageText(s){
 function drawStats(s){
   lastStats=s;
   var sec=(Date.now()-s.t0)/1000;
-  if(typeof INITIAL!=="undefined"&&INITIAL.local){$("stats").textContent=s.steps+" steps \u00b7 depth "+(picture.stopped?picture.stopped.frames.length:0)+" \u00b7 "+sec.toFixed(1)+" s"+(sec>0&&s.steps?" \u00b7 "+(s.steps/sec).toFixed(1)+" steps/s on average":"");return;}
+  if(typeof INITIAL!=="undefined"&&INITIAL.local){$("stats").textContent=s.steps+" steps \u00b7 depth "+(picture.stopped?picture.stopped.frames.length:0)+" \u00b7 "+sec.toFixed(1)+" s"+(sec>0&&s.steps?" \u00b7 "+(s.steps/sec).toFixed(1)+" steps/s on average":"");if(series===s)$("state").textContent=$("stats").textContent;return;}
   $("stats").textContent=s.steps+" steps · depth "+(picture.stopped?picture.stopped.frames.length:0)+" · "+sec.toFixed(1)+" s"
     +(sec>0&&s.steps?" · "+(s.steps/sec).toFixed(1)+" steps/s on average":"")
     +(s.loops?" · "+s.loops+" loops passed":"")+(s.blocks?" · "+s.blocks+" blocks passed":"")+(s.skipped?" · "+s.skipped+" runs past statements outside the slice":"")+(s.rests?" · "+s.rests+" loop pass tails passed":"")+(s.standard?" · "+s.standard+" standard calls passed":"")+(s.over?" · "+s.over+" stepped over":"")+(s.missed?" · "+s.missed+" statement map mismatches":"")
     +(s.inline?" · "+s.inline+" lines with more than one statement":"")+(s.unitend?" · "+s.unitend+" unit ends":"")+stageText(s);
+  // The figures stand in the Log; while the run goes on they are also what it is doing.
+  if(typeof series!=="undefined"&&series===s)$("state").textContent=$("stats").textContent;
   $("stats").title=$("stats").textContent+" (click to copy)";
   $("stats").onclick=function(){var text=$("stats").textContent;
     if(navigator.clipboard)navigator.clipboard.writeText(text).then(function(){notice("Copied: "+text);},function(e){notice("Not copied: "+(e&&e.message||e));});};
@@ -1175,7 +1222,7 @@ function runLocalVisual(){
     if(s.reason==="paused")notice("Paused by user. Continue resumes toward the next breakpoint.");
     else if(s.reason==="breakpoint")notice("Stopped at a breakpoint.");
     else if(s.reason==="ended")notice("Program finished.");
-    $("cont").querySelector(".lbl").textContent="Continue";
+    $("cont").querySelector(".lbl").textContent="F8";
     $("cont").title="Continue to the next breakpoint (F8)";
     if(picture.stopped)recKey=picture.ended+"|"+picture.stopped.at+"|"+picture.stopped.frames.length;
     apply(picture);replayAt=flow.timeline&&flow.timeline.length?flow.timeline.length-1:null;drawPos();
@@ -1265,7 +1312,7 @@ function runVisual(){
     // Where the run ended, shown in the editor by a host that does so (Eclipse); VS Code marks the line itself.
     if(typeof sdeRevealStop==="function")sdeRevealStop(picture);
     if(s.left)notice("The run stopped: the program left "+object.name+" - it is now at "+s.left+".");
-    series=null;$("cont").querySelector(".lbl").textContent="Continue";$("cont").title="Continue to the next breakpoint (F8)";
+    series=null;$("cont").querySelector(".lbl").textContent="F8";$("cont").title="Continue to the next breakpoint (F8)";
     drawStats(s);stopKey="";lastStep=null;
     if(s.rec){apply(picture);replayAt=null;drawPos();if(flow.timeline&&flow.timeline.length)showFlow();}
     // Ended by Stop or Terminate: the program is let go, nothing is read.
@@ -1337,7 +1384,7 @@ function snapshot(captured,pre){
     // keep their row count.
     return Promise.resolve()
       .then(function(){
-        var values=groups.map(function(g){return {name:g.name,children:(g.children||[]).map(function(v){return {name:v.name,type:v.type,value:v.value,meta:v.meta};})};});
+        var values=groups.map(function(g){return {name:g.name,children:(g.children||[]).map(function(v){var kept={name:v.name,type:v.type,value:v.value,meta:v.meta};if(v.meta==="table")kept.lines=v.lines;return kept;})};});
         // Each stop keeps only what changed since the last stop of the same routine - in a run in SAP as in a local one -
         // so the record says what an operation wrote; the player rebuilds a stop's values from the changes.
         var routine=at&&at.cur?String(at.cur.owner||"")+"|"+String(at.cur.name||"")+"|"+(at.stack||[]).length:"";
@@ -1377,8 +1424,9 @@ function drawRecordedTree(table,name,value,depth,key,changed){
   // key is group/name/component...: the path to follow is name-component, as SAP names it.
   var parts=String(key).split("/").slice(1);
   if(parts.length&&!parts.some(function(x){return /^\d+$/.test(x);})){var path=parts.join("-").toUpperCase();
-    n.title=path+" - right-click to follow this value";
+    n.title=path+" - double-click to watch, right-click to follow this value";
     if(chosenValue&&chosenValue.name===path)tr.classList.add("chosen-row");
+    watchOnDoubleClick(tr,path);
     tr.oncontextmenu=function(e){e.preventDefault();e.stopPropagation();openValueMenu(path,e.clientX,e.clientY,list?"":complex?"":String(value==null?"":value));};}
   if(!complex||!recordedOpen[key])return;
   var keys=Object.keys(value),limit=list?Math.min(keys.length,(recordedPages[key]||1)*100):keys.length;
@@ -1390,38 +1438,51 @@ function drawRecordedTree(table,name,value,depth,key,changed){
     more.appendChild(cell);table.appendChild(more);
   }
 }
+/* Whether a recorded value is initial, as `initial` says of one read live. A local run keeps the value itself, a SAP run
+   the text SAP gave; a table's row count is missing from SAP records made before it was kept. */
+function recordedInitial(v){
+  if(Array.isArray(v.value))return !v.value.length;
+  if(v.value!==null&&typeof v.value==="object")return false;
+  if(v.meta==="table")return v.lines===0;
+  return initial({meta:v.meta||"simple",value:v.value==null?"":v.value});
+}
 function drawRecordedVars(i){
   var tl=flow.timeline,t=tl[i],box=$("vars"),k=i,from=null;
+  var filter=$("filter").value.trim().toUpperCase(),showInitials=$("initials").classList.contains("on");
+  function named(v){return !filter||String(v.name).toUpperCase().indexOf(filter)>=0;}
   if(t&&t.watch){
     box.textContent="";
     if(t.watch.error||t.watch.missing){var message=document.createElement("div");message.className="empty";message.textContent=t.watch.error?"Recorded value read failed: "+t.watch.error:"Requested values were unavailable at this recorded stop.";box.appendChild(message);return;}
     var recorded=document.createElement("table");recorded.className="vars";
     var heading=document.createElement("tr"),title=document.createElement("td");heading.className="grp";title.colSpan=3;title.textContent="Watched values · read at stop "+(i+1);heading.appendChild(title);recorded.appendChild(heading);
-    (t.watch.read||[]).forEach(function(value){var row=document.createElement("tr");[value.name,value.type,value.value].forEach(function(text,index){var cell=document.createElement("td");cell.className=index===0?"n":index===1?"t":"";cell.textContent=text==null?"":String(text);cell.title=cell.textContent;row.appendChild(cell);});recorded.appendChild(row);});
+    (t.watch.read||[]).filter(named).forEach(function(value){var row=document.createElement("tr");[value.name,value.type,value.value].forEach(function(text,index){var cell=document.createElement("td");cell.className=index===0?"n":index===1?"t":"";cell.textContent=text==null?"":String(text);cell.title=cell.textContent;row.appendChild(cell);});recorded.appendChild(row);});
     box.appendChild(recorded);return;
   }
 
   var changedHere={};
-  if(tl[i]&&Array.isArray(tl[i].vars))tl[i].vars.forEach(function(g){(g.children||[]).forEach(function(v){if(!v.deleted)changedHere[g.name+"/"+v.name]=true;});});
+  if(tl[i]&&Array.isArray(tl[i].vars))tl[i].vars.forEach(function(g){(g.children||[]).forEach(function(v){if(!v.deleted&&!v.same)changedHere[g.name+"/"+v.name]=true;});});
   if(INITIAL.local||tl[i]&&tl[i].varsDelta||tl.some(function(x){return x.varsDelta;})){
     var values={};
     // The routine this stop stands in: only its own stops' values, not those of the methods it called.
     var here=function(x){return !t||!t.cur||!x.cur||x.cur.owner===t.cur.owner&&x.cur.name===t.cur.name;};
-    for(var stop=0;stop<=i;stop++)if(here(tl[stop]))(Array.isArray(tl[stop].vars)?tl[stop].vars:[]).forEach(function(g){
+    // k is left at the stop before the last one read, as the search below leaves it.
+    for(var stop=0;stop<=i;stop++)if(here(tl[stop])&&Array.isArray(tl[stop].vars)){k=stop-1;tl[stop].vars.forEach(function(g){
       var group=values[g.name]||(values[g.name]={});
       (g.children||[]).forEach(function(v){if(v.deleted)delete group[v.name];else group[v.name]=v;});
-    });
-    from={vars:Object.keys(values).map(function(name){return {name:name,children:Object.keys(values[name]).map(function(key){return values[name][key];})};})};k=i;
+    });}
+    from={vars:Object.keys(values).map(function(name){return {name:name,children:Object.keys(values[name]).map(function(key){return values[name][key];})};})};
   }else while(k>=0&&!from){var x=tl[k];if(x.vars&&x.cur&&t.cur&&x.cur.name===t.cur.name&&x.stack.length===t.stack.length)from=x;else if(x.stack.length<t.stack.length)break;k--;}
   box.textContent="";
   if(!from){box.innerHTML='<div class="empty">No values recorded here - a flow reads them where a routine starts and ends.</div>';return;}
   if(from.vars.error){box.innerHTML='';var e=document.createElement("div");e.className="empty";e.textContent="The values could not be read at this stop: "+from.vars.error;box.appendChild(e);return;}
   var table=document.createElement("table");table.className="vars";
   from.vars.forEach(function(g){
-    if(!groupOn(g)||/^SY(?:ST)?$/i.test(String(g.name))&&!$("syst").classList.contains("on"))return;
+    var system=/^SY(?:ST)?$/i.test(String(g.name));
+    if(!groupOn(g)||system&&!$("syst").classList.contains("on"))return;
     var tr=document.createElement("tr");tr.className="grp";var td=document.createElement("td");td.colSpan=3;
     td.textContent=g.name+" · "+(k+1===i?"read at this stop":"as read at stop "+(k+2));tr.appendChild(td);table.appendChild(tr);
-    g.children.forEach(function(v){drawRecordedTree(table,v.name,v.value,0,g.name+"/"+v.name,!!changedHere[g.name+"/"+v.name]);});
+    // The system fields are all shown, as the fields of SY are at a live stop: SY-SUBRC 0 says something.
+    g.children.forEach(function(v){if(!named(v)||!showInitials&&!system&&recordedInitial(v))return;drawRecordedTree(table,v.name,v.value,0,g.name+"/"+v.name,!!changedHere[g.name+"/"+v.name]);});
   });
   box.appendChild(table);
 }
@@ -1733,7 +1794,7 @@ function joinToolbars(){
   row.insertBefore($("fexpressionmodes"),end);
   row.insertBefore($("foptimized"),end);
   row.insertBefore($("fstepnav"),end);
-  row.appendChild($("ffull"));row.appendChild($("fclose"));
+  row.appendChild($("ffull"));
   $("flowbar").hidden=true;
 }
 function openRecordFlow(){
@@ -2117,8 +2178,10 @@ function drawLog(){
     [r.n,INITIAL.local?"—":r.ms+" ("+r.sap+")",r.depth,r.from,r.to,r.action,r.detail].forEach(function(v){var td=document.createElement("td");td.textContent=v;td.title=v;tr.appendChild(td);});table.appendChild(tr);});
   var list=$("logrows");list.textContent="";list.appendChild(table);list.scrollTop=list.scrollHeight;
 }
-function showLog(){setPane("logsec",true);}
+function showLog(){setPane("logsec");}
 var flowBusy=false,flowAgain=false,flowDone=null;
+/* The record or the analysis has changed since the flow was drawn: its tab draws it when it is opened. */
+var flowStale=false;
 /* A record keeps where every stop was, not what stood there: a run with
    Visual off never asked for a source. The statements drawing needs the text,
    so the sources of the record are read once, each one only if it is missing. */
@@ -2133,22 +2196,22 @@ function stepSources(){
   });},Promise.resolve()).then(function(){if(failed.length)notice("Sources of the record not read - "+failed.join("; "));});
 }
 function showFlow(){
+  if(!paneOn("flowpane")){flowStale=true;return Promise.resolve();}
+  flowStale=false;
   if(flowBusy){flowAgain=true;return flowDone;}
   flowBusy=true;
   flowDone=(async function(){
     do {flowAgain=false;await renderFlow();} while(flowAgain);
-  })().catch(failed).finally(function(){flowBusy=false;flowDone=null;});
+  })().catch(failed).finally(function(){flowBusy=false;flowDone=null;if(!paneOn("flowpane"))flowStale=true;});
   return flowDone;
 }
 function renderFlow(){
   // Nothing recorded yet: say what would fill this, rather than show an empty
   // frame and leave the reader to work it out.
   if(!(flow.timeline||[]).length&&!staticFlow){
-    if(!paneOn("flowpane")){$("flowpane").hidden=false;document.querySelectorAll('#panes button[data-pane="flowpane"]').forEach(function(b){b.classList.add("on");});layoutPanes();}
     $("bse-workspace").innerHTML='<div class="empty">Nothing recorded yet. With the record on, Continue steps the program and keeps every stop; the flow appears here.</div>';
     return;
   }
-  if(!paneOn("flowpane")){$("flowpane").hidden=false;document.querySelectorAll('#panes button[data-pane="flowpane"]').forEach(function(b){b.classList.add("on");});layoutPanes();}
   // In the shared row they are the shared exclusive toggle: one is active.
   $("fclasses").classList.toggle("active",flowGrouping==="classes");$("fmethods").classList.toggle("active",flowGrouping==="methods");$("fsteps").classList.toggle("active",flowMode==="steps");$("flogic").classList.toggle("active",flowMode==="logic");
   // Every reading is drawn by the shared flow view: it brings the tree, the
@@ -2472,7 +2535,7 @@ $("fmethods").onclick=function(){flowGrouping="methods";flowMode=flowDiagram==="
 var replayAt=null,playing=null;
 function stops(){return flow.timeline?flow.timeline.length:0;}
 var playSpeed=0;
-function drawPos(){var any=stops();$("recbar").hidden=!any;$("saveRecord").hidden=!!INITIAL.savedRecord||!!INITIAL.local||!any;if(playing&&playing.frames)playSpeed=Math.round(playing.ms/playing.frames);var n=stops(),sl=$("fslide");sl.max=Math.max(1,n);sl.value=replayAt==null?n:replayAt+1;sl.disabled=!n||!!playing;$("fpos").textContent=n?(replayAt==null?n:replayAt+1)+"/"+n+(playSpeed?" · "+playSpeed+" ms/frame":""):"";
+function drawPos(){var any=stops();$("recbar").hidden=$("recmore").hidden=!any;$("saveRecord").hidden=!!INITIAL.savedRecord||!!INITIAL.local||!any;if(playing&&playing.frames)playSpeed=Math.round(playing.ms/playing.frames);var n=stops(),sl=$("fslide");sl.max=Math.max(1,n);sl.value=replayAt==null?n:replayAt+1;sl.disabled=!n||!!playing;$("fpos").textContent=n?(replayAt==null?n:replayAt+1)+"/"+n+(playSpeed?" · "+playSpeed+" ms/frame":""):"";
   $("fplay").innerHTML=playing?"&#9208;":"&#9205;";}
 /* One recorded stop on screen: its source line and its block. Only the
    stop at the end is the program's own; the others are the record. */
@@ -2480,6 +2543,16 @@ function drawPos(){var any=stops();$("recbar").hidden=!any;$("saveRecord").hidde
    the source - so a replayed stop has to move the editor, the way a live stop
    does. Standing on its own, the window shows it in its own pane. */
 var revealTimer=null;
+/* The values a stop of a SAP record holds, for the source editor; a local run's are the host's own. */
+function recordedValues(t){
+  var tl=flow.timeline||[],i=tl.indexOf(t),values={};
+  if(i<0||INITIAL.local||replayAt==null)return null;
+  var here=function(x){return x.cur&&t.cur&&x.cur.owner===t.cur.owner&&x.cur.name===t.cur.name&&(x.stack||[]).length===(t.stack||[]).length;};
+  for(var k=0;k<=i;k++)if(here(tl[k])&&Array.isArray(tl[k].vars)){
+    if(!tl[k].varsDelta)values={};
+    tl[k].vars.forEach(function(g){(g.children||[]).forEach(function(v){if(v.deleted)delete values[v.name];else values[v.name]=v.value;});});}
+  return values;
+}
 function revealInEditor(t){
   if(!document.body.classList.contains("vertex-docked-debug"))return;
   if(typeof INITIAL!=="undefined"&&INITIAL.savedRecord)return;
@@ -2489,12 +2562,13 @@ function revealInEditor(t){
   // Dragging the slider can pass dozens of stops before an editor opens.
   // Show only the source at the stop where the player settles.
   var f=t.stack&&t.stack[0];
-  var frame={url:t.at.url,line:t.at.line,program:f&&f.program,include:f&&f.include,
+  var frame={url:t.at.url,line:t.at.line,step:flow.timeline?flow.timeline.indexOf(t):-1,values:recordedValues(t),program:f&&f.program,include:f&&f.include,
     unit:f&&f.unit,unitType:f&&f.unitType,label:f&&f.label};
+  if(typeof runFinished!=="undefined"&&runFinished)frame.finished=true;
   revealTimer=setTimeout(function(){revealTimer=null;sdeReveal(frame);},150);
 }
 function showStop(i){
-  var t=flow.timeline[i];markNow(t.cur,t.upto);if(t.stack)drawStack(t.stack);drawRecordedVars(i);
+  var t=flow.timeline[i];markNow(t.cur,t.upto);if(t.stack)drawStack(t.stack);syncVarSwitches();drawRecordedVars(i);
   revealInEditor(t);
   if(!t.at)return Promise.resolve();
   return show(t.at.url,null,t.at.line).then(function(){
@@ -2514,7 +2588,7 @@ $("saveRecord").onclick=function(){
   debug("saveRecord",debugRecord())
     .then(function(result){notice("SAP debug recording saved: "+result.path);}).catch(failed);};
 function replay(i){var n=stops();if(!n)return;if(typeof annotateSoon==="function")annotateSoon();replayAt=INITIAL.local||INITIAL.savedRecord?Math.min(n-1,Math.max(0,i)):(i>=n-1?null:Math.max(0,i));drawPos();
-  if(replayAt==null){markNow(liveCur());drawStack();drawVars();var f=currentFrame();if(f)show(f.url,null,f.line).catch(failed);}else showStop(replayAt).catch(failed);
+  if(replayAt==null){markNow(liveCur());drawStack();drawVars();var f=currentFrame();if(f)show(f.url,null,f.line).catch(failed);}else showStop(replayAt).then(drawWatchpoints).catch(failed);
   // Formula and Expression are of the value at the stop shown: built again once the slider settles.
   clearTimeout(formulaAtStop);if(chosenValue&&paneOn("flowpane"))formulaAtStop=setTimeout(function(){if(!playing)showFlow();},300);}
 var formulaAtStop=null;
@@ -2560,7 +2634,6 @@ function standardSource(name){
   }
   notice("");return next().catch(failed);
 }
-$("fclose").onclick=function(){setPane("flowpane",false);};
 
 /* A Visual run is ended first, then the debugger is asked. */
 function halted(){if(!series)return Promise.resolve();series.stop=true;series.quiet=true;return series.done||Promise.resolve();}
@@ -2664,23 +2737,29 @@ $("clearpanel").hidden=typeof sdeClear!=="function";
 function setOutput(text){var box=$("outbox");if(!box||$("outsec").hasAttribute("data-off"))return;
   // A call's results, written in VERTEX's form, read as text: values, structures as trees, tables as columns.
   var split=splitResults(text);box.textContent=split.text+(split.results.length?(split.text?"\n\n":"")+resultsText(split.results):"");
-  if(text&&!paneOn("outsec")&&!readerClosed.outsec)setPane("outsec",true);}
+  offerTab("outsec",!!text);
+  // The list of a program that has ended is what it was run for; at a stop it waits behind its tab.
+  if(text&&localEnded&&!tabChosen&&(paneOn("varsec")||paneOn("bpsec")))setPane("outsec");}
 function localPush(trace){var name=String(INITIAL.name||"").toUpperCase();
   // SY fields stay until set again; the SELECTs belong to one step only and are dropped at the next.
   var hadSql=(flow.timeline||[]).length&&flow.timeline[flow.timeline.length-1].sqlCount||0;
+  // A routine that comes upon a value recorded already only names it.
+  var latest=flow.latest||(flow.latest={});
   trace.forEach(function(row){var owner=row.owner||name,routine=row.routine||"START-OF-SELECTION";
     var extra=[],sy=Object.keys(row.sy||{}).map(function(key){return {name:"SY-"+key,type:"",value:row.sy[key]};});
     if(sy.length)extra.push({name:"SY",children:sy});
     var sql=(row.sql||[]).map(function(entry,index){return {name:"SELECT "+(index+1),type:"",value:String(entry.select||"")+(entry.error?"  -  failed: "+entry.error:"  -  "+entry.rows+" rows")};});
     for(var i=sql.length;i<hadSql;i++)sql.push({name:"SELECT "+(i+1),deleted:true});
     if(sql.length)extra.push({name:"SQL",children:sql});hadSql=(row.sql||[]).length;
-    var frame={n:0,current:true,label:"EVENT "+routine,program:owner,
-    include:owner,unitType:"EVENT",unit:routine,url:row.file,line:row.line};
-    var frames=(row.stack||[{owner:owner,unit:routine}]).map(function(entry,index){var program=typeof entry==="string"?entry:entry.owner,unit=index===0?routine:(entry.unit||program);return index===0?frame:{n:index,current:false,label:"METHOD "+unit,program:program,include:program,unitType:"METHOD",unit:unit,url:"",line:0};});
+    // What each routine of the stack is comes with the record; one recorded before it did says nothing here.
+    var named=function(kind,unit){return (kind?kind+" ":"")+unit;},kind=row.stack&&row.stack[0]&&row.stack[0].kind||"";
+    var frame={n:0,current:true,label:named(kind,routine),program:owner,
+    include:owner,unitType:kind,unit:routine,url:row.file,line:row.line};
+    var frames=(row.stack||[{owner:owner,unit:routine}]).map(function(entry,index){var program=typeof entry==="string"?entry:entry.owner,unit=index===0?routine:(entry.unit||program);return index===0?frame:{n:index,current:false,label:named(entry.kind,unit),program:program,include:program,unitType:entry.kind||"",unit:unit,url:"",line:0};});
     flow.timeline.push({upto:0,cur:{owner:owner,name:routine},
       at:{url:row.file,line:row.line,ord:0,name:routine},
-      stack:frames,vars:[{name:"Locals",children:Object.keys(row.changed||{}).map(function(key){return {
-        name:key,type:"",value:row.changed[key]};})}].concat(extra),varsDelta:true,sqlCount:hadSql});
+      stack:frames,vars:[{name:"Locals",children:Object.keys(row.changed||{}).map(function(key){latest[key]=row.changed[key];return {
+        name:key,type:"",value:row.changed[key]};}).concat((row.same||[]).map(function(key){return {name:key,type:"",value:latest[key],same:true};}))}].concat(extra),varsDelta:true,sqlCount:hadSql});
   });
 }
 $("run").onclick=function(){
@@ -2707,6 +2786,8 @@ $("run").onclick=function(){
   sapRun();
 };
 /* A transpiler run's record on the page: from Run, or from a run still alive when the panel was opened again. */
+// The last stop of a run that ended by itself is being shown: nobody stepped to it.
+var runFinished=false;
 function localResult(result){
       // Back to the screen, in a plain run of a program that has one.
       $("runback").hidden=!(document.body.classList.contains("vx-run-only")&&$("local-selection").childNodes.length);
@@ -2717,8 +2798,8 @@ function localResult(result){
       localPush(trace);localEnded=!!result.ended;setOutput(result.output);localRunMs=result.durationMs||0;localStats();
       if(paneOn("logsec"))drawLog();
       if(!trace.length){$("state").textContent="Transpiler run recorded 0 ABAP steps. See VERTEX Local ABAP output.";notice("No ABAP steps were recorded in this run.");return;}
-      $("bse-workspace").hidden=false;replay(result.at!=null?result.at:trace.length-1);showFlow();analyzeFollowed();
-      $("state").textContent=localEnded?"Program finished without reaching a breakpoint. "+trace.length+" recorded steps.":"Stopped at step "+trace.length+". Continue runs to the next breakpoint.";
+      $("bse-workspace").hidden=false;runFinished=localEnded;replay(result.at!=null?result.at:trace.length-1);runFinished=false;showFlow();analyzeFollowed();
+      if(localEnded)$("state").textContent="Program finished without reaching a breakpoint. "+trace.length+" recorded steps.";else placeState("Stopped at step "+trace.length+". Continue runs to the next breakpoint.");
       publishDebugContext();
 }
 /* Run in SAP: the program started in WebGUI, or a class or function module on its test screen. */
@@ -2834,49 +2915,379 @@ function follow(path){
 function valuePath(v,owner,parent){return parent?parent+"-"+v.name:String(v.name||"");}
 /* The menu of a row in Variables: one deliberate way to choose, or drop, the value the analysis follows. */
 var menuFor="",menuValue="",menuPoint=null;
+/* What is watched, the first group of the variables: its rows stay for the life of the page. A row is set as a watchpoint of the stopped program - the debugger
+   says which are set - and is also what Search looks for in the record. */
+var watchHits=null,watchLive={};
+function watchOpen(){return paneOn("varsec");}
+function showWatch(){if(watchOpen()){drawWatchpoints();readWatched();}else setPane("varsec");saveWatch();}
+/* The fields a new watch is entered in; closed, they hold nothing that a later watch would take. */
+function watchEntry(on){$("watchbar").hidden=!on;if(on)$("watchname").focus();else $("watchname").value=$("watchwhen").value="";}
+$("watchadd").onclick=function(){watchEntry($("watchbar").hidden);};
+/* Watchpoints the assistant set are rows too. */
+function watchList(){
+  var set=picture.watchpoints||[];
+  // A row restored after the page was written again takes the watchpoint that still stands for it.
+  set.forEach(function(w){if(watchRows.some(function(r){return r.id===w.id;}))return;
+    var name=String(w.name||w.variableName||"").toUpperCase(),own=watchRows.filter(function(r){return !set.some(function(x){return x.id===r.id;})&&r.name===name&&String(w.condition||"").toUpperCase()===(r.when?r.name+" "+r.when:"").toUpperCase();})[0];
+    if(own)own.id=w.id;});
+  var mine=watchRows.map(function(r){return r.id;});
+  return watchRows.concat(set.filter(function(w){return mine.indexOf(w.id)<0;}).map(function(w){
+    var name=String(w.name||w.variableName||"").toUpperCase();return {name:name,when:String(w.condition||"").replace(new RegExp("^\\s*"+name.replace(/[^A-Z0-9_]/g,"\\$&")+"\\s*","i"),""),id:w.id};}));
+}
+function watchTable(id,heads,rows){
+  var box=$(id);box.textContent="";
+  var table=document.createElement("table");table.className="vars";
+  if(heads){var head=document.createElement("tr");head.className="heads";
+    heads.forEach(function(h){var td=document.createElement("td");td.textContent=h;head.appendChild(td);});table.appendChild(head);}
+  rows.forEach(function(r){table.appendChild(r);});box.appendChild(table);
+}
+function watchRow(cells){
+  var tr=document.createElement("tr");cells.forEach(function(text){var td=document.createElement("td");td.textContent=text;td.title=text;tr.appendChild(td);});return tr;
+}
+function watchText(v){return v===null||v===undefined?"":typeof v==="object"?JSON.stringify(v):String(v);}
+/* A watched name at the stop shown: its value in the routine there, the stop it got that value, and whether the watch holds at this very
+   stop. null: the routine has no such variable. */
+function watchSeen(w){
+  var tl=flow.timeline||[],at=replayAt!=null?replayAt:INITIAL.local?tl.length-1:null,last=null;
+  if(at!=null&&tl[at]){var key=watchRoutine(tl[at]);
+    recordedChanges(w.name).forEach(function(c){if(c.stop<=at&&c.routine===key)last=c.gone?null:{value:watchText(c.value),stop:c.stop,reached:c.stop===at&&!c.same&&watchReached(c.value,w.when)};});return last;}
+  if(!picture.stopped)return null;
+  var hit=!!w.id&&(picture.stopped.watchpoints||[]).some(function(x){return x.id===w.id;});
+  return hit||watchLive[w.name]!==undefined?{value:watchLive[w.name]===undefined?"":watchLive[w.name],stop:0,reached:hit}:null;
+}
+/* What a row shows now. A variable with Watch Follow is the value under the name it has here: the name whose watch stopped the run,
+   else its own, else the name that changed last. */
+function watchNow(w,list){
+  var found=null;
+  [w].concat(w.follow?list.filter(function(r){return r.from===w.name;}):[]).forEach(function(r){
+    var seen=watchSeen(r);if(!seen)return;seen.name=r.name;
+    if(!found||seen.reached&&!found.reached||!found.reached&&found.name!==w.name&&seen.stop>found.stop)found=seen;});
+  return found||{value:"",name:w.name,reached:false};
+}
+/* The watched values at a live stop are read only while the variables are shown. */
+function readWatched(){
+  if(!watchOpen()||!picture.stopped||INITIAL.local||series||replayAt!=null)return Promise.resolve();
+  var names=watchList().map(function(r){return r.name;}).filter(function(n,i,all){return all.indexOf(n)===i;});
+  if(!names.length)return Promise.resolve();
+  return debug("vars",{names:names}).then(function(d){watchLive={};(d.variables||[]).forEach(function(v){watchLive[String(v.name).toUpperCase()]=watchText(v.value);});drawWatchpoints();}).catch(failed);
+}
 function drawWatchpoints(){
-  var box=$("watchpoints");box.textContent="";
-  (picture.watchpoints||[]).forEach(function(w){
-    var row=document.createElement("div");row.className="empty";
-    var hit=(picture.stopped&&picture.stopped.watchpoints||[]).some(function(x){return x.id===w.id;});
-    row.textContent=(hit?"● ":"◎ ")+(w.name||w.variableName||"")+(w.condition?" when "+w.condition:"")+(hit?" — reached":"");
-    var remove=document.createElement("button");remove.textContent="×";remove.title="Remove watchpoint";
-    remove.onclick=function(){debug("watchpointRemove",{id:w.id}).then(refresh).catch(failed);};
-    row.appendChild(remove);box.appendChild(row);
+  var set=picture.watchpoints||[],list=watchList();
+  function has(points,row){return !!row.id&&points.some(function(w){return w.id===row.id;});}
+  $("watchcount").textContent=list.length?" \u00b7 "+list.length:"";
+  $("watchclear").hidden=$("watchsearch").hidden=!list.length;
+  if(!watchOpen())return;
+  if(!list.length){$("watchpoints").textContent="";return;}
+  // The other names of a value stay folded under it until its arrow opens them.
+  var shown=list.filter(function(w){return !w.from||!list.some(function(r){return r.name===w.from&&r.follow&&!r.shown;});});
+  watchDrawing=true;
+  watchTable("watchpoints",null,shown.map(function(w,i){
+    var now=watchNow(w,list),hit=now.reached,state=hit?"reached":has(set,w)?"set":"not set",tr=watchRow([w.name,"",now.value===""?state:now.value+" \u00b7 "+state]);
+    tr.children[0].className="n";tr.children[1].className="t";watchCell(tr.children[1],w,w.name+"|"+i);
+    if(hit)tr.className="reached";
+    if(w.from){tr.className+=" from";tr.children[0].title=w.name+", another name of "+w.from;}
+    else{
+    var eye=document.createElement("button");eye.className=w.follow?"on":"";eye.disabled=!!w.busy;
+    eye.innerHTML='<svg viewBox="0 0 16 12" aria-hidden="true"><path d="M1 6c2-3.3 4.3-5 7-5s5 1.7 7 5c-2 3.3-4.3 5-7 5S3 9.300 1 6z"/><circle cx="8" cy="6" r="2.200"/></svg>';
+    eye.title=w.busy?"Analysing where "+w.name+" goes":w.follow?"Watch Follow is on. Click to watch "+w.name+" alone":"Watch Follow: watch also the other names of the same value";
+    eye.setAttribute("aria-label","Watch Follow of "+w.name);eye.setAttribute("aria-pressed",w.follow?"true":"false");
+    eye.onclick=function(){(w.follow?unfollowWatch(w):followWatch(w)).catch(failed);};
+    tr.children[0].insertBefore(eye,tr.children[0].firstChild);eye.style.marginRight="6px";
+    var names=w.follow?list.filter(function(r){return r.from===w.name;}):[],tw=document.createElement("span");tw.className="tw";
+    if(names.length){tw.textContent=w.shown?"▾":"▸";tw.title=(w.shown?"Hide":"Show")+" the other names of "+w.name+" ("+names.length+")";
+      tw.onclick=function(){w.shown=!w.shown;saveWatch();drawWatchpoints();};}
+    tr.children[0].insertBefore(tw,eye);
+    }
+    if(now.name!==w.name){tr.children[2].classList.add("other");tr.children[2].title=now.name+" = "+now.value+" \u00b7 "+state;}
+    if(w.problem&&!has(set,w))tr.children[2].title=w.problem;
+    var remove=document.createElement("button");remove.className="x";remove.textContent="×";remove.title="Stop watching "+w.name;
+    remove.onclick=function(){unwatch([w]).catch(failed);};
+    tr.children[2].appendChild(remove);return tr;
+  }));
+  var box=watchEdit&&$("watchpoints").querySelector("input.editing");
+  if(box){box.focus();box.setSelectionRange(watchEdit.from,watchEdit.to);}
+  watchDrawing=false;
+}
+/* The condition of a row reads as text; a click on it opens its fields. There it is chosen from a list and its value typed beside it: a choice, Enter or leaving the value applies it, Escape
+   puts the old one back. The table is drawn again at every stop, so what is being typed is kept beside it. */
+var watchEdit=null,watchDrawing=false;
+var WATCH_OPS=[["","any change"],["=","= equal"],["<>","<> not equal"],[">","> greater"],[">=",">= at least"],["<","< less"],["<=","<= at most"]];
+/* A condition as its operator and the value as it is typed: text needs quotes only where it would read as a number. */
+function watchParts(when){
+  if(!when)return {op:"",text:""};
+  var m=/^(>=|<=|<>|=|>|<)\s*(-?\d+(?:\.\d+)?|'(?:[^']|'')*')$/.exec(when);if(!m)return {op:when,text:"",other:true};
+  var text=m[2];if(text.charAt(0)==="'"){var plain=text.slice(1,-1).replace(/''/g,"'");if(plain.trim()&&watchLiteral(plain)===text)text=plain;}
+  return {op:m[1],text:text};
+}
+function watchLiteral(text){if(/^-?\d+,\d+$/.test(text))text=text.replace(",",".");return /^-?\d+(?:\.\d+)?$/.test(text)||/^'(?:[^']|'')*'$/.test(text)?text:"'"+text.replace(/'/g,"''")+"'";}
+function watchInputs(w,old){
+  var op=document.createElement("select"),box=document.createElement("input");
+  WATCH_OPS.concat(old.other?[[old.op,old.op]]:[]).forEach(function(o){var item=document.createElement("option");item.value=o[0];item.textContent=o[1];op.appendChild(item);});
+  op.setAttribute("aria-label","Condition of "+w.name);op.title="When a change of "+w.name+" stops the run";
+  box.spellcheck=false;box.placeholder="value";box.setAttribute("aria-label","Value in the condition of "+w.name);
+  box.title="The value "+w.name+" is compared with: a number or text. Quote a number to compare it as text: '001'";
+  op.value=old.op;box.value=old.text;
+  return [op,box];
+}
+function watchCell(cell,w,key){
+  cell.textContent="";
+  if(watchEdit&&watchEdit.key===key){watchFields(w,key,function(){watchCell(cell,w,key);}).forEach(function(field){cell.appendChild(field);});return;}
+  var link=document.createElement("span");link.className="tlink";link.textContent=w.when||"any change";link.title="Change when "+w.name+" stops the run";
+  link.onclick=function(){var old=watchParts(w.when);watchEdit={key:key,dirty:false,op:old.op,text:old.text,from:0,to:old.text.length};
+    watchCell(cell,w,key);cell.querySelector(old.op?"input":"select").focus();};
+  cell.appendChild(link);
+}
+function watchFields(w,key,close){
+  var old=watchParts(w.when),made=watchInputs(w,old),op=made[0],box=made[1],done=false;
+  if(watchEdit&&watchEdit.key===key){if(watchEdit.dirty){op.value=watchEdit.op;box.value=watchEdit.text;}box.className="editing";}
+  function note(dirty){watchEdit={key:key,dirty:dirty||!!watchEdit&&watchEdit.key===key&&watchEdit.dirty,op:op.value,text:box.value,from:box.selectionStart,to:box.selectionEnd};}
+  // The fields give way to the text again.
+  function forget(){if(watchEdit&&watchEdit.key===key)watchEdit=null;close();}
+  function apply(){
+    var text=box.value.trim();
+    if(done)return;
+    if(op.value===old.op&&(text===old.text||!op.value)||op.value&&!text){forget();return;}
+    done=true;forget();changeWatch(w,op.value?op.value+" "+watchLiteral(text):"").catch(function(e){failed(e);drawWatchpoints();});
+  }
+  op.onchange=function(){
+    if(op.value&&(old.other&&op.value===old.op)){forget();return;}
+    if(op.value&&!box.value.trim()){box.focus();note(true);return;}
+    apply();
+  };
+  box.onfocus=box.onkeyup=box.onclick=function(){if(document.activeElement===box)note(false);};
+  // A value typed beside "any change" is one to be equal to.
+  box.oninput=function(){if(box.value&&(!op.value||old.other&&op.value===old.op))op.value="=";note(true);};
+  box.onkeydown=op.onkeydown=function(e){
+    if(e.key==="Enter"&&e.target===box)apply();
+    else if(e.key==="Escape"){e.stopPropagation();done=true;forget();}
+  };
+  // The next field takes the focus before the table is drawn again, so it keeps it.
+  box.onblur=op.onblur=function(e){if(watchDrawing||e.relatedTarget===op||e.relatedTarget===box)return;setTimeout(function(){if(box.isConnected)apply();},0);};
+  return [op,box];
+}
+/* A watchpoint cannot be changed in the debugger: it is removed and set again. The other names of the value take the same condition. */
+function changeWatch(w,when){
+  if(watchRows.some(function(r){return r!==w&&r.name===w.name&&r.when===when;})){notice(w.name+" is already watched with this condition.");drawWatchpoints();return Promise.resolve();}
+  // A watch the assistant set becomes a row of its own.
+  if(watchRows.indexOf(w)<0)watchRows.push(w);
+  var rows=[w].concat(w.follow?watchRows.filter(function(r){return r.from===w.name;}):[]),set=picture.watchpoints||[];
+  return rows.reduce(function(p,r){return p.then(function(){
+    return r.id&&set.some(function(x){return x.id===r.id;})?debug("watchpointRemove",{id:r.id}):null;
+  }).then(function(){r.id=undefined;r.when=when;r.problem="";r.tried=watchPlace();});},Promise.resolve())
+    .then(function(){saveWatch();watchHits=null;drawWatchHits();return refresh();}).then(function(){return armWatches(true);}).then(drawWatchpoints);
+}
+function unwatch(rows){
+  // The names a value brought with it go with it.
+  var gone=rows.map(function(w){return w.follow?w.name:"";}).filter(Boolean);
+  rows=rows.concat(watchRows.filter(function(r){return r.from&&gone.indexOf(r.from)>=0&&rows.indexOf(r)<0;}));
+  var set=picture.watchpoints||[];
+  return rows.reduce(function(p,w){return p.then(function(){
+    return w.id&&set.some(function(x){return x.id===w.id;})?debug("watchpointRemove",{id:w.id}):null;
+  }).then(function(){watchRows=watchRows.filter(function(r){return r!==w;});});},Promise.resolve())
+    .then(function(){saveWatch();watchHits=null;drawWatchHits();return refresh();}).then(drawWatchpoints);
+}
+/* ---------- the record's changes of a variable ---------- */
+function watchRoutine(t){return t&&t.cur?String(t.cur.owner||"")+"|"+String(t.cur.name||"")+"|"+(t.stack||[]).length:"";}
+/* Every value the record holds of a variable that differs from the one before it in the same routine; the first one held counts. */
+function recordedChanges(name){
+  var parts=String(name).toUpperCase().split("-"),last={},out=[];
+  function inside(value){
+    return parts.slice(1).reduce(function(v,p){if(!v||typeof v!=="object")return undefined;
+      var k=Object.keys(v).filter(function(x){return x.toUpperCase()===p;})[0];return k===undefined?undefined:v[k];},value);
+  }
+  (flow.timeline||[]).forEach(function(t,i){
+    var routine=watchRoutine(t);
+    // same: the routine only came upon the value, as a parameter passed to it - it is no change.
+    function seen(value,same){
+      var sig=JSON.stringify(value);if(value===undefined||last[routine]===sig)return;
+      last[routine]=sig;out.push({stop:i,routine:routine,value:value,step:t,same:!!same});
+    }
+    if(Array.isArray(t.vars))t.vars.forEach(function(g){(g.children||[]).forEach(function(v){
+      if(String(v.name).toUpperCase()!==parts[0])return;
+      if(v.deleted){delete last[routine];out.push({stop:i,routine:routine,gone:true,step:t});}else seen(inside(v.value),v.same);});});
+    (t.watch&&t.watch.read||[]).forEach(function(v){if(String(v.name).toUpperCase()===parts.join("-"))seen(v.value);});
   });
-  $("watchadd").disabled=!picture.stopped;
-  $("watchfollow").disabled=!picture.stopped||!chosenValue;
+  return out;
 }
-function addWatchpoint(name){
-  if(!picture.stopped){notice("Stop at a breakpoint before adding a watchpoint.");return Promise.resolve();}
-  var condition=watchCondition(name);
-  if(condition===null)return Promise.resolve();
-  return debug("watchpointAdd",{name:name,condition:condition}).then(function(){ $("watchname").value="";return refresh(); }).catch(failed);
+function watchReached(value,when){
+  if(!when)return true;
+  var m=/^(>=|<=|<>|=|>|<)\s*(.+)$/.exec(when);if(!m)return false;
+  var quoted=m[2].charAt(0)==="'",left,right;
+  if(quoted){left=watchText(value).trim();right=m[2].slice(1,-1).replace(/''/g,"'").trim();}
+  // SAP writes the sign of a negative number behind it; the transpiler writes floating numbers with a decimal comma.
+  else{left=watchText(value).trim().replace(/^(.+)-$/,"-$1").replace(",",".");if(left==="")return false;left=Number(left);right=Number(m[2]);if(!isFinite(left))return false;}
+  return m[1]==="="?left===right:m[1]==="<>"?left!==right:m[1]===">"?left>right:m[1]===">="?left>=right:m[1]==="<"?left<right:left<=right;
 }
-function watchCondition(name){
-  var when=$("watchwhen").value.trim();if(!when)return "";
+/* The first recorded stop after the given one where a watched variable changed and its condition holds. */
+function watchStop(from){
+  var at=null,list=watchList();
+  list.forEach(function(w){if(w.from&&list.some(function(r){return r.name===w.from&&!r.from;}))return;
+    watchNews([w].concat(w.follow?list.filter(function(r){return r.from===w.name;}):[])).forEach(function(stop){if(stop>from&&(at==null||stop<at))at=stop;});});
+  return at;
+}
+/* The stops where a watched variable gets a value its watch holds for. The names Watch Follow watches with it are the same value: one
+   takes over what another had, and that is no new value. The transpiler's run stops by the same rules (local-watchpoint.js). */
+function watchNews(rows){
+  var changes=[],last={},seen=0,held,out=[];
+  rows.forEach(function(w){recordedChanges(w.name).forEach(function(c){changes.push({stop:c.stop,key:w.name+"|"+w.when+"|"+c.routine,c:c,when:w.when});});});
+  changes.sort(function(a,b){return a.stop-b.stop;}).forEach(function(x){
+    if(x.c.gone){delete last[x.key];return;}
+    var now=watchText(x.c.value).trim(),before=last[x.key],others=seen>0;last[x.key]=now;seen++;
+    if(rows.length>1){
+      // A name comes into view with the initial value of its declaration.
+      if(before===undefined&&others&&/^(?:0+(?:[.,]0+)?)?$/.test(now))return;
+      // The value is gone from a name that held it: the same one later is new again.
+      if(before!==undefined&&before===held&&before!==now)held=undefined;
+      if(now===held)return;
+    }
+    if(!x.c.same&&watchReached(x.c.value,x.when)){held=now;out.push(x.stop);}
+  });
+  return out;
+}
+function drawWatchHits(){
+  var box=$("watchhits");box.textContent="";if(!watchHits)return;
+  if(!watchHits.length){
+    var any=(flow.timeline||[]).some(function(t){return Array.isArray(t.vars)||t.watch;}),say=document.createElement("div");say.className="empty";
+    say.textContent=any?"The record holds no such change.":"The record holds no values. Record a run with Steps & values to search it.";box.appendChild(say);return;}
+  watchTable("watchhits",["Stop","Variable","Value","Object","Line"],watchHits.map(function(h){
+    var t=h.step,tr=watchRow([String(h.stop+1),h.name,watchText(h.value),t.cur?String(t.cur.name).indexOf("=>")>0?t.cur.name:t.cur.owner+"=>"+t.cur.name:"",String(t.at&&t.at.line||"")]);
+    tr.className="hit";tr.title="Show stop "+(h.stop+1);tr.onclick=function(){replay(h.stop);};return tr;
+  }));
+}
+var WATCH_NAME=/^[A-Z_][A-Z0-9_]*(?:-[A-Z_][A-Z0-9_]*)*$/;
+/* A variable to watch and its condition, asked in one window: from the menu of a variable, here or in the source editor. */
+function askWatch(path){
+  var name=String(path).trim().toUpperCase();
+  if(!WATCH_NAME.test(name)){notice(name+" cannot be watched: only a variable or a structure component can.");return;}
+  var open=$("watchask");if(open)open.remove();
+  var dialog=document.createElement("dialog"),head=document.createElement("h3"),made=watchInputs({name:name},watchParts("")),op=made[0],box=made[1];
+  dialog.id="watchask";head.textContent="Watch "+name;dialog.appendChild(head);dialog.appendChild(op);dialog.appendChild(box);
+  var problem=document.createElement("div");problem.className="problem";problem.setAttribute("role","alert");dialog.appendChild(problem);
+  var bar=document.createElement("div"),go=document.createElement("button"),cancel=document.createElement("button");
+  bar.className="selbar";go.className="primary";go.textContent="Watch";cancel.textContent="Cancel";
+  bar.appendChild(go);bar.appendChild(cancel);dialog.appendChild(bar);
+  function done(){
+    var text=box.value.trim(),when=op.value?op.value+" "+watchLiteral(text):"";
+    if(op.value&&!text){problem.textContent="Enter the value "+name+" is compared with.";box.focus();return;}
+    if(watchList().some(function(r){return r.name===name&&!r.from&&r.when===when;})){problem.textContent=name+" is already watched with this condition.";return;}
+    dialog.close();addWatchpoint(name,when);
+  }
+  op.onchange=function(){problem.textContent="";if(op.value)box.focus();else box.value="";};
+  // A value typed beside "any change" is one to be equal to.
+  box.oninput=function(){problem.textContent="";if(box.value&&!op.value)op.value="=";};
+  // Keys of the window stay in it: Enter watches, Escape closes it.
+  dialog.onkeydown=function(e){e.stopPropagation();if(e.key==="Enter"&&e.target!==cancel){e.preventDefault();done();}};
+  go.onclick=done;cancel.onclick=function(){dialog.close();};dialog.onclose=function(){dialog.remove();};
+  document.body.appendChild(dialog);dialog.showModal();op.focus();
+}
+window.sdeWatch=askWatch;
+function addWatchpoint(name,when){
+  name=String(name).trim().toUpperCase();
+  if(!WATCH_NAME.test(name)){notice("Enter an ABAP variable or a structure component to watch.");return Promise.resolve();}
+  if(watchCondition(name,when)===null)return Promise.resolve();
+  var row=rememberWatch(name,"",when);showWatch();
+  return (watchReady()?setWatch(row).then(refresh):Promise.resolve()).then(function(){$("watchname").value="";drawWatchpoints();return readWatched();}).catch(failed);
+}
+function watchCondition(name,when){
+  if(when===undefined)when=$("watchwhen").value.trim();if(!when)return "";
   if(!/^(?:>=|<=|<>|=|>|<)\s*(?:-?\d+(?:\.\d+)?|'(?:[^']|'')*')$/.test(when)){
     notice("Use a comparison with a number or quoted text, for example >= 10 or = 'DONE'.");return null;
   }
   return String(name).toUpperCase()+" "+when;
 }
-$("watchadd").onclick=function(){addWatchpoint($("watchname").value);};
-$("watchname").onkeydown=function(e){if(e.key==="Enter")addWatchpoint(this.value);};
-function watchFollow(path){
-  if(!picture.stopped){notice("Stop at a breakpoint before adding a watchpoint.");return;}
-  if(!chosenValue||chosenValue.name!==String(path).toUpperCase())chooseValue(path);
-  return fetchSlice().then(function(points){
-    var names=[String(path).toUpperCase()];
-    points.forEach(function(point){(point.names||[]).forEach(function(name){
-      name=String(name).toUpperCase();if(/^[A-Z_][A-Z0-9_]*(?:-[A-Z_][A-Z0-9_]*)*$/.test(name)&&names.indexOf(name)<0)names.push(name);
-    });});
-    var added=0,missed=[];
-    return names.reduce(function(chain,name){return chain.then(function(){var condition=watchCondition(name);if(condition===null)return;
-      return debug("watchpointAdd",{name:name,condition:condition}).then(function(){added++;},function(error){missed.push(name+": "+(error&&error.message||error));});});},Promise.resolve())
-      .then(function(){return refresh();}).then(function(){notice("Watching "+added+" names of "+path+(missed.length?". Could not watch: "+missed.join("; "):"."));});
-  }).catch(failed);
+$("watchname").onkeydown=$("watchwhen").onkeydown=function(e){
+  // A name that was taken is cleared: the fields have done their work.
+  if(e.key==="Enter")addWatchpoint($("watchname").value).then(function(){if(!$("watchname").value)watchEntry(false);});
+  else if(e.key==="Escape")watchEntry(false);};
+/* A double click on a variable watches it, another one stops watching it; not on what a single click already works. */
+function watchOnDoubleClick(row,path){row.ondblclick=function(e){
+  if(e.target.closest&&e.target.closest(".tw,.tlink"))return;
+  e.preventDefault();var name=path.toUpperCase(),rows=watchList().filter(function(r){return r.name===name;});
+  if(rows.length)unwatch(rows).catch(failed);else addWatchpoint(name);
+};}
+var watchRows=[];
+/* The page is written again when a run starts: the rows are kept by the host, per program. */
+function watchKey(){return String(INITIAL.name||"").toUpperCase();}
+function saveWatch(){if(typeof vertexWatchState!=="function")return;
+  vertexWatchState({key:watchKey(),rows:watchRows.map(function(r){return {name:r.name,when:r.when,follow:r.follow,from:r.from,shown:r.shown};})});}
+function restoreWatch(){if(typeof vertexWatchState!=="function")return;
+  var kept=vertexWatchState();if(!kept||kept.key!==watchKey())return;
+  watchRows=kept.rows||[];drawWatchpoints();readWatched();
+  if(INITIAL.local)armWatches(true).catch(failed);}
+/* A watched row, with the condition as it was typed; the same one twice is one row. */
+function rememberWatch(name,id,when){
+  if(when===undefined)when=$("watchwhen").value.trim();
+  var row=watchRows.filter(function(r){return r.name===name&&r.when===when;})[0];
+  if(!row){row={name:name,when:when};watchRows.push(row);saveWatch();}
+  // Asked for by name, a name Watch Follow had found is listed on its own.
+  if(row.from){delete row.from;saveWatch();}
+  if(id)row.id=id;
+  return row;
 }
-$("watchfollow").onclick=function(){if(chosenValue)watchFollow(chosenValue.name);};
+function setWatch(row){
+  if((picture.watchpoints||[]).some(function(w){return w.id===row.id;}))return Promise.resolve();
+  return debug("watchpointAdd",{name:row.name,condition:row.when?row.name+" "+row.when:"",group:row.from||""}).then(function(added){row.id=added&&added.id;});
+}
+setTimeout(restoreWatch,0);
+$("watchclear").onclick=function(){unwatch(watchList()).catch(failed);};
+$("watchsearch").onclick=function(){
+  var rows=watchList();
+  watchHits=[];
+  rows.forEach(function(w){recordedChanges(w.name).forEach(function(c){
+    if(!c.gone&&!c.same&&watchReached(c.value,w.when)&&!watchHits.some(function(h){return h.stop===c.stop&&h.name===w.name;}))watchHits.push({stop:c.stop,name:w.name,value:c.value,step:c.step});});});
+  watchHits.sort(function(a,b){return a.stop-b.stop;});
+  drawWatchHits();
+  armWatches(true).then(function(){
+    var missed=watchRows.filter(function(w){return w.problem;}).map(function(w){return w.name+": "+w.problem;});
+    if(missed.length)notice("Could not watch: "+missed.join("; "));
+  }).catch(failed);
+};
+/* SAP takes a watchpoint only at a stop; the transpiler at any time, and one set before the run stops that run. */
+function watchReady(){return !!picture.stopped||!!INITIAL.local;}
+/* The rows not set yet are set at a stop. One SAP refuses - a name this routine does not have - is tried again in another routine. */
+function watchPlace(){var f=picture.stopped&&picture.stopped.frames&&picture.stopped.frames[0];return [picture.ended,f&&f.program,f&&f.unit].join("|");}
+function armWatches(again){
+  if(!watchReady()||series)return Promise.resolve();
+  var place=watchPlace(),set=picture.watchpoints||[];
+  watchList();
+  var todo=watchRows.filter(function(w){return !set.some(function(x){return x.id===w.id;})&&(again||w.tried!==place);});
+  if(!todo.length)return Promise.resolve();
+  return todo.reduce(function(p,w){return p.then(function(){w.tried=place;w.problem="";
+    return setWatch(w).catch(function(e){w.problem=e&&e.message||String(e);});});},Promise.resolve())
+    .then(refresh).then(drawWatchpoints);
+}
+/* Watch Follow: the other names of the same value - copies, parameters, results of calls - are watched with it, before a run as well. */
+function followWatch(w){
+  if(typeof sdeOrigin!=="function")return Promise.reject(new Error("This host cannot run the analysis."));
+  // A watch the assistant set becomes a row of its own.
+  if(watchRows.indexOf(w)<0)watchRows.push(w);
+  var at=!picture.stopped&&replayAt==null&&staticVars&&staticVars.object_name?{name:staticVars.object_name,type:staticVars.object_type,line:staticVars.line||1}:{name:object.name,type:object.type,line:originLine()};
+  var key=at.name+"|"+at.line+"|"+w.name;
+  w.busy=true;drawWatchpoints();
+  if(!sliceAnswers[key]){sliceAnswers[key]=askOrigin({object_name:at.name,object_type:at.type,line:at.line,variable:w.name});
+    sliceAnswers[key].catch(function(){delete sliceAnswers[key];});}
+  return sliceAnswers[key].then(function(answer){
+    // Removed while the analysis ran.
+    if(watchRows.indexOf(w)<0)return;
+    var added=0;
+    (answer&&answer.aliases||[]).forEach(function(name){
+      if(!/^[A-Z_][A-Z0-9_]*(?:-[A-Z_][A-Z0-9_]*)*$/.test(name)||watchRows.some(function(r){return r.name===name;}))return;
+      watchRows.splice(watchRows.indexOf(w)+1+added,0,{name:name,when:w.when,from:w.name});added++;
+    });
+    w.follow=true;saveWatch();
+    notice(added?"":"The analysis found no other name for "+w.name+".");
+    return armWatches(true);
+  }).finally(function(){w.busy=false;drawWatchpoints();});
+}
+function unfollowWatch(w){
+  w.follow=false;
+  return unwatch(watchRows.filter(function(r){return r.from===w.name;}));
+}
+function watchFollow(path){
+  var name=String(path).toUpperCase();if(watchCondition(name)===null)return Promise.resolve();
+  var w=rememberWatch(name);showWatch();
+  return (w.follow?Promise.resolve():followWatch(w)).catch(failed);
+}
 /* Where a recorded stop stands, as a point the analyses start from: its object, the object's type and the line. */
 function stopPoint(i){
   var t=(flow.timeline||[])[i],at=t&&t.at;if(!at||!at.url||!at.line)return null;
@@ -2889,10 +3300,8 @@ function stopPoint(i){
 function openValueMenu(path,x,y,value){
   menuFor=path;menuValue=String(value===undefined?"":value);var on=followed.indexOf(path.toUpperCase())>=0,m=$("vmenu");
   $("vfollow").textContent=on?"Stop following "+path:"Follow "+path+" in the analysis";
-  $("vwatch").textContent="Watch changes to "+path;
-  $("vwatch").hidden=typeof picture==="undefined"||!picture.stopped;
+  $("vwatch").textContent="Watch "+path+"...";
   $("vwatchfollow").textContent="Watch Follow of "+path;
-  $("vwatchfollow").hidden=typeof picture==="undefined"||!picture.stopped;
   // At a stop of the record the analyses start from that stop: no run is needed for them.
   var point=replayAt!=null?stopPoint(replayAt):null;menuPoint=point;
   $("vfromflow").hidden=$("vfromback").hidden=!point;
@@ -2908,8 +3317,8 @@ function copyFromMenu(text){closeValueMenu();debug("copy",{text:text}).catch(fai
 $("vcopyname").onclick=function(){copyFromMenu(menuFor);};
 $("vcopyvalue").onclick=function(){copyFromMenu(menuValue);};
 $("vfollow").onclick=function(){var path=menuFor;closeValueMenu();follow(path);};
-$("vwatch").onclick=function(){var path=menuFor;closeValueMenu();addWatchpoint(path);};
-$("vwatchfollow").onclick=function(){var path=menuFor;closeValueMenu();watchFollow(path);};
+$("vwatch").onclick=function(){var path=menuFor;closeValueMenu();askWatch(path);};
+$("vwatchfollow").onclick=function(){var path=menuFor;closeValueMenu();showWatch();watchFollow(path);};
 // From a recorded stop: the value is followed, and the flow forward or the usage backward is analysed from that line.
 $("vfromflow").onclick=function(){var path=menuFor,point=menuPoint;closeValueMenu();
   if(!chosenValue||chosenValue.name!==path.toUpperCase())chooseValue(path);
@@ -3101,7 +3510,8 @@ function drawChosen(){
    values: those come with the stop. The stack is not there yet, so this is the stack the reader has chosen. */
 var staticVars=null,staticOpen={},variablesSeq=0,variablesKind="",variablesStarted=false,cursorFocus=null,pointFocus=null;
 var variablesLoading=false,variablesError="";
-var readerClosed={};
+// A tab the reader has chosen stays until the program next stops or goes on.
+var tabChosen=false;
 /* The variables the analysis declares for the place the reader is in, asked of the analysis's own channel. The place is the
    cursor's in a VERTEX source (the host tells), else a breakpoint's, else the program under debug; a newer question makes an
    older answer stale. In a routine its parameters and locals are shown and the globals are not - they are asked for when the
@@ -3117,8 +3527,8 @@ function askVariables(request){
     if(kind!==variablesKind){variablesKind=kind;
       $("globals").classList.toggle("on",kind==="program");$("locals").classList.add("on");$("params").classList.add("on");}
     if(answer.warnings&&answer.warnings.length)notice(answer.warnings.join(" "));
-    // Opened for the first answer of a state, not for every one: a section the reader closed stays closed until the state changes.
-    if(!picture.stopped&&!paneOn("varsec")&&!readerClosed.varsec)setPane("varsec",true);
+    // Breakpoints give way to the variables once there are any, unless the reader has chosen them.
+    if(!picture.stopped&&!tabChosen&&paneOn("bpsec"))setPane("varsec");
     drawVars();
   }).catch(function(error){
     if(seq===variablesSeq){variablesLoading=false;variablesError=error&&error.message||String(error);drawVars();}
@@ -3148,8 +3558,9 @@ function drawStaticVars(box){
     // A structure the analysis could not read says so on the row, rather than look like a variable with no components.
     else if(v.unresolved){tw.textContent="?";tw.title=v.unresolved;}
     n.appendChild(tw);n.appendChild(document.createTextNode(v.name));
-    t.textContent=v.type||"";t.title=v.type||"";n.title=path+" - right-click to follow this value";
+    t.textContent=v.type||"";t.title=v.type||"";n.title=path+" - double-click to watch, right-click to follow this value";
     if(chosenValue&&chosenValue.name===path)r.classList.add("chosen-row");
+    watchOnDoubleClick(r,path);
     r.oncontextmenu=function(e){e.preventDefault();e.stopPropagation();openValueMenu(path,e.clientX,e.clientY,"");};
     r.appendChild(n);r.appendChild(t);r.appendChild(val);table.appendChild(r);
     if(open&&staticOpen[path])v.components.forEach(function(c){addRow(c,depth+1,path);});
@@ -3176,10 +3587,12 @@ function drawStaticVars(box){
   box.appendChild(table);
   var note=document.createElement("div");note.className="empty";note.textContent="Declared names and types from the analysis; the values come when the program stops.";box.appendChild(note);
 }
-/* SYST and Initials are about values, which a program that has not stopped does not have: they are there while it is stopped. */
+/* SYST and Initials are about values, which a program that has not stopped does not have: they are there while it is
+   stopped, and Initials at a recorded stop too. */
 function syncVarSwitches(){
   var live=!!picture.stopped;
-  ["syst","initials"].forEach(function(id){$(id).style.display=live||INITIAL.local&&id==="syst"?"":"none";});
+  $("syst").style.display=live||INITIAL.local?"":"none";
+  $("initials").style.display=live||replayAt!=null&&stops()?"":"none";
 }
 /* What the assistant's chat is given of this window, in two parts that are not to be taken for each other: what the program
    ACTUALLY DID (the record: the stops, in order, with the depth each stood at below the first one) and what the ANALYSIS says
@@ -3239,11 +3652,12 @@ function publishDebugContext(){
 function drawVars(){
   syncVarSwitches();
   drawChosen();
+  drawWatchpoints();
   // The player stands at a stop of the record: its values are what Variables shows, whatever was chosen meanwhile.
   if(replayAt!=null&&(flow.timeline||[]).length){drawRecordedVars(replayAt);return;}
   var box=$("vars");box.textContent="";
   var waiting=picture.stopped?scopesLoading:variablesLoading;
-  $("partial").textContent=waiting?"Loading variables.":"";
+  $("partial").textContent="";
   if(waiting){var status=document.createElement("div");status.className="empty loading";status.textContent=picture.stopped?"Loading values from SAP.":"Analyzing variable declarations.";box.appendChild(status);return;}
   if(!picture.stopped&&variablesError&&!staticVars){var error=document.createElement("div");error.className="empty";error.textContent="Cannot read declared variables: "+variablesError;box.appendChild(error);return;}
   if(!picture.stopped&&staticVars){drawStaticVars(box);return;}
@@ -3265,9 +3679,10 @@ function drawVars(){
     if(v.access){var mark=document.createElement("span");mark.className="vis "+v.access;mark.title=v.access;n.appendChild(mark);}
     n.appendChild(document.createTextNode(v.name));
     var path=valuePath(v,owner,parent);
-    n.title=path+" - right-click to follow this value";
+    n.title=path+" - double-click to watch, right-click to follow this value";
     if(chosenValue&&chosenValue.name===path.toUpperCase())tr.classList.add("chosen-row");
     // A click only selects text or unfolds; following a value for the analysis is a deliberate choice, from the menu.
+    watchOnDoubleClick(tr,path);
     tr.oncontextmenu=function(e){e.preventDefault();e.stopPropagation();openValueMenu(path,e.clientX,e.clientY,v.value);};
     var type=shownType(v.type,v.technical,v.name,owner);t.textContent=type;t.title=type;
     if(v.meta==="table"){var a=document.createElement("span");a.className="tlink";a.textContent=v.value;a.title="Open the rows";a.onclick=function(){openGrid(v);};val.appendChild(a);}
@@ -3343,23 +3758,20 @@ function refreshGrids(){
 }
 
 /* ---------- the picture ---------- */
-/* The panes follow the program. Before it stops there is no stack and there are no variables - the sections stay
-   closed - and the breakpoints are what there is to see, shown as soon as there are any. When it stops, the stack and
-   the variables open. Only the change opens or closes them: a pane the reader closed stays closed until the next one. */
+/* The tab follows the program. Before anything has run the breakpoints are what there is to see, as soon as there are any,
+   unless the variables declared are known; when the program stops, its variables. The flow and the log are never left by
+   themselves, and a tab the reader chose stays until the program next stops or goes on. */
 var autoStopped=null,autoHadBps=false;
 function autoPanes(p){
   var stopped=!!p.stopped,has=!!(p.breakpoints&&p.breakpoints.length);
-  if(stopped!==autoStopped){
-    if(stopped){setPane("stacksec",true);setPane("varsec",true);}
-    else{setPane("stacksec",false);setPane("varsec",!!staticVars);if(has&&!paneOn("bpsec"))setPane("bpsec",true);autoVariables();}
-    autoStopped=stopped;readerClosed={};
-  }else if(!stopped&&has&&!autoHadBps&&!paneOn("bpsec"))setPane("bpsec",true);
-  autoHadBps=has;
-  // The stack is a stopped program's: its switch is there only then, as SYST and Initials are. The log is a run's: it is there
-  // once a program has stopped or a run has left rows in it - after the run ends it is still what was done.
-  var ran=stopped||(typeof steplog!=="undefined"&&steplog.rows.length>0);
-  document.querySelectorAll('#panes button[data-pane="stacksec"]').forEach(function(b){b.style.display=stopped?"":"none";});
-  document.querySelectorAll('#panes button[data-pane="logsec"]').forEach(function(b){b.style.display=ran?"":"none";});
+  // The log is a run's: it is there once a program has stopped or a run has left steps - after the run ends it is still what was done.
+  var ran=stopped||(typeof steplog!=="undefined"&&steplog.rows.length>0)||(flow.timeline||[]).length>0,changed=stopped!==autoStopped;
+  if(changed)tabChosen=false;
+  if(changed&&stopped){if(!paneOn("flowpane")&&!paneOn("logsec"))setPane("varsec");}
+  else if(!stopped&&has&&!ran&&!staticVars&&!tabChosen&&paneOn("varsec")&&(changed||!autoHadBps))setPane("bpsec");
+  if(changed&&!stopped)autoVariables();
+  autoStopped=stopped;autoHadBps=has;
+  offerTab("logsec",ran);
 }
 function syncRunOnly(p){
   if(typeof INITIAL==="undefined"||!INITIAL.local||!INITIAL.runOnly)return;
@@ -3387,6 +3799,8 @@ function wireScreen(){$("runexecute").onclick=executeScreen;$("runback").onclick
     else if(e.key==="F3"&&!onScreen&&$("local-selection").childNodes.length){e.preventDefault();showScreen();}});}
 function apply(p){
   syncRunOnly(p);
+  // A picture that comes while the player stands at a recorded stop - a breakpoint was set or cleared - leaves its stack.
+  var past=!series&&p!==picture&&samePlace(p,picture)?recordedStack():undefined;
   picture=p;
   autoPanes(p);
   publishDebugContext();
@@ -3394,7 +3808,7 @@ function apply(p){
   // Rec is for every stop, whoever made it: F5-F8 here, the assistant, a
   // breakpoint. A Flow or Rec run records its own stops.
   if(p.stopped&&recording()&&!INITIAL.local&&!(series&&(series.flow||series.rec)))recordStop(p);
-  drawBreakpoints();drawWatchpoints();drawStack();drawButtons();
+  drawBreakpoints();drawWatchpoints();drawStack(past);drawButtons();
   // A dump is written after the program is gone, so it can arrive a moment
   // after the ending did: the mark changes when it does, and the section is
   // filled then rather than staying on "the program ended".
@@ -3414,7 +3828,7 @@ function apply(p){
   var from=lastStep;lastStep=null;
   var statement=from&&from.kind!=="continue"&&scopes&&from.depth===p.stopped.frames.length&&from.unit===unitName(f)?statementAt(from.url,from.line):null;
   var read=statement!==null&&!isCall(statement)?function(){return readNamed(namesIn(statement));}:loadScopes;
-  show(f.url,name,f.line).then(read).then(refreshGrids).catch(failed);
+  show(f.url,name,f.line).then(read).then(refreshGrids).then(function(){return armWatches();}).then(readWatched).catch(failed);
 }
 
 /* ---------- reading again only what a statement named ---------- */
@@ -3523,13 +3937,12 @@ $("split").addEventListener("mousedown",function(e){if(e.button!==0)return;e.pre
   }
   $("title").textContent=INITIAL.name+(INITIAL.local?" · VERTEX Smart Debugger (transpiler)":" · VERTEX Smart Debugger");
   if(INITIAL.local){
-    $("run").lastChild.textContent="Run with ABAP Transpiler";
-    document.querySelectorAll('#panes button[data-pane="outsec"]').forEach(function(b){b.hidden=false;});
+    $("run").lastChild.textContent="Run";
     $("run").title="Transpile and debug this local ABAP program";
     // Run from the program window: Run here brings that window back - its screen and list - rather than a second way of
     // running; a run there that reaches a breakpoint opens this panel by itself.
     // The list stands in the program window: no second Output here.
-    if(INITIAL.programWindow||INITIAL.sapBuild){$("outsec").hidden=true;$("outsec").setAttribute("data-off","");document.querySelectorAll('#panes button[data-pane="outsec"]').forEach(function(b){b.hidden=true;});}
+    if(INITIAL.programWindow||INITIAL.sapBuild)$("outsec").setAttribute("data-off","");
     if(INITIAL.programWindow||INITIAL.sapBuild){$("run").title="Back to the program window: run it there - a breakpoint it reaches opens this panel";
       $("run").onclick=function(){debug("toProgram").catch(failed);};}
     // Detach lets a SAP program go on and stops listening; a transpiler run has no session to leave: Exit program ends it.

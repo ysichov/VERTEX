@@ -39,7 +39,33 @@ function mappedPlaces(map) {
 const JS_KEYWORDS = new Set(("break case catch class const continue debugger default delete do else enum export extends false " +
   "finally for function if import in instanceof new null return super switch this throw true try typeof var void while with " +
   "yield let static implements interface package private protected public await").split(" "));
-/* What a source contributes: its lines, the names whose values are recorded, its owner and the routine of each line. */
+const declared = new Map();
+/* The variables a source declares, read by the parser: every DATA of a chain, field symbols, and - apart - class attributes. */
+function declaredNames(source) {
+  if (declared.has(source)) return declared.get(source);
+  const { Registry, MemoryFile, Statements: S, Expressions: E } = require("@abaplint/core");
+  const registry = new Registry().addFile(new MemoryFile("source.prog.abap", source));
+  registry.parse();
+  const names = new Set(), attributes = new Set(); let inClass = false;
+  for (const statement of registry.getFirstObject()?.getABAPFiles()[0]?.getStatements() || []) {
+    const kind = statement.get(), found = expression => statement.findAllExpressions(expression).map(node => node.getFirstToken().getStr().toLowerCase());
+    if (kind instanceof S.ClassDefinition) inClass = true;
+    else if (kind instanceof S.EndClass) inClass = false;
+    else if ([S.Data, S.DataBegin, S.ClassData, S.ClassDataBegin, S.Static].some(one => kind instanceof one))
+      [...found(E.DefinitionName), ...found(E.NamespaceSimpleName)].forEach(name => (inClass ? attributes : names).add(name));
+    else if (kind instanceof S.SelectOption) found(E.FieldSub).slice(0, 1).forEach(name => names.add(name));
+    else if (kind instanceof S.FieldSymbol) found(E.FieldSymbol).forEach(name => names.add(name));
+    for (const node of statement.findAllExpressions(E.InlineData)) names.add(node.findFirstExpression(E.TargetField)?.getFirstToken().getStr().toLowerCase());
+    for (const node of statement.findAllExpressions(E.InlineFS)) names.add(node.findFirstExpression(E.TargetFieldSymbol)?.concatTokens().toLowerCase());
+  }
+  names.delete(undefined);
+  const answer = { names: [...names], attributes: [...attributes] };
+  if (declared.size > 500) declared.clear();
+  declared.set(source, answer);
+  return answer;
+}
+/* What a source contributes: its lines, the names whose values are recorded, its owner, the routine of each line, and
+   which of its routines are forms and which function modules. */
 function sourceContext(sourceFile, source) {
   const original = source.split(/\r?\n/);
   const interfaceTexts = [...source.matchAll(/\bINTERFACES\s+([A-Za-z_]\w*)/gi)].map(match => {
@@ -54,30 +80,36 @@ function sourceContext(sourceFile, source) {
   const names = [...new Set([
     ...[...source.matchAll(/\b(?:DATA|PARAMETERS)\s+([A-Za-z_]\w*)\b/gi)].map(match => match[1].toLowerCase()),
     ...[...source.matchAll(/\bDATA\s*\(\s*([A-Za-z_]\w*)\s*\)/gi)].map(match => match[1].toLowerCase()),
-    ...methodParameters, ...moduleParameters
+    ...methodParameters, ...moduleParameters, ...declaredNames(source).names
   ])];
   // A name read where it is not yet declared - DATA further down the routine - is a JavaScript let before its
   // initialisation, which even typeof cannot touch: each one is read on its own, and an unreadable one is undefined.
   // A name that is a JavaScript keyword cannot be written here at all.
+  // A field symbol <ls> is fs_ls_ there.
   const values = names.filter(name => !JS_KEYWORDS.has(name)).map(name => `${JSON.stringify(name)}:globalThis.__vertexTrace.read(` +
-    `(()=>{try{return ${name}}catch{return undefined}})())`).join(",");
+    `(()=>{try{return ${/^<.*>$/.test(name) ? "fs_" + name.slice(1, -1) + "_" : name}}catch{return undefined}})())`)
+    .filter(text => /return [A-Za-z_]\w*\}catch/.test(text)).join(",");
+  // The attributes of the object the routine runs in; the runtime keeps the private ones beside it.
+  const attributes = declaredNames(source).attributes.filter(name => /^[a-z_]\w*$/.test(name)).map(name => `${JSON.stringify(name)}:globalThis.__vertexTrace.read(` +
+    `(()=>{try{return this.${name}??this.FRIENDS_ACCESS_INSTANCE?.${name}}catch{return undefined}})())`).join(",");
   const owner = path.basename(sourceFile).split(".")[0].toUpperCase();
-  let routine = owner;
+  let routine = owner; const kinds = {};
   const routines = original.map(line => {
-    const start = /^\s*(?:METHOD|FORM|FUNCTION)\s+([A-Za-z_\/]\w*(?:~[A-Za-z_]\w*)?)\b/i.exec(line);
-    if (start) routine = start[1].toUpperCase();
+    const start = /^\s*(METHOD|FORM|FUNCTION)\s+([A-Za-z_\/]\w*(?:~[A-Za-z_]\w*)?)\b/i.exec(line);
+    if (start) { routine = start[2].toUpperCase(); if (start[1].toUpperCase() !== "METHOD") kinds[owner + "|" + routine] = start[1].toUpperCase(); }
     const current = routine;
     if (/^\s*(?:ENDMETHOD|ENDFORM|ENDFUNCTION)\b/i.test(line)) routine = owner;
     return current;
   });
-  return { sourceFile, original, values, names, owner, routines };
+  return { sourceFile, original, values, attributes, names, owner, routines, kinds };
 }
 /* sources: [{ index, file, text }] - the sources of the map to record, by their index in it. */
-function instrumentSources(file, sources, live = false, interventions = [], matched = new Set()) {
+function instrumentSources(file, sources, live = false, interventions = [], matched = new Set(), kinds = {}) {
   const map = JSON.parse(fs.readFileSync(file + ".map", "utf8"));
   const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
   const places = mappedPlaces(map);
   const contexts = new Map(sources.map(source => [source.index, sourceContext(source.file, source.text)]));
+  for (const context of contexts.values()) Object.assign(kinds, context.kinds);
   const executable = line => line && !/^\s*(?:\*|"|REPORT\b|PROGRAM\b|FUNCTION-POOL\b|DATA\b(?!\s*\()|PARAMETERS\b|ENDDO\b|ENDMETHOD\b|ENDCLASS\b|ENDFUNCTION\b)/i.test(line);
   const output = [];
   for (let index = 0; index < lines.length; index++) {
@@ -95,7 +127,7 @@ function instrumentSources(file, sources, live = false, interventions = [], matc
         return `globalThis.__vertexTrace.inject(${JSON.stringify(item)},()=>${variable},value=>${variable}.set(value)); `;
       }).join("");
       output.push(`${indent}${prefix}${live ? "await " : ""}globalThis.__vertexTrace?.capture(${JSON.stringify(context.sourceFile)},${at},{${context.values}},` +
-        `${JSON.stringify(context.owner)},${JSON.stringify(context.routines[at - 1])}); ` + lines[index].slice(indent.length));
+        `${JSON.stringify(context.owner)},${JSON.stringify(context.routines[at - 1])}${context.attributes ? `,{${context.attributes}}` : ""}); ` + lines[index].slice(indent.length));
       continue;
     }
     output.push(lines[index]);
@@ -106,8 +138,8 @@ function instrument(file, sourceFile, source, live = false) {
   return instrumentSources(file, [{ index: 0, file: sourceFile, text: source }], live);
 }
 /* skip: sources not recorded - the program VERTEX writes to call a method or function module, so a run shows only
-   the code it calls. */
-function instrumentProject(outputRoot, live = false, skip = [], interventions = []) {
+   the code it calls. kinds: filled with what each form and function module is, for traceBootstrap. */
+function instrumentProject(outputRoot, live = false, skip = [], interventions = [], kinds = {}) {
   let count = 0; const matched = new Set();
   function visit(folder) {
     for (const item of fs.readdirSync(folder, { withFileTypes: true })) {
@@ -123,20 +155,20 @@ function instrumentProject(outputRoot, live = false, skip = [], interventions = 
           && !source.file.toLowerCase().split(/[\\/]/).includes("open-abap-core"))
         .map(source => ({ ...source, text: fs.readFileSync(source.file, "utf8") }));
       if (!sources.length) continue;
-      instrumentSources(file, sources, live, interventions, matched); count++;
+      instrumentSources(file, sources, live, interventions, matched, kinds); count++;
     }
   }
   visit(outputRoot);
   for (const item of interventions) if (!matched.has(item.id)) throw new Error("Intervention target " + item.object_name + " line " + item.line + " was not found in executable transpiled code.");
   return count;
 }
-function traceBootstrap(outputRoot, entry, traceFile, live = false) {
+function traceBootstrap(outputRoot, entry, traceFile, live = false, kinds = {}) {
   const wrapper = path.join(outputRoot, "vertex-local-trace.mjs");
   const relative = "./" + path.relative(outputRoot, entry).replaceAll("\\", "/");
   fs.writeFileSync(wrapper, `import fs from 'node:fs';\n` +
     (live ? `import readline from 'node:readline';\nlet resumeTrace;\n` +
       `readline.createInterface({input:process.stdin}).on('line',line=>{try{if(JSON.parse(line).vertexTrace==='resume'){const done=resumeTrace;resumeTrace=null;done?.();}}catch{}});\n` : "") +
-    `const records=[]; const last=new Map();const injectionHits=new Map();const injections=[];\n` +
+    `const kinds=${JSON.stringify(kinds)};const records=[]; const last=new Map();const injectionHits=new Map();const injections=[];\n` +
     `function safe(value){try {const seen=new WeakSet();const json=JSON.stringify(value,(_key,item)=>{\n` +
     ` if(typeof item==='bigint')return item.toString();\n` +
     ` if(item&&typeof item==='object'){if(seen.has(item))return '[circular]';seen.add(item);}\n` +
@@ -147,23 +179,32 @@ function traceBootstrap(outputRoot, entry, traceFile, live = false) {
     ` const before=this.read(target);set(spec.value);const after=this.read(target);injections.push({id:spec.id,name:spec.name,object_name:spec.object_name,line:spec.line,occurrence:hit,before,requested:spec.value,after});\n` +
     ` },read(value,depth=0){\n` +
     ` if(depth>5)return '[nested]';\n` +
-    ` try{if(value&&typeof value.array==='function')return value.array().map(row=>this.read(row,depth+1));\n` +
+    // A field symbol stands for what it is assigned to.
+    ` try{if(value&&typeof value.isAssigned==='function'&&typeof value.getPointer==='function')return this.read(value.getPointer(),depth);\n` +
+    ` if(value&&typeof value.array==='function')return value.array().map(row=>this.read(row,depth+1));\n` +
     ` if(value&&typeof value.get==='function')return this.read(value.get(),depth+1);\n` +
     ` if(Array.isArray(value))return value.map(row=>this.read(row,depth+1));\n` +
     ` if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).slice(0,100).map(([k,v])=>[k,this.read(v,depth+1)]));\n` +
     ` return value;}catch(error){return '[unavailable: '+error.message+']';}\n` +
-    ` },${live ? "async " : ""}capture(file,line,values,owner,routine){const changed={};\n` +
-    ` for(const [name,value] of Object.entries(values)){const [signature,plain]=safe(value);\n` +
-    ` if(last.get(name)!==signature){changed[name]=plain;last.set(name,signature);}}\n` +
+    ` },${live ? "async " : ""}capture(file,line,values,owner,routine,attributes){const changed={},same=[],more={};\n` +
+    // Each routine's own variables: a name another routine has too is compared in its own routine. A routine coming upon a
+    // value recorded already - a parameter as it was passed, a global - names it, rather than keeping it twice.
+    ` for(const [name,value] of Object.entries(values)){const [signature,plain]=safe(value),key=owner+'|'+routine+'|'+name,before=last.get(key);\n` +
+    ` if(before===signature)continue;last.set(key,signature);if(plain===undefined)continue;\n` +
+    ` if((before===undefined||before==='undefined')&&last.get('|'+name)===signature){same.push(name);continue;}changed[name]=plain;last.set('|'+name,signature);}\n` +
+    ` for(const [name,value] of Object.entries(attributes||{})){const [signature,plain]=safe(value),key=owner+'->'+name;\n` +
+    ` if(plain!==undefined&&last.get(key)!==signature){more[name]=plain;last.set(key,signature);}}\n` +
     ` const stack=String(new Error().stack||'').split('\\n').slice(2).map(frame=>{\n` +
     ` const found=/[\\\\/]([^\\\\/]+)\\.(?:prog|clas|intf|fugr)\\.mjs(?::\\d+)?/.exec(frame);\n` +
     ` if(!found)return null;const fn=/^\\s*at (?:async )?([^\\s(]+)\\s*\\(/.exec(frame);\n` +
-    ` return {owner:found[1].toUpperCase(),unit:fn?fn[1].split('.').pop().replaceAll('$','~').toUpperCase():found[1].toUpperCase()};\n` +
+    // A method's JavaScript function is named with its class, a form's and a module's alone; an event has none.
+    ` const owner=found[1].toUpperCase(),unit=fn?fn[1].split('.').pop().replaceAll('$','~').toUpperCase():owner;\n` +
+    ` return {owner,unit,kind:!fn?'EVENT':fn[1].includes('.')?'METHOD':kinds[owner+'|'+unit]};\n` +
     ` }).filter(Boolean).filter((item,index,list)=>index===0||item.owner!==list[index-1].owner||item.unit!==list[index-1].unit);\n` +
     // The SY fields statements set, as they stand before this one runs; and the SELECTs the statement before it ran.
     ` const sy={};try{const fields=globalThis.abap?.builtin?.sy?.get?.()||{};for(const name of ['subrc','tabix','index','dbcnt','fdpos']){\n` +
     ` if(!fields[name])continue;const [signature,plain]=safe(this.read(fields[name]));if(last.get('sy-'+name)!==signature){sy[name.toUpperCase()]=plain;last.set('sy-'+name,signature);}}}catch{}\n` +
-    ` const record={file,line,owner,routine,stack:stack.length?stack:[{owner,unit:routine}],changed};\n` +
+    ` const record={file,line,owner,routine,stack:stack.length?stack:[{owner,unit:routine}],changed};if(same.length)record.same=same;if(Object.keys(more).length)record.attributes=more;\n` +
     ` if(injections.length)record.interventions=injections.splice(0);\n` +
     ` if(Object.keys(sy).length)record.sy=sy;if(this.sql.length)record.sql=this.sql.splice(0);records.push(record);\n` +
     (live ? ` process.stdout.write('VERTEX_TRACE_RECORD:'+JSON.stringify(record)+'\\n');await new Promise(resolve=>{resumeTrace=resolve;});` : "") +

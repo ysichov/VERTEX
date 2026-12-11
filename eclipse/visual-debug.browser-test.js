@@ -41,7 +41,7 @@ const html=read('vscode/pages/visual-debug.html').replace('/*INIT*/null/*INIT*/'
    });
    await page.setContent(html);
    await page.waitForFunction(()=>document.getElementById('vars').textContent.includes('LV_RESULT'));
-   await page.locator('[data-rec="values"]').click();
+   await page.locator('#more').click();await page.locator('[data-rec="values"]').click();
    await page.locator('#over').click();
    await page.waitForFunction(()=>flow.timeline.length===2 && document.getElementById('state').textContent.includes(':5'));
    await page.evaluate(()=>{chosenValue={name:'LV_RESULT'};return readChosenValue();});
@@ -52,7 +52,7 @@ const html=read('vscode/pages/visual-debug.html').replace('/*INIT*/null/*INIT*/'
    await page.waitForFunction(()=>replayAt===1);
    assert.equal(await page.evaluate(()=>JSON.stringify(flow.timeline)),saved,'replay must not mutate the record');
    assert.equal(await page.evaluate(()=>window.lastRevealed.line),5,'player reveals the selected recorded source');
-   await page.locator('#flast').click();
+   await page.locator('#more').click();await page.locator('#flast').click();await page.keyboard.press('Escape');
    await page.locator('[data-pane="bpsec"]').click();
    await page.screenshot({path:path.join(out,'visual-debug-'+colorScheme+'.png'),fullPage:true});
    assert.deepEqual(errors,[],colorScheme+' page must run without JavaScript errors');

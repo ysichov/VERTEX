@@ -422,6 +422,7 @@
   .msg.user .text { display: inline-block; padding: 4px 6px; border-radius: 6px;
                     background: var(--hover); }
   .msg.error .text { color: var(--danger); }
+  .storage-warning { color: var(--danger); }
   .msg .did { margin-top: 3px; color: var(--muted); font-size: 11px;
               font-family: Consolas, monospace; }
   .chat-input { display: flex; flex-direction: column; gap: 4px; padding: 6px;
@@ -2735,6 +2736,12 @@ function renderReviewData(data) {
   var root = document.getElementById("root");
   root.className = "review";
   root.innerHTML = "";
+  if (data.storage_warning) {
+    var noFolder = document.createElement("p");
+    noFolder.className = "storage-warning";
+    noFolder.textContent = data.storage_warning;
+    root.appendChild(noFolder);
+  }
 
   if (review_live && data.partial) {
     // The parts read so far; the rest come as they are read, and the review can be saved once all of it is there.
