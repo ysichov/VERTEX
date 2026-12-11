@@ -123,6 +123,18 @@
       const source = await vertexEclipseSource({object_name:args.name, object_type:args.object_type});
       return JSON.parse(await native('set', {url:source.source_url,line:args.line}));
     }
+    if (name === 'runPoints') {
+      const urls = new Map(), points = [], missed = [];
+      for (const p of args.points || []) {
+        const key = p.type + '|' + p.name;
+        try {
+          if (!urls.has(key)) urls.set(key, (await vertexEclipseSource({object_name:p.name, object_type:p.type})).source_url);
+          points.push({url:urls.get(key), line:p.line, name:p.name});
+        } catch (error) { missed.push(p.name + ':' + p.line + ' - ' + error.message); }
+      }
+      const set = JSON.parse(await native('runPoints', {points}));
+      return {points:set.points, missed:missed.concat(set.missed)};
+    }
     if (name === 'statements') return request(args.program, 'PROG', 'mode=statements');
     if (name === 'methods') {
       const meta = await vertexEclipseRead(String(args.url).replace(/\/source\/main.*$/, '/objectstructure')+'?version=active&withShortDescriptions=true');

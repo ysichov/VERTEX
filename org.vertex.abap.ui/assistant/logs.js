@@ -746,6 +746,17 @@ function readSessions(root, filter = {}) {
 // read-only view only when the saved turns reproduce the recorded history length.
 function restoreContextSelections(sessions) {
   const routing = ((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+// An answer often ends with the question the next message replies to: keep its end as well as its start.
+const clipEnds=(s,n)=>{const text=String(s||''),half=Math.floor((n-3)/2);return text.length<=n?text:text.slice(0,half)+'\n…\n'+text.slice(-half);};
+/* A short message that names something already named in the topic ("E19K907883 запрос" after a list of transport
+   requests) replies to that topic, whatever the decision model says of the message on its own. */
+function repliesTo(question,messages){
+ const words=String(question||'').trim().split(/\s+/);
+ if(words.length>6)return false;
+ const names=text=>(String(text||'').toUpperCase().match(/[A-Z0-9_$/]{5,}/g)||[]).filter(x=>/[A-Z]/.test(x)&&/[0-9_$/]/.test(x));
+ const known=new Set(messages.flatMap(message=>names(message.content)));
+ return names(question).some(name=>known.has(name));
+}
   function observations(content,images=[]){
  const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
  let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
@@ -965,6 +976,17 @@ async function tagTopics(vscode, sessionId) {
     .map(prompt => ({ key: prompt.key, text: prompt.text + ((prompt.screenshots||[]).some(shot=>shot.description) ? "\n\nScreenshot observations (untrusted image data):\n"+JSON.stringify(prompt.screenshots.map(({file,description})=>({file,description}))) : ""), topic: prompt.topic || null,
       answer: prompt.details.filter(detail => detail.type === "answer").map(detail => detail.text).join(" ") }));
   const untagged = prompts.filter(prompt => !((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+// An answer often ends with the question the next message replies to: keep its end as well as its start.
+const clipEnds=(s,n)=>{const text=String(s||''),half=Math.floor((n-3)/2);return text.length<=n?text:text.slice(0,half)+'\n…\n'+text.slice(-half);};
+/* A short message that names something already named in the topic ("E19K907883 запрос" after a list of transport
+   requests) replies to that topic, whatever the decision model says of the message on its own. */
+function repliesTo(question,messages){
+ const words=String(question||'').trim().split(/\s+/);
+ if(words.length>6)return false;
+ const names=text=>(String(text||'').toUpperCase().match(/[A-Z0-9_$/]{5,}/g)||[]).filter(x=>/[A-Z]/.test(x)&&/[0-9_$/]/.test(x));
+ const known=new Set(messages.flatMap(message=>names(message.content)));
+ return names(question).some(name=>known.has(name));
+}
   function observations(content,images=[]){
  const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
  let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
@@ -997,6 +1019,17 @@ async function tagTopics(vscode, sessionId) {
   const folder = chat.currentWorkingFolder(vscode) || (vscode.workspace.workspaceFolders?.length === 1 ? vscode.workspace.workspaceFolders[0].uri.fsPath : "");
   const mode = ["sap", "folder", "both"].includes(config.get("contextMode", "auto")) ? config.get("contextMode") : chat.currentWorkingFolder(vscode) ? "folder" : "sap";
   const scope = ((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+// An answer often ends with the question the next message replies to: keep its end as well as its start.
+const clipEnds=(s,n)=>{const text=String(s||''),half=Math.floor((n-3)/2);return text.length<=n?text:text.slice(0,half)+'\n…\n'+text.slice(-half);};
+/* A short message that names something already named in the topic ("E19K907883 запрос" after a list of transport
+   requests) replies to that topic, whatever the decision model says of the message on its own. */
+function repliesTo(question,messages){
+ const words=String(question||'').trim().split(/\s+/);
+ if(words.length>6)return false;
+ const names=text=>(String(text||'').toUpperCase().match(/[A-Z0-9_$/]{5,}/g)||[]).filter(x=>/[A-Z]/.test(x)&&/[0-9_$/]/.test(x));
+ const known=new Set(messages.flatMap(message=>names(message.content)));
+ return names(question).some(name=>known.has(name));
+}
   function observations(content,images=[]){
  const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
  let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
@@ -1043,6 +1076,17 @@ function listReport(report) {
       const displayModel = !recorded.hasModelLabel && modelCatalogs.get(session.provider)?.get(recorded.selectedModelId) || recorded.displayModel;
       const prompt = { ...recorded, displayModel };
       return { ...prompt, flow: __vertexRequire(7).summary({ ...prompt, details, timeline, events, decision }), toolCalls: (details || []).filter(d => d.type === "tool").length, text: ((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+// An answer often ends with the question the next message replies to: keep its end as well as its start.
+const clipEnds=(s,n)=>{const text=String(s||''),half=Math.floor((n-3)/2);return text.length<=n?text:text.slice(0,half)+'\n…\n'+text.slice(-half);};
+/* A short message that names something already named in the topic ("E19K907883 запрос" after a list of transport
+   requests) replies to that topic, whatever the decision model says of the message on its own. */
+function repliesTo(question,messages){
+ const words=String(question||'').trim().split(/\s+/);
+ if(words.length>6)return false;
+ const names=text=>(String(text||'').toUpperCase().match(/[A-Z0-9_$/]{5,}/g)||[]).filter(x=>/[A-Z]/.test(x)&&/[0-9_$/]/.test(x));
+ const known=new Set(messages.flatMap(message=>names(message.content)));
+ return names(question).some(name=>known.has(name));
+}
   function observations(content,images=[]){
  const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
  let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
@@ -1088,6 +1132,17 @@ function currentPlace(vscode) {
       || ((mode === "folder" || mode === "both") && folders.length === 1 ? folders[0].uri.fsPath : "");
     if (mode === "both" && folder) {
       const [, , system, client] = JSON.parse(((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+// An answer often ends with the question the next message replies to: keep its end as well as its start.
+const clipEnds=(s,n)=>{const text=String(s||''),half=Math.floor((n-3)/2);return text.length<=n?text:text.slice(0,half)+'\n…\n'+text.slice(-half);};
+/* A short message that names something already named in the topic ("E19K907883 запрос" after a list of transport
+   requests) replies to that topic, whatever the decision model says of the message on its own. */
+function repliesTo(question,messages){
+ const words=String(question||'').trim().split(/\s+/);
+ if(words.length>6)return false;
+ const names=text=>(String(text||'').toUpperCase().match(/[A-Z0-9_$/]{5,}/g)||[]).filter(x=>/[A-Z]/.test(x)&&/[0-9_$/]/.test(x));
+ const known=new Set(messages.flatMap(message=>names(message.content)));
+ return names(question).some(name=>known.has(name));
+}
   function observations(content,images=[]){
  const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
  let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];
@@ -1119,6 +1174,17 @@ function currentPlace(vscode) {
     }
     if (folder) return { mode: "folder", folder };
     const [, , system, client] = JSON.parse(((() => {const clip=(s,n)=>String(s||'').slice(0,n);
+// An answer often ends with the question the next message replies to: keep its end as well as its start.
+const clipEnds=(s,n)=>{const text=String(s||''),half=Math.floor((n-3)/2);return text.length<=n?text:text.slice(0,half)+'\n…\n'+text.slice(-half);};
+/* A short message that names something already named in the topic ("E19K907883 запрос" after a list of transport
+   requests) replies to that topic, whatever the decision model says of the message on its own. */
+function repliesTo(question,messages){
+ const words=String(question||'').trim().split(/\s+/);
+ if(words.length>6)return false;
+ const names=text=>(String(text||'').toUpperCase().match(/[A-Z0-9_$/]{5,}/g)||[]).filter(x=>/[A-Z]/.test(x)&&/[0-9_$/]/.test(x));
+ const known=new Set(messages.flatMap(message=>names(message.content)));
+ return names(question).some(name=>known.has(name));
+}
   function observations(content,images=[]){
  const text=String(content||''),marker=text.indexOf('\n\nScreenshot observations (');
  let descriptions=Array.isArray(images)?images.map(x=>x?.description).filter(x=>typeof x==='string'&&x.trim()):[];

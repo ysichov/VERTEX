@@ -46,7 +46,6 @@ test('Eclipse answers every debug command the page sends, but the known gaps', (
   ]);
   assert.deepEqual(sent.filter(name => !answered.has(name)), [
     'allBreakpoints', 'restore', 'saveRecord', 'selection', 'toProgram', // VS Code only for now
-    'watchpointAdd', 'watchpointRemove',
     'localSnapshot', 'sapRecompile', 'sapTranspile', // the transpiler, not offered in Eclipse
   ].sort());
 });

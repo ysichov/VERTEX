@@ -14,7 +14,7 @@ Continue stops when SAP reports a change. The agent can list and remove watchpoi
 In VERTEX Smart Debugger, the watched variables stand first in **Variables**, under **Watch**. Double-click
 a variable to watch it and again to stop, or choose **+ add**, enter its name and press Enter. Each row shows the variable, its condition, and its value with the state; the row of a watch that has been reached is highlighted.
 **Search** lists the recorded stops where a watched variable changed and its condition holds; click one to go to that stop.
-In SAP, watches not set yet are set when the program stops; a transpiler run stops at them from its start. **Clear** removes all of them.
+In SAP, **F8** stops at a watched variable in any routine the program enters, whatever the record is set to; with **No record** the value analysis finds the places that change it, the program runs from one to the next, and only the watched variables are read there; a change the analysis cannot see - through a field symbol, a dynamic call or SAP's own code - is passed, and with no place found the run does not start; a transpiler run stops at them from its start. **Clear** removes all of them.
 Without a condition, the same control stops SAP or a live transpiler run on any change;
 a recorded transpiler run can also continue to its next recorded change. The optional
 **When** field accepts a comparison of the new value such as `>= 10` or `= 'DONE'`.
@@ -116,6 +116,8 @@ The agent cites its evidence as `[run d6c436b8 step 13]`; the chat shows such a 
 **run 2, step 13**, a link when it names exactly one known run (a run from another conversation
 keeps its id). The link opens that run in VERTEX Smart Debugger at the cited step, with its record, variables, SQL and output, without running the program again. A kept
 run is looked at, not executed; Run in that panel says so.
+
+With every question the chat is given what the open VERTEX Smart Debugger window holds, as one text written for a model: how to read it; the values the formula shows red; the formula; the trace, a line per stop - its number in the record, its depth, the call of its routine, the place and the statement - with the values recorded there under it, each listed where it is first read in a call and after that only where it changed; the static analysis; and the source the run stood in, with its line numbers. **⋯ → Copy context** puts the same text on the clipboard, for an AI chat VERTEX has no assistant in: paste it with the question. A value under a credential's name - `vertex.ai.context.secretFields` adds names - is masked in it.
 
 A run started with **Run with ABAP Transpiler** in VERTEX Smart Debugger is also registered in this history. Its `run_id` is included in the debug context sent to chat, so the assistant can cite its steps as `[run <first 8 characters of run_id> step <n>]`; the link opens that run's recorded trace.
 

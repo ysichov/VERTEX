@@ -262,6 +262,10 @@ run is one - and redraws it each time, whatever VERTEX hides.
   the run stops, and Eclipse's own Debug, Variables and Expressions windows, if open, are hidden for
   the run and come back after it - they would otherwise answer every step too. Visual can be switched during a run: it applies from the next step. The run's speed shows
   in the heading of Log.
+- **⋯ → Copy context** puts what the window holds on the clipboard as one text for an AI chat: the
+  trace of the run - a stop per line with its statement, a value only where it changed - the formula,
+  the values it shows red, the analysis and the source. **VERTEX Assistant** is given the same text with
+  every question, from the VERTEX Smart Debugger window used last. A value under a credential's name is masked.
 - Closing the window while the program stands stopped asks whether to end the program, leave it
   stopped in ADT, or keep the window; meanwhile its tab shows a `*`.
 - Right-click a node or a routine frame of the diagram for *Show from here*, *Expand this branch*
@@ -282,9 +286,12 @@ run is one - and redraws it each time, whatever VERTEX hides.
   left of the diagram toolbar switches between them. Analyze flow path works from a single point, to
   the end of the flow when no other checked point is met. Variable trees start closed.
 - **Clear** starts the window again for its object: the record, the analysed path, the values
-  followed and the output are dropped; the breakpoints and the ADT debug session stay. So are Save session,
-  watchpoints, All BP, restoring a session: the page offers them, Eclipse
-  does not answer them yet.
+  followed and the output are dropped; the breakpoints and the ADT debug session stay. Save session,
+  All BP and restoring a session are offered by the page, but Eclipse does not answer them yet.
+- **Watch** in Variables: choose **+ add** and enter a variable, then click its condition to set one such as
+  `> 10`. **F8** stops when the variable gets a value the condition holds for, also inside methods. With **No record** the program runs only
+  to the places where the value analysis says it changes; a change it cannot see, such as through a field symbol, is passed.
+  ADT's own watchpoints of the stopped program are listed there too.
 
 Differences from VS Code: no step prediction (Eclipse reads the stack at every suspend, so a step
 is not shortened). **Run** needs an active breakpoint: it switches on ADT debugging, sends the

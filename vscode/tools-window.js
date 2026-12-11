@@ -110,6 +110,7 @@ async function debugCommand(dbg, command, a, fetchVertex) {
       const made = await dbg.setBreakpoint({ object_type: a.object_type, name: a.name, line: a.line });
       return { id: made.id };
     }
+    case "runPoints": return dbg.setRunPoints(a.points || []);
     case "clear": await dbg.clearBreakpoints(a.id); return {};
     case "activate": await dbg.activateBreakpoints(a.id, a.active !== false); return {};
     case "step": return (await dbg.advance(a.kind, a.quick === true, a.read, a.scopes)) || {};

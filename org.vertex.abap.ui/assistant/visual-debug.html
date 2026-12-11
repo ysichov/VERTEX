@@ -203,7 +203,7 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 #watchpoints input{width:40%;box-sizing:border-box;margin-left:2%}
 #watchpoints td:last-child{position:relative;padding-right:26px}
 #watchpoints td:last-child .x{position:absolute;right:2px;top:0}
-#watchpoints tr.reached td{background:var(--vscode-editor-stackFrameHighlightBackground,rgba(255,200,0,.25))}
+#watchpoints tr.reached td{background:var(--vscode-editor-stackFrameHighlightBackground,color-mix(in srgb,var(--vscode-focusBorder,#0a66c2) 22%,var(--vscode-editor-background,Canvas)))}
 #watchhits tr.hit{cursor:pointer}
 /* The variables take the whole window: what stands around them gives way, but not their own tools. */
 body:has(#varsec.full) :is(header,#place,#stacksec,#left,.split){display:none!important}
@@ -356,7 +356,7 @@ body.vertex-docked-debug #right{width:100%}
     <div class="actions"><button id="recompile" hidden>Recompile</button><button id="terminate" title="End the program here, as the debugger's Exit does; the breakpoints stay for the next run" disabled>Exit program</button><button id="stop" title="Let the program go and stop listening; the breakpoints stay here for the next run" disabled>Detach</button><button id="clearpanel" title="Start this panel again: the record, the analysed path, the values followed and the output are dropped; the breakpoints and a SAP debug session stay">Clear</button></div>
     <div><button id="visual" title="Draw where the program is at every step of a run (F8 with recording); off, the window is drawn when the run stops">Visual</button><button id="zonly" class="on" title="In a run of F5 steps, a step that lands outside Z/Y code returns at once (F7): SAP's own code is passed in one go">Z only</button><span class="vertex-segment-toggle" id="recmode" role="group" aria-label="Record" title="Continue (F8) as a run of F5 steps, keeping every stop for the player. Values are the expensive half of a stop - with Steps &amp; values the parameters and locals are read at every stop, so Formula and Expression can say which statement changed a value"><button data-rec="off">No record</button><button class="active" data-rec="steps">Rec steps</button><button data-rec="values">Steps &amp; values</button></span></div>
     <div id="recmore" hidden><button id="ffirst" title="The first recorded stop">&#9198;</button><button id="fplay" title="Replay the recorded run as fast as the chart draws">&#9205;</button><button id="flast" title="The last recorded stop">&#9197;</button><select id="fspeed" title="Replay speed, stops per second"><option value="1">1/s</option><option value="2">2/s</option><option value="3" selected>3/s</option><option value="5">5/s</option><option value="10">10/s</option><option value="0">max</option></select><button id="saveRecord" hidden title="Save this SAP debug session and its source snapshots to a file">Save session</button></div>
-    <div class="actions"><button id="dumptab" hidden title="Short dumps: ask ST22 whether the run ended in one">Dump</button><button id="analysis-copy" aria-label="Copy analysis log" title="Copy the latest path and value analysis, including FLOW, Formula and Expression">🐞 Copy analysis log</button></div>
+    <div class="actions"><button id="dumptab" hidden title="Short dumps: ask ST22 whether the run ended in one">Dump</button><button id="analysis-copy" aria-label="Copy analysis log" title="Copy the latest path and value analysis, including FLOW, Formula and Expression">🐞 Copy analysis log</button><button id="context-copy" title="Copy the record and what the window derived from it as one text for an AI chat - the same text the VERTEX chat is given with a question">Copy context</button></div>
     <details class="debug-help"><summary>Help</summary><div><strong>VERTEX Smart Debugger</strong><p>Understand before you debug. One window for three ways to see what ABAP code does: <b>analysis</b> from the source, without running it - every place that may change a value and how it is computed; the <b>ABAP transpiler</b>, which runs the code on this machine, fast and with no SAP round trips, and records every step with its values; and <b>debugging in SAP</b> through ADT - breakpoints, watchpoints and a run recorded step by step. A recorded run, from either, is evidence: the formula shows its values, and the VERTEX chat can read it and link each claim to its step.</p><p><b>The window.</b> The top line starts, steps and replays; its last button holds the rest. Under it stands where the program is: its path of calls and the line, with <b>Stack</b> for the whole table. The tabs show one section at a time: Variables, Flow, Breakpoints and, once there is something in them, Dump, Output and Log.</p><p><b>Run.</b> <b>Run in SAP</b> starts the program in WebGUI and the breakpoints catch it there; a class or a function module is run by the program named beside it, or on its test screen. <b>Run with ABAP Transpiler</b> runs it on this machine: a program opens its selection screen, Execute (F8), the list and Back (F3); a method or a function module asks its parameters first. <b>Recompile</b> reads the object and what it uses from SAP again. <b>Exit program</b> ends a stopped program; <b>Detach</b> lets an SAP run go on and stops listening.</p><p><b>Steps.</b> Single Step, Execute, Return and Continue (F5-F8, here or in the editor). <b>Z only</b> passes SAP's own code in one go. The record - <b>No record</b>, <b>Rec steps</b>, <b>Steps &amp; values</b> - makes Continue a run of steps kept for the player; with values, every stop's parameters and locals are read too. <b>Visual</b> draws where the program is at every step; off, when the run stops. The player's slider and buttons replay a recorded run; <b>Save session</b> keeps an SAP session in a file.</p><p><b>Breakpoints.</b> A breakpoint can carry a condition SAP evaluates, or log instead of stopping. <b>Analyze flow path</b> shows how the program reaches it without running; <b>Where used</b> lists its callers. <b>All BP</b> takes every ABAP breakpoint in VS Code, not only this object's; <b>Deactivate all</b> turns them off and keeps them; <b>Clear all</b> removes them here and in SAP.</p><p><b>Variables.</b> Globals, locals, parameters, SY and initial values, chosen under <b>Show</b>. What is watched stands first: <b>+ add</b>, or a double click on a variable, stops the run when the variable changes and its optional condition holds; <b>Watch Follow</b> watches every name of the selected value's calculation.</p><p><b>Flow</b>, the code flow analysis - choose a value (in Variables, or Analyze flow path on a breakpoint) and see, before any run, every class, method and statement that may change it, as a tree or a diagram; <b>BSE</b> keeps only the code that really affects it. <b>Derivation</b> shows the fields and tables it comes from; <b>Formula</b> writes the whole calculation out. After a run recorded with Steps &amp; values (a transpiler run always is), the formula carries the run's values: <b>Recorded</b> is the path this run took, <b>Optimized</b> only what can define the value, and a value shown red is a suspect - one read before it was set, say. The arrows step to where a value was made. <b>Classes</b>, <b>Methods</b>, <b>Logic</b> (branches, loops, calls) and <b>Statements</b> set the level of detail.</p><p><b>Dump</b> asks ST22 whether the run ended in a short dump, shows it in full and opens it in SAP. <b>Output</b> is what the program wrote. <b>Log</b> is what each step cost and how it was decided.</p><p>Click a linked label or a breakpoint's place to open its source; Alt+Left returns. 🐞 Copy analysis log copies the latest path and value analysis. Clear starts this panel again; the breakpoints and an SAP session stay.</p></div></details>
   </div></span>
 </header>
@@ -449,6 +449,7 @@ function debugHistorySlice(){
   });
   return {selectedValue:selected||null,recordMode:recMode(),note:"Recorded stops and actual reads only. Values describe the state at a stop; a change since the previous read does not by itself prove which intervening statement caused it. No values are carried forward or predicted in this export.",totalStops:stops.length,stopsWithWatch:stops.filter(function(stop){return stop.watch.status==="read";}).length,stops:stops};
 }
+$("context-copy").onclick=function(){var context=debugContext();if(!context){notice("Nothing to copy: no recorded run and no analysis.");return;}debug("copy",{text:context.text}).then(function(){notice("Context copied: "+context.text.length+" characters.");}).catch(failed);};
 $("analysis-copy").onclick=function(){var text=JSON.stringify({selectedValue:chosenValue,pathBounds:staticFlow?{from:staticFlow.from,stopAt:staticFlow.stopAt}:null},null,2)+"\n\n"+Object.keys(analysisLogs).map(function(k){return k.toUpperCase()+" ANALYSIS\n"+analysisLogs[k];}).join("\n\n");text+="\n\nDEBUG HISTORY SLICE\n"+JSON.stringify(debugHistorySlice(),null,2)+"\n\nDEBUG CONTEXT\n"+JSON.stringify(debugContext(),null,2);debug("copy",{text:text}).then(function(){notice("Analysis, debug history and context copied.");}).catch(failed);};
 function sdeOriginProgress(value){var waiting=originWaiting[value.id];if(waiting&&waiting.progress){waiting.last=value;}}
 function askOrigin(request,onProgress){
@@ -1017,8 +1018,9 @@ Object.keys(STEP).forEach(function(id){$(id).onclick=function(){
     replayAt=null;drawPos();markNow(liveCur());drawStack();drawVars();
     var live=currentFrame();if(live)revealInEditor({at:{url:live.url,line:live.line},stack:[live]});
   }
+  watchStopped=null;
   if(id==="cont"&&series){series.stop=true;series.reason="paused";return;}
-  if(id==="cont"&&(INITIAL.local||recording())){if(INITIAL.local)runLocalVisual();else runVisual();return;}
+  if(id==="cont"&&(INITIAL.local||recording()||watchList().length)){if(INITIAL.local)runLocalVisual();else if(recording())runVisual();else runToWatches();return;}
   notice("");var f=currentFrame();
   lastStep=f?{kind:STEP[id],url:f.url,line:f.line,depth:picture.stopped.frames.length,unit:unitName(f)}:null;
   manualStep={key:{into:"F5",over:"F6",out:"F7",cont:"F8"}[id],t:Date.now()};
@@ -1264,9 +1266,26 @@ function runVisual(){
   // Out of SAP's own code: the run goes on from where that left it, unless it ended or left the programs it began in.
   function outOfStandard(o,t0){counted(o,t0);s.standard++;spots=[];drawStats(s);
     if(o.ended)return stepEnded(o);
-    return timed(s,"picture",debug("picture")).then(function(q){logStep(q);seen(q);if(!q.stopped||stopsHere(q))return;
-      if(!q.stopped.frames.some(function(x){return s.home[x.program];})){s.left=q.stopped.at;return;}
-      return next();});}
+    return timed(s,"picture",debug("picture")).then(function(q){logStep(q);seen(q);
+      return goOn(q);});}
+  /* A watched variable is this run's to see, as a breakpoint is: SAP takes no watchpoint on a variable of a routine not yet entered. */
+  var watch=watchRun(),names=watch.names;
+  function watched(p,pre){
+    if(!names.length||strayed(p.stopped.frames))return Promise.resolve(false);
+    var read=pre?Promise.resolve(pre):timed(s,"values",debug("vars",{names:names})).then(function(d){return {read:d.variables};});
+    return read.then(function(d){if(d.error)throw new Error("The watched variables could not be read: "+d.error);
+      var hit=watch.take(p.stopped.frames,d.read||[]);
+      if(hit.length)watchStopped={at:p.stopped.at,names:hit};
+      return hit.length>0;});
+  }
+  /* On from a stop, unless the program ended, the run is to stand there, or it left the programs it began in. */
+  function goOn(p,pre){
+    if(!p.stopped)return;
+    return watched(p,pre).then(function(hit){
+      if(hit||stopsHere(p))return;
+      if(!p.stopped.frames.some(function(x){return s.home[x.program];})){s.left=p.stopped.at;return;}
+      return next();});
+  }
   function next(){
     if(s.valueDue&&!s.stop){s.valueDue=false;var pre=s.preread;s.preread=null;return timed(s,"values",readChosenValue(pre)).then(next);}
     if(s.snapDue&&!s.stop){s.snapDue=false;var scopes=s.prescopes;s.prescopes=null;return timed(s,"values",snapshot(null,scopes)).then(next);}
@@ -1284,11 +1303,11 @@ function runVisual(){
     var place=f&&maps[f.program]?placeOf(f,maps[f.program]):null;s.quietStep=!!(place&&place.here&&place.here.quiet);
     // A SELECT's SY-SUBRC is read at the stop after it and kept with the SELECT's stop.
     if(s.rec&&place&&place.here&&/^(SELECT|ENDSELECT)$/i.test(place.here.kw||""))s.subrcDue=flow.timeline.length-1;
-    var t=Date.now(),reads=s.rec&&chosenValue&&chosenValue.name?[chosenValue.name]:null;
+    var t=Date.now(),reads=(s.rec&&chosenValue&&chosenValue.name?[chosenValue.name]:[]).concat(names);
     explain(f,false,null,"F5");
     lastMove={action:"F5",from:String(f.label),detail:""};
     // Steps & values: every scope is read with the step too; the record keeps the ones it wants.
-    return debug("step",{kind:"into",quick:true,read:reads,scopes:wantValues()&&!s.quietStep?["params","locals","globals"]:null}).then(function(r){
+    return debug("step",{kind:"into",quick:true,read:reads.length?reads:null,scopes:wantValues()&&!s.quietStep?["params","locals","globals"]:null}).then(function(r){
         s.preread=r.values||null;s.prescopes=r.scopes||null;
         counted(r,t);drawStats(s);
         if(r.ended)return stepEnded(r);
@@ -1300,14 +1319,13 @@ function runVisual(){
             var t2=Date.now();lastMove={action:"outside Z/Y: F7",from:String(p.stopped.frames[0].label)};
             return debug("step",{kind:"out",quick:true}).then(function(o){return outOfStandard(o,t2);});
           }
-          seen(p);if(!p.stopped||stopsHere(p))return;
-          // The programs on the stack when the run began are gone: the program is
-          // over and F5 went on into SAP's own code. The run ends there.
-          if(!p.stopped.frames.some(function(x){return s.home[x.program];})){s.left=p.stopped.at;return;}
-          return next();});
+          // The programs on the stack when the run began gone, the program is over and F5 went on into SAP's own code:
+          // the run ends there.
+          seen(p);return goOn(p,r.values);});
       });
   }
-  s.done=next().catch(failed).then(function(){
+  // What the variables hold where the run starts is no news.
+  s.done=watched(picture).then(function(){watchStopped=null;return next();}).catch(failed).then(function(){
     if(s.hush)sdeQuietDebugViews(false);
     // Where the run ended, shown in the editor by a host that does so (Eclipse); VS Code marks the line itself.
     if(typeof sdeRevealStop==="function")sdeRevealStop(picture);
@@ -1316,6 +1334,74 @@ function runVisual(){
     drawStats(s);stopKey="";lastStep=null;
     if(s.rec){apply(picture);replayAt=null;drawPos();if(flow.timeline&&flow.timeline.length)showFlow();}
     // Ended by Stop or Terminate: the program is let go, nothing is read.
+    if(s.quiet)return;
+    return refresh();
+  }).catch(failed);
+}
+/* F8 with watches and no record: the program runs by itself to the places the analysis says change a watched value. At each
+   the statement is executed - F6, and F7 back to it when a place inside the call stopped the program - and the value is read. */
+var watchPlaces={};
+function findWatchPlaces(){
+  var list=watchList(),found=[];
+  return list.filter(function(w){return !w.from||!list.some(function(r){return r.name===w.from&&!r.from;});}).reduce(function(chain,w){return chain.then(function(){
+    var key=object.name+"|"+w.name+"|"+picture.ended;
+    if(!watchPlaces[key]){watchPlaces[key]=askOrigin({object_name:object.name,object_type:object.type,line:originLine(),variable:w.name});
+      watchPlaces[key].catch(function(){delete watchPlaces[key];});}
+    return watchPlaces[key].then(function(answer){
+      var points=answer&&answer.points||[];
+      if(!points.length)throw new Error("The analysis found no place that changes "+w.name+", so the run was not started. With the record on, F8 checks every step instead.");
+      points.forEach(function(p){if(!found.some(function(x){return x.name===p.name&&x.line===p.line;}))found.push({name:p.name,type:p.type,line:p.line});});
+    },function(e){throw new Error("The analysis of "+w.name+" failed, so the run was not started: "+(e&&e.message||e));});
+  });},Promise.resolve()).then(function(){return found;});
+}
+function runToWatches(){
+  if(!picture.stopped)return;
+  series={steps:0,sap:0,total:0,stackMs:0,t0:Date.now(),stop:false};
+  var s=series,watch=watchRun(),names=watch.names,placed=[],ran=false,ended=picture.ended;
+  $("cont").querySelector(".lbl").textContent="Pause";$("cont").title="Pause the run (F8)";drawButtons();logStart();
+  notice("Analyzing where the watched variables change\u2026");
+  s.hush=typeof sdeQuietDebugViews==="function";if(s.hush)sdeQuietDebugViews(true);
+  function atPlace(f){
+    var place=maps[f.program]?placeOf(f,maps[f.program]):null,start=place&&place.here?place.here.line:f.line;
+    return placed.some(function(p){return norm(p.url)===norm(f.url)&&(p.line===f.line||p.line===f.adtFrameLine||p.line===start);});
+  }
+  // Eclipse answers a step that takes long at once; the window asks again until the program stops.
+  function stopped(){
+    return new Promise(function(ok){setTimeout(ok,400);}).then(function(){return debug("picture");}).then(function(p){
+      return p.ended!==ended?{ended:true}:p.stopped?{}:s.stop?{left:true}:stopped();});
+  }
+  function news(p,values){
+    if(values&&values.error)throw new Error("The watched variables could not be read: "+values.error);
+    return (values?Promise.resolve(values.read):debug("vars",{names:names}).then(function(d){return d.variables;})).then(function(read){return watch.take(p.stopped.frames,read||[]);});
+  }
+  function next(){
+    if(s.stop)return;
+    var frames=picture.stopped.frames,kind=ran||atPlace(frames[0])?"over":frames.slice(1).some(atPlace)?"out":"continue",t=Date.now();
+    lastMove={action:{over:"F6",out:"F7",continue:"F8"}[kind],from:String(frames[0].label),detail:"to a place of the analysis"};
+    return debug("step",{kind:kind,quick:true,brief:true,read:names}).then(function(r){return r.running?stopped():r;}).then(function(r){
+      if(r.left)return;
+      s.steps++;s.sap+=r.sap||0;s.total+=Date.now()-t;if(lastMove){lastMove.ms=Date.now()-t;lastMove.sap=r.sap||0;}drawStats(s);
+      if(r.ended){picture.stopped=null;logStep();return stepEnded(r);}
+      return debug("picture").then(function(p){
+        logStep(p);picture=p;if(!p.stopped)return;
+        return news(p,r.values).then(function(hit){
+          if(hit.length)watchStopped={at:p.stopped.at,names:hit};
+          if(hit.length||stopsHere(p))return;
+          // Wherever the program stopped by itself is a place of the analysis.
+          ran=kind==="continue";return next();});});
+    });
+  }
+  // What the variables hold where the run starts is no news.
+  s.done=news(picture).then(findWatchPlaces).then(function(points){if(s.stop)return;return debug("runPoints",{points:points}).then(function(set){
+    placed=set.points;
+    var missed=set.missed.length?" SAP did not take "+set.missed.length+" of them: "+set.missed.join("; ")+".":"";
+    if(!placed.length)throw new Error("None of the places where the watched variables change could be set, so the run was not started."+missed);
+    notice("Running to "+placed.length+" place"+(placed.length===1?"":"s")+" of the analysis."+missed);
+    return next();});}).catch(failed).then(function(){return debug("runPoints",{points:[]}).catch(failed);}).then(function(){
+    if(s.hush)sdeQuietDebugViews(false);
+    if(typeof sdeRevealStop==="function")sdeRevealStop(picture);
+    series=null;$("cont").querySelector(".lbl").textContent="F8";$("cont").title="Continue to the next breakpoint (F8)";
+    drawStats(s);stopKey="";lastStep=null;
     if(s.quiet)return;
     return refresh();
   }).catch(failed);
@@ -1955,7 +2041,7 @@ function readChosenValue(pre){
   // Read with the step: used when it holds every name wanted here; a place of the slice may want its operands too.
   if(pre&&names.every(function(n){return (pre.names||[]).indexOf(String(n).toUpperCase())>=0;})){
     if(pre.error){at.watch={names:names,error:pre.error};autoSaveRecord();return Promise.resolve();}
-    var got=(pre.read||[]).map(function(v){return {name:v.name,value:v.value,type:v.type};});
+    var got=(pre.read||[]).filter(function(v){return names.some(function(n){return String(n).toUpperCase()===String(v.name).toUpperCase();});}).map(function(v){return {name:v.name,value:v.value,type:v.type};});
     at.watch=got.length?{read:got,value:got[0].value,name:got[0].name}:{names:names,missing:true};
     autoSaveRecord();
     return Promise.resolve();
@@ -2917,7 +3003,7 @@ function valuePath(v,owner,parent){return parent?parent+"-"+v.name:String(v.name
 var menuFor="",menuValue="",menuPoint=null;
 /* What is watched, the first group of the variables: its rows stay for the life of the page. A row is set as a watchpoint of the stopped program - the debugger
    says which are set - and is also what Search looks for in the record. */
-var watchHits=null,watchLive={};
+var watchHits=null,watchLive={},watchStopped=null;
 function watchOpen(){return paneOn("varsec");}
 function showWatch(){if(watchOpen()){drawWatchpoints();readWatched();}else setPane("varsec");saveWatch();}
 /* The fields a new watch is entered in; closed, they hold nothing that a later watch would take. */
@@ -2952,7 +3038,8 @@ function watchSeen(w){
   if(at!=null&&tl[at]){var key=watchRoutine(tl[at]);
     recordedChanges(w.name).forEach(function(c){if(c.stop<=at&&c.routine===key)last=c.gone?null:{value:watchText(c.value),stop:c.stop,reached:c.stop===at&&!c.same&&watchReached(c.value,w.when)};});return last;}
   if(!picture.stopped)return null;
-  var hit=!!w.id&&(picture.stopped.watchpoints||[]).some(function(x){return x.id===w.id;});
+  var hit=!!w.id&&(picture.stopped.watchpoints||[]).some(function(x){return x.id===w.id;})
+    ||!!watchStopped&&watchStopped.at===picture.stopped.at&&watchStopped.names.indexOf(w.name)>=0;
   return hit||watchLive[w.name]!==undefined?{value:watchLive[w.name]===undefined?"":watchLive[w.name],stop:0,reached:hit}:null;
 }
 /* What a row shows now. A variable with Watch Follow is the value under the name it has here: the name whose watch stopped the run,
@@ -3143,6 +3230,29 @@ function watchNews(rows){
     if(!x.c.same&&watchReached(x.c.value,x.when)){held=now;out.push(x.stop);}
   });
   return out;
+}
+/* The watches of a run in SAP, told the values at each stop: the names that got a value their watch holds for, by the rules of watchNews.
+   A value seen again in another routine - a global, a parameter - is no new one. */
+function watchRun(){
+  var list=watchList(),groups=list.filter(function(w){return !w.from||!list.some(function(r){return r.name===w.from&&!r.from;});}).map(function(w){
+    return {rows:[w].concat(w.follow?list.filter(function(r){return r.from===w.name;}):[]),last:{},seen:0,held:undefined};});
+  return {names:list.map(function(w){return w.name;}).filter(function(n,i,all){return all.indexOf(n)===i;}),
+    take:function(frames,values){
+      var depth=frames.length,top=frames[0]||{},place=[top.program,top.include,top.unit].join("|"),by={},out=[];
+      values.forEach(function(v){by[String(v.name).toUpperCase()]=watchText(v.value).trim();});
+      groups.forEach(function(g){
+        // A call that is over takes its variables along.
+        Object.keys(g.last).forEach(function(d){if(+d>depth||+d===depth&&g.last[d].place!==place)delete g.last[d];});
+        var last=(g.last[depth]=g.last[depth]||{place:place,values:{}}).values;
+        g.rows.forEach(function(w){
+          var now=by[w.name],before=last[w.name],others=g.seen>0;if(now===undefined||now===before)return;
+          last[w.name]=now;g.seen++;
+          if(before===undefined&&others&&/^(?:0+(?:[.,]0+)?)?$/.test(now))return;
+          if(before!==undefined&&before===g.held)g.held=undefined;
+          if(now===g.held||!watchReached(now,w.when))return;
+          g.held=now;out.push(w.name);
+        });});
+      return out;}};
 }
 function drawWatchHits(){
   var box=$("watchhits");box.textContent="";if(!watchHits)return;
@@ -3594,55 +3704,131 @@ function syncVarSwitches(){
   $("syst").style.display=live||INITIAL.local?"":"none";
   $("initials").style.display=live||replayAt!=null&&stops()?"":"none";
 }
-/* What the assistant's chat is given of this window, in two parts that are not to be taken for each other: what the program
-   ACTUALLY DID (the record: the stops, in order, with the depth each stood at below the first one) and what the ANALYSIS says
-   can happen (the flow between the breakpoints, with the statements the chosen value's slice reaches marked). Short: the record
-   only as deep as the depth control shows, consecutive repeats once, at most MAX_CONTEXT entries each. Null where there is
-   neither. The text of each part says what it is, so that the chat does not have to guess. */
+/* What the assistant is given of this window - the chats of both hosts, with every question, and the clipboard through
+   ⋯ Copy context, for an AI chat VERTEX has no assistant in - as one text, after Smart-Debugger's context export: how to
+   read it, the values the formula shows red, the formula, the trace of what the program ACTUALLY DID, what the ANALYSIS
+   says can happen, and the source the trace stood in, with its real line numbers. The trace is a line per stop with the
+   values recorded there under it, and a value is listed where it is first read in a call of its routine and after that only
+   where it changed; the reader is told to carry it forward. Only as deep as the depth control shows and a repeated place
+   once, unless something was recorded at the stop; at most MAX_CONTEXT stops. Null where there is neither a record nor an
+   analysis. */
 var MAX_CONTEXT=1000;
 var sessionId=typeof INITIAL!=="undefined"&&INITIAL.savedRecord&&INITIAL.savedRecord.session_id||null;
-function debugContext(){
+/* A value under a credential's name is masked where the text is written: the hosts' context-protection.js finds such a value
+   by its name in structured context, and in text it could not. SECRET_NAME is its SENSITIVE letter for letter (a test holds
+   them equal), with the names the host adds (VS Code's vertex.ai.context.secretFields); a structure's name masks its fields. */
+var SECRET_NAME=/(?:^|[_./~>\-])(?:API_?KEY|API_?TOKEN|PASSWORD|PASSWD|PWD|ACCESS_?TOKEN|REFRESH_?TOKEN|AUTH_?TOKEN|ID_?TOKEN|TOKEN|JWT|BEARER|CREDENTIALS?|AUTH|AUTH_?HEADER|AUTH_?KEY|ACCESS_?KEY|CLIENT_?KEY|SUBSCRIPTION_?KEY|CLIENT_?SECRET|SECRET|SECRET_?KEY|PRIVATE_?KEY|AUTHORIZATION|COOKIE|SET_COOKIE)$/i;
+function secretName(name){
+  var extra=(typeof INITIAL!=="undefined"&&INITIAL&&Array.isArray(INITIAL.secretFields)?INITIAL.secretFields:[]).filter(function(f){return typeof f==="string"&&f.trim();})
+    .map(function(f){return new RegExp("^"+f.trim().replace(/\s+/g,"_").split("*").map(function(p){return p.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");}).join(".*")+"$","i");});
+  var parts=String(name||"").replace(/\s+/g,"_").split("-");
+  for(var i=1;i<=parts.length;i++){var path=parts.slice(0,i).join("-");if(SECRET_NAME.test(path)||extra.some(function(re){return re.test(path);}))return true;}
+  return false;
+}
+function promptMasker(){var seen={},count=0;
+  return function(value){var text=value===null||value===undefined?"":String(value);if(!Object.prototype.hasOwnProperty.call(seen,text))seen[text]=++count;
+    return "[REDACTED secret-"+seen[text]+" type=string length="+text.length+" initial="+(text.trim()==="")+"]";};}
+/* A value as the reader needs it: '' for empty, a reference by its class and instance or as unbound, cut at 200 characters. */
+function promptValue(value){
+  if(value===null||value===undefined||value==="")return "''";
+  var text=String(value),ref=text.match(/\{[OAR]:([^}*]*)\*?([^}]*)\}/);
+  if(ref&&/^(?:<objectref )?\{[OAR]:initial\}>?$/.test(text))return "<unbound>";
+  if(ref&&ref[2])return "<"+ref[2].split("=").pop()+" instance "+ref[1]+">";
+  return text.length>200?text.slice(0,200)+"… ("+text.length+" characters)":text;
+}
+/* A type by the name a reader knows: \CLASS=C\TYPE=T is C=>T, "Type T in C" too; a generated %_ type and a reference's
+   instance (the debugger gives it where the type would stand) are no type. */
+function promptType(type){
+  var text=String(type||"").trim();if(!text||text.charAt(0)==="{")return "";
+  if(text.charAt(0)==="\\"){var name="",owner="";
+    text.split("\\").forEach(function(part){var kv=part.split("=");if(kv[0]==="TYPE")name=kv[1]||"";else if(kv[0]==="CLASS"||kv[0]==="INTERFACE")owner=kv[1]||"";});
+    return !name||name.indexOf("%_")===0?"":owner?owner+"=>"+name:name;}
+  var named=text.match(/^Type (\S+) in (\S+)$/);return named?named[2]+"=>"+named[1]:text;
+}
+/* A structure through its fields, a table by its row count; a structure's own placeholder adds nothing. */
+function promptRows(name,value,type,into){
+  if(value&&typeof value==="object"&&!Array.isArray(value)){Object.keys(value).forEach(function(k){promptRows(name+"-"+k,value[k],"",into);});return;}
+  if(Array.isArray(value)){into.push({name:name,type:type,value:"<"+value.length+" row(s)>"});return;}
+  if(typeof value==="string"&&value.indexOf("<structure ")===0)return;
+  into.push({name:name,type:type,value:value});
+}
+var PROMPT_SY=["SUBRC","DBCNT","TABIX","INDEX","MSGTY","MSGID","MSGNO","MSGV1","MSGV2","MSGV3","MSGV4","MANDT"];
+function promptTrace(mask){
   var tl=flow.timeline||[],limit=(window.vertexFlow&&window.vertexFlow.depth)?window.vertexFlow.depth():null;
-  var recorded=null,analysis=null;
-  if(tl.length){
-    /* One trace, not a list of steps beside a list of values. A value was read at a stop, and that stop is what says
-       which statement stood to run next; kept in two lists there was no number to join them on, and a stop the depth
-       control or a repeat left out took the stop of its values away with it. So the values of a stop are listed under
-       it, and a stop something was recorded at is listed whether or not the window would show it. */
-    var base=(tl[0].stack||[]).length,trace=[],last="",cut=false,history=debugHistorySlice(),rows=history.stops||[];
-    tl.forEach(function(t,index){
-      var f=t.stack&&t.stack[0];if(!f)return;
-      var row=rows[index],read=row&&row.watch||null,values=read&&read.values||[],snaps=row&&row.snapshots||[];
-      var failed=!!read&&(read.status==="missing"||read.status==="error"),held=!!(values.length||snaps.length||failed||row&&row.snapshotError);
-      var depth=t.stack.length-base,deep=limit!==null&&depth>=limit;
-      var at=(t.cur?t.cur.name:String(f.label||""))+":"+f.line,again=!deep&&at===last;
-      if(!deep&&!again)last=at;
-      if((deep||again)&&!held)return;
-      if(trace.length>=MAX_CONTEXT){cut=true;return;}
-      var step={stop:index+1,depth:Math.max(0,depth),at:at},line=t.at&&t.at.line||f.line,lines=texts[norm(t.at&&t.at.url||f.url||"")],code=lines&&lines[line-1];if(code&&code.trim())step.code=code.trim().slice(0,160);if(chosenValue&&inSlice(t.cur?t.cur.owner:String(f.program||""),f.line))step.slice=true;
-      if(values.length)step.values=values;
-      if(snaps.length)step.snapshots=snaps;
-      if(failed)step.read=read.status;
-      if(read&&read.error)step.read_error=read.error;
-      if(row&&row.snapshotError)step.snapshot_error=row.snapshotError;
-      trace.push(step);
-    });
-    recorded={note:"What the program actually did: the stops of the run in order, oldest first, with the values recorded at a stop listed under it. stop = its number in the record, depth = calls below the first stop"+(limit!==null?"; a stop deeper than the depth the window shows is listed only where something was recorded at it":"")+"; slice:true where the chosen value's slice reaches the statement. "+history.note,
-      stops:tl.length,stops_with_reads:history.stopsWithWatch,trace:trace,truncated:cut};
-  }
-  if(staticFlow&&staticFlow.rows){
-    var seq=staticFlowGraph("steps",true).sequence,shown=seq.slice(0,MAX_CONTEXT);
-    analysis={note:"What static analysis says the flow is between two breakpoints - NOT what ran: the statements in execution order, slice:true where the chosen value's slice reaches them.",
-      from:staticFlow.name+":"+staticFlow.from,to:staticFlow.stopAt?staticFlow.stopAt.name+":"+staticFlow.stopAt.line:null,
-      statements:shown.map(function(w){var r={at:w.name+":"+w.line,text:String(w.text).slice(0,90)};if(w.included)r.slice=true;return r;}),truncated:seq.length>shown.length};
-  }
-  var formula=shownFormula();
-  var red=redSuspects(),suspects=red.length?{note:"Values the formula shows red. Each is a potential bug: a value read before the run set it (an order of steps that uses it too early), empty from a SELECT, or one the run held only initial. Check every one of these before anything else, and say for each whether it is the cause.",values:red}:null;
-  if(!recorded&&!analysis&&!suspects&&!formula)return null;
-  return {view:"VERTEX Smart Debugger",session_id:!INITIAL.local&&recorded?sessionId:null,object:typeof object!=="undefined"&&object?{name:object.name,type:object.type}:null,
-    state:picture.stopped?"stopped at "+picture.stopped.at:"no stopped program",
-    chosen_value:chosenValue?{name:chosenValue.name,slice_places:slicePoints?Object.keys(slicePoints).length:null}:null,
-    formula:formula,suspects:suspects,recorded:recorded,analysis:analysis};
+  var base=(tl[0]&&tl[0].stack||[]).length,lines=[],sources=[],last="",cut=false,listed=0,calls=[],callSeq=0,seen={},typed={},lastError="";
+  tl.forEach(function(t,index){
+    var stack=t.stack||[],f=stack[0];if(!f)return;
+    /* The call of each routine on the stack, from the bottom: a level that holds the same routine as at the stop before is
+       the same call; another routine there, or the level left and entered again, is a new one. */
+    var n=stack.length;
+    for(var level=0;level<n;level++){var frame=stack[n-1-level],key=[frame.program||"",frame.include||"",frame.unit||String(frame.label||"").split(":")[0]].join("|");
+      if(!calls[level]||calls[level].key!==key){calls.length=level;calls.push({key:key,id:++callSeq});}}
+    calls.length=n;
+    var call=calls[n-1].id,owner=t.cur&&t.cur.owner||f.program||"",rows=[];
+    (t.watch&&t.watch.read||[]).forEach(function(v){promptRows(String(v.name||""),v.value,v.type,rows);});
+    rows.forEach(function(r){r.scope="c"+call;});
+    if(Array.isArray(t.vars))t.vars.forEach(function(group){var global=group.name==="Globals"||group.name==="SY",from=rows.length;
+      (group.children||[]).forEach(function(v){if(v.deleted)return;var name=String(v.name||"");
+        if(group.name==="SY"){var field=name.split("-").pop().toUpperCase();if(PROMPT_SY.indexOf(field)<0)return;name="SY-"+field;}
+        promptRows(name,v.value,v.type,rows);});
+      for(var i=from;i<rows.length;i++)rows[i].scope=global?"g"+owner:"c"+call;});
+    var out=[],here={};
+    rows.forEach(function(r){var upper=r.name.toUpperCase();if(!upper||here[upper])return;here[upper]=true;
+      // A watched name does not say whether it is global: one listed as a global already is that global.
+      var key=r.scope+"|"+upper,global="g"+owner+"|"+upper;if(r.scope.charAt(0)==="c"&&Object.prototype.hasOwnProperty.call(seen,global))key=global;
+      var shown=secretName(r.name)?mask(r.value):promptValue(r.value);
+      if(seen[key]===shown)return;seen[key]=shown;
+      var type=typed[key]?"":promptType(r.type);typed[key]=true;
+      out.push("  "+r.name+(type?" : "+type:"")+" = "+shown);});
+    var error=t.watch&&t.watch.error?"watched values not read: "+t.watch.error:t.vars&&t.vars.error?"variables not read: "+t.vars.error:"";
+    if(error&&error!==lastError)out.push("  ("+error+")");lastError=error;
+    var depth=Math.max(0,n-base),at=(t.cur?t.cur.name:String(f.label||""))+":"+f.line;
+    var deep=limit!==null&&depth>=limit,again=!deep&&at===last;if(!deep&&!again)last=at;
+    if((deep||again)&&!out.length)return;
+    if(listed>=MAX_CONTEXT){cut=true;return;}
+    var line=t.at&&t.at.line||f.line,url=t.at&&t.at.url||f.url||"",source=texts[norm(url)],code=source&&source[line-1];
+    var slice=chosenValue&&inSlice(t.cur?t.cur.owner:String(f.program||""),f.line);
+    lines.push("#"+(index+1)+" s"+depth+" a"+call+" "+at+(code&&code.trim()?"  "+code.trim().slice(0,160):"")+(slice?"  [slice]":""));
+    Array.prototype.push.apply(lines,out);listed++;
+    if(source&&!sources.some(function(s){return s.url===url;}))sources.push({url:url,name:owner||url,lines:source});
+  });
+  return {lines:lines,sources:sources,cut:cut,limit:limit};
+}
+function debugContext(){
+  var tl=flow.timeline||[],mask=promptMasker(),trace=tl.length?promptTrace(mask):null,analysis=null;
+  if(staticFlow&&staticFlow.rows){var seq=staticFlowGraph("steps",true).sequence;analysis={statements:seq.slice(0,MAX_CONTEXT),truncated:seq.length>MAX_CONTEXT};}
+  var formula=shownFormula(),red=redSuspects();
+  if(!trace&&!analysis&&!red.length&&!formula)return null;
+  var session=!INITIAL.local&&trace?sessionId:null,saved=!!INITIAL.savedRecord,text=["# VERTEX Smart Debugger context"];
+  if(typeof object!=="undefined"&&object&&object.name)text.push("Object: "+object.name+(object.type?" ("+object.type+")":""));
+  if(trace)text.push("Record: "+(INITIAL.local?"transpiler run":saved?"saved SAP debugger session "+session:"SAP debugger session "+session)+", "+tl.length+" stops");
+  var now=tl.length&&tl[tl.length-1],nowFrame=now&&now.stack&&now.stack[0];
+  text.push("Program: "+(picture.stopped&&nowFrame?"stopped at "+(now.cur?now.cur.name:String(nowFrame.label||""))+":"+nowFrame.line:saved?"not running - a saved record":"no stopped program")+(replayAt!=null&&tl.length?"; the window shows stop "+(replayAt+1):""));
+  if(chosenValue)text.push("Chosen value: "+chosenValue.name);
+  var watched=typeof watchRows!=="undefined"?watchRows:[];
+  if(watched.length)text.push("Watched: "+watched.map(function(r){return r.name+(r.when?" ("+r.when+")":"");}).join(", "));
+  text.push("","## How to read this",
+    "This is the record of one ABAP program run as VERTEX Smart Debugger holds it: the trace - every stop, with the statement it stood at and the values recorded there - and what the window derived from it.",
+    "Analyse the trace first. It is runtime evidence; the source and the static analysis are not. Compare the statements with the ordered value transitions and look for the first wrong value or broken invariant."+(red.length?" Check every value under Suspects first and say for each whether it is the cause.":""),
+    "A value you work out yourself by re-reading the ABAP is source-reading, not evidence. Name the stop, the variable and the value from the trace that prove what you claim, or say plainly that the record does not prove it."+(session?" Cite a stop as [session "+String(session).slice(0,8)+" step N].":""),
+    "The trace lists changes: a value is listed where it is first read in a call of its routine and after that only at the stops where it changed. A stop that does not list a variable did not change it - carry the last listed value forward within the same call; a global or SY value within the same program.",
+    "An empty value is written as ''. A structure is listed through its fields, a reference by its class or as <unbound>, a table by its row count. Of SY only the fields that decide a branch or carry a message are kept. A value written [REDACTED ...] was hidden by VERTEX: do not guess it.",
+    "When asked for a cause, answer with the diagnosis, that evidence and the fix you suggest.");
+  if(red.length){text.push("","## Suspects","Values the formula shows red, each a potential bug: read before the run set it, empty from a SELECT, or held only initial.");
+    red.forEach(function(s){text.push("- "+s.name+(s.value!==undefined?" = "+(secretName(s.name)?mask(s.value):promptValue(s.value)):"")+(s.why?": "+s.why:""));});}
+  if(formula){text.push("","## Formula"+(formula.value?" of "+formula.value:"")+" ("+formula.reading+" reading"+(formula.at_stop?", values at stop "+formula.at_stop:"")+")",formula.whole||formula.optimized||"");
+    if(formula.optimized&&formula.whole&&formula.optimized!==formula.whole)text.push("Optimized:",formula.optimized);}
+  if(trace){text.push("","## Trace",
+      "#stop s<depth> a<call> routine:line  statement, then the values recorded at that stop as \"name : type = value\", the type where a value is first listed.",
+      "s<n> is the depth below the first stop. a<n> is the call of that routine: the same method called again gets a new one, and values of one call must not be read as another's."+(chosenValue?" [slice] marks a statement the chosen value's slice reaches.":"")+" A stop at the place of the stop before is listed once"+(trace.limit!==null?", and a stop deeper than "+trace.limit+" only where something was recorded at it":"")+".");
+    Array.prototype.push.apply(text,trace.lines);
+    if(trace.cut)text.push("(The trace stops here: at most "+MAX_CONTEXT+" stops are given.)");}
+  if(analysis){text.push("","## Static analysis - NOT what ran","What the analysis says the flow is between two breakpoints, from "+staticFlow.name+":"+staticFlow.from+(staticFlow.stopAt?" to "+staticFlow.stopAt.name+":"+staticFlow.stopAt.line:"")+": the statements in execution order"+(chosenValue?", [slice] where the chosen value's slice reaches them":"")+".");
+    analysis.statements.forEach(function(w){text.push(w.name+":"+w.line+"  "+String(w.text).slice(0,90)+(w.included?"  [slice]":""));});
+    if(analysis.truncated)text.push("(The list stops here: at most "+MAX_CONTEXT+" statements are given.)");}
+  if(trace&&trace.sources.length){text.push("","## Source the trace stood in, with real line numbers");
+    trace.sources.forEach(function(s){text.push("--- "+s.name+" ---");s.lines.forEach(function(l,i){text.push((i+1)+": "+l);});});}
+  return {view:"VERTEX Smart Debugger",session_id:session,object:typeof object!=="undefined"&&object&&object.name?{name:object.name,type:object.type}:null,stops:tl.length,text:text.join("\n")};
 }
 var contextTimer=null;
 function publishDebugContext(){

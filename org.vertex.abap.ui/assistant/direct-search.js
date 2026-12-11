@@ -36,9 +36,10 @@ function systemName(value) {
 /**
  * search(args) -> { objects: [{ object_name, object_type, description, package }], truncated }
  * open({ object_type, object_name }) -> anything; it throws on failure.
- * Returns the answer text for the chat.
+ * Returns the answer text for the chat, or null when the system has nothing by that name: the caller asks the
+ * model, since a bare name may be a reply in the conversation (a transport request) rather than an object.
  */
-async function answer(text, { search, open, system, choices = () => {}, word = false }) {
+async function answer(text, { search, open, system, choices = () => {} }) {
   const query = String(text).trim().toUpperCase();
   let found = await search({ query, limit: 50 });
   if (!(found?.objects || []).length && !/[*+]/.test(query)) {
@@ -50,8 +51,7 @@ async function answer(text, { search, open, system, choices = () => {}, word = f
   const label = system || systemName(found && found.system);
   const where = label ? " in system " + label : "";
   const objects = (found && found.objects) || [];
-  // A plain word the system does not know is no object request: the caller asks the model.
-  if (word && !objects.length) { return null; }
+  if (!objects.length) { return null; }
   const exact = objects.filter(o => String(o.object_name).toUpperCase() === query);
   // A pattern can still resolve to exactly one object.  The result count is
   // what determines whether a choice is needed, not the spelling of the
@@ -63,9 +63,6 @@ async function answer(text, { search, open, system, choices = () => {}, word = f
       ...(object.package ? [{ object_type: "DEVC", object_name: object.package }] : [])]);
     return "Opened " + object.object_type + " **" + object.object_name + "**"
       + (object.package ? " (package **" + object.package + "**)" : "") + where + ".";
-  }
-  if (!objects.length) {
-    return "No program, class, function module or package named **" + query + "**" + where + ".";
   }
   const listed = exact.length > 1 ? exact : objects;
   choices(listed.map(o => ({ object_type: o.object_type, object_name: o.object_name,

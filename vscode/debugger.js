@@ -204,6 +204,7 @@ function create({ connect, current, openUrl, ideId, terminalId, assistantRecordi
   let values = new Map();      // name -> shown value, to report what changed
   let sources = new Map();     // source url -> text, read once per attached run
   let waiters = [];
+  let runPoints = [];          // the points of a run to the places a watched value changes at; never the user's
   const breakpoints = [];      // { id, objectType, name, url, line, condition, mode, adt }
   let numbered = 0, answers = { calls: 0, chars: 0 };
   let sap = null;              // { system, user, listener, open }
@@ -360,7 +361,32 @@ function create({ connect, current, openUrl, ideId, terminalId, assistantRecordi
   }
   /* A change to the user's breakpoints reaches the program stopped now too. */
   function rescope() {
-    return (async () => { if (session) { await scoped(breakpoints); } })().catch(() => {});
+    return (async () => { if (session) { await scoped(breakpoints.concat(runPoints)); } })().catch(() => {});
+  }
+
+  /* The points of a run to the places a watched value changes at: in the stopped program's own set only, and in no
+     list of breakpoints. An empty list takes them away. */
+  function setRunPoints(points) {
+    return lifecycle(async () => {
+      if (!session || !stopped) {
+        runPoints = [];
+        if (points.length) { mustBeStopped(); }
+        return { points: [], missed: [] };
+      }
+      const wanted = [], missed = [];
+      for (const p of points) {
+        try { wanted.push({ name: String(p.name).toUpperCase(), url: sourceUrl(p.type, p.name, p.group), line: Number(p.line) }); }
+        catch (error) { missed.push(p.name + ":" + p.line + " - " + error.message); }
+      }
+      const same = (a, b) => a.url === b.url && a.line === b.line;
+      const added = wanted.filter((p, n) => wanted.findIndex(x => same(x, p)) === n
+        && !breakpoints.some(b => b.active !== false && same(b, p)));
+      const absent = (await scoped(breakpoints.concat(added))).missing || [];
+      runPoints = added.filter(p => !absent.includes(p));
+      const refused = added.filter(p => absent.includes(p));
+      refused.forEach(p => missed.push(p.name + ":" + p.line));
+      return { points: wanted.filter(p => !refused.some(x => same(x, p))).map(p => ({ url: p.url, line: p.line })), missed };
+    });
   }
 
   function setBreakpoint(options) { return lifecycle(() => placeBreakpoint(options)); }
@@ -730,6 +756,7 @@ function create({ connect, current, openUrl, ideId, terminalId, assistantRecordi
     const client = await open();                     // a stateful session of its own
     session = { client, debuggee: hit, program: hit.PRG_CURR };
     watchpoints = [];
+    runPoints = [];
     unplaced = "";
     values = new Map();
     sources = new Map();
@@ -1371,7 +1398,7 @@ function create({ connect, current, openUrl, ideId, terminalId, assistantRecordi
   return { drivenBy, drivenFrom,
     recordingReference: () => assistantRecording?.reference() || null,
     discardRecording: id => assistantRecording?.discard(id),
-    setBreakpoint, clearBreakpoints, activateBreakpoints, setWatchpoint, clearWatchpoint, listWatchpoints,
+    setRunPoints, setBreakpoint, clearBreakpoints, activateBreakpoints, setWatchpoint, clearWatchpoint, listWatchpoints,
     wait, step, read, run, openDump, dumpPage, checkDumps, stop, detach, status, counted,
     log: () => logged.slice(),
     setBreakpointAt, advance, terminate, stopValues, watch, picture, scopes, children, variables, tableRows, frame, source,

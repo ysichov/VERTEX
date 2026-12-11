@@ -26,6 +26,8 @@ public class DebugMonitorView extends ToolsView implements org.eclipse.ui.ISavea
     private static final String[] DEBUG_VIEWS = { "org.eclipse.debug.ui.DebugView", "org.eclipse.debug.ui.VariableView", "org.eclipse.debug.ui.ExpressionView" };
     private final java.util.List<String> quieted = new java.util.ArrayList<>();
     private volatile String context = "{}";
+    /** The window the reader worked in last - its page published or it took the focus - whose record VERTEX Chat is given. */
+    private static volatile java.lang.ref.WeakReference<DebugMonitorView> latest = new java.lang.ref.WeakReference<>(null);
     @Override protected String title(String object) { return "VERTEX Smart Debugger"; }
     @Override protected String page() { return "assistant/visual-debug.html"; }
     @Override protected String accept(String path) {
@@ -141,7 +143,10 @@ public class DebugMonitorView extends ToolsView implements org.eclipse.ui.ISavea
             }
         };
         new BrowserFunction(browser, "sdeDebugContext") {
-            @Override public Object function(Object[] args) { if (args.length > 0) context = String.valueOf(args[0]); return null; }
+            @Override public Object function(Object[] args) {
+                if (args.length > 0) { context = String.valueOf(args[0]); latest = new java.lang.ref.WeakReference<>(DebugMonitorView.this); }
+                return null;
+            }
         };
     }
     private String asset(String name) throws IOException {
@@ -246,6 +251,12 @@ public class DebugMonitorView extends ToolsView implements org.eclipse.ui.ISavea
         });
     }
     @Override String assistantContext() { return context; }
+    /** What the open VERTEX Smart Debugger window gives VERTEX Chat with a question: the text Copy context copies; null without one. */
+    static String chatContext() {
+        DebugMonitorView view = latest.get();
+        return view == null || view.closed ? "null" : view.context;
+    }
+    @Override public void setFocus() { super.setFocus(); latest = new java.lang.ref.WeakReference<>(this); }
 
     /*
      * Closing the window while the program stands stopped asks first: Exit program, leave it stopped in ADT, or keep the

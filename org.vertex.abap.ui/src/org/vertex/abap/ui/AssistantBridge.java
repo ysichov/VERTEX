@@ -54,7 +54,10 @@ final class AssistantBridge implements AutoCloseable {
         if (view instanceof ChatView && call.equals("ask")) {
             // Read here, on the UI thread, at the moment the question is sent.
             String editor = ((ChatView) view).editorContext();
-            state = "{\"editor\":" + editor + (state.trim().equals("{}") ? "}" : "," + state.trim().substring(1));
+            // The chat window itself (Tools and the debugger are ChatViews too) is given the open debugger window's record.
+            String debug = view instanceof ToolsView ? "null" : DebugMonitorView.chatContext();
+            state = "{\"editor\":" + editor + ",\"debug\":" + (debug.trim().startsWith("{") ? debug : "null")
+                + (state.trim().equals("{}") ? "}" : "," + state.trim().substring(1));
         }
         if (view instanceof ToolsView && call.equals("ask")) {
             String context = ((ToolsView) view).assistantContext().trim();

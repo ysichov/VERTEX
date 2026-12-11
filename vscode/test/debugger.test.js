@@ -169,6 +169,24 @@ function fakeSap({ stops = [], conflict = false, probe = fakeDumps(), dumpOnEnd 
 const simple = (name, value) => ({ ID: name, NAME: name, META_TYPE: "simple", VALUE: value });
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
+test("the points of a run stop the program and are no breakpoints of the user", async () => {
+  const f = fakeSap({ stops: [{ line: 10, vars: [simple("LV_TOTAL", "1")] }, { line: 12, vars: [simple("LV_TOTAL", "2")] }] });
+  await f.dbg.setBreakpoint({ name: "Z_CALC", line: 10 });
+  await f.dbg.wait(1);
+  const point = (line, type = "PROG") => ({ type, name: "Z_CALC", line });
+  const set = await f.dbg.setRunPoints([point(10), point(12), point(12), point(999), point(5, "FUNC")]);
+  const lines = () => f.scopedSent.at(-1).bps.map(b => Number((typeof b === "string" ? b : b.uri.uri + "#start=" + b.uri.range.start.line).split("#start=")[1]));
+  assert.deepEqual(set.points, [{ url: URL_MAIN, line: 10 }, { url: URL_MAIN, line: 12 }, { url: URL_MAIN, line: 12 }]);
+  assert.equal(set.missed.length, 2, "a line SAP refuses and a function module without its group are named");
+  assert.deepEqual(lines(), [10, 12, 999]);
+  await f.dbg.advance("continue", true);
+  assert.equal(f.dbg.picture().stopped.breakpoint, null);
+  assert.deepEqual(f.dbg.picture().breakpoints.map(b => b.line), [10]);
+  await f.dbg.setRunPoints([]);
+  assert.deepEqual(lines(), [10]);
+  await f.dbg.stop();
+});
+
 test("SAP watchpoint is registered, reports a hit, and is removed", async () => {
   const f = fakeSap({ stops: [
     { line: 10, vars: [simple("LV_TOTAL", "1")] },

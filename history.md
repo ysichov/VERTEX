@@ -26,9 +26,17 @@ A name SAP does not know, such as a transport request number, now goes to the mo
 
 When the chat creates a Z or Y package through ARC-1, the model is now told to take the software component and transport layer from the existing packages of the system, and to ask when they are not clear, instead of sending `LOCAL`, which SAP refuses with TR/462.
 
+## Debugger context for any AI chat
+
+**⋯ → Copy context** in Smart Debugger puts the run on the clipboard as one text written for an AI chat, as *To buffer* does in Smart Debugger for SAP GUI: how to read it, the trace - a stop per line with its statement, a value only where it changed - the formula, the values it shows red, the analysis and the source the run stood in. Paste it into a chat VERTEX has no assistant in. The VERTEX chat in VS Code and VERTEX Assistant in Eclipse are given the same text with every question; before, the VS Code chat got only a reference to the session and the Eclipse chat nothing, so neither could see the run. Technical type names and values that did not change are left out: a recording of 174 stops now gives 41,000 characters with its source, where the earlier context took 63,000 without it. A value under a credential's name, such as a password or a token, is masked.
+
 ## A simpler Smart Debugger panel
 
 The panel shows one tab at a time over its full height: Variables, Flow and Breakpoints, and Dump, Output and Log once there is something in them. Run, the steps and the player share one line; everything used less often - Recompile, Exit program, Detach, Clear, Visual, Z only, the record, the replay, diagnostics and help - is in the **⋯** menu at its end. The stack is one line with the calls and the current line, and **Stack** opens the table. Watched variables stand first in Variables, with **+ add** for a new one, and the groups shown are chosen under **Show**. The same in VS Code and Eclipse.
+
+## Watched variables stop a run in SAP
+
+**F8** in Smart Debugger now stops when a watched variable of a method gets a value its condition holds for, with **No record**, **Rec steps** and **Steps & values** alike. Before, such a variable stayed "not set" and the run passed it. With **No record** the program runs straight to the places where the value analysis says they change, instead of step by step; changes made through field symbols or dynamic calls are not seen there. The same in Eclipse, where a watch also sets an ADT watchpoint, and a watch that stopped the run is marked in a tint of the theme's focus colour rather than pale yellow.
 
 ## Variables and stack at a recorded stop
 

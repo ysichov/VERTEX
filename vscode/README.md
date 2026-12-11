@@ -967,6 +967,8 @@ An assistant can run the ABAP debugger by itself: set breakpoints with condition
 
 Setup, how a run is caught, breakpoints, dumps and the tools: [Debug with an assistant](https://github.com/ysichov/VERTEX/blob/main/vscode/docs/debugging.md). While the debugger stands at a step, hover a variable in that source to see its value.
 
+With every question the VERTEX chat is given what the open VERTEX Smart Debugger window holds, as one text: the trace of the run - a stop per line with its statement, a value only where it changed - the formula, the values it shows red, the analysis and the source. For an AI chat outside VERTEX, **⋯ → Copy context** in VERTEX Smart Debugger puts the same text on the clipboard; paste it with your question. A value under a credential's name, such as a password or a token, is masked in it.
+
 ## Set up SelecTor or Versions with a sentence
 
 **Assistant** in SelecTor's bar opens a chat. It uses the provider and model chosen in the VERTEX

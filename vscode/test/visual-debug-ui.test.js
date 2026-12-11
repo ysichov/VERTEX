@@ -867,6 +867,25 @@ test("a recorded stop says at which stop its values were read: this one, or the 
   assert.deepEqual([0, 1, 2, 3].map(heading), ["Locals \u00b7 read at this stop", "Locals \u00b7 read at this stop", "Locals \u00b7 as read at stop 1", "Locals \u00b7 read at this stop"]);
 });
 
+test("a run in SAP sees a watched variable of a routine it enters, whatever is recorded", () => {
+  const rows = [{ name: "LS_R-A", when: "> 10", follow: true }, { name: "CS_C-A", when: "> 10", from: "LS_R-A" }, { name: "GV", when: "" }];
+  const context = vm.createContext({ watchList: () => rows });
+  vm.runInContext(line("watchText") + part("function watchReached(", "/* The first recorded stop after") + part("function watchRun(){", "function drawWatchHits()"), context);
+  context.run = vm.runInContext("watchRun()", context);
+  const at = (units, values) => { context.frames = units.map(unit => ({ program: "ZP", include: "ZP", unit })).reverse();
+    context.values = Object.entries(values).map(([name, value]) => ({ name, value })); return [...vm.runInContext("run.take(frames,values)", context)]; };
+  assert.deepEqual([...context.run.names], ["LS_R-A", "CS_C-A", "GV"]);
+  at(["MAIN"], { "LS_R-A": "0", GV: "5" });
+  assert.deepEqual(at(["MAIN", "BASE"], { "CS_C-A": "0", GV: "5" }), [], "a global seen in another routine is not new");
+  assert.deepEqual(at(["MAIN", "BASE"], { "CS_C-A": "8370", GV: "5" }), ["CS_C-A"]);
+  assert.deepEqual(at(["MAIN"], { "LS_R-A": "8370", GV: "5" }), [], "the same value under its other name");
+  assert.deepEqual(at(["MAIN", "FUEL"], { "CS_C-A": "8370", GV: "6" }), ["GV"]);
+  assert.deepEqual(at(["MAIN", "FUEL"], { "CS_C-A": "9118", GV: "6" }), ["CS_C-A"]);
+  assert.deepEqual(at(["MAIN"], { "LS_R-A": "9118", GV: "6" }), []);
+  assert.deepEqual(at(["MAIN"], { "LS_R-A": "9", GV: "6" }), [], "the condition does not hold");
+  assert.deepEqual(at(["MAIN"], { "LS_R-A": "9118", GV: "6" }), ["LS_R-A"], "gone and there again");
+});
+
 test("a breakpoint set while the player stands at a recorded stop leaves that stop's stack; a program that moved shows its own", () => {
   const drawn = [], timeline = [{ stack: ["past"] }, { stack: ["last"] }], none = () => {};
   const context = vm.createContext({ flow: { timeline }, replayAt: 0, series: null, picture: { ended: 0, stopped: { at: "ZREP:5", frames: [] } }, INITIAL: {}, variablesStarted: true, lastEnded: 0, stopKey: "ZREP:5|", current: {}, previous: {}, lastStep: null, scopes: null,
@@ -937,50 +956,73 @@ test("the breakpoints give way to the declared variables, not when the reader ha
   assert.deepEqual(opened, ["varsec"], "a click on a method does not take the reader from the flow or from the breakpoints they chose");
 });
 
-test("the chat is given what the window shows in two labelled parts: what ran, within the depth, and what the analysis says can happen", () => {
+test("the chats and Copy context get one text: what ran, with a value only where it changed, and what the analysis says can happen", () => {
   const arrow = String.fromCharCode(0x2192);
-  const frame = (name, line) => ({ label: name + ":" + line, program: name, line });
-  const stop = (stackNames, cur, line) => ({ cur: { name: cur, owner: cur.split("=>")[0] }, stack: stackNames.map((n, i) => frame(n, i ? 1 : line)) });
-  const timeline = [stop(["ZREP"], "ZREP", 10), stop(["ZREP"], "ZREP", 15), stop(["ZCL_X=>RUN", "ZREP"], "ZCL_X=>RUN", 30), stop(["ZCL_X=>RUN", "ZREP"], "ZCL_X=>RUN", 30),
-    stop(["ZCL_Y=>M", "ZCL_X=>RUN", "ZREP"], "ZCL_Y=>M", 7), stop(["ZCL_X=>RUN", "ZREP"], "ZCL_X=>RUN", 31)];
+  const frame = (name, line) => ({ label: name + ":" + line, program: name.split("=>")[0], unit: name, line });
+  const stop = (stackNames, cur, line, extra) => ({ cur: { name: cur, owner: cur.split("=>")[0] }, stack: stackNames.map((n, i) => frame(n, i ? 1 : line)), ...extra });
+  const globals = children => ({ vars: [{ name: "Globals", children }] }), locals = children => ({ vars: [{ name: "Locals", children }] });
+  const watch = read => ({ watch: { read } });
+  const timeline = [
+    stop(["ZREP"], "ZREP", 10, globals([{ name: "GV_A", type: "I", value: "1" }, { name: "LV_PASSWORD", type: "STRING", value: "hunter22" }, { name: "P_X", type: "\\TYPE=%_T00006S00000000O0000000293", value: "" }])),
+    stop(["ZREP"], "ZREP", 15, watch([{ name: "GV_A", type: "I", value: "1" }])),
+    stop(["ZCL_X=>RUN", "ZREP"], "ZCL_X=>RUN", 30, locals([{ name: "LS_S", type: "Type TY_S in ZIF_T", value: { A: "", B: "2" } }, { name: "LO_X", type: "{O:initial}", value: "<objectref {O:initial}>" }])),
+    stop(["ZCL_X=>RUN", "ZREP"], "ZCL_X=>RUN", 30),
+    stop(["ZCL_Y=>M", "ZCL_X=>RUN", "ZREP"], "ZCL_Y=>M", 7, watch([{ name: "LS_X", type: "I", value: "7" }])),
+    stop(["ZCL_X=>RUN", "ZREP"], "ZCL_X=>RUN", 31, locals([{ name: "LS_S", type: "Type TY_S in ZIF_T", value: { A: "", B: "3" } }])),
+    stop(["ZCL_Y=>M", "ZCL_X=>RUN", "ZREP"], "ZCL_Y=>M", 7, watch([{ name: "LS_X", type: "I", value: "7" }]))];
   const row = (name, line, text, included) => ({ name, type: "PROG", line, aceLine: line, text, scope: name + arrow + "RUN", source: "s", location: name + "->RUN", included: !!included });
-  // What the record read, by the stop it was read at: the deep stop the depth control would otherwise drop.
-  const recordedAt = new Map([[4, [{ name: "LS_X", value: "7" }]]]);
-  const context = vm.createContext({ flow: { timeline }, chosenValue: { name: "LS_X" }, slicePoints: { "ZCL_X:30": {} }, inSlice: (o, l) => o === "ZCL_X" && l === 30,
-    INITIAL: { local: false }, sessionId: "a1b2c3d4-0000-4000-8000-000000000000",
-    picture: { stopped: { at: "ZCL_X:31" } }, object: { name: "ZREP", type: "PROG" }, window: { vertexFlow: { depth: () => context.depth } }, depth: null,
-    staticFlow: { formula: { nodes: [], edges: [], maxLevel: 0 }, panes: { formula: "", expression: "" }, rows: [row("ZREP", 10, "a = 1."), row("ZREP", 15, "b = 2.", true)], sites: [], point: { url: "u" }, name: "ZREP", from: 10, stopAt: { name: "ZREP", line: 15 } },
-    staticFlowGraph: () => ({ sequence: [row("ZREP", 10, "a = 1."), row("ZREP", 15, "b = 2.", true)] }), MAX_CONTEXT: 150, redSuspects: () => [], shownFormula: () => null, texts: {}, norm: u => String(u).toLowerCase(),
-    debugHistorySlice: () => ({ note: "Recorded values", totalStops: timeline.length, stopsWithWatch: recordedAt.size,
-      stops: timeline.map((_, index) => ({ stop: index + 1, watch: { status: recordedAt.has(index) ? "read" : "not_recorded", values: recordedAt.get(index) || [] }, snapshots: [] })) }) });
-  vm.runInContext(part("function debugContext(){", "var contextTimer=null;"), context);
+  const context = vm.createContext({ flow: { timeline }, chosenValue: { name: "LS_X" }, inSlice: (o, l) => o === "ZCL_X" && l === 30,
+    INITIAL: { local: false }, sessionId: "a1b2c3d4-0000-4000-8000-000000000000", replayAt: null, watchRows: [{ name: "LS_X", when: "> 5" }],
+    picture: { stopped: { at: "s7" } }, object: { name: "ZREP", type: "PROG" }, window: { vertexFlow: { depth: () => context.depth } }, depth: null,
+    staticFlow: { rows: [row("ZREP", 10, "a = 1."), row("ZREP", 15, "b = 2.", true)], name: "ZREP", from: 10, stopAt: { name: "ZREP", line: 15 } },
+    staticFlowGraph: () => ({ sequence: [row("ZREP", 10, "a = 1."), row("ZREP", 15, "b = 2.", true)] }), MAX_CONTEXT: 150, redSuspects: () => [], shownFormula: () => null,
+    texts: { zrep: ["REPORT zrep."] }, norm: u => String(u).toLowerCase() });
+  vm.runInContext(part("var SECRET_NAME=", "var contextTimer=null;"), context);
   const read = () => JSON.parse(JSON.stringify(vm.runInContext("debugContext()", context)));
+  const stops = text => text.split("\n").filter(l => /^#\d/.test(l));
+  const under = (text, n) => { const lines = text.split("\n"), at = lines.findIndex(l => l.startsWith("#" + n + " ")); const out = [];
+    for (let i = at + 1; i < lines.length && lines[i].startsWith("  "); i++) out.push(lines[i].trim()); return out; };
   let got = read();
-  assert.equal(got.session_id, "a1b2c3d4-0000-4000-8000-000000000000", "the live recording carries its ID before it is saved");
-  assert.deepEqual(got.recorded.trace.map(s => s.depth + ":" + s.at), ["0:ZREP:10", "0:ZREP:15", "1:ZCL_X=>RUN:30", "2:ZCL_Y=>M:7", "1:ZCL_X=>RUN:31"], "consecutive repeats once, with the depth below the first stop");
-  assert.equal(got.recorded.trace[2].slice, true, "a statement of the slice is marked");
-  // One trace: a value is listed under the stop it was read at, and that stop carries its number in the record.
-  assert.deepEqual(got.recorded.trace.map(s => s.stop), [1, 2, 3, 5, 6], "every step says which stop of the record it is");
-  assert.deepEqual(got.recorded.trace[3].values, [{ name: "LS_X", value: "7" }]);
-  assert.equal(got.recorded.value_history, undefined, "the values are no longer a list of their own");
-  assert.match(got.recorded.note, /Recorded values/, "how to read the values is said with them");
-  assert.match(got.recorded.note, /actually did/);
-  assert.match(got.analysis.note, /NOT what ran/, "the analysis says it is not what ran");
-  assert.deepEqual([got.analysis.from, got.analysis.to, got.analysis.statements.length, got.analysis.statements[1].slice], ["ZREP:10", "ZREP:15", 2, true]);
+  assert.deepEqual([got.session_id, got.stops, got.object.name], ["a1b2c3d4-0000-4000-8000-000000000000", 7, "ZREP"], "the host still learns which recording it is");
+  assert.match(got.text, /Record: SAP debugger session a1b2c3d4-0000-4000-8000-000000000000, 7 stops/);
+  assert.match(got.text, /Cite a stop as \[session a1b2c3d4 step N\]/);
+  assert.match(got.text, /Watched: LS_X \(> 5\)/);
+  assert.deepEqual(stops(got.text).map(l => l.split("  ")[0]), ["#1 s0 a1 ZREP:10", "#2 s0 a1 ZREP:15", "#3 s1 a2 ZCL_X=>RUN:30", "#5 s2 a3 ZCL_Y=>M:7", "#6 s1 a2 ZCL_X=>RUN:31", "#7 s2 a4 ZCL_Y=>M:7"],
+    "a stop per line with its number in the record, the depth and the call; a repeated place once; the method entered again is a new call");
+  assert.match(stops(got.text)[2], /\[slice\]$/, "a statement of the slice is marked");
+  assert.deepEqual(under(got.text, 1), ["GV_A : I = 1", "LV_PASSWORD : STRING = [REDACTED secret-1 type=string length=8 initial=false]", "P_X = ''"],
+    "a credential's value is masked, a generated type is no type, empty is ''");
+  assert.doesNotMatch(got.text, /hunter22/);
+  assert.deepEqual(under(got.text, 2), [], "a watched global that did not change is not listed again");
+  assert.deepEqual(under(got.text, 3), ["LS_S-A = ''", "LS_S-B = 2", "LO_X = <unbound>"], "a structure through its fields, an unbound reference as such");
+  assert.deepEqual(under(got.text, 6), ["LS_S-B = 3"], "only the field that changed");
+  assert.deepEqual(under(got.text, 7), ["LS_X : I = 7"], "a new call lists its values again");
+  assert.match(got.text, /## Static analysis - NOT what ran/);
+  assert.match(got.text, /\nZREP:15  b = 2\.  \[slice\]/);
   context.depth = 2;
-  got = read();
-  assert.deepEqual(got.recorded.trace.map(s => s.at), ["ZREP:10", "ZREP:15", "ZCL_X=>RUN:30", "ZCL_Y=>M:7", "ZCL_X=>RUN:31"],
-    "only as deep as the depth control shows - and a deeper stop a value was read at, which would otherwise lose its stop");
-  recordedAt.delete(4);
-  assert.deepEqual(read().recorded.trace.map(s => s.at), ["ZREP:10", "ZREP:15", "ZCL_X=>RUN:30", "ZCL_X=>RUN:31"], "nothing recorded that deep: the stop stays out");
-  // The same for a stop the repeat collapse leaves out.
-  recordedAt.set(3, [{ name: "LS_X", value: "3" }]);
-  const repeated = read().recorded.trace;
-  assert.deepEqual(repeated.map(s => s.stop), [1, 2, 3, 4, 6]);
-  assert.deepEqual(repeated[3].values, [{ name: "LS_X", value: "3" }]);
-  recordedAt.clear();
+  assert.deepEqual(stops(read().text).map(l => l.split("  ")[0]), ["#1 s0 a1 ZREP:10", "#2 s0 a1 ZREP:15", "#3 s1 a2 ZCL_X=>RUN:30", "#5 s2 a3 ZCL_Y=>M:7", "#6 s1 a2 ZCL_X=>RUN:31", "#7 s2 a4 ZCL_Y=>M:7"],
+    "a stop deeper than the depth control is listed where something was recorded at it");
+  timeline[4].watch = null;
+  assert.deepEqual(stops(read().text).map(l => l.split("  ")[0]).slice(2, 4), ["#3 s1 a2 ZCL_X=>RUN:30", "#6 s1 a2 ZCL_X=>RUN:31"], "nothing recorded that deep: the stop stays out");
+  context.INITIAL = { local: false, secretFields: ["*PIN"] };
+  timeline[0].vars[0].children.push({ name: "LV_PIN", type: "N", value: "1234" });
+  assert.match(read().text, /LV_PIN : N = \[REDACTED secret-\d type=string length=4 initial=false\]/, "the host's own secret names mask too");
   context.flow = { timeline: [] }; context.staticFlow = null;
   assert.equal(vm.runInContext("debugContext()", context), null, "neither a record nor an analysis: nothing to give");
+});
+test("the page masks the names the hosts' context protection masks", () => {
+  const protection = require("node:fs").readFileSync(path.join(__dirname, "..", "context-protection.js"), "utf8").match(/const SENSITIVE = (\/.*\/i);/)[1];
+  assert.equal(page.match(/var SECRET_NAME=(\/.*\/i);/)[1], protection);
+});
+test("values and types are written as a reader knows them", () => {
+  const context = vm.createContext({});
+  vm.runInContext(part("function promptValue(value){", "function promptRows("), context);
+  const value = v => vm.runInContext("promptValue(" + JSON.stringify(v) + ")", context), type = v => vm.runInContext("promptType(" + JSON.stringify(v) + ")", context);
+  assert.deepEqual([value(""), value(null), value("<objectref {O:initial}>"), value("{O:24*\\CLASS=ZCL_CALC_LOG}"), value("{O:5*\\PROGRAM=ZREP\\CLASS=LCL_X}")],
+    ["''", "''", "<unbound>", "<ZCL_CALC_LOG instance 24>", "<LCL_X instance 5>"]);
+  assert.match(value("x".repeat(250)), /^x{200}… \(250 characters\)$/);
+  assert.deepEqual([type("\\TYPE=%_T00006S00000000O0000000293"), type("\\CLASS=ZCL_A\\TYPE=TY_X"), type("Type TY_CONTEXT in ZIF_CALC_TYPES"), type("{O:initial}"), type("CHAR12")],
+    ["", "ZCL_A=>TY_X", "ZIF_CALC_TYPES=>TY_CONTEXT", "", "CHAR12"]);
 });
 test("a live SAP recording keeps one session ID until a new run starts", () => {
   let next = 0;
@@ -1102,5 +1144,5 @@ test("values the formula shows red go to the assistant as potential bugs, with t
   assert.deepEqual(red, [
     { name: "cs_context-tax_amount₁", value: "0", why: "Read before it was set: the run sets cs_context-tax_amount later, at stop 125" },
     { name: "LS_GEO-TAX_RATE", value: "0", why: "the record holds only its initial value" }]);
-  assert.match(page, /suspects:suspects,recorded:recorded/, "the assistant's context carries them");
+  assert.match(page, /"## Suspects"/, "the assistant's text carries them");
 });

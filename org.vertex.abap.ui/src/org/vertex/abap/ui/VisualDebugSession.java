@@ -39,6 +39,8 @@ final class VisualDebugSession {
     private final Map<String, String> modes = new HashMap<>();
     private JsonArray directVariables = new JsonArray();
     private volatile boolean closed;
+    /** The points of a run to the places a watched value changes at: never among the reader's, gone with the run. */
+    private final List<IAbapLineBreakpoint> runPoints = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     VisualDebugSession(IProject project) { this.project = project; }
 
@@ -65,7 +67,43 @@ final class VisualDebugSession {
         selected = t != null && HELD.putIfAbsent(t, this) != null && HELD.get(t) != this ? null : t;
     }
 
-    void close() { closed = true; hold(null); synchronized (changed) { changed.notifyAll(); } }
+    private void clearRunPoints() throws Exception {
+        for (IAbapLineBreakpoint bp : runPoints) {
+            check(services().deleteBreakpoint(bp, DebugPlugin.getDefault().getBreakpointManager(), new NullProgressMonitor()));
+            runPoints.remove(bp);
+        }
+    }
+
+    private JsonObject setRunPoints(JsonArray points) throws Exception {
+        clearRunPoints();
+        JsonArray placed = new JsonArray(), missed = new JsonArray();
+        IAbapDebuggerServices service = services();
+        for (JsonElement item : points) {
+            JsonObject p = item.getAsJsonObject(); String url = text(p, "url"), name = text(p, "name"); int line = number(p, "line", 0);
+            java.util.function.Predicate<IAbapLineBreakpoint> here = b -> sourcePath(b.getURI()).equalsIgnoreCase(url) && b.getLineNumber() == line;
+            boolean stands = runPoints.stream().anyMatch(here);
+            for (IAbapLineBreakpoint b : breakpoints()) stands |= here.test(b) && b.isEnabled();
+            if (!stands) {
+                IAbapLineBreakpoint bp = service.createLineBreakpoint(project, URI.create(url), name, line, "", false, false, false);
+                bp.setPersisted(false);
+                runPoints.add(bp);
+                IStatus status = service.addBreakpoint(bp, DebugPlugin.getDefault().getBreakpointManager(), new NullProgressMonitor());
+                if (!status.isOK()) {
+                    runPoints.remove(bp); DebugPlugin.getDefault().getBreakpointManager().removeBreakpoint(bp, true);
+                    missed.add(name + ":" + line + " - " + status.getMessage()); continue;
+                }
+            }
+            placed.add(object("url", url, "line", line));
+        }
+        JsonObject out = object(); out.add("points", placed); out.add("missed", missed); return out;
+    }
+
+    void close() {
+        // Closed in the middle of a run: its points go too.
+        for (IAbapLineBreakpoint bp : runPoints) try { DebugPlugin.getDefault().getBreakpointManager().removeBreakpoint(bp, true); }
+        catch (org.eclipse.core.runtime.CoreException e) { org.eclipse.core.runtime.Platform.getLog(VisualDebugSession.class).error("A run's breakpoint could not be removed.", e); }
+        runPoints.clear();
+        closed = true; hold(null); synchronized (changed) { changed.notifyAll(); } }
 
     /** Where the shown program stands stopped - "PROGRAM:line" - or null when none does; asked when the window closes. */
     String stoppedAt() {
@@ -142,6 +180,9 @@ final class VisualDebugSession {
             "objectType", sourcePath(bp.getURI()).contains("/classes/") ? "CLAS" : "PROG",
             "condition", bp.getCondition(), "active", bp.isEnabled(), "mode", modes.getOrDefault(bp.getClientId(), "stop")));
         result.add("breakpoints", points);
+        JsonArray watches = new JsonArray();
+        if (t != null) for (IAbapWatchpoint w : watchpoints(t)) watches.add(watch(w));
+        result.add("watchpoints", watches);
         result.add("stopped", null);
         if (t != null && t.isSuspended()) {
             IAbapStackFrame active = t.getActiveStackFrame();
@@ -179,6 +220,9 @@ final class VisualDebugSession {
                 hit = bp.getClientId(); break;
             }
             JsonObject stopped = object("at", "ADT stop " + stop.get(), "breakpoint", hit, "predicted", false);
+            JsonArray reached = new JsonArray();
+            for (IAbapBreakpoint bp : t.getBreakpoints()) if (bp instanceof IAbapWatchpoint w) reached.add(watch(w));
+            stopped.add("watchpoints", reached);
             stopped.add("frames", frames); result.add("stopped", stopped);
         }
         return result;
@@ -263,17 +307,34 @@ final class VisualDebugSession {
             JsonObject out = object("id", id); out.add("children", children); return out;
         }
         case "vars": {
-            JsonArray list = new JsonArray();
-            for (JsonElement name : args.getAsJsonArray("names")) {
-                IAbapVariable v = frame().findVariableWithoutCache(name.getAsString());
-                if (v == null) throw new IllegalStateException("Variable is unavailable: " + name.getAsString());
-                list.add(shown(v));
+            JsonArray list = new JsonArray(); List<String> names = new ArrayList<>();
+            for (JsonElement name : args.getAsJsonArray("names")) names.add(name.getAsString().trim().toUpperCase(java.util.Locale.ROOT));
+            if (names.isEmpty()) { JsonObject none = object(); none.add("variables", list); return none; }
+            // All of them in one request: ADT's public findVariable asks SAP for each by itself.
+            IAbapStackFrame f = frame();
+            var read = new com.sap.adt.debugger.internal.data.variables.VariablesData();
+            ((com.sap.adt.debugger.internal.model.IAbapStackFrameInternal) f).getThread().getVariables(names, read, null);
+            for (String name : names) {
+                var v = read.findVariable(name);
+                if (v == null || v.isUndefined()) continue; // as in VS Code: the page tells the missing names
+                JsonObject row;
+                if (v.getMetaType() == VariableMetaType.SIMPLE || v.getMetaType() == VariableMetaType.STRING)
+                    row = object("id", v.getId(), "name", name, "meta", v.getMetaType().toString().toLowerCase(java.util.Locale.ROOT),
+                        "type", v.getActualTypeName() == null || v.getActualTypeName().isEmpty() ? v.getTechnicalType() : v.getActualTypeName(),
+                        "technical", v.getTechnicalType(), "value", v.getValue(), "access", String.valueOf(v.getAccessKind()).toLowerCase(java.util.Locale.ROOT));
+                else {
+                    IAbapVariable whole = f.findVariableWithoutCache(name);
+                    if (whole == null) continue;
+                    row = shown(whole);
+                }
+                // Named as asked for: ADT names a component by itself, and the page asks for LS_RESULT-AMOUNT.
+                row.addProperty("name", name); list.add(row);
             }
             JsonObject out = object(); out.add("variables", list); return out;
         }
         case "value": { IAbapVariable v = variable(text(args, "name")); return object("name", v.getName(), "type", v.getReferenceTypeName(), "value", v.getValue().getValueString()); }
         case "rows": return rows(args);
-        case "step": return step(text(args, "kind"), null, !text(args, "kind").equals("continue") || args.has("quick") && args.get("quick").getAsBoolean());
+        case "step": return step(text(args, "kind"), null, !text(args, "kind").equals("continue") || args.has("quick") && args.get("quick").getAsBoolean(), args.has("brief") && args.get("brief").getAsBoolean());
         case "settle": return object("settled", true);
         case "runTo": {
             JsonArray lines = args.has("lines") && args.get("lines").isJsonArray() ? args.getAsJsonArray("lines") : new JsonArray();
@@ -281,7 +342,7 @@ final class VisualDebugSession {
             // The shared runner falls back to a real step when several targets are needed.
             if (lines.size() != 1) return object("placed", false);
             if (!thread(true).canStepRunToLine()) return object("placed", false);
-            JsonObject out = step("runTo", URI.create(text(args, "url").split("#")[0] + "#start=" + lines.get(0).getAsInt() + ",0"), true);
+            JsonObject out = step("runTo", URI.create(text(args, "url").split("#")[0] + "#start=" + lines.get(0).getAsInt() + ",0"), true, false);
             out.addProperty("placed", true); return out;
         }
         case "detach": case "stop": {
@@ -296,6 +357,24 @@ final class VisualDebugSession {
             t.terminate(); return object();
         }
         case "set": return set(args);
+        case "runPoints": return setRunPoints(args.getAsJsonArray("points"));
+        case "watchpointAdd": {
+            IAbapThread t = thread(true);
+            if (!t.isSuspended()) throw new IllegalStateException("The ADT program is running.");
+            IAbapWatchpointService service = t.getDebuggerServices().getWatchpointService(DebugPlugin.getDefault().getBreakpointManager());
+            if (service == null || !service.areWatchpointsSupported()) throw new IllegalStateException("This system takes no watchpoints.");
+            IAbapWatchpoint w = service.createWatchpoint(text(args, "name"), text(args, "condition"), new NullProgressMonitor());
+            if (w == null) throw new IllegalStateException("SAP did not set the watchpoint on " + text(args, "name") + ".");
+            return watch(w);
+        }
+        case "watchpointRemove": {
+            IAbapThread t = thread(true); String id = text(args, "id");
+            // ADT's thread hears of the removal and takes the watchpoint away in SAP.
+            for (IAbapWatchpoint w : watchpoints(t)) if (watchId(w).equals(id)) {
+                DebugPlugin.getDefault().getBreakpointManager().removeBreakpoint(w, true); return object();
+            }
+            throw new IllegalArgumentException("This debug session has no watchpoint " + id + ".");
+        }
         case "clear": case "activate": {
             String id = text(args, "id");
             for (IAbapLineBreakpoint bp : breakpoints()) if (id.isEmpty() || bp.getClientId().equals(id)) {
@@ -308,7 +387,7 @@ final class VisualDebugSession {
         }
     }
 
-    private JsonObject step(String kind, URI target, boolean wait) throws Exception {
+    private JsonObject step(String kind, URI target, boolean wait, boolean brief) throws Exception {
         IAbapThread t = thread(true); if (!t.isSuspended()) throw new IllegalStateException("The program is already running.");
         long before = stop.get(), started = System.nanoTime(); variables.clear();
         switch (kind) {
@@ -320,9 +399,10 @@ final class VisualDebugSession {
         default: throw new IllegalArgumentException("Unknown step " + kind);
         }
         if (!wait) return object("ended", t.isTerminated(), "sap", (System.nanoTime() - started) / 1000000);
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(brief ? 2 : 60);
         synchronized (changed) {
             while (!closed && !t.isTerminated() && !t.isDisconnected() && !(stop.get() > before && t.isSuspended())) {
+                if (System.nanoTime() >= deadline && brief) return object("running", true);
                 if (System.nanoTime() >= deadline) throw new IllegalStateException("ADT is still running; waiting for a breakpoint. Recording resumes on the next stop.");
                 changed.wait(200);
             }
@@ -372,10 +452,22 @@ final class VisualDebugSession {
         return out;
     }
 
+    /** The watchpoints of the shown program, those set in Eclipse's own views too. */
+    private static List<IAbapWatchpoint> watchpoints(IAbapThread t) {
+        List<IAbapWatchpoint> result = new ArrayList<>();
+        for (IBreakpoint bp : DebugPlugin.getDefault().getBreakpointManager().getBreakpoints())
+            if (bp instanceof IAbapWatchpoint w && w.belongsTo(t) && !w.isExpired()) result.add(w);
+        return result;
+    }
+    private static String watchId(IAbapWatchpoint w) { return String.valueOf(w.getMarker().getId()); }
+    private static JsonObject watch(IAbapWatchpoint w) {
+        return object("id", watchId(w), "variableName", w.getVariableId(), "condition", w.getCondition());
+    }
+
     private List<IAbapLineBreakpoint> breakpoints() {
         List<IAbapLineBreakpoint> result = new ArrayList<>();
         for (IBreakpoint bp : DebugPlugin.getDefault().getBreakpointManager().getBreakpoints())
-            if (bp instanceof IAbapLineBreakpoint line && project.equals(line.getProject())) result.add(line);
+            if (bp instanceof IAbapLineBreakpoint line && project.equals(line.getProject()) && !runPoints.contains(line)) result.add(line);
         return result;
     }
 
