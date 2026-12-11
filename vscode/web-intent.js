@@ -1,6 +1,14 @@
 "use strict";
 
+const WEB_WORDS = /\b(?:web|internet|online|google|website)\b|https?:|интернет|гугл|загугли|в сети|веб|сайт/i;
+const SAP_NAMES = /(?:^|[^A-Z0-9_])(?:[ZY][A-Z0-9]*_[A-Z0-9_]+|[A-Z0-9]{3}K\d{6})(?![A-Z0-9_])/i;
+const SAP_WORDS = /\btransports?\b|\bpackages?\b|транспорт|пакет/i;
+// A search for the system's own things in a chat connected to SAP is never a web search, unless the web is named.
+const sapOnly = (text, mode) => !WEB_WORDS.test(text)
+  && (["sap", "both"].includes(mode) && SAP_NAMES.test(text) || mode === "sap" && SAP_WORDS.test(text));
+
 async function decide(vscode, text, options = {}) {
+  if (sapOnly(String(text || ""), options.context?.mode)) return { web: false, status: "sap" };
   const connection = await require("./review-jev").connection(vscode);
   if (!connection) return { web: false, status: "unavailable" };
   const state = { request: require("./context-protection").protect(String(text || "").slice(0, 4000)) };
@@ -21,4 +29,4 @@ async function decide(vscode, text, options = {}) {
   }
 }
 
-module.exports = { decide };
+module.exports = { decide, sapOnly };

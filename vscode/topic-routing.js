@@ -5,6 +5,17 @@ const serialize=history=>JSON.stringify(history.map(({images,...message})=>({...
 function exchangesOf(history){const exchanges=[];for(let index=0;index<history.length;index++){if(history[index].role==='user')exchanges.push({start:index,end:index+1});else if(exchanges.length)exchanges[exchanges.length-1].end=index+1;}return exchanges;}
 const LIMIT=24000,MAX_TOPICS=32,LOW_CONFIDENCE=0.5;
 const clip=(s,n)=>String(s||'').slice(0,n);
+// An answer often ends with the question the next message replies to: keep its end as well as its start.
+const clipEnds=(s,n)=>{const text=String(s||''),half=Math.floor((n-3)/2);return text.length<=n?text:text.slice(0,half)+'\n…\n'+text.slice(-half);};
+/* A short message that names something already named in the topic ("E19K907883 запрос" after a list of transport
+   requests) replies to that topic, whatever the decision model says of the message on its own. */
+function repliesTo(question,messages){
+ const words=String(question||'').trim().split(/\s+/);
+ if(words.length>6)return false;
+ const names=text=>(String(text||'').toUpperCase().match(/[A-Z0-9_$/]{5,}/g)||[]).filter(x=>/[A-Z]/.test(x)&&/[0-9_$/]/.test(x));
+ const known=new Set(messages.flatMap(message=>names(message.content)));
+ return names(question).some(name=>known.has(name));
+}
   function scopeOf(vscode,mode,folder){const config=vscode.workspace.getConfiguration("vertex"),all=config.get("systems",[])||[],name=mode==="sap"||mode==="both"?(config.get("active","")||all[0]?.name||""):"",system=all.find?.(s=>s.name===name);return JSON.stringify([mode,folder||"",name,system?.client||"",system?.url||""]);}
 function topicOf(value){return value&&/^topic_\d{4,8}$/.test(value.id)&&typeof value.scope==='string'&&typeof value.label==='string'?{id:value.id,label:clip(value.label,160),scope:value.scope,...(Array.isArray(value.dependencies)?{dependencies:value.dependencies.filter(x=>/^topic_\d{4,8}$/.test(x)).slice(0,MAX_TOPICS)}:{})}:null;}
 // Decode observations before clipping: JSON wrappers must never become a topic description.
@@ -38,7 +49,7 @@ function catalog(history,scope){
  const found=new Map();
  for(const message of history){const t=topicOf(message.topic);if(!t)continue;
   const c=found.get(t.id);
-  if(message.role==='assistant'){if(c)c.lastAnswer=clip(message.content,700);continue;}
+  if(message.role==='assistant'){if(c)c.lastAnswer=clipEnds(message.content,700);continue;}
   if(message.role!=='user')continue;
   const observed=observations(message.content,message.images);
   const item=c||{...t,lastQuestion:'',entities:[],visualEvidence:'',files:[]};
@@ -55,13 +66,13 @@ function input(question,history,topics,options={}){
  const exchanges=exchangesOf(history),last=(options.continuationTopic?exchanges.findLast(x=>topicOf(history[x.start].topic)?.id===options.continuationTopic):null)||exchanges.at(-1);
  const observed=observations(question),previous=last?observations(history[last.start].content,history[last.start].images):null;
  const previousId=last?topicOf(history[last.start].topic)?.id:null;
- const previousExchange=last?{question:clip(previous.question,350),answer:clip(history.slice(last.start+1,last.end).filter(x=>x.role==='assistant').map(x=>x.content).join('\n'),700)}:null;
+ const previousExchange=last?{question:clip(previous.question,350),answer:clipEnds(history.slice(last.start+1,last.end).filter(x=>x.role==='assistant').map(x=>x.content).join('\n'),700)}:null;
  const candidates=topics.map(t=>{
   const latest={question:t.lastQuestion,answer:t.lastAnswer};
   const first=exchanges.find(x=>topicOf(history[x.start].topic)?.id===t.id);
   const firstQuestion=first?observations(history[first.start].content,history[first.start].images).question:'';
   const firstAnswer=first?history.slice(first.start+1,first.end).filter(x=>x.role==='assistant').map(x=>x.content).join('\n'):'';
-  const initial=first&&(clip(firstQuestion,350)!==latest.question||clip(firstAnswer,700)!==latest.answer)
+  const initial=first&&(clip(firstQuestion,350)!==latest.question||clipEnds(firstAnswer,700)!==latest.answer)
    ?{question:clip(firstQuestion,200),answer:clip(firstAnswer,350)}:null;
   const same=t.id===previousId&&latest.question===previousExchange.question&&latest.answer===previousExchange.answer;
   return [t.id,{label:t.label,latest,...(initial?{initial}:{}),...(same?{startingContext:true}:t.id===previousId?{startingContext:previousExchange}:{})}];
@@ -107,7 +118,15 @@ async function route(vscode,question,history,scope,options={}){
   });
   // A request that confidently continues one topic does not need topics kept only out of doubt.
   if(comparisons.some(x=>x.choice==='same'&&!x.uncertain&&x.confident))for(const x of comparisons)if(x.uncertain)x.choice='unrelated';
-  const exchanges=exchangesOf(history),matches=comparisons.filter(x=>x.choice==='same');
+  const exchanges=exchangesOf(history);
+  const lastExchange=(options.continuationTopic?exchanges.findLast(x=>topicOf(history[x.start].topic)?.id===options.continuationTopic):null)||exchanges.at(-1);
+  const lastId=lastExchange&&topicOf(history[lastExchange.start].topic)?.id;
+  const current=comparisons.find(x=>x.id===(lastId||'previous'));
+  if(current?.choice==='unrelated'&&!comparisons.some(x=>x.choice==='same')
+    &&repliesTo(observations(question).question,lastId?history.filter(message=>topicOf(message.topic)?.id===lastId):history.slice(lastExchange.start,lastExchange.end))){
+   current.choice='same';report.continuedBy='named object';
+  }
+  const matches=comparisons.filter(x=>x.choice==='same');
   const recency=id=>id==='previous'?exchanges.length:exchanges.findLastIndex(x=>topicOf(history[x.start].topic)?.id===id);
   matches.sort((a,b)=>recency(b.id)-recency(a.id));
   const answers={route:{choice:matches.length?matches[0].id:'new'}};

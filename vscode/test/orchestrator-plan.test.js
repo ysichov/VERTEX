@@ -218,6 +218,20 @@ test('Six actions stop backend work; three consecutive failures stop guessing an
  const plan={goal:'inspect',stages:[{id:1,task:'read',operation:'read',depends_on:[],completion_checks:['read result']}]};
  const result=await router.runPlanned({plan,session:{start:async()=>{},guard:()=>({reason:'budget exhausted'}),cached:()=>[]},execute:async()=>({plan:plannedReport(1)})});assert.equal(result.stageReports[0].stage_status,'blocked');
 });
+test('Calls refused for their arguments have their own budget; SAPManage brings SAPTransport',async t=>{
+ const tool={name:'read',annotations:{readOnlyHint:true}};
+ const session=router.createSession({vscode:{},task:'x',context:{},tools:[tool],schemas:[],options:{managed:true},choose:async()=>({tools:[tool],permissions:{write:true,execute:true}})});
+ await session.start('x',{id:1,direct:true});
+ const bad=i=>assert.rejects(session.run('read',{i},async()=>{throw Error('Invalid arguments for read:\n  - Unknown parameter(s): system');}));
+ for(let i=0;i<5;i++)await bad(i);
+ assert.equal(session.guard().reason,null);assert.equal(session.guard().failures,0);
+ await bad(5);assert.match(session.guard().reason,/invalid arguments/);
+ const tools=['SAPManage','SAPTransport'].map(name=>({name,inputSchema:{type:'object',properties:{}}}));
+ t.mock.method(require('../ai-accounting'),'begin',()=>({callbacks:{},decision(){},selection(){},finish(){},fail(){}}));
+ t.mock.method(require('../jev'),'evaluate',async()=>({model:'m',usage:{},answers:{execution_mode:{type:'choice',choice:'direct'},tool_0:{type:'choice',choice:'include'},tool_1:{type:'choice',choice:'exclude',confidence:1}}}));
+ const result=await router.select({},'move',{},tools,{decideMode:true,connection:{provider:'typesafe-api',model:'m',key:'k'}});
+ assert.deepEqual(result.tools.map(x=>x.name),['SAPManage','SAPTransport']);
+});
 test('Missing capability permits one recovery inside the same stage, not an unbounded new plan',async()=>{
  let runs=0,recoveries=0;const plan={goal:'dates',stages:[{id:1,task:'Verify dates',operation:'discover',depends_on:[],completion_checks:['Date confirmed']}]};
  const session={start:async()=>{},recover:async()=>{recoveries++;},cached:()=>[],guard:()=>({calls:1,reason:null})};

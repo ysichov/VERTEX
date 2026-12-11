@@ -288,6 +288,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
       const nonce = require("crypto").randomBytes(24).toString("hex");
       view.webview.options = { enableScripts: true, localResourceRoots: [] };
       view.webview.html = html(nonce);
+      let modelsFailed = false;
       let refreshSerial = 0, contextSnapshotSerial = 0, measuredContextRows = null;
       const refresh = async (fresh = false) => {
         const chosen = active();
@@ -313,8 +314,10 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
         const loadModels = (async () => {
           try {
             const models = await ask.listModels(fresh);
+            if (serial === refreshSerial) modelsFailed = false;
             if (serial === refreshSerial && currentView === view) await view.webview.postMessage({ models });
           } catch (error) {
+            if (serial === refreshSerial) modelsFailed = true;
             if (serial === refreshSerial && currentView === view) await view.webview.postMessage({ models: { error: error.message } });
           }
         })();
@@ -605,7 +608,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
           if (requestId > nextRequest) nextRequest = requestId;
           // The window shows the question as written; the review's blocks go to the model with it, unseen.
           const zero = ask.state().contextMode === "zero";
-          const webDecision=await ask.decideWeb(message.text),web=webDecision.web;
+          const webDecision=await ask.decideWeb(message.text,{context:{mode:ask.state().contextMode}}),web=webDecision.web;
           const asked = web || zero ? null : reviewAsk;
           if (asked) { reviewAsk = null; await showReview(); }
           const images = (Array.isArray(message.images) ? message.images : []).filter(image => image
@@ -734,6 +737,8 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
       });
       const folderWatch = [vscode.window.onDidChangeActiveTextEditor(() => { void showFolder(); }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => { void showFolder(); })];
+      // A catalog the panel could not read may be read later elsewhere (LLM Providers, after signing in): show it then.
+      ask.onModelsLoaded = () => { if (modelsFailed) { modelsFailed = false; void refresh(); } };
       const clientSwitch = clients.onChange(() => { void refresh(); });
       const mcpUpdates = chatMcp ? chatMcp.onUpdates(() => { void refresh(); }) : { dispose() {} };
       view.onDidDispose(() => { void reviewSurface?.dispose(); reviewSurface=null; currentView = undefined; ready = false; messages.dispose(); changes.dispose(); folderWatch.forEach(watch => watch.dispose()); clientSwitch.dispose(); mcpUpdates.dispose(); });
@@ -905,7 +910,7 @@ body.no-providers #provider-select, body.no-providers #vercel-row-break, body.no
 /* Hide model controls while the catalog is pending or unavailable. Keep provider switching available. */
 body.models-loading #vercel-row-break, body.models-loading #subprovider-select, body.models-loading .model-picker, body.models-loading #effort-select { display:none !important; }
 body.no-choice #vercel-row-break, body.no-choice #subprovider-select, body.no-choice .model-picker, body.no-choice #effort-select { display:none !important; }
-body.no-providers #context-smart-bar, body.no-providers #system-context, body.no-providers #jev-mode, body.no-choice #context-smart-bar, body.no-choice #system-context, body.no-choice #jev-mode, body.no-choice.single-provider #provider-select, body.no-choice #model-status { display:none !important; }
+body.no-providers #context-smart-bar, body.no-providers #system-context, body.no-providers #jev-mode, body.no-choice #context-smart-bar, body.no-choice #system-context, body.no-choice #jev-mode, body.no-choice.single-provider #provider-select { display:none !important; }
 body.model-list-pending #vercel-row-break, body.model-list-pending #subprovider-select, body.model-list-pending .model-picker, body.model-list-pending #effort-select { display:none !important; }
 body[data-provider="vercel-api"] #subprovider-select, body[data-provider="opencode-api"] #subprovider-select, body[data-provider="openrouter-api"] #subprovider-select { flex:0 1 150px; max-width:45%; }
 body[data-provider="vercel-api"] .model-picker, body[data-provider="opencode-api"] .model-picker, body[data-provider="openrouter-api"] .model-picker { flex:1 1 170px; }
@@ -1935,12 +1940,14 @@ window.addEventListener('message', event => {
       document.body.classList.remove('no-choice');
       const status = document.getElementById('model-status');
       if (status) {
-        status.replaceChildren();
+        status.replaceChildren(); status.title = '';
         if (data.missing) status.textContent = data.missing + ' is no longer in the provider catalog. Choose another model.';
         else if (data.newCount) {
           const open = document.createElement('a'); open.href = '#'; open.textContent = 'Open LLM Providers';
           open.addEventListener('click', e => { e.preventDefault(); api.postMessage({ action: 'configModels' }); });
-          status.append(data.newCount + ' new model' + (data.newCount === 1 ? '' : 's') + ' in the catalog, switched off. ', open);
+          const names = data.newModels || [], rest = data.newCount - Math.min(names.length, 3);
+          status.title = names.join(', ');
+          status.append('New, switched off: ' + names.slice(0, 3).join(', ') + (rest > 0 ? ' and ' + rest + ' more' : '') + '. ', open);
         }
       }
       // The configured model selects its Vercel subprovider automatically; off models stay visible.

@@ -11,6 +11,9 @@ const BASE_TOOLS=new Set(["run_sap_select","read_sap_object","read_sap_method","
   "SAPRead","SAPSearch","SAPWrite","SAPActivate"]);
 const MAX_STAGE_CALLS=6;
 const MAX_STAGE_FAILURES=3;
+// A call refused for its arguments never reached SAP and says what to correct, so it has a budget of its own.
+const MAX_ARGUMENT_FAILURES=6;
+const argumentFailure=value=>/^\s*(?:Error: )?Invalid arguments for /i.test(typeof value==="string"?value:String(value?.message||""));
 function input(task, context, tools, options={}) {
   const fixed = new Set([...BASE_TOOLS, ...(options.requiredTools || [])]);
   const names = new Set();
@@ -79,7 +82,10 @@ async function select(vscode, task, context, tools, options={}) {
       const fixed=new Set([...BASE_TOOLS,...(options.requiredTools||[])]);
       const baseline=tools.filter(t=>fixed.has(t.name)).map(t=>restrict(t,permissions)).filter(Boolean);
       const specialized=permitted.filter(t=>!fixed.has(t.name)).sort((a,b)=>score(tools.find(t=>t.name===b.name))-score(tools.find(t=>t.name===a.name))).slice(0,options.decideMode?tools.length:baseline.length?1:2);
-      const selected=[...baseline,...specialized];
+      // Packages are created and moved in a transport request: whoever may do that can look one up.
+      const requests=options.decideMode && specialized.some(t=>t.name==="SAPManage") && !specialized.some(t=>t.name==="SAPTransport") && tools.find(t=>t.name==="SAPTransport");
+      const companion=requests && restrict(requests,permissions);
+      const selected=[...baseline,...specialized,...(companion?[companion]:[])];
       const deferred=permitted.filter(tool=>!selected.some(s=>s.name===tool.name)).map(tool=>tool.name);
       const retained_uncertain=requested.filter(tool=>result.answers["tool_"+tools.indexOf(tool)]?.choice==="exclude").map(tool=>tool.name);
       const blocked=requested.filter(tool=>!permitted.some(s=>s.name===tool.name)).map(tool=>tool.name);
@@ -174,7 +180,7 @@ function scopeTool(tool,operation) {
 function createSession({vscode,task,context,tools,schemas,options={},onSelection=()=>{},choose=select}) {
  let selected=new Map(),permissions=options.permissions||null,stage=0,transition=false,active=0,revision=0,lastBoundary="";
  const evidence=[],cache=new Map(),pendingReads=new Map();let cacheEpoch=0;
- let operation=null,calls=0,failures=0,stageGuard=null;
+ let operation=null,calls=0,failures=0,argumentFailures=0,stageGuard=null;
  const stageEvents=[],stageEvidence=[];let planStageId=null,callLimit=MAX_STAGE_CALLS;
  const stopStage=reason=>{
    if(stageGuard)return;
@@ -182,6 +188,7 @@ function createSession({vscode,task,context,tools,schemas,options={},onSelection
    options.onEvent?.({kind:"stage_guard",stage,reason,calls});
    options.onLimit?.(reason);
  };
+ const failedArguments=()=>{if(++argumentFailures>=MAX_ARGUMENT_FAILURES)stopStage("Six calls with invalid arguments in this stage; stop guessing and report blocked.");};
  const check=()=>{if(options.signal?.aborted)throw new Error("Orchestrator tool selection stopped.");};
  const clip=(value,n)=>{const s=typeof value==="string"?value:(JSON.stringify(value) ?? String(value));return s.length>n?s.slice(0,n)+" [truncated]":s;};
  async function step(subtask,summary="",initial=false,boundarySpec=null) {
@@ -203,7 +210,7 @@ function createSession({vscode,task,context,tools,schemas,options={},onSelection
      const allowed=expose(boundarySpec?.direct?candidates:[...candidates.filter(t=>mandatory.has(t.name)),...candidates.filter(t=>!mandatory.has(t.name)).slice(0,MAX_STAGE_TOOLS)],tools);
      const sameStage=options.managed && boundarySpec?.id!=null && boundarySpec.id===planStageId;
      permissions=fixed;stage=next;operation=boundarySpec?.operation||null;
-     if(!sameStage){calls=0;failures=0;stageGuard=null;stageEvents.length=0;stageEvidence.length=0;}
+     if(!sameStage){calls=0;failures=0;argumentFailures=0;stageGuard=null;stageEvents.length=0;stageEvidence.length=0;}
      callLimit=boundarySpec?.direct?Infinity:MAX_STAGE_CALLS;planStageId=boundarySpec?.id??null;lastBoundary=boundary;selected=new Map(allowed.map(tool=>[tool.name,tool]));
      schemas.splice(0,schemas.length,...allowed,...(options.managed?[]:CONTROLS));
      const outcome={...result,tools:allowed,stage,subtask,permissions};
@@ -246,11 +253,12 @@ function createSession({vscode,task,context,tools,schemas,options={},onSelection
    try {
      const result=await invoke(name,args);
      const failed=failedResult(result);
-     if(failed){failures++;if(failures>=MAX_STAGE_FAILURES)stopStage("Three tool failures in this stage; report blocked instead of guessing more schemas, fields or identities.");}
-     else {failures=0;if(readOnly && epoch===cacheEpoch)cache.set(key,{result,stage,name,args});}
+     if(failed && argumentFailure(result))failedArguments();
+     else if(failed){failures++;if(failures>=MAX_STAGE_FAILURES)stopStage("Three tool failures in this stage; report blocked instead of guessing more schemas, fields or identities.");}
+     else {failures=0;argumentFailures=0;if(readOnly && epoch===cacheEpoch)cache.set(key,{result,stage,name,args});}
      const entry={tool:name,arguments:clip(args,600),result:clip(result,5000),failed,truncated:(JSON.stringify(result)||"").length>5000};
      evidence.push(entry);stageEvidence.push(entry);return result;
-   } catch(error) {failures++;if(failures>=MAX_STAGE_FAILURES)stopStage("Three tool failures in this stage; stop guessing and report blocked.");const entry={tool:name,arguments:clip(args,600),error:String(error.message).slice(0,1200)};evidence.push(entry);stageEvidence.push(entry);throw error;}
+   } catch(error) {if(argumentFailure(error))failedArguments();else if(++failures>=MAX_STAGE_FAILURES)stopStage("Three tool failures in this stage; stop guessing and report blocked.");const entry={tool:name,arguments:clip(args,600),error:String(error.message).slice(0,1200)};evidence.push(entry);stageEvidence.push(entry);throw error;}
    finally {if(!readOnly){cacheEpoch++;cache.clear();}active--;revision++;while(evidence.length>8)evidence.shift();}
    };
    const promise=invokeOnce();

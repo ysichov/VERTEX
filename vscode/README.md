@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.134**
+**Version: 0.9.135**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -719,7 +719,7 @@ The **MCP** list in the VERTEX panel, beside the SAP system and client, picks
 where the VERTEX chat's SAP tools come from:
 
 - **VERTEX** (default) - VERTEX's own tools.
-- **ARC-1** - the [ARC-1](https://github.com/arc-mcp/arc-1) SAP ADT MCP server.
+- **ARC-1** - the [ARC-1](https://github.com/arc-mcp/arc-1) SAP ADT MCP server. Name the package when you ask for new objects; without one the chat asks before using `$TMP`.
 - **mcp-abap-adt** - fr0ster's [mcp-abap-adt](https://github.com/fr0ster/mcp-abap-adt) server.
 - **vibing-steampunk** - oisee's [vibing-steampunk](https://github.com/oisee/vibing-steampunk) (`vsp`),
   started in its hyperfocused mode: one `SAP` tool instead of many.

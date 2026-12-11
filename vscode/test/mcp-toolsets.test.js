@@ -116,6 +116,20 @@ test("the orchestrator catalogs only VERTEX and ARC-1 and never enables other to
  } finally {fake.server.close();}
 });
 
+test("SAPManage tells the model not to create a Z package in component LOCAL", async () => {
+  const fake = await fakeServer([{ name: "SAPManage", description: "Manage.", inputSchema: { type: "object", properties: { action: { type: "string" }, softwareComponent: { type: "string" } } } }]);
+  try {
+    const settings = { "vertex.chat.mcpServer": "VERTEX Orchestrator", "vertex.chat.mcpServers": [{ name: "ARC-1", url: "http://127.0.0.1:${adtMcpPort}/mcp", headers: { Authorization: "Bearer ${adtMcpToken}" } }], "adt.mcpServer.port": fake.port, "adt.mcpServer.token": "t0k" };
+    const vscode = { workspace: { getConfiguration: section => ({ get: (key, fallback) => settings[section + "." + key] ?? fallback }) } };
+    const mcp = require("../mcp-external").create({ vscode, active: () => ({ error: "not used" }), password: async () => "", storage: null });
+    const tools = await mcp.wrap({ schemas: [], instructions: "", execute: async () => "" }).orchestratorTools();
+    const manage = tools.find(tool => tool.name === "SAPManage");
+    assert.match(manage.description, /^Manage\. Before create_package .*always pass softwareComponent.*TDEVC.*ask the user/);
+    assert.ok(tools.filter(tool => tool !== manage).every(tool => !/create_package/.test(tool.description || "")));
+    mcp.stop();
+  } finally { fake.server.close(); }
+});
+
 test("Update is offered for a newer npm version and installs nothing until asked", async () => {
   const settings = {
     "vertex.chat.mcpServer": "VERTEX", "vertex.chat.abapAdtAccess": "read-only",
@@ -203,4 +217,27 @@ test("started servers stay up together: switching away and back, or enabling a t
     assert.equal(await mcp.prepare(), first, "the same running copy serves the chosen server and the toolset");
     mcp.stop();
   } finally { fake.server.close(); }
+});
+
+test("calls to an external SAP server are corrected or refused before they are made", async () => {
+  const { checkedArgs } = require("../mcp-external");
+  const asked = [], context = { system: "E19", parentOf: async id => { asked.push(id); return id === "E19K907884" ? "E19K907883" : ""; }, conversation: { user: "create a report", answer: "" } };
+  const tool = name => ({ name, inputSchema: { properties: { action: {} } } });
+  const check = (name, args, more = {}) => checkedArgs(tool(name), args, { ...context, ...more });
+  assert.deepEqual((await check("SAPRead", { type: "DEVC", system: "e19" })).args, { type: "DEVC" });
+  await assert.rejects(check("SAPRead", { system: "QAS" }), /^Error: Invalid arguments for SAPRead: .*E19, not QAS/);
+  assert.deepEqual((await checkedArgs({ name: "X", inputSchema: { properties: { system: {} } } }, { system: "QAS" }, context)).args, { system: "QAS" });
+  const moved = await check("SAPManage", { action: "change_package", transport: "E19K907884" });
+  assert.equal(moved.args.transport, "E19K907883"); assert.match(moved.note, /E19K907884 is a task/);
+  assert.equal((await check("SAPTransport", { action: "get", id: "E19K907884" })).args.id, "E19K907883");
+  assert.equal((await check("SAPTransport", { action: "release", id: "E19K907884" })).args.id, "E19K907884");
+  asked.length = 0; await check("SAPManage", { action: "change_package", transport: "x' OR '1'='1" }); assert.deepEqual(asked, []);
+  for (const softwareComponent of [undefined, "LOCAL"]) await assert.rejects(check("SAPManage", { action: "create_package", name: "Z_A", softwareComponent }), /LOCAL/);
+  await check("SAPManage", { action: "create_package", name: "Z_A", softwareComponent: "HOME" });
+  await check("SAPManage", { action: "create_package", name: "$Z_A" });
+  for (const args of [{ action: "create" }, { action: "batch_create", package: "$TMP", objects: [{ type: "PROG" }] }]) await assert.rejects(check("SAPWrite", args), /naming \$TMP/);
+  await check("SAPWrite", { action: "create", package: "Z_A" });
+  await check("SAPWrite", { action: "update", package: "$TMP" });
+  await check("SAPWrite", { action: "create", package: "$TMP" }, { conversation: { user: "да", answer: "Создать в $TMP?" } });
+  await check("SAPWrite", { action: "create", package: "$TMP" }, { conversation: { user: "создай в тмп", answer: "" } });
 });

@@ -1082,8 +1082,9 @@ test("a bare object name is searched and opened without a model", async (t) => {
   const explicit = await ask("Open Z_CALC please", { state: { workspace: { type: "CLAS", name: "Z_OTHER" } } });
   assert.equal(explicit.direct, true);
   assert.deepEqual(calls[3], ["open_sap_object", { object_type: "PROG", object_name: "Z_CALC" }]);
-  assert.match((await ask("ZNOTHING")).answer, /No program, class, function module or package named \*\*ZNOTHING\*\*/);
   assert.equal(asked.mock.callCount(), 0);
+  // A name the system does not know may be a reply in the conversation: it goes to the model.
+  await assert.rejects(ask("E19K907883"), /no (model|server) expected/);
 });
 
 test("a search answered without a model is logged as the tool call it made", async (t) => {

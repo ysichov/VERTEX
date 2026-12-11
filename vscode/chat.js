@@ -390,6 +390,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         if(persistent&&memory?.update)await memory.update(cacheKey,models);
         invalidCatalogs.delete(id);
         await modelConfig.adopt(vscode, id, models);
+        ask.onModelsLoaded?.(id);
         return models.map(item=>compatible.PROVIDERS[id]?require("./tool-support").model(id,apiKey,item):item);
       })();
       loadingModels.set(cacheKey,load);
@@ -546,7 +547,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         return mode==="both" ? { mode:"both", folder:workDir, system, client }
           : workDir ? { mode: "folder", folder: workDir } : { mode: "sap", system, client };
       };
-      // A bare object name is answered from SAP without a model, so asking Jev about a web search would only cost
+      // A bare object name is normally answered from SAP without a model, so asking Jev about a web search would only cost
       // tokens. A plain word is not certain: it reaches the model when the system knows nothing by that name.
       const sapConfigured = vscode.workspace.getConfiguration("vertex").get("systems", null);
       const namedObject = directSearch.objectRequest(prompt);
@@ -694,7 +695,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         text = await directSearch.answer(request.query, {
           search: async args => { const value=await codeTools.execute("search_sap_objects",args);taskEvidence.record("search_sap_objects",args,value);directCalls.push({name:"search_sap_objects",args,result:value});return value; },
           open: async args => { const value=await codeTools.execute("open_sap_object",args);taskEvidence.record("open_sap_object",args,value);directCalls.push({name:"open_sap_object",args,result:value});return value; },
-          choices: found => { choices = found; }, word: request.word === true
+          choices: found => { choices = found; }
         });
         if (superseded()) return replaced();
       }
@@ -1355,6 +1356,10 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       let plannerInfo = null;
       // The selected SAP toolset must not gate the local Code Agent. Folder tools
       // enforce their own review/command approval, including builds in the real project.
+      if (hasSap) {
+        const said = role => conversation.filter(message => message.role === role).map(message => String(message.content || ""));
+        codeTools.setConversation?.({ user: [...said("user").slice(-6), prompt].join("\n"), answer: said("assistant").at(-1) || "" });
+      }
       if (hasSap && typeof codeTools.orchestrator === "function" && codeTools.orchestrator()) {
         if(modelCapabilities?.tools===false)throw new Error("Select a tool-capable executor for VERTEX Orchestrator.");
         // Refuse before starting ARC-1: a missing decision model must not cost an MCP server start.

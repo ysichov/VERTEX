@@ -1,6 +1,30 @@
+## VSIX 0.9.135
+
+The VS Code extension version is 0.9.135. The VSIX is built after the version changes are approved.
+
 ## VSIX 0.9.134
 
 The VS Code extension version is 0.9.134. The VSIX is built after the version changes are approved.
+
+## Safer SAP work through ARC-1
+
+Before the chat creates objects in `$TMP` through ARC-1 it now has to ask, unless you named the local package yourself. A transport task's number is replaced by its request. A Z or Y package is no longer sent with software component `LOCAL`. A parameter ARC-1 does not know no longer stops the work after three tries, and a search for SAP transports, packages or Z objects in a SAP chat does not go to the internet unless you say so.
+
+## New models are named
+
+The chat's note about models new in the provider's catalog now names them: the first three in the text, all of them in its tooltip.
+
+## Why the chat has no model list
+
+When the provider's models cannot be listed, the chat panel now says why instead of only hiding the list. The list comes back by itself once the models are read in LLM Providers.
+
+## Short replies stay in the conversation
+
+A name SAP does not know, such as a transport request number, now goes to the model instead of ending in "No program, class, function module or package named …". A short reply that repeats a name from the current topic, such as "E19K907883 запрос", continues that topic instead of starting a new one without its history.
+
+## Creating Z packages through ARC-1
+
+When the chat creates a Z or Y package through ARC-1, the model is now told to take the software component and transport layer from the existing packages of the system, and to ask when they are not clear, instead of sending `LOCAL`, which SAP refuses with TR/462.
 
 ## A simpler Smart Debugger panel
 

@@ -232,6 +232,49 @@ async function latestOnNpm(name) {
   return body.version;
 }
 
+const PACKAGE_RULE = " Before create_package for a package whose name starts with Z, Y or a /namespace/, always pass softwareComponent: the default LOCAL is refused by SAP (TR/462)."
+  + " Unless the user named them, find the software component (DLVUNIT) and transport layer (PDEVCLASS) of the parent package or of similar customer packages in TDEVC with an available read-only tool."
+  + " If the packages disagree, none is found or nothing can read them, ask the user; also ask for a transport request when one is needed. Never rename the package to a $ name to get around this. Packages starting with $ keep LOCAL.";
+
+// Refused before SAP is reached; the wording is the one MCP servers use, so the orchestrator counts it as such.
+const refuse = (name, why) => { throw new Error("Invalid arguments for " + name + ": " + why); };
+const isRequest = id => /^[A-Z0-9]{3}K\d{6,}$/i.test(String(id || ""));
+/* What the model gets wrong in a call to an external server, put right or refused before the call.
+   system: the active system's name; parentOf(id) answers the request a transport task belongs to, or "";
+   conversation: { user, answer }, what the user wrote lately and the last answer. Returns { args, note }. */
+async function checkedArgs(tool, args, { system, parentOf, conversation }) {
+  const name = tool.name, properties = tool.inputSchema?.properties;
+  let out = { ...(args || {}) }, note = "";
+  // VERTEX's own tools take system, a server works on the one it was started for.
+  if (typeof out.system === "string" && properties && !properties.system && system) {
+    if (out.system.trim().toUpperCase() !== system.toUpperCase())
+      refuse(name, "it works only on the active system " + system + ", not " + out.system + ". Ask the user to switch the system.");
+    delete out.system;
+  }
+  if (name === "SAPManage" && out.action === "create_package" && /^[ZY/]/i.test(String(out.name || "").trim())
+      && /^(LOCAL)?$/i.test(String(out.softwareComponent || "").trim()))
+    refuse(name, "SAP refuses software component LOCAL for " + out.name + ". Pass softwareComponent and, when transported, transportLayer, read from TDEVC for similar packages, or ask the user.");
+  if (name === "SAPWrite" && /^(batch_)?create$/.test(out.action || "")) {
+    const objects = Array.isArray(out.objects) && out.objects.length ? out.objects : [out];
+    // A function module takes its group's package.
+    const local = objects.some(o => o?.type !== "FUNC" && /^(\$TMP)?$/i.test(String(o?.package || out.package || "").trim()));
+    const word = /\bTMP\b|тмп|\blocal (?:package|object)|локальн\S* (?:пакет|объект)/i;
+    if (local && conversation && !word.test(conversation.user) && !word.test(conversation.answer))
+      refuse(name, "the user has not agreed to the local package $TMP. Do not retry: ask whether to create the objects in $TMP or in which other package, naming $TMP in the question.");
+  }
+  // SAP wants the request where a model often has the task's number.
+  const resolve = async id => {
+    const parent = isRequest(id) ? await parentOf(String(id).toUpperCase()) : "";
+    if (parent) note = "VERTEX used request " + parent + ": " + id + " is a task in it.";
+    return parent || id;
+  };
+  if (["SAPManage", "SAPWrite"].includes(name)) {
+    if (out.transport) out.transport = await resolve(out.transport);
+    if (Array.isArray(out.objects)) out.objects = await Promise.all(out.objects.map(async o => o?.transport ? { ...o, transport: await resolve(o.transport) } : o));
+  } else if (name === "SAPTransport" && out.action === "get" && out.id) out.id = await resolve(out.id);
+  return { args: out, note };
+}
+
 /* catalog keeps, per server, the version and tool list read the last time it started: { get(), update(value) }.
    fetchLatest(name) answers the newest version npm has of a package. */
 function create({ vscode, active, password, storage, catalog = null, access = null, fetchLatest = latestOnNpm }) {
@@ -463,13 +506,35 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       if (tool?.name === "SAPRead" && !["TABLE_QUERY","TABLE_CONTENTS"].includes(args?.type)) return args;
       const field = rowField(tool); return field && args?.[field] == null ? { ...args, [field]: defaultRows(tool) } : args;
     };
-    const asSchema = t => {
+    const asSchema = original => {
+      // ARC-1 sends software component LOCAL when none is given, and SAP refuses it for a Z or Y package (TR/462).
+      const t = original.name === "SAPManage" && original.inputSchema?.properties?.softwareComponent
+        ? { ...original, description: (original.description || "") + PACKAGE_RULE } : original;
       const field = rowField(t), schema = t.inputSchema || { type: "object", properties: {} };
       if (!field) return t;
       return { name: t.name, description: (t.description || "") + (field ? " Query results sent to the LLM contain at most " + rowLimit() + " rows. Report found, fetched and sent counts separately. Prefer narrow WHERE clauses, necessary columns and server-side aggregates." : ""),
         inputSchema: field && schema.properties?.[field] ? { ...schema, properties: { ...schema.properties, [field]: { ...schema.properties[field], default: defaultRows(t), description: "Rows to fetch; default " + defaultRows(t) + ". Prefer this limit or less. Larger fetches still send at most " + rowLimit() + " rows to the LLM; narrow the query instead when possible." } } } : schema,
         ...(t.annotations ? { annotations: t.annotations } : {}) };
     };
+    let conversation = null;
+    const parentOf = async id => {
+      if (!own.schemas.some(tool => tool.name === "run_sap_select")) return "";
+      try {
+        const found = await own.execute("run_sap_select", { sql: "SELECT trkorr, strkorr FROM e070 WHERE trkorr = '" + id + "'", max_rows: 1 });
+        const parent = (typeof found === "string" ? JSON.parse(found) : found)?.rows?.[0]?.STRKORR;
+        return isRequest(parent) ? parent : "";
+      } catch (_) { return ""; }   // not readable: SAP decides
+    };
+    async function callExternal(run, name, given) {
+      const tool = run.tools.find(t => t.name === name);
+      const chosen = active();
+      const { args, note } = await checkedArgs(tool, given, { system: chosen?.error ? "" : String(chosen?.system?.name || ""), parentOf, conversation });
+      const result = await run.client.call(name, queryArgs(tool, args));
+      const text = (result?.content || []).map(c => c.type === "text" ? c.text : JSON.stringify(c)).join("\n");
+      if (result?.isError) throw new Error((text || name + " failed.") + (note ? "\n" + note : ""));
+      const answer = llmQueryResult(text, rowLimit());
+      return note && typeof answer === "string" ? answer + "\n" + note : answer;
+    }
     const wrapped = Object.create(own);
     let orchestratorRun = null;
     defineOrchestratorTools();
@@ -518,6 +583,8 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     // Defined, not assigned: VERTEX's own set may hold these as read-only properties, which assignment would refuse.
     const define = (key, value) => Object.defineProperty(wrapped, key, { value, enumerable: true });
     define("prepare", prepare);
+    // What the request says and what it answers, for the checks of a call that need the user's word.
+    define("setConversation", value => { conversation = value; });
     define("orchestrator", () => selected() === ORCHESTRATOR);
     const fromToolset = name => enabledTools().find(e => e.tool.name === name);
     define("external", name => { if(selected() === ORCHESTRATOR) return !!orchestratorRun?.tools.some(t=>t.name===name); const ext = current(); return !!(ext && ext.tools.some(t => t.name === name)) || !!fromToolset(name); });
@@ -530,21 +597,14 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
         if (name === "enable_toolset") throw new Error("Toolset enabling is unavailable in Jev orchestration.");
         if (own.schemas.some(tool=>tool.name===name)) return llmQueryResult(await own.execute(name,queryArgs(own.schemas.find(tool=>tool.name===name),args)),rowLimit());
         if (!orchestratorRun?.client.alive() || !orchestratorRun.tools.some(tool=>tool.name===name)) throw new Error("Tool is unavailable in VERTEX Orchestrator: " + name);
-        const result=await orchestratorRun.client.call(name,queryArgs(orchestratorRun.tools.find(tool=>tool.name===name),args));
-        const text=(result?.content || []).map(c=>c.type === "text" ? c.text : JSON.stringify(c)).join("\n");
-        if(result?.isError)throw new Error(text || name + " failed.");
-        return llmQueryResult(text,rowLimit());
+        return callExternal(orchestratorRun, name, args);
       }
       if (name === "enable_toolset") return enableToolset(String(args && args.toolset || ""));
       const ext = current();
       const mine = !!(ext && ext.tools.some(t => t.name === name));
       const extra = !mine && fromToolset(name);
       if (!mine && !extra) return llmQueryResult(await own.execute(name, queryArgs(own.schemas.find(tool=>tool.name===name),args)),rowLimit());
-      const source = mine ? ext : extra.run;
-      const result = await source.client.call(name, queryArgs(source.tools.find(tool=>tool.name===name),args));
-      const text = (result && result.content || []).map(c => c.type === "text" ? c.text : JSON.stringify(c)).join("\n");
-      if (result && result.isError) throw new Error(text || name + " failed.");
-      return llmQueryResult(text,rowLimit());
+      return callExternal(mine ? ext : extra.run, name, args);
     });
     return wrapped;
   }
@@ -640,4 +700,4 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     select: name => config().update("mcpServer", name, vscode.ConfigurationTarget.Global) };
 }
 
-module.exports = { create, startClient, startHttpClient, VERTEX, ORCHESTRATOR, ACCESS, ABAP_ADT_ACCESS, fill, npmSpec, llmQueryResult };
+module.exports = { checkedArgs, create, startClient, startHttpClient, VERTEX, ORCHESTRATOR, ACCESS, ABAP_ADT_ACCESS, fill, npmSpec, llmQueryResult };

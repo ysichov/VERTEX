@@ -39,14 +39,14 @@ test("a client added in the table goes after the default and the clients already
   assert.deepEqual(clientList({ client: "600", clients: ["600", 610] }), ["600", "610"]);
 });
 
-test("a single word is looked up in the system, and only an unknown one goes to the model", async () => {
+test("a name is looked up in the system, and an unknown one goes to the model", async () => {
   const direct = require("../direct-search");
   assert.deepEqual(direct.objectRequest("SCARR"), { query: "SCARR", openEditor: false, word: true });
   assert.equal(direct.objectRequest("two words"), null);
   const opened = [];
-  const found = await direct.answer("SCARR", { word: true, search: async () => ({ objects: [{ object_name: "SCARR", object_type: "TABL" }] }), open: async o => opened.push(o) });
+  const found = await direct.answer("SCARR", { search: async () => ({ objects: [{ object_name: "SCARR", object_type: "TABL" }] }), open: async o => opened.push(o) });
   assert.match(found, /SCARR/);
   assert.equal(opened.length, 1);
-  assert.equal(await direct.answer("hello", { word: true, search: async () => ({ objects: [] }), open: async () => {} }), null);
-  assert.match(await direct.answer("Z_NONE", { search: async () => ({ objects: [] }), open: async () => {} }), /No program/);
+  assert.equal(await direct.answer("hello", { search: async () => ({ objects: [] }), open: async () => {} }), null);
+  assert.equal(await direct.answer("E19K907883", { search: async () => ({ objects: [] }), open: async () => {} }), null);
 });

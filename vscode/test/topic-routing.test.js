@@ -367,3 +367,16 @@ test('doubtful unrelated topics are dropped when probabilities favour unrelated 
  r=await routing.route({},'а это?',hist,scope);
  assert.deepEqual(r.keptIndices,[0,1,2,3]);
 });
+test('a short reply naming something from the current topic continues it',async t=>{
+ const sap=JSON.stringify(['sap','','E19','100','']),topic={id:'topic_0001',label:'Создай пакет',scope:sap};
+ const history=[{role:'user',content:'Создай пакет Z_ADNOC_DEMO',topic},{role:'assistant',content:'E19K908699, E19K907883\n'+'x'.repeat(900)+'\nКакой запрос использовать?',topic}];
+ t.mock.method(require('../review-jev'),'connection',async()=>({provider:'typesafe-api',key:'k',model:'m'}));
+ t.mock.method(require('../ai-accounting'),'begin',()=>({decision(){},callbacks:{},finish(){},fail(){}}));
+ let state;t.mock.method(require('../jev'),'evaluate',async(_p,_k,_m,_s,questions)=>{state=questions;return {model:'m',usage:{},answers:{compare_topic_0001:{choice:'unrelated',confidence:0.67,probabilities:{same:0.16,dependency:0.06,unrelated:0.78}}}};});
+ const kept=await routing.route({},'E19K907883 запрос',history,sap);
+ assert.equal(kept.topic.id,'topic_0001');assert.equal(kept.history.length,2);assert.equal(kept.report.continuedBy,'named object');
+ assert.match(JSON.stringify(state),/Какой запрос использовать\?/);
+ for(const other of ['E19K999999 запрос','другой вопрос','проверь теперь в отдельной новой задаче запрос E19K907883 пожалуйста']){
+  assert.equal((await routing.route({},other,history,sap)).topic.id,'topic_0002',other);
+ }
+});

@@ -1,3 +1,27 @@
+## Prepare VSIX 0.9.135
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
+## Checks before an external SAP call
+
+`mcp-external.checkedArgs` runs before every call to an external server: it drops `system` when it names the active system and the tool's schema has no such field (another system is refused), refuses `create_package` with `LOCAL` for Z, Y or namespace names, refuses `SAPWrite` create in `$TMP` unless the last six user messages or the last answer mention it, and replaces a transport task by its request (E070-STRKORR through `run_sap_select`; unreadable means unchanged; never for release). Refusals start with "Invalid arguments for", which the orchestrator counts in a budget of six of its own, so two parallel rounds with a wrong field no longer stop a stage. `web-intent.sapOnly` answers no without Jev for SAP names, or transports and packages in a SAP-only chat, unless the web is named. SAPTransport is selected together with SAPManage in direct mode. Not tried on a live system.
+
+## Names of new models in the chat
+
+`model-config.news` returns `newModels` (labels) beside `newCount`; the panel shows up to three and puts the full list in the status title.
+
+## Chat panel after a failed model list
+
+With CodeMie selected the panel showed no model controls while LLM Providers had read the same catalog. `body.no-choice` hid `#model-status` too, so the error was invisible, and nothing asked again until a setting changed. The status is now shown, and `fullModels` reports a successful load through `ask.onModelsLoaded`, which refreshes the panel once after a failure. The flag is cleared before the refresh so that a local server with no loaded model cannot loop. The original error was not captured, and the state was inferred from the screenshot.
+
+## Short replies misrouted in the chat
+
+After an answer ending in "which request?", the reply E19K907883 was taken by the direct object search, and "E19K907883 запрос" was judged unrelated by Jev (78%), so the model got no history. `direct-search.answer` now returns null for any name without matches, and the chat goes on to the model. `topic-routing.route` overrides "unrelated" for the current topic when a message of at most six words repeats an identifier from it and no other topic was chosen; the report carries `continuedBy`. Catalogued answers are clipped in the middle rather than at the end, so the closing question reaches Jev. A reply naming an object that exists in SAP is still opened directly.
+
+## Software component of packages created through ARC-1
+
+ARC-1 (1.10.1 and 1.11.0) sends software component `LOCAL` when `create_package` gets none; SAP refused it for Z_ADNOC_DEMO with TR/462. `asSchema` in `vscode/mcp-external.js` now appends a rule to the description of `SAPManage`, so it reaches both a directly chosen ARC-1 and the orchestrator, only when that tool is offered. It is guidance to the model, not a check in the host: the tool call itself is unchanged. Not tried on a live system.
+
 ## Eclipse dependency version ranges
 
 Installing local build 0.9.134 into a working Eclipse 2026-09 ADT on the day Eclipse 2026-12 appeared under `releases/latest` upgraded about 46 unrelated platform and Orbit units (ASM 9.11.1 beside 9.10.1, jsvg 2.2.0, EMF, Jetty, Batik) through "Contact all update sites"; SPI Fly then failed a uses constraint and the workbench did not start. The profile was restored from its 2026-11-05 snapshot. The plugin and feature metadata had declared every dependency as `0.0.0`. `MANIFEST.MF` and `feature.xml` now bound each dependency to its current major version (ADT `[3.0.0,4.0.0)`), and `eclipse/package.ps1` writes those ranges into `content.xml` and builds the feature jar from the project `feature.xml` instead of copying PDE's template. The ranges block major-version jumps only; minor upgrades of libraries VERTEX does not depend on are p2 planner behaviour and were not reproduced in a separate Eclipse.

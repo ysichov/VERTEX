@@ -182,7 +182,7 @@ async function adoptOne(vscode, id, list) {
 function news(vscode, id, list, chosen) {
   if (id === "claude" || compatible.isLocal(id)) return { newCount: 0, missing: "" };
   const all = rows(list, read(vscode, id), id);
-  return { newCount: all.filter(m => m.isNew).length,
+  return { newCount: all.filter(m => m.isNew).length, newModels: all.filter(m => m.isNew).map(m => m.label || m.id),
            missing: chosen && all.some(m => m.missing && m.id === chosen) ? chosen : "" };
 }
 /* A successful check must not leave the old failure behind. The stored mark hides the model
