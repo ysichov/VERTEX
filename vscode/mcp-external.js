@@ -313,9 +313,14 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     const defaults = settings.inspect?.("mcpServers")?.defaultValue || [];
     return list.concat(defaults.filter(s => guiMode(s.name) && !list.some(entry => entry.name === s.name)));
   };
-  const selected = () => String(config().get("mcpServer", VERTEX) || VERTEX);
+  const guiOnly = () => {
+    if (!servers().some(server => guiMode(server.name))) return false;
+    try { const chosen = active(); return !chosen || !!chosen.error || !chosen.system; }
+    catch (_) { return true; }
+  };
+  const selected = () => guiOnly() ? "MCP GUI" : String(config().get("mcpServer", VERTEX) || VERTEX);
   // What the VERTEX panel offers, in its order: VERTEX first, the orchestrator last.
-  const choices = () => [VERTEX, ...servers().map(s => s.name), ORCHESTRATOR];
+  const choices = () => guiOnly() ? ["MCP GUI"] : [VERTEX, ...servers().map(s => s.name), ORCHESTRATOR];
 
   /* Versions the user updated to (vertex.chat.mcpVersions, package -> version) replace the ones a server's
      command line names. */

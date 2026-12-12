@@ -3,6 +3,25 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 
+test("without an ADT system the picker offers only MCP GUI and restores the saved choice when ADT returns", async () => {
+  const entries = [{ name: "ARC-1", command: "arc1" }, { name: "MCP GUI", command: "sap-gui-mcp.exe" }, { name: "SAP ADT", url: "http://localhost/mcp" }];
+  const settings = { mcpServers: entries, mcpServer: "ARC-1" };
+  let chosen = { error: "No SAP systems configured" };
+  const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
+  const manager = require("../mcp-external").create({ vscode, active: () => chosen, password: async () => "", storage: null });
+  try {
+    assert.deepEqual(manager.choices(), ["MCP GUI"]);
+    assert.equal(manager.selected(), "MCP GUI");
+    assert.equal(manager.wrap({ schemas: [], execute() {} }).localGui(), true);
+    assert.equal(settings.mcpServer, "ARC-1");
+    chosen = { system: { name: "ALC", client: "100" } };
+    assert.deepEqual(manager.choices(), ["VERTEX", "ARC-1", "MCP GUI", "SAP ADT", "VERTEX Orchestrator"]);
+    assert.equal(manager.selected(), "ARC-1");
+    chosen = { error: "No SAP systems configured" };
+    assert.deepEqual(manager.choices(), ["MCP GUI"]);
+  } finally { manager.stop(); }
+});
+
 test('LLM query rows default to 100, preserve fetched totals and follow configured limits',async()=>{
  const settings={},vscode={workspace:{getConfiguration:()=>({get:(key,fallback)=>settings[key]??fallback})}};
  const manager=require('../mcp-external').create({vscode,active:()=>({error:'unused'}),password:async()=>'',storage:null});

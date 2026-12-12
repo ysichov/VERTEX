@@ -1,3 +1,7 @@
+## MCP picker without ADT connections
+
+When no VERTEX ADT system is available, the chat MCP picker shows only MCP GUI and uses it for SAP GUI requests. Adding an ADT system restores the full list and the saved server choice.
+
 ## The assistant in Eclipse finds all its files
 
 In Eclipse, an answer failed with *Cannot find module ./context-protection* when the assistant read from SAP or when the chat was logged. The plugin now carries every file the assistant needs. The fix takes effect with the next build of the Eclipse plugin.

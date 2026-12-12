@@ -1,3 +1,7 @@
+## Hide other chat MCP choices without an ADT system
+
+When the active system is unavailable and an MCP GUI entry exists, `mcp-external.js` exposes only MCP GUI through `choices()` and `selected()`. The configured preference is retained, so reconnecting an ADT system restores it. Source retrieval and replay are unchanged. A regression checks the empty-system picker, effective GUI mode, preserved preference and restoration. Focused MCP toolset suite: 14 tests, 9 pass, the same 5 failing names as the 13-test baseline; no new failures. No build or live GUI test performed.
+
 ## Sidebar styles and browser script separated from markup
 
 The sidebar renderer now composes `sidebar-style.js` (theme CSS) and `sidebar-script.js` (chat and shared conversation-history scripts). This follows the existing `jev-panel.js` template-generation pattern and reuses task visuals, review controls, prompt bar and model helpers. Styles and scripts remain nonce-protected inline content at runtime, so resource access and CSP behavior do not change. Both modules are required by the VSIX verifier.
