@@ -1,6 +1,10 @@
+## VSIX 0.9.136
+
+The VS Code extension version is 0.9.136. The VSIX is built after the version changes are approved.
+
 ## Choose the name of the debugger script for MCP GUI
 
-If the Smart Debugger script is saved in your SAP system under a name other than `Z_SMART_DEBUGGER_MCP`, set that name in `vertex.chat.sapGuiMcpScript`. It needs a `sap-gui-mcp.exe` built from the current SAP-GUI-MCP.
+If the Smart Debugger script is saved in your SAP system under a name other than `Z_SMART_DEBUGGER_MCP`, set that name in `vertex.chat.sapGuiMcpScript`. It needs the current [`sap-gui-mcp.exe`](https://github.com/ysichov/SAP-GUI-MCP/raw/main/sap-gui-mcp.exe) from SAP-GUI-MCP.
 
 ## One SAP GUI mode in the chat
 

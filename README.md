@@ -5,7 +5,7 @@
 **[VS Code — the Marketplace](https://marketplace.visualstudio.com/items?itemName=YuriiSychov.vertex-abap)**
 · **[Eclipse ADT — the update site](https://ysichov.github.io/VERTEX/)**
 
-Current VS Code extension: **0.9.135**.
+Current VS Code extension: **0.9.136**.
 
 For VS Code, the recommended companion is
 [ABAP Syntax Highlighting by Lars Hvam](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap)
@@ -27,6 +27,8 @@ VERTEX can work as an AI coding agent for an ordinary local Git repository: Pyth
 - Use Claude Code, Codex / ChatGPT subscription, EPAM CodeMie, GitHub Copilot or a supported API provider, with optional session logs.
 
 **Quick start:** open a local Git folder → open the VERTEX panel → choose a provider/model in **LLM Providers** → ask for a change → review the diff → **Apply**.
+
+**Quick start in SAP GUI (VS Code on Windows):** the agent runs a report in your SAP GUI, records it with Smart Debugger and explains the result with steps you can replay. See [Quick start: an AI agent in SAP GUI](vscode/README.md#quick-start-an-ai-agent-in-sap-gui).
 
 **Git** (VS Code): Git History of the folder, review of a commit or of uncommitted changes as a file tree with diffs (Open and line numbers jump to the file), **ASK AI** with ready prompts (technical review, business review against pasted requirements, documentation, test plan, release notes), commit with an AI-drafted message, branches, push and GitHub pull requests. See [the VS Code documentation](vscode/README.md#code-agent-and-git).
 

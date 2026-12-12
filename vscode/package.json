@@ -25,7 +25,7 @@
     "codex",
     "reviewer"
   ],
-  "version": "0.9.135",
+  "version": "0.9.136",
   "publisher": "YuriiSychov",
   "engines": {
     "vscode": "^1.85.0"
@@ -784,8 +784,16 @@
           ],
           "markdownDescription": "What mcp-abap-adt may change in SAP when it supplies the chat's tools; `${abapAdtPackage}` is the npm package that choice runs. The default for a SAP system and client that has not answered yet; the answer itself is kept per system and client. Asked in the window that opens when mcp-abap-adt is chosen in the VERTEX panel, and again when it is chosen while already selected."
         },
-        "vertex.chat.sapGuiMcpPath": {"type": "string", "default": "sap-gui-mcp.exe", "description": "Path to sap-gui-mcp.exe, the SAP GUI server of MCP GUI."},
-        "vertex.chat.sapGuiMcpScript": {"type": "string", "default": "Z_SMART_DEBUGGER_MCP", "description": "Name of the Smart Debugger script that MCP GUI loads in the ABAP debugger. Change it if the script is saved under another name in the SAP database."},
+        "vertex.chat.sapGuiMcpPath": {
+          "type": "string",
+          "default": "sap-gui-mcp.exe",
+          "description": "Path to sap-gui-mcp.exe, the SAP GUI server of MCP GUI."
+        },
+        "vertex.chat.sapGuiMcpScript": {
+          "type": "string",
+          "default": "Z_SMART_DEBUGGER_MCP",
+          "description": "Name of the Smart Debugger script that MCP GUI loads in the ABAP debugger. Change it if the script is saved under another name in the SAP database."
+        },
         "vertex.chat.vspPath": {
           "type": "string",
           "default": "vsp",

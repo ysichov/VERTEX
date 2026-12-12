@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.135**
+**Version: 0.9.136**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -15,6 +15,8 @@ VERTEX can work as an AI coding agent for an ordinary local Git repository: Pyth
 - Use Claude Code, Codex / ChatGPT subscription, EPAM CodeMie, GitHub Copilot or a supported API provider, with optional session logs.
 
 **Quick start:** open a local Git folder → open the VERTEX panel → choose a provider/model in **LLM Providers** → ask for a change → review the diff → **Apply**.
+
+**Quick start in SAP GUI (Windows):** the agent runs a report in your SAP GUI, records it with Smart Debugger and explains the result with steps you can replay. See [Quick start: an AI agent in SAP GUI](#quick-start-an-ai-agent-in-sap-gui).
 
 **Serverless, in VS Code** - the ABAP transpiler runs ABAP on your machine:
 
@@ -715,12 +717,7 @@ who connects them: the extension, for one request, or you, once.
 
 ## Choose the chat's SAP tools
 
-On Windows, choose **MCP GUI** in the SAP tools dropdown in VERTEX chat to work in open SAP GUI sessions. It operates any screen or transaction, runs and records reports and controls the ABAP debugger.
-
-1. Set `vertex.chat.sapGuiMcpPath` to the full path of `sap-gui-mcp.exe`; the gear next to the dropdown opens this setting.
-2. Enable SAP GUI scripting and log on in SAP GUI.
-3. To record reports or control the debugger, also [install `Z_SMART_DEBUGGER_MCP`](https://github.com/ysichov/Smart-Debugger#set-up) in the SAP system. If it is saved there under another name, set that name in `vertex.chat.sapGuiMcpScript`.
-4. Ask for what you need, for example: "Open SU01 and show the parameters of user DEMO". With several systems open, name the system and client.
+On Windows, choose **MCP GUI** in the SAP tools dropdown in VERTEX chat to work in open SAP GUI sessions. It operates any screen or transaction, runs and records reports and controls the ABAP debugger. Setup: [Quick start: an AI agent in SAP GUI](#quick-start-an-ai-agent-in-sap-gui).
 
 The **MCP** list in the VERTEX panel, beside the SAP system and client, picks
 where the VERTEX chat's SAP tools come from:
@@ -917,6 +914,17 @@ any tool of any configured server can be run this way.
 
 A server offers its tools here only once VERTEX has read them - after it has been
 used in the chat, or after **Read tools** in the MCP Servers window.
+
+### Quick start: an AI agent in SAP GUI
+
+On Windows, with SAP GUI installed. Once:
+
+1. Download [`sap-gui-mcp.exe`](https://github.com/ysichov/SAP-GUI-MCP/raw/main/sap-gui-mcp.exe) from [SAP-GUI-MCP](https://github.com/ysichov/SAP-GUI-MCP) (64-bit Windows, .NET Framework 4.8).
+2. To record reports or control the debugger, [save the script `Z_SMART_DEBUGGER_MCP`](https://github.com/ysichov/Smart-Debugger#set-up) in the SAP system. If it is saved there under another name, set that name in `vertex.chat.sapGuiMcpScript`.
+3. Allow SAP GUI Scripting on both sides: the profile parameter `sapgui/user_scripting` = `TRUE` in the SAP system, and **Enable scripting** in the SAP GUI options. Log on in SAP GUI.
+4. Choose a provider and model in **LLM Providers**, then choose **MCP GUI** in the SAP tools dropdown. The gear next to it opens `vertex.chat.sapGuiMcpPath`: set it to the full path of `sap-gui-mcp.exe`.
+
+Then ask for what you need, for example: "Open SU01 and show the parameters of user DEMO", or have a report checked as described below. With several systems open, name the system and client.
 
 ### Check a report in SAP GUI
 

@@ -1,3 +1,7 @@
+## Prepare VSIX 0.9.136
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Debugger script name for MCP GUI
 
 SAP-GUI-MCP had the script name as a constant. It now reads the environment variable `SMD_MCP_SCRIPT` and falls back to `Z_SMART_DEBUGGER_MCP`; `mcp-external.js` fills it from `vertex.chat.sapGuiMcpScript`.
