@@ -2925,6 +2925,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         + (include === 'main' ? '' : '.' + include) + '.abap').toString();
     },
     sourceOf: async args => (await sourceDocument(await repository(), args)).document,
+    sourceAt: async url => (await repository()).api.sourceAt(url),
     schemas, onEvent: events.on, runUnitTests: unitTestsOf, runAtc: atcOf, attachDebugger, revealFrame, stoppedPlace: () => stoppedPlace, onStoppedPlace: changed => { placeChanged = changed; }, quietFollow, originPath, forgetOrigin: () => { lastOriginGraph = null; }, openToolSource, originPoints, originOpen, originVariables, documentObject,
     editorContext() {
       const editor = vscode.window.activeTextEditor;

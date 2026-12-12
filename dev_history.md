@@ -1,3 +1,51 @@
+## Debugger script name for MCP GUI
+
+SAP-GUI-MCP had the script name as a constant. It now reads the environment variable `SMD_MCP_SCRIPT` and falls back to `Z_SMART_DEBUGGER_MCP`; `mcp-external.js` fills it from `vertex.chat.sapGuiMcpScript`.
+
+- The variable is part of the client's key, so a changed setting starts a new server. An `env` in the user's own MCP GUI entry takes precedence.
+- An older `sap-gui-mcp.exe` ignores the variable and loads `Z_SMART_DEBUGGER_MCP`.
+- Not checked in SAP: after loading, the server compares the name on the debugger's Script tab with the configured one. If SAP shows the `SCRIPTNAME` from the script's header instead of the name it is saved under, a renamed script is refused as not loaded.
+
+## Report runs as groups in Flow
+
+Codex logs no boundary between model responses, so all calls of an answer fell into one inferred tool group, with two recorded runs next to each other.
+
+- `reportRuns()` in `log-flow.js` assigns calls to the run that `sap_run_report` or `run_abap_transpiler` recorded: the call itself and later ones naming its `run_id`, whole or by its first characters. The result travels on the event item, since the list view carries no call details.
+- A run uses the two groupings Flow already has for model responses: in Step a header card inserted into the timeline starts a column, in Timeline it starts a frame. Calls made outside the run return to an inferred group. A header card counts neither as a round nor as a model response when earlier tools are attached to the first one.
+- Only runs started by the same question are grouped. Reads of a run from an earlier question stay ungrouped, because the log of this question does not name its report.
+- `log-report.js` took any `run_id` for a transpiler recording. A result of format `sap-gui-run/1` is now a SAP recording, and no link is made when the replay could not be stored.
+
+## VERTEX's own actions bypass the picked MCP server
+
+`mcp-external.js` `wrap()` decides what the model may call, but the chat window used the same wrapped tools for its own actions. In MCP GUI mode that refused a clicked object, a logged object link and the lookup of an inherited method's signature, the last one silently. The wrapped set now exposes VERTEX's tools as `own`, and those actions use them. A bare object name is looked up without the model in this mode too, when a VERTEX system is configured. The transpiler tools on the `/debug` address, which agents outside the chat use, went through the wrapped set as well and now use VERTEX's own.
+
+## MCP Smart Debugger merged into MCP GUI
+
+Two modes meant that a question about a screen and one about a run needed different servers. `sap-gui-mcp.exe` is now the only one behind **MCP GUI**; `VERTEX_SAP_GUI/server.py` is no longer started by VERTEX.
+
+- The server gained what the Python one had and it lacked: tabs and menu entries in `sap_press`, `menus` in `sap_screen`, `sap_grid` and `sap_open_row`. A field of a table control has one name in all rows, so `sap_screen` gives its id there and `sap_fill` refuses the bare name.
+- A list key is compared without its blanks but set exactly as the list holds it: the empty entry of `U_LOCKS` in RSUSR200 is a blank, and setting an empty string failed. An unknown key is refused with the keys there are.
+- The HR tools (`sap_open_infotype`, `sap_inspect_infotype`, `sap_read_personnel_names`, `sap_read_grid_infotype_fields`) were not ported. PA20 and PA30 go through the general screen tools, one employee at a time instead of in one call.
+- The settings became one, `vertex.chat.sapGuiMcpPath`. Old names are not read: a saved `MCP Smart Debugger` choice fails and the user picks MCP GUI.
+- Checked on A4H through `mcp-external.js` with the defaults from `package.json`: RSUSR200 fields, rows of a table in SE11, PA30's screen and a recorded run of the lab report (177 steps). An ALV grid was read and opened with the server alone. Not run inside VS Code; table controls cannot be scrolled.
+
+## Report runs through one SAP GUI MCP
+
+The scenario broke between the two GUI servers: MCP GUI could not choose a radio button, and Smart Debugger needed a program already stopped in the debugger. `sap-gui-mcp.exe` now does both; nothing was added to the Python server.
+
+- `sap_run_report` works in a window of its own (`CreateSession`), opened and closed for each run. It starts the report from SE38, so session breakpoints can be set in the editor. The breakpoint button is a toggle and the editor control has no way to ask, so the status bar tells what happened (ED 056 set, ED 208 deleted); only breakpoints the run added are removed. Without breakpoints `/h` stops at the first statement.
+- `SendVKey(8)` returns only when the program stops for the user or ends. It runs in a separate COM apartment while the main thread watches the windows by their numbers. Enumerating the sessions of a connection hangs when one of them is suspended.
+- After the list is shown the program is still alive, and F8 in the debugger waits. The run reads the list or ALV grid, presses Back, and leaves the selection screen, which ends the program.
+- The last block was lost there: `CL_TPDA_CTRL_HANDLER` frees the debugger's mode as soon as the debuggee ends. `Z_SMART_DEBUGGER_MCP` now steps through its own `CL_TPDA_CONTROL` instance, catches the end of the session, publishes the block with status `ended` and closes on `MCP_CLOSE`. `MCP_SOURCE` returns whole includes.
+- The server joins the F8 blocks into one run file with steps numbered from 1. Call numbers go on across blocks in the script but the first stop of a block has none; taking it for call 1 split the main program into two calls. Tables keep their row deltas.
+- VERTEX takes the GUI's system ID from `sap_sessions` and looks for a configured system of that name. If there is one, the recording carries no source and both the chat (`read_sap_method`, `read_sap_object`) and the replay read through ADT. Otherwise `sources` is set. The model does not see that parameter. ADT does not read a class's `CMnnn` include, so the replay cuts the method out of the class source; its line numbers start at `METHOD` in both.
+- `importMcpRun` uses the run ID as session ID, so a step number from `smd_history` is the step the citation opens. Codex gets a tool time limit of 300 seconds when the report tool is offered; its default is 60.
+- A first version had an option to run without recording. A breakpoint left in the report stopped such a run in the debugger until the time limit, and the screen tools already cover a plain run, so the option was dropped.
+
+Checked live on A4H: all five scenarios of `ZVERTEX_DEBUG_LAB` (38 to 177 steps, 16 to 20 seconds each), a run with a breakpoint set in SE38, and two standard reports with ALV output. The VERTEX side was run against the real server with sources from Smart Debugger; reading through ADT is covered by tests with a stub, not in the VS Code window.
+
+Limits: a report without a selection screen starts at once from SE38 and is refused; select-options take one value or one range; a run is traced for 80 seconds and then finishes without recording, marked incomplete; a popup or another screen ends the recording with `needs_input`.
+
 ## Convert Smart Debugger F8 recordings
 
 The MCP chat imports each recorded F8 block through the SAP history checkpoint writer. Replay uses recorded positions and values, with partial source and observed stack frames. The raw capture remains available if the import fails.

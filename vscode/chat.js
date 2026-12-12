@@ -277,6 +277,8 @@ function requestLogContext(config, file) {
 }
 
 function create(vscode, codeTools, server, secrets, debugContext, originContext, memory = null) {
+  // VERTEX's own tools for what the window does itself; codeTools may be wrapped by the picked MCP server.
+  const vertexTools = codeTools.own || codeTools;
   if(!selectedFolders.has(vscode)&&memory?.get){const remembered=memory.get(folderSelectionKey(vscode),"");if(remembered)selectedFolders.set(vscode,remembered);}
   let activeRequest = null;
   let conversationVersion = 0;
@@ -681,12 +683,13 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       }
       const local = mode==="sap"?null:localAbapContext(vscode);
       const configured = vscode.workspace.getConfiguration("vertex").get("systems", null);
-      const hasSap = (mode==="sap"||mode==="both")&&(codeTools.localGui?.() || !Array.isArray(configured) || configured.length > 0);
+      const hasSystem = !Array.isArray(configured) || configured.length > 0;
+      const hasSap = (mode==="sap"||mode==="both")&&(codeTools.localGui?.() || hasSystem);
       // Only current attachments are sent as image content. History carries references.
       const currentImages = Array.isArray(options.images) ? options.images : [];
       const images = []; // Image bytes go only to isolated recognition, never to the agent context.
       // Only a screenshot attached to this message turns a bare name into a screenshot question.
-      const request = hasSap && !codeTools.localGui?.() && !currentImages.length && directSearch.objectRequest(prompt);
+      const request = hasSap && hasSystem && !currentImages.length && directSearch.objectRequest(prompt);
       let text = null, choices = [];
       // The search runs before the log exists; its calls are replayed into the log once it does.
       const directCalls = [];
@@ -698,8 +701,8 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         // VERTEX window, and the reader opens it there if that is what they
         // want.
         text = await directSearch.answer(request.query, {
-          search: async args => { const value=await codeTools.execute("search_sap_objects",args);taskEvidence.record("search_sap_objects",args,value);directCalls.push({name:"search_sap_objects",args,result:value});return value; },
-          open: async args => { const value=await codeTools.execute("open_sap_object",args);taskEvidence.record("open_sap_object",args,value);directCalls.push({name:"open_sap_object",args,result:value});return value; },
+          search: async args => { const value=await vertexTools.execute("search_sap_objects",args);taskEvidence.record("search_sap_objects",args,value);directCalls.push({name:"search_sap_objects",args,result:value});return value; },
+          open: async args => { const value=await vertexTools.execute("open_sap_object",args);taskEvidence.record("open_sap_object",args,value);directCalls.push({name:"open_sap_object",args,result:value});return value; },
           choices: found => { choices = found; }
         });
         if (superseded()) return replaced();
@@ -802,7 +805,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       // Resolving a REDEFINITION reads ancestor classes. A visible method has
       // already supplied the evidence for a brief explanation, so that hidden
       // preflight read would defeat the token guard below.
-      const state = focused ? suppliedState : await enrichSelectedMethodContext(codeTools, suppliedState);
+      const state = focused ? suppliedState : await enrichSelectedMethodContext(vertexTools, suppliedState);
       const fragment = compactFragment((state.selected_fragment && state.selected_fragment.text)
         ? state.selected_fragment : editor && editor.selected_fragment);
       if (superseded()) return replaced();
@@ -1786,14 +1789,14 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
   ask.dispose = () => { conversationVersion++; if (activeRequest) { activeRequest.controller.abort(); activeRequest.cancelRetry?.(); activeRequest.dispose?.(); } dropReview(); if (copy) { const old = copy; copy = null; return old.remove(); } };
   // A name in a list of found objects, clicked: opened as a single match is.
   ask.openObject = async object => {
-    if(object.object_type)return codeTools.execute("open_sap_object",object);
+    if(object.object_type)return vertexTools.execute("open_sap_object",object);
     const name=String(object.object_name||"").trim().toUpperCase();
     if(!/^[A-Z0-9_/$]{3,40}$/.test(name))throw Error("Use an exact SAP object name.");
-    const found=await codeTools.execute("search_sap_objects",{query:name,limit:50});
+    const found=await vertexTools.execute("search_sap_objects",{query:name,limit:50});
     const matches=(found.objects||[]).filter(item=>String(item.object_name).toUpperCase()===name);
     if(!matches.length)throw Error("SAP object not found: "+name);
     const selected=matches.length===1?matches[0]:(await vscode.window.showQuickPick(matches.map(item=>({label:item.object_type+" "+item.object_name,description:item.description||"",object:item})),{title:"Open SAP object "+name}))?.object;
-    if(selected)return codeTools.execute("open_sap_object",{object_type:selected.object_type,object_name:selected.object_name});
+    if(selected)return vertexTools.execute("open_sap_object",{object_type:selected.object_type,object_name:selected.object_name});
   };
   ask.topics=()=>{const state=ask.state(),routing=require("./topic-routing");return routing.catalog(conversation,routing.scopeOf(vscode,state.contextMode,state.contextMode==="folder"||state.contextMode==="both"?state.contextFolder:"")).map(routing.topicOf);};
   ask.decideWeb=(text,options={})=>require("./web-intent").decide(vscode,text,options);

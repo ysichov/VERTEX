@@ -1741,6 +1741,20 @@ test('untyped SAP links resolve exact objects and disambiguate types before open
  await assert.rejects(ask.openObject({object_name:'not a name'}),/exact SAP object/);
 });
 
+test('objects open through VERTEX itself while MCP GUI is picked',async t=>{
+ t.mock.method(assistant,'ask',async()=>{assert.fail('No LLM for navigation');});
+ const settings={mcpServer:'MCP GUI',mcpServers:[{name:'MCP GUI',command:'not-started'}]};
+ const manager=require('../mcp-external').create({vscode:{workspace:{getConfiguration:()=>({get:(key,fallback)=>settings[key]??fallback})}},active:()=>({error:'unused'}),password:async()=>'',storage:null});
+ const opened=[];
+ const tools=manager.wrap({schemas:[],instructions:'',editorContext:()=>null,execute:async(name,args)=>{if(name==='search_sap_objects')return {objects:[{object_type:'PROG',object_name:'ZDEMO_LAB'}]};opened.push([name,args.object_name]);return {opened:true};}});
+ const ask=chat.create(fakeVscode({provider:'claude-subscription',contextMode:'sap'}),tools,{start:async()=>{assert.fail('No model endpoint');}});
+ await ask.openObject({object_type:'PROG',object_name:'ZDEMO_LAB'});
+ await ask.openObject({object_name:'ZDEMO_LAB'});
+ assert.equal((await ask('Z*LAB',{contextMode:'sap'})).direct,true);
+ assert.deepEqual(opened,Array(3).fill(['open_sap_object','ZDEMO_LAB']));
+ await assert.rejects(tools.execute('open_sap_object',{}),/unavailable in MCP GUI/,'the model still gets only what the server offers');
+});
+
 test('CLI planning has no endpoint or action tools; execution receives only the selected function',async t=>{
  t.mock.method(require('../orchestrator-plan'),'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(require('../orchestrator-plan'),'select',async(_v,_q,_c,tools)=>({tools:tools.filter(t=>t.name==='read_evidence'),executionMode:'direct',model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{input_tokens:2}}));

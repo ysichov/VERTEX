@@ -716,6 +716,44 @@ test("Codex Step keeps tool sections and the Edit group in live and saved logs",
   assert.deepEqual(snapshots[1], snapshots[2]);
 });
 
+test("each report run groups its own calls under a card that opens its recording", () => {
+  const call = (name, tool_id, input, recording) => ({ type: "tool", name, tool_id, text: name + "\n" + JSON.stringify(input), ...(recording ? { recording } : {}) });
+  const first = { kind: "sap", id: "aaaaaaaa-1111" }, second = { kind: "transpiler", id: "bbbbbbbb-2222" };
+  const details = [call("read_sap_object", "0", { object_name: "ZDEMO" }), call("sap_run_report", "1", { program: "ZDEMO", selection: { P_ONE: "X" } }, first),
+    call("smd_history", "2", { run_id: "aaaaaaaa" }), call("run_abap_transpiler", "3", { object_name: "ZDEMO", selection: { P_N: 5 } }, second),
+    call("read_abap_transpiler_history", "4", { run_id: second.id }), call("read_sap_object", "5", { object_name: "ZDEMO" }),
+    { type: "tool result", tool_id: "1", text: JSON.stringify({ recorded_steps: 12 }) }];
+  const tools = details.slice(0, 6).map((_, detail) => ({ kind: "tool", detail }));
+  const layouts = {
+    codex: [{ kind: "request" }, ...tools],
+    "anthropic-api": [{ kind: "request" }, { kind: "model" }, ...tools],
+    "claude-subscription": [{ kind: "request" }, ...tools, { kind: "model" }]
+  };
+  for (const [provider, events] of Object.entries(layouts)) {
+    const prompt = { key: "q", provider, model: "Model", text: "Compare", details, events }, opened = [];
+    prompt.flow = flow.summary(prompt);
+    const host = flowHost(), state = {};
+    const dispose = flow.mount(host.root, { prompts: [prompt] }, { state, details() {}, openRecording: recording => opened.push(recording) });
+    const cards = host.elements.filter(node => node.className?.includes("flow-step-node"));
+    const operations = cards.filter(node => node.className.includes("flow-operation")).sort((a, b) => parseInt(a.children[0].textContent) - parseInt(b.children[0].textContent));
+    const left = operations.map(node => node.style.left);
+    const one = cards.find(node => node.children[0]?.textContent === "ZDEMO · P_ONE"), other = cards.find(node => node.children[0]?.textContent === "ZDEMO · P_N=5");
+    assert.equal(one.children[1].textContent, "aaaaaaaa · 12 steps", provider);
+    assert.deepEqual([left[1], left[2]], [one.style.left, one.style.left], provider);
+    assert.deepEqual([left[3], left[4]], [other.style.left, other.style.left], provider);
+    assert.ok(![one.style.left, other.style.left].includes(left[0]) && ![one.style.left, other.style.left].includes(left[5]), provider + ": other calls stay outside");
+    one.onclick(); other.onclick();
+    assert.deepEqual(opened, [first, second]);
+    dispose();
+
+    const timeline = flowHost();
+    flow.mount(timeline.root, { prompts: [prompt] }, { state: { view: "steps" }, details() {}, openRecording() {} })();
+    const frames = timeline.elements.filter(node => node.className === "flow-thinking-group");
+    const titles = frames.map(frame => frame.children[0]?.className === "flow-thinking-heading" ? frame.children[0].textContent : "");
+    assert.deepEqual(titles.filter(title => title.startsWith("ZDEMO")), ["ZDEMO · P_ONE", "ZDEMO · P_N=5"], provider);
+  }
+});
+
 test("tool numbering restarts per request and ignores non-tool events", () => {
   const makePrompt = text => ({ text, details: [
     { type: "tool", name: "Read", tool_id: "r" }, { type: "tool result", tool_id: "r", text: "ok" },

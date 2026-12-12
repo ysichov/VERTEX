@@ -241,3 +241,67 @@ test("calls to an external SAP server are corrected or refused before they are m
   await check("SAPWrite", { action: "create", package: "$TMP" }, { conversation: { user: "да", answer: "Создать в $TMP?" } });
   await check("SAPWrite", { action: "create", package: "$TMP" }, { conversation: { user: "создай в тмп", answer: "" } });
 });
+
+test("MCP GUI starts its server with the configured debugger script name and restarts it after a change", { skip: process.platform !== "win32" }, async () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-gui-script-")), script = path.join(folder, "server.js");
+  fs.writeFileSync(script, `
+    require("readline").createInterface({ input: process.stdin }).on("line", line => {
+      const m = JSON.parse(line); if (m.id === undefined) return;
+      const result = m.method === "initialize" ? { protocolVersion: "2025-11-25", capabilities: {} }
+        : { tools: [{ name: "smd_start", description: process.env.SMD_MCP_SCRIPT, inputSchema: { type: "object", properties: {} } }] };
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+    });`);
+  const settings = { mcpServer: "MCP GUI", mcpServers: [{ name: "MCP GUI", command: process.execPath, args: [script] }] };
+  const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
+  const manager = require("../mcp-external").create({ vscode, active: () => ({ error: "unused" }), password: async () => "", storage: null, adtSystems: () => [] });
+  const tools = manager.wrap({ schemas: [], instructions: "", execute: async () => "" });
+  const started = async () => { await manager.prepare(); return tools.schemas.find(tool => tool.name === "smd_start").description; };
+  try {
+    assert.equal(await started(), "Z_SMART_DEBUGGER_MCP");
+    settings.sapGuiMcpScript = "Z_MY_SCRIPT";
+    assert.equal(await started(), "Z_MY_SCRIPT");
+  } finally { manager.stop(); fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test("MCP GUI runs reports, reads their code through ADT when the GUI's system is configured, and otherwise takes the sources along", { skip: process.platform !== "win32" }, async () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-gui-mcp-")), script = path.join(folder, "server.js");
+  fs.writeFileSync(script, `
+    const tools = ["sap_run_report", "smd_history", "smd_step", "sap_grid", "something_else"].map(name => ({ name, description: name, inputSchema: { type: "object",
+      properties: name === "sap_run_report" ? { program: {}, sources: {} } : {} } }));
+    require("readline").createInterface({ input: process.stdin }).on("line", line => {
+      const m = JSON.parse(line); if (m.id === undefined) return;
+      const text = value => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+      const a = m.params && m.params.arguments;
+      const result = m.method === "initialize" ? { protocolVersion: "2025-11-25", capabilities: {} } : m.method === "tools/list" ? { tools }
+        : m.params.name === "sap_sessions" ? text({ sessions: [{ connection: 0, system: "A4H" }, { connection: 0, busy: true }, { connection: 1, system: "S4D" }] })
+        : a.screen_only ? text({ status: "selection_screen", fields: [] }) : text({ run_id: "r", status: "finished", file: "run.json", asked: a });
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+    });`);
+  const settings = { mcpServer: "MCP GUI", mcpServers: [{ name: "MCP GUI", command: process.execPath, args: [script] }] };
+  const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
+  const imported = [], read = [];
+  let systems = ["a4h"];
+  const manager = require("../mcp-external").create({ vscode, active: () => ({ error: "unused" }), password: async () => "", storage: null,
+    adtSystems: () => systems, importDebugRun: async (file, system) => { imported.push([file, system]); return { session_id: "r" }; } });
+  const schema = name => ({ name, inputSchema: { type: "object", properties: {} } });
+  const tools = manager.wrap({ schemas: ["read_sap_method", "modify_sap_object"].map(schema), instructions: "", execute: async (name, args) => { read.push([name, args]); return "source"; } });
+  try {
+    await manager.prepare();
+    assert.deepEqual(tools.schemas.map(tool => tool.name), ["sap_run_report", "smd_history", "smd_step", "sap_grid", "read_sap_method"], "only listed tools and reads of VERTEX's own");
+    assert.deepEqual(Object.keys(tools.schemas[0].inputSchema.properties), ["program"], "the model does not choose where the code comes from");
+    const run = async args => JSON.parse(await tools.execute("sap_run_report", args));
+    assert.equal((await run({ program: "ZREP", screen_only: true })).status, "selection_screen");
+    const viaAdt = await run({ program: "ZREP", connection: 0 });
+    assert.equal(viaAdt.asked.sources, false); assert.match(viaAdt.source_code, /read_sap_method.*system a4h/);
+    const withoutAdt = await run({ program: "ZREP", connection: 1 });
+    assert.equal(withoutAdt.asked.sources, true); assert.match(withoutAdt.source_code, /smd_source/);
+    assert.deepEqual(imported, [["run.json", "a4h"], ["run.json", undefined]]);
+    await tools.execute("read_sap_method", { system: "a4h" });
+    assert.deepEqual(read, [["read_sap_method", { system: "a4h" }]]);
+    await assert.rejects(tools.execute("modify_sap_object", {}), /unavailable/);
+    systems = [];
+    assert.ok(!tools.schemas.some(tool => tool.name === "read_sap_method"));
+  } finally { manager.stop(); fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});

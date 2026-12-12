@@ -75,6 +75,66 @@ function remove(folder, file) {
   fs.unlinkSync(containedFile(folder, file));
 }
 
+const replayFrame = ({ program, include, line, event, level }) => ({
+  url: "vertex-source:/mcp/" + encodeURIComponent(include || program), line, label: event, unit: event, program, include, level });
+
+/* The ADT address of an include SAP names in a stack. A class include carries the class in its first 30 characters and
+   its part after them: CMnnn is one method, which ADT reads only as part of the class. */
+const CLASS_PARTS = { CCDEF: "definitions", CCIMP: "implementations", CCMAC: "macros", CCAU: "testclasses" };
+function adtSource({ program, include, event }) {
+  const { sourceUrl } = require("./debugger"), name = include.slice(0, 30).replace(/=+$/, ""), part = include.slice(30);
+  if (include.length > 30 && /^CM\w{3}$/.test(part)) return { url: sourceUrl("CLAS", name), method: event };
+  if (include.length > 30 && CLASS_PARTS[part]) return { url: sourceUrl("CLAS", name).replace(/source\/main$/, "includes/" + CLASS_PARTS[part]) };
+  return { url: sourceUrl(include === program ? "PROG" : "INCL", include) };
+}
+
+/* A report recorded to its end through SAP GUI as one replay. Its steps keep their numbers and the session ID is the
+   run ID, so a step cited from the run's history is the step that opens here.
+   READSOURCE(url) reads a source through ADT; without it the sources are those the recording took along. */
+async function importMcpRun(folder, file, readSource) {
+  const run = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (run.format !== "sap-gui-run/1" || !run.steps?.length) throw new Error("No recorded report run to replay.");
+  const values = new Map(), frames = [];
+  const timeline = run.steps.map((step, index) => {
+    const position = replayFrame(step);
+    while (frames.length && frames.at(-1).level >= position.level) frames.pop();
+    frames.push(position);
+    if (!values.has(step.call)) values.set(step.call, new Map());
+    const scope = values.get(step.call);
+    for (const change of step.changes) {
+      if (!change.rows) { scope.set(change.name, { name: change.name, value: change.value }); continue; }
+      const rows = (scope.get(change.name)?.rows || []).slice();
+      rows.splice(change.from - 1, change.deleted, ...change.rows);
+      scope.set(change.name, { name: change.name, rows, value: JSON.stringify(rows) });
+    }
+    return { upto: 0, cur: { owner: position.include || position.program, name: position.unit },
+      at: { url: position.url, line: position.line, ord: index, name: position.label }, stack: frames.slice().reverse(),
+      vars: [{ name: "Recorded values", children: [...scope.values()].map(({ rows, ...item }) => item) }] };
+  });
+  const sources = {}, unread = [], read = new Map();
+  for (const step of new Map(run.steps.map(step => [step.include, step])).values()) {
+    const key = replayFrame(step).url;
+    if (!readSource) { if (run.sources?.[step.include]?.length) sources[key] = run.sources[step.include].join("\n"); else unread.push(step.include); continue; }
+    try {
+      const { url, method } = adtSource(step);
+      if (!read.has(url)) read.set(url, readSource(url));
+      const text = await read.get(url);
+      if (!method) { sources[key] = text; continue; }
+      const { extract } = require("./sap-method"), lines = [];
+      for (let from = 1; from; ) {
+        const part = extract(text, method, from, 250);
+        if (!part.found) throw new Error("Method " + method + " was not found in the class source.");
+        lines.push(part.source); from = part.next_line;
+      }
+      sources[key] = lines.join("\n");
+    } catch (error) { unread.push(step.include + ": " + error.message); }
+  }
+  checkpoint(folder, { format: 1, session_id: run.run_id, meta: { name: run.program, type: "PROG", created: run.created, system: run.system,
+    recording: "SAP GUI report run", selection: run.selection, complete: run.complete, historyTruncated: run.values_truncated, sourceRecording: file },
+    timeline, sources, flow: { nodes: {}, edges: {}, order: [] } });
+  return { session_id: run.run_id, steps: timeline.length, ...(unread.length ? { sources_not_read: unread } : {}) };
+}
+
 function importMcpBlock(folder, block, created = new Date().toISOString()) {
   const { state } = block;
   if (state?.PROTOCOL !== "smd-mcp/1" || !state.MCP_TRACE?.length)
@@ -134,4 +194,4 @@ function importMcpBlock(folder, block, created = new Date().toISOString()) {
   return checkpoint(folder, record);
 }
 
-module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock };
+module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun };

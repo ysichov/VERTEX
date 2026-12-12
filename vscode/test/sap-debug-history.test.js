@@ -72,3 +72,49 @@ test("saved SAP debug recordings have stable session IDs, including legacy files
   assert.equal(history.load(legacyFile).session_id, migrated);
   fs.rmSync(folder, { recursive: true, force: true });
 });
+
+const recordedRun = () => {
+  const method = "ZCL_PRICE".padEnd(30, "=") + "CM001";
+  const at = (step, call, level, include, line, event, changes = []) => ({ step, call, level, include, line, event, event_type: "METHOD",
+    program: include === "ZREP" ? "ZREP" : "ZCL_PRICE".padEnd(30, "=") + "CP", changes });
+  return { method, run: { format: "sap-gui-run/1", run_id: "a1b2c3d4-0000-4000-8000-000000000001", created: "2026-12-12T10:00:00Z", system: "A4H",
+    program: "ZREP", selection: { P_A: true }, complete: true, values_truncated: false, steps: [
+      at(1, 1, 1, "ZREP", 5, "START-OF-SELECTION"),
+      at(2, 2, 2, method, 1, "GET", [{ name: "LT", from: 1, deleted: 0, rows: [{ ID: "1" }, { ID: "2" }], count: 2 }]),
+      at(3, 2, 2, method, 2, "GET", [{ name: "LV", value: "7" }, { name: "LT", from: 2, deleted: 1, rows: [{ ID: "3" }], count: 2 }]),
+      at(4, 1, 1, "ZREP", 6, "START-OF-SELECTION", [{ name: "RES", value: "7" }])
+    ] } };
+};
+
+test("a report recorded through SAP GUI becomes one replay whose step numbers and ID are those of its history", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-gui-run-"));
+  try {
+    const { run, method } = recordedRun(), file = path.join(folder, "run.json"), asked = [];
+    fs.writeFileSync(file, JSON.stringify(run));
+    const answer = await history.importMcpRun(folder, file, async url => {
+      asked.push(url);
+      if (url.includes("/oo/classes/")) return "CLASS zcl_price IMPLEMENTATION.\n  METHOD other.\n  ENDMETHOD.\n  METHOD get.\n    lv = 7.\n  ENDMETHOD.\nENDCLASS.";
+      throw new Error("HTTP 403");
+    });
+    assert.deepEqual(asked, ["/sap/bc/adt/programs/programs/zrep/source/main", "/sap/bc/adt/oo/classes/zcl_price/source/main"]);
+    assert.deepEqual(answer, { session_id: run.run_id, steps: 4, sources_not_read: ["ZREP: HTTP 403"] });
+    const record = history.load(history.list(folder)[0].file), values = index => Object.fromEntries(record.timeline[index].vars[0].children.map(v => [v.name, v.value]));
+    assert.equal(record.session_id, run.run_id);
+    assert.deepEqual(values(2), { LT: '[{"ID":"1"},{"ID":"3"}]', LV: "7" });
+    assert.deepEqual(values(3), { RES: "7" }, "the caller shows its own values again");
+    assert.deepEqual(record.timeline[2].stack.map(frame => frame.include), [method, "ZREP"]);
+    // The lines of a method's include count from METHOD, so the replay needs only the method.
+    assert.equal(record.sources[record.timeline[2].at.url].split("\n")[record.timeline[2].at.line - 1], "    lv = 7.");
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("without ADT a recorded report replays with the sources Smart Debugger took along", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-gui-run-"));
+  try {
+    const { run, method } = recordedRun(), file = path.join(folder, "run.json");
+    run.sources = { ZREP: ["REPORT zrep.", "DATA a."], [method]: [] };
+    fs.writeFileSync(file, JSON.stringify(run));
+    assert.deepEqual((await history.importMcpRun(folder, file, null)).sources_not_read, [method]);
+    assert.equal(history.load(history.list(folder)[0].file).sources["vertex-source:/mcp/ZREP"], "REPORT zrep.\nDATA a.");
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+});

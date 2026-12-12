@@ -212,6 +212,23 @@ test("five assistant transpiler calls retain distinct recording links without so
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("each report run through SAP GUI links to its own SAP recording, with tool results logged or not", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-gui-links-"));
+  try {
+    for (const toolResults of [true, false]) {
+      const log = sessionLog.create(root, "codex", "gui-" + toolResults, { tools: true, toolResults });
+      log.user("Compare two cases");
+      const ran = extra => log.toolResult(log.toolUse("sap_run_report", { program: "Z_CALC" }), { content: [{ type: "text",
+        text: JSON.stringify({ format: "sap-gui-run/1", recorded_steps: 4, ...extra }) }] });
+      ran({ run_id: "run-1", replay: { session_id: "run-1", steps: 4 } });
+      ran({ run_id: "run-2", replay: { session_id: "run-2", steps: 4 } });
+      ran({ run_id: "run-3", replay_error: "No folder" });
+      const calls = require("../log-report").parseSession(fs.readFileSync(log.file, "utf8"), "codex.jsonl").prompts[0].details.filter(d => d.type === "tool");
+      assert.deepEqual(calls.map(c => c.recording && c.recording.kind + " " + c.recording.id), ["sap run-1", "sap run-2", undefined]);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("SAP debug_run gains its saved-recording link when a later assistant tool saves a stop", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-sap-link-"));
   try {

@@ -1,6 +1,30 @@
+## Choose the name of the debugger script for MCP GUI
+
+If the Smart Debugger script is saved in your SAP system under a name other than `Z_SMART_DEBUGGER_MCP`, set that name in `vertex.chat.sapGuiMcpScript`. It needs a `sap-gui-mcp.exe` built from the current SAP-GUI-MCP.
+
+## One SAP GUI mode in the chat
+
+MCP GUI and MCP Smart Debugger are now one entry, MCP GUI. It works with any SAP screen or transaction, runs reports and controls the ABAP debugger. It can choose radio buttons, boxes and list values, open tabs and menu entries, fill rows of a table and read ALV grids. Only `sap-gui-mcp.exe` is needed; Python is not. If you used either mode, choose MCP GUI in the MCP list and set `vertex.chat.sapGuiMcpPath` to the executable. It replaces `vertex.chat.smartDebuggerPath`, `vertex.chat.sapGuiPython` and `vertex.chat.sapGuiScript`.
+
+## SAP objects open with any MCP server picked
+
+Clicking an object in an answer or a log, and typing just its name in the chat, now opens it in VERTEX while MCP GUI is picked. It failed with "Tool is unavailable in MCP GUI: open_sap_object". The ABAP transpiler likewise stays available to Claude Code and Codex outside VERTEX.
+
+## Recorded SAP GUI runs open from the session log
+
+In Session Logs, a report run made through MCP GUI now links to its own SAP debug recording. The link treated it as a transpiler run.
+
+When an answer took several report runs, Flow shows each run separately: its calls stand under a card with the report, the chosen selection, the recording and its number of steps. Click the card to open the recording. Transpiler runs are grouped the same way.
+
+## The chat runs SAP reports and reads their debug history
+
+In MCP GUI mode the chat can now run a report itself. It opens the report from SE38, reads its selection screen, fills it, runs the report and records every step to the end. Ask it to check all scenarios of a report and it makes one run for each, reads the recorded values and compares the runs. Each run is one replay in SAP & Transpiler Logs, and a step cited in the answer opens there.
+
+The code is read through ADT when the SAP system is configured in VERTEX. Without ADT, Smart Debugger supplies the source of the code the run went through.
+
 ## Replay Smart Debugger F8 in VERTEX
 
-Each recorded F8 block from MCP Smart Debugger appears in SAP & Transpiler Logs for replay.
+Each recorded F8 block from Smart Debugger appears in SAP & Transpiler Logs for replay.
 
 ## SAP GUI modes in VERTEX chat
 

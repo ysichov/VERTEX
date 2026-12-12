@@ -113,6 +113,8 @@ function recordingReference(content) {
   let data;
   try { data = typeof content === "string" ? JSON.parse(content) : content; } catch (_) { return null; }
   if (!data || typeof data !== "object") return null;
+  // A report recorded through SAP GUI has a run ID too, but its replay is a SAP recording.
+  if (data.format === "sap-gui-run/1") return data.replay?.session_id ? { kind: "sap", id: data.replay.session_id, step: 1, available: true } : null;
   const kind = data.kind || (data.run_id ? "transpiler" : data.session_id ? "sap" : "");
   const id = data.id || data.run_id || data.session_id;
   if (kind !== "transpiler" && kind !== "sap") return null;

@@ -79,8 +79,34 @@
     return report?.status === "fallback" && report.beforeMessages === 0 && report.topic && report.reason === "No previous topics to compare; full history retained.";
   }
 
+  // A call's arguments: kept as data for file tools, otherwise only in the text under the tool's name.
+  function callInput(detail) {
+    if (Object.keys(detail.input || {}).length) return detail.input;
+    try { return JSON.parse(String(detail.text || "").slice(String(detail.text || "").indexOf("\n") + 1)) || {}; } catch { return {}; }
+  }
+  /* The report runs a prompt recorded, and the calls that made or read each: tool ID -> run. A call that reads a
+     history names its run by the whole ID or its first characters. */
+  function reportRuns(details) {
+    const runs = [], byCall = new Map();
+    for (const call of details.filter(d => d.type === "tool" && d.tool_id)) {
+      const input = callInput(call);
+      if (/^(?:sap_run_report|run_abap_transpiler)$/.test(call.name) && call.recording) {
+        let steps;
+        try { steps = JSON.parse(details.find(d => d.type === "tool result" && d.tool_id === call.tool_id).text).recorded_steps; } catch { /* a result logged without its text */ }
+        const chosen = Object.entries(input.selection || {}).map(([name, value]) => /^(?:x|true)$/i.test(String(value)) ? name
+          : name + "=" + (typeof value === "object" ? JSON.stringify(value) : value)).join(", ");
+        const run = { id: call.recording.id, recording: call.recording, title: String(input.program || input.object_name || "Report") + " · " + (chosen || "default selection").slice(0, 80),
+          label: call.recording.id.slice(0, 8) + (Number.isSafeInteger(steps) ? " · " + steps + " steps" : "") };
+        runs.push(run); byCall.set(call.tool_id, run);
+      } else if (typeof input.run_id === "string" && input.run_id.length >= 8) {
+        const run = runs.find(item => item.id.startsWith(input.run_id));
+        if (run) byCall.set(call.tool_id, run);
+      }
+    }
+    return byCall;
+  }
   function summary(prompt) {
-    const details = prompt.details || [], timeline = prompt.timeline || [];
+    const details = prompt.details || [], timeline = prompt.timeline || [], runs = reportRuns(details);
     const calls = details.filter(d => d.type === "tool");
     const checks = calls.filter(d => /^(?:Verification|Lint|Tests?)$/i.test(d.name || ""));
     const reviews = calls.filter(d => d.name === "Review");
@@ -193,10 +219,7 @@
       let operationPreview = "", operationDiff = null;
       if (event.kind === "tool" && detail) {
         const result = detail.tool_id ? resultOf(detail) : null;
-        let input = detail.input || {};
-        if (!Object.keys(input).length && detail.text) {
-          try { input = JSON.parse(String(detail.text).slice(String(detail.text).indexOf("\n") + 1)); } catch { input = {}; }
-        }
+        const input = callInput(detail);
         const compact = value => String(value || "").replace(/\s+/g, " ").trim();
         if (detail.name === "Edit" && result && !result.failed && typeof input.old_string === "string" && typeof input.new_string === "string") {
           const before = input.old_string.split(/\r?\n/), after = input.new_string.split(/\r?\n/);
@@ -276,6 +299,7 @@
         ...(event.kind === "tool" && toolExplanation ? { explanation: String(toolExplanation).replace(/\s+/g," ").slice(0,160) } : {}),
         noteEventIndex, notePreview,
         fileName: String(detail?.input?.file_path || detail?.input?.path || "").split(/[\\/]/).pop(),
+        ...(event.kind === "tool" && runs.has(detail?.tool_id) ? { run: runs.get(detail.tool_id) } : {}),
         toolId: detail?.tool_id || "", state: detail?.type === "tool" && checks.includes(detail) ? stateOf(detail) : detail?.failed ? "failed" : "recorded" };
     }).filter(Boolean);
     const routing = details.findLast(d => d.routing?.contextReduction)?.routing;
@@ -513,6 +537,26 @@
     });
   }
 
+  /* Each report run gets a card of its own above its calls, as a model round has. */
+  function runRounds(timeline) {
+    const out = [];
+    let current = null;
+    for (const node of timeline) {
+      const previous = out[out.length - 1];
+      if (node.kind === "tool" && node.run && node.run.id !== current) {
+        if (previous?.inferredTools) out.pop();
+        out.push({ kind: "model", title: node.run.title, label: node.run.label, time: node.time, detailIndices: [], noteEventIndices: [], runCard: node.run, state: "recorded" });
+        current = node.run.id;
+      } else if (current && !node.run) {
+        if (node.kind === "tool" && !/^(?:verification|review)$/i.test(node.title || "")) out.push({ kind: "model", title: "Inferred model processing",
+          label: "Inferred from tool calls · response metadata not recorded", time: node.time, detailIndices: [], noteEventIndices: [], inferredTools: true, state: "unknown" });
+        current = null;
+      }
+      out.push(node);
+    }
+    return out;
+  }
+
   function groupUsage(group,kind="model") {
     const result = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, costReported: false, costMissing: false, costEstimated: false };
     for (const item of [group.prompt,...(group.children || [])].filter(Boolean)) {
@@ -710,7 +754,7 @@
             if (answerPreview && !timeline.some(node => node.detailIndex === (prompt.details || []).lastIndexOf(lastAnswer) || node.title === "Response")) timeline.push({ kind: "answer", title: prompt.operation === "Screenshot recognition" ? "Image recognition result" : "LLM response",
               label: (prompt.operation === "Screenshot recognition" ? recognitionText(answerPreview) : String(answerPreview)).replace(/\s+/g," ").slice(0,180), ...(lastAnswer ? { detailIndex: (prompt.details || []).lastIndexOf(lastAnswer) } : {}),
               time: prompt.end || prompt.time || 0, order: Number.MAX_SAFE_INTEGER, state: prompt.failed ? "failed" : "recorded" });
-            return prompt.provider === "codex" ? codexStepRounds(timeline) : timeline;
+            return runRounds(prompt.provider === "codex" ? codexStepRounds(timeline) : timeline);
           }
           return timeline;
         }
@@ -739,14 +783,14 @@
             noteRunByRow.set(index, run);
           }
         });
-        if (noteRounds.length && !stepNodes.slice(0, noteRounds[0].row).some(node => node.kind === "model")) {
+        if (noteRounds.length && !stepNodes.slice(0, noteRounds[0].row).some(node => node.kind === "model" && !node.runCard)) {
           const first = noteRounds[0];
           let boundary = -1;
           for (let row = first.row - 1; row >= 0; row--) {
             if (stepNodes[row].kind === "request" || stepNodes[row].kind === "user_interjection") { boundary = row; break; }
           }
           for (let row = boundary + 1; row < first.row; row++) {
-            if (stepNodes[row].kind !== "tool" || preparationRows.has(row)) continue;
+            if (stepNodes[row].kind !== "tool" || stepNodes[row].run || preparationRows.has(row)) continue;
             first.run.startRow = Math.min(first.run.startRow, row);
             first.run.rows.push(row);
             leadingRoundToolRows.add(row);
@@ -772,14 +816,14 @@
           }
           // Some providers log response metadata only after their tool calls complete.
           // Attach first-round tools from this request to that round card so they render below it.
-          if (!relatedRounds.length && !stepNodes.slice(0, index).some(item => item.kind === "model" || item.kind === "note")) {
+          if (!node.runCard && !relatedRounds.length && !stepNodes.slice(0, index).some(item => item.kind === "model" && !item.runCard || item.kind === "note")) {
             let requestBoundary = -1;
             for (let row = index - 1; row >= 0; row--) {
               if (stepNodes[row].kind === "request" || stepNodes[row].kind === "user_interjection") { requestBoundary = row; break; }
             }
             const precedingTools = [];
             for (let row = requestBoundary + 1; row < index; row++) {
-              if (stepNodes[row].kind === "tool" && !preparationRows.has(row)) precedingTools.push(row);
+              if (stepNodes[row].kind === "tool" && !stepNodes[row].run && !preparationRows.has(row)) precedingTools.push(row);
             }
             if (precedingTools.length) {
               const run = modelRunByRow.get(index);
@@ -868,7 +912,7 @@
           } else index++;
         }
         let visibleRound = 1;
-        stepRuns.forEach(run => { if (run.round != null) run.round = visibleRound++; });
+        stepRuns.forEach(run => { if (run.round != null && !stepNodes[run.rows[0]]?.runCard) run.round = visibleRound++; });
         // This is a visual group, not evidence that the provider made a single request.
         // Keep boundaries at every Thinking, response, non-Edit operation or other stage.
         const editRun = run => {
@@ -965,7 +1009,9 @@
             : view === "steps" && node.kind === "tool" ? (node.operationDiff ? 92 : node.toolCommand ? Math.max(124, 44 + node.toolCommand.split("\\n").reduce((height, line) => height + 14 * Math.ceil(line.length / 34), 0)) : node.operationPreview ? 88 : 60) + (node.metrics ? 24 : 0)
               : view === "steps" && node.kind === "model" ? 132
                 : view === "steps" && (node.kind === "screenshot" || node.preview && (node.kind === "request" || node.kind === "user" || node.kind === "user_interjection" || node.title === "Response")) ? 92 : 72;
-      let height = view === "step" ? Math.max(340, stepBottom + 30) : Math.max(672, ...blocks.map(items => (view==="context"?242:88) + items.reduce((sum, node, row) => sum + nodeHeight(node) + 24 + (view === "steps" && node.kind === "tool" && items[row - 1]?.kind !== "note" && (items[row - 1]?.kind !== "tool" || items[row - 1]?.noteEventIndex !== node.noteEventIndex) ? 32 : 0), 0)));
+      // What one frame of the steps view holds: the calls after one assistant text, or those of one report run.
+      const frameOf = node => String(node.noteEventIndex) + (node.run ? ":" + node.run.id : "");
+      let height = view === "step" ? Math.max(340, stepBottom + 30) : Math.max(672, ...blocks.map(items => (view==="context"?242:88) + items.reduce((sum, node, row) => sum + nodeHeight(node) + 24 + (view === "steps" && node.kind === "tool" && (items[row - 1]?.kind !== "note" || node.run) && (items[row - 1]?.kind !== "tool" || frameOf(items[row - 1]) !== frameOf(node)) ? 32 : 0), 0)));
       const surface = color("--vscode-editorWidget-background"), border = color("--vscode-panel-border");
       const contextMaximum = Math.max(1,...visiblePrompts.map(({group})=>{const c=group.prompt.flow?.contextComposition;return c ? c.systemBytes+c.messageBytes+c.toolBytes : 0;}));
       // Content view: one horizontal row per prompt; every document in the request is a clickable card.
@@ -1216,7 +1262,7 @@
           if (view === "step" && hiddenRoundRows.has(row)) return;
           const topicIndex = Number(String(node.topicId || "").slice(6));
           const topicColor = Number.isFinite(topicIndex) && topicIndex > 0 ? "--vscode-charts-" + ["blue", "green", "orange", "purple", "red", "yellow"][topicIndex % 6] : null;
-          if (view === "steps" && node.kind === "tool" && (!thinkingGroup || thinkingGroup.dataset.noteEventIndex !== String(node.noteEventIndex)) && recordedStages[row - 1]?.kind !== "note") cursorY += 32;
+          if (view === "steps" && node.kind === "tool" && (!thinkingGroup || thinkingGroup.dataset.frame !== frameOf(node)) && (recordedStages[row - 1]?.kind !== "note" || node.run)) cursorY += 32;
           const stepView = view === "step";
           const y = stepView ? stepPositions.get(row).y : cursorY, accent = color(node.state === "failed" ? "--vscode-errorForeground" : node.state === "unknown" || node.state === "unverified" ? "--vscode-descriptionForeground" : stepView && node.kind === "request" ? colors.included : (view === "steps" || stepView) && (node.kind === "request" || node.kind === "user" || node.kind === "user_interjection" || node.kind === "model") ? colors.request : (view === "steps" || stepView) && (node.kind === "answer" || node.title === "Response") ? colors.answer : view === "context" && (node.kind === "included" || node.kind === "excluded") ? colors[node.kind] : topicColor || colors[node.kind]);
           const isPrompt = node.kind === "prompt" && view === "steps";
@@ -1230,14 +1276,14 @@
           const stepY = stepView ? stepPosition.y : y;
           if (!stepView) cursorY += blockHeight + (view === "steps" && node.kind === "note" ? 8 : 24);
           if (view === "steps" && (node.kind === "note" || node.kind === "tool" || node.kind === "model")) {
-            if (node.kind === "note" || !thinkingGroup || thinkingGroup.dataset.noteEventIndex !== String(node.noteEventIndex)) {
+            if (node.kind === "note" || !thinkingGroup || thinkingGroup.dataset.frame !== frameOf(node)) {
               thinkingGroup = make("div", "flow-thinking-group");
-              thinkingGroup.dataset.noteEventIndex = String(node.noteEventIndex);
+              thinkingGroup.dataset.frame = frameOf(node);
               thinkingGroup.style.top = (node.kind === "note" ? y - 8 : y - 28) + "px";
               if (node.kind === "tool") {
-              const heading = make("button", "flow-thinking-heading", node.notePreview || "LLM processing");
-              heading.type = "button"; heading.title = node.notePreview || "Tool calls made during LLM processing";
-                heading.onclick = () => choose(node.prompt || prompt, node.noteEventIndex != null
+              const heading = make("button", "flow-thinking-heading", node.run ? node.run.title : node.notePreview || "LLM processing");
+              heading.type = "button"; heading.title = node.run ? node.run.title + " · " + node.run.label + "\nOpen the recording" : node.notePreview || "Tool calls made during LLM processing";
+                heading.onclick = node.run && options.openRecording ? () => options.openRecording(node.run.recording) : () => choose(node.prompt || prompt, node.noteEventIndex != null
                   ? { kind: "note", title: node.notePreview || "Assistant text", noteEventIndex: node.noteEventIndex } : node, heading);
                 thinkingGroup.appendChild(heading);
               }
@@ -1312,7 +1358,8 @@
                   : node.kind === "note" ? "Thinking" : node.title;
             if (stepView && stepPosition && stepRuns[stepPosition.column]?.rows[0] === row && stepRuns[stepPosition.column]?.vertexRound !== 0) {
               const run = stepRuns[stepPosition.column];
-              if (run.editRounds) cardTitle = "Edit group · " + modelName(target);
+              if (node.runCard) cardTitle = node.title;
+              else if (run.editRounds) cardTitle = "Edit group · " + modelName(target);
               else if (node.inferredTools) cardTitle = "Tool group · " + modelName(target);
               else if (run.round != null) cardTitle = "Round " + run.round + ": " + modelName(target);
               else if (run.side === "VERTEX") cardTitle = "VERTEX: " + cardTitle;
@@ -1364,7 +1411,7 @@
             if ((!sharedCard || node.kind !== "tool" && node.kind !== "note")
               && !(sharedCard && node.preview && (node.kind === "request" || node.kind === "user" || node.kind === "user_interjection" || node.title === "Response"))
               && !(sharedCard && node.kind === "screenshot")) {
-              if (node.label) button.appendChild(make("span", "", compactRound
+              if (node.label) button.appendChild(make("span", "", compactRound && !node.runCard
                   ? effectiveToolCount + (effectiveToolCount === 1 ? " tool call" : " tool calls") : node.label));
             } else if (node.kind === "tool" && node.explanation && !node.operationPreview && !node.operationDiff) button.appendChild(make("span", "", node.explanation));
             if (stepView && roundRun?.rows[0] === row && roundRun.summary) {
@@ -1385,6 +1432,9 @@
           if (node.kind === "screenshot" && node.screenshot?.file && options.openScreenshot) {
             button.title = "Open screenshot · " + (node.screenshot.preview || node.title);
             button.onclick = () => options.openScreenshot(node.screenshot.file);
+          } else if (node.runCard && options.openRecording) {
+            button.title = node.title + " · " + node.label + "\nOpen the recording";
+            button.onclick = () => options.openRecording(node.runCard.recording);
           } else button.onclick = () => choose(target, detailNode, button);
           (thinkingGroup && (node.kind === "tool" || node.kind === "note") ? thinkingGroup : lane).appendChild(button); nodes.push({ node, button });
         });

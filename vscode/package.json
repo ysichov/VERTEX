@@ -491,19 +491,8 @@
             },
             {
               "name": "MCP GUI",
-              "description": "Operate an open SAP GUI for Windows session.",
-              "command": "${sapGuiPython}",
-              "args": [
-                "${sapGuiScript}"
-              ],
-              "env": {
-                "VERTEX_SAP_ENABLE_ACTIONS": "1"
-              }
-            },
-            {
-              "name": "MCP Smart Debugger",
-              "description": "Run the Smart Debugger script in a paused SAP GUI ABAP debugger.",
-              "command": "${smartDebuggerPath}"
+              "description": "Operate SAP GUI for Windows: screens, transactions and reports, recorded with Smart Debugger.",
+              "command": "${sapGuiMcpPath}"
             },
             {
               "name": "SAP ADT",
@@ -795,9 +784,8 @@
           ],
           "markdownDescription": "What mcp-abap-adt may change in SAP when it supplies the chat's tools; `${abapAdtPackage}` is the npm package that choice runs. The default for a SAP system and client that has not answered yet; the answer itself is kept per system and client. Asked in the window that opens when mcp-abap-adt is chosen in the VERTEX panel, and again when it is chosen while already selected."
         },
-        "vertex.chat.sapGuiPython": {"type": "string", "default": "python", "description": "Python executable with FastMCP and pywin32 for MCP GUI."},
-        "vertex.chat.sapGuiScript": {"type": "string", "default": "", "description": "Absolute path to VERTEX_SAP_GUI/server.py."},
-        "vertex.chat.smartDebuggerPath": {"type": "string", "default": "sap-gui-mcp.exe", "description": "Path to the compiled SAP-GUI-MCP executable."},
+        "vertex.chat.sapGuiMcpPath": {"type": "string", "default": "sap-gui-mcp.exe", "description": "Path to sap-gui-mcp.exe, the SAP GUI server of MCP GUI."},
+        "vertex.chat.sapGuiMcpScript": {"type": "string", "default": "Z_SMART_DEBUGGER_MCP", "description": "Name of the Smart Debugger script that MCP GUI loads in the ABAP debugger. Change it if the script is saved under another name in the SAP database."},
         "vertex.chat.vspPath": {
           "type": "string",
           "default": "vsp",

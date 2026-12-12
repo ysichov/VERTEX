@@ -1689,7 +1689,7 @@ function markdown(text, target) {
     var states = flowView.states || (flowView.states = Object.create(null));
     var state = states[sessions[index].id] || (states[sessions[index].id] = {});
     if (topicSync && typeof topicSync.value === "string") state.topicFilter = topicSync.value;
-    flowDispose = window.vertexLogFlow.mount(root, sessions[index], { details: showFlowDetail, openScreenshot: function (file) { vscode.postMessage({action:"openScreenshot",file:file}); }, openObject: function (object) { vscode.postMessage({action:"openObject",object:object}); }, state: state, promptKey: topicSync?.promptKey, followRight: topicSync?.followRight === true,
+    flowDispose = window.vertexLogFlow.mount(root, sessions[index], { details: showFlowDetail, openScreenshot: function (file) { vscode.postMessage({action:"openScreenshot",file:file}); }, openRecording: function (recording) { vscode.postMessage({action:"openRecording",recording:recording}); }, openObject: function (object) { vscode.postMessage({action:"openObject",object:object}); }, state: state, promptKey: topicSync?.promptKey, followRight: topicSync?.followRight === true,
       onTopicChange: function (topic) { if (topicSync && topicSync.onChange) topicSync.onChange(topic); } });
   }
   var lastReport = null, lastRenderedRecords = [], pendingConversationOpen = null, listState = { query: "", hiddenKinds: {}, context: null, contextObject: null, placeInitialized: false, topic: "all", showSkills: false };

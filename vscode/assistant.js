@@ -759,6 +759,8 @@ function codexCommand(options, dir) {
   if (options.tools.length) {
     args.push("-c", "mcp_servers." + SERVER + ".url=" + options.url,
       "-c", "mcp_servers." + SERVER + ".bearer_token_env_var=" + TOKEN_VAR);
+    // Codex gives a tool 60 seconds; a report recorded in SAP GUI may take more than two minutes.
+    if (options.tools.includes("sap_run_report")) args.push("-c", "mcp_servers." + SERVER + ".tool_timeout_sec=300");
     // exec cannot display Codex approval dialogs. These private local tools enforce
     // containment and ask through VERTEX's own review/approval UI before mutations.
     if (options.localTools) {

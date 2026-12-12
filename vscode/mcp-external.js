@@ -276,7 +276,7 @@ async function checkedArgs(tool, args, { system, parentOf, conversation }) {
 
 /* catalog keeps, per server, the version and tool list read the last time it started: { get(), update(value) }.
    fetchLatest(name) answers the newest version npm has of a package. */
-function create({ vscode, active, password, storage, catalog = null, access = null, fetchLatest = latestOnNpm, importDebugBlock }) {
+function create({ vscode, active, password, storage, catalog = null, access = null, fetchLatest = latestOnNpm, importDebugBlock, importDebugRun, adtSystems = () => [] }) {
   clearEnvFiles(storage);
   const runs = new Map();       // server name -> { key, name, note, client, instructions, tools, version }
   const starting = new Map();   // server name -> { key, promise } while it starts
@@ -305,7 +305,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     return asked.length > 0 && asked.every(option => storedAccess(serverName, option.setting));
   };
   // A setting that is not a list names no servers; picking one then fails loudly in prepare().
-  const guiMode = name => name === "MCP GUI" || name === "MCP Smart Debugger";
+  const guiMode = name => name === "MCP GUI";
   const servers = () => {
     const settings = config();
     const configured = settings.get("mcpServers");
@@ -376,20 +376,14 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     }
     if (guiMode(name)) {
       if (process.platform !== "win32") throw new Error(name + " requires SAP GUI for Windows.");
-      const values = {
-        sapGuiPython: config().get("sapGuiPython", "python"),
-        sapGuiScript: config().get("sapGuiScript", ""),
-        smartDebuggerPath: config().get("smartDebuggerPath", "sap-gui-mcp.exe")
-      };
-      if ((entry.args || []).includes("${sapGuiScript}") && !values.sapGuiScript.trim()) {
-        throw new Error("Set vertex.chat.sapGuiScript to the full path to VERTEX_SAP_GUI/server.py.");
-      }
-      const resolved = { ...entry, command: fill(entry.command, values), args: (entry.args || []).map(arg => fill(arg, values)),
-        pathSetting: name === "MCP GUI" ? "vertex.chat.sapGuiPython" : "vertex.chat.smartDebuggerPath" };
+      const resolved = { ...entry, command: fill(entry.command, { sapGuiMcpPath: config().get("sapGuiMcpPath", "sap-gui-mcp.exe") }),
+        env: { SMD_MCP_SCRIPT: config().get("sapGuiMcpScript", "Z_SMART_DEBUGGER_MCP"), ...entry.env },
+        pathSetting: "vertex.chat.sapGuiMcpPath" };
       return { key: JSON.stringify(resolved), async start() {
-        const env = { ...process.env, ...entry.env };
+        const env = { ...process.env, ...resolved.env };
         if (!commandExists(resolved.command, env)) throw missingCommand(resolved);
-        const client = startClient(resolved, env, 120000);
+        // A report run is recorded to its end in one call; the server gives up before this does.
+        const client = startClient(resolved, env, 300000);
         try { return { client, ...(await client.open()) }; } catch (error) { client.stop(); throw error; }
       } };
     }
@@ -445,8 +439,9 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     if (run) { run.client.stop(); runs.delete(name); dropEnabled(name); }
     const promise = (async () => {
       const started = { key, name, note: entry.note || "", ...(await start()) };
-      if (name === "MCP Smart Debugger") {
-        const allowed = new Set(["smd_discover", "smd_start", "smd_state", "smd_step"]);
+      if (guiMode(name)) {
+        const allowed = new Set(["sap_run_report", "smd_history", "smd_source", "sap_sessions", "sap_screen", "sap_grid", "sap_open_row", "sap_fill", "sap_press", "sap_transaction",
+          "smd_discover", "smd_start", "smd_state", "smd_step"]);
         started.tools = started.tools.filter(tool => allowed.has(tool.name));
       }
       runs.set(name, started);
@@ -536,6 +531,11 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       const field = rowField(tool); return field && args?.[field] == null ? { ...args, [field]: defaultRows(tool) } : args;
     };
     const asSchema = original => {
+      // Where the code is read from is decided here, not by the model.
+      if (original.name === "sap_run_report") {
+        const { sources, ...properties } = original.inputSchema.properties;
+        return { ...original, inputSchema: { ...original.inputSchema, properties } };
+      }
       // ARC-1 sends software component LOCAL when none is given, and SAP refuses it for a Z or Y package (TR/462).
       const t = original.name === "SAPManage" && original.inputSchema?.properties?.softwareComponent
         ? { ...original, description: (original.description || "") + PACKAGE_RULE } : original;
@@ -545,6 +545,29 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
         inputSchema: field && schema.properties?.[field] ? { ...schema, properties: { ...schema.properties, [field]: { ...schema.properties[field], default: defaultRows(t), description: "Rows to fetch; default " + defaultRows(t) + ". Prefer this limit or less. Larger fetches still send at most " + rowLimit() + " rows to the LLM; narrow the query instead when possible." } } } : schema,
         ...(t.annotations ? { annotations: t.annotations } : {}) };
     };
+    /* A report recorded in SAP GUI: the chat reads its code through ADT when VERTEX has the system the GUI is logged on
+       to, and only otherwise from the copy Smart Debugger takes along. A VERTEX system is found by its SAP system ID. */
+    const ADT_READS = ["search_sap_objects", "read_sap_object", "read_sap_method", "run_sap_select"];
+    const ownReads = () => guiMode(selected()) && adtSystems().length ? own.schemas.filter(tool => ADT_READS.includes(tool.name)) : [];
+    const answerText = result => (result?.content || []).map(c => c.type === "text" ? c.text : JSON.stringify(c)).join("\n");
+    async function runReport(run, args) {
+      const listed = await run.client.call("sap_sessions", {});
+      if (listed?.isError) throw new Error(answerText(listed));
+      const ids = new Set(JSON.parse(answerText(listed)).sessions
+        .filter(s => s.system && (args.connection === undefined || s.connection === args.connection)).map(s => s.system.toUpperCase()));
+      const system = ids.size === 1 ? adtSystems().find(name => name.toUpperCase() === [...ids][0]) : undefined;
+      const result = await run.client.call("sap_run_report", { ...args, sources: !system });
+      if (result?.isError) throw new Error(answerText(result));
+      const answer = JSON.parse(answerText(result));
+      if (answer.status === "selection_screen") return JSON.stringify(answer);
+      answer.source_code = system ? "Read it through ADT: read_sap_method, read_sap_object with system " + system + "."
+        : "No VERTEX system is named " + ([...ids].join(", ") || "as this SAP system") + ", so ADT is not available. Read it with smd_source.";
+      if (answer.file && importDebugRun) {
+        try { answer.replay = await importDebugRun(answer.file, system); }
+        catch (error) { answer.replay_error = error.message; }
+      }
+      return JSON.stringify(answer);
+    }
     let conversation = null;
     const parentOf = async id => {
       if (!own.schemas.some(tool => tool.name === "run_sap_select")) return "";
@@ -555,13 +578,14 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       } catch (_) { return ""; }   // not readable: SAP decides
     };
     async function callExternal(run, name, given) {
+      if (guiMode(run.name) && name === "sap_run_report") return runReport(run, given || {});
       const tool = run.tools.find(t => t.name === name);
       const chosen = guiMode(run.name) ? null : active();
       const { args, note } = await checkedArgs(tool, given, { system: chosen?.error ? "" : String(chosen?.system?.name || ""), parentOf, conversation });
       const result = await run.client.call(name, queryArgs(tool, args));
       const text = (result?.content || []).map(c => c.type === "text" ? c.text : JSON.stringify(c)).join("\n");
       if (result?.isError) throw new Error((text || name + " failed.") + (note ? "\n" + note : ""));
-      if (run.name === "MCP Smart Debugger" && name === "smd_step" && args.action === "F8") {
+      if (guiMode(run.name) && name === "smd_step" && args.action === "F8") {
         let block;
         try { block = JSON.parse(text); } catch (_) { /* Keep the original response. */ }
         const state = block?.state;
@@ -616,7 +640,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     Object.defineProperty(wrapped, "schemas", { get() {
       if (selected() === ORCHESTRATOR) return own.schemas.map(asSchema);
       const ext = current();
-      if (guiMode(selected())) return (ext?.tools || []).map(asSchema);
+      if (guiMode(selected())) return (ext?.tools || []).concat(ext ? ownReads() : []).map(asSchema);
       const base = ext ? own.schemas.filter(kept).concat(ext.tools) : own.schemas;
       const names = new Set(base.map(t => t.name));
       const extra = enabledTools().map(e => e.tool).filter(t => !names.has(t.name) && names.add(t.name));
@@ -625,10 +649,10 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     Object.defineProperty(wrapped, "instructions", { get() {
       const ext = current();
       if (guiMode(selected())) {
-        const common = "Use the selected Windows SAP GUI MCP and verify which open SAP session the task refers to. The VERTEX system picker does not route these calls.";
-        return common + (selected() === "MCP Smart Debugger"
-          ? " Use this mode for ABAP debugger scripting. Call smd_discover first. If exactly one debugger matches the requested system and client, use its returned connection and session for smd_start, smd_state and smd_step. If several match, ask which one using their system, client and window title. If none match, report any skipped sessions and ask the user to pause in the ABAP Debugger. Prefer F8 when investigating a defect. Analyze the F8 stop summary, final values and recorded history before issuing further commands. If the trace is large or only partially displayed, use the stop summary and recording path. F5 advances the program and cannot reread that history. After a step timeout, do not retry the step or switch sessions. Use smd_discover once. If the prior debugger is absent and no sessions were skipped, report that it closed and that the final program outcome was not captured. Check the returned stop state before stepping again."
-          : " Use sap_list_sessions, then inspect the screen and use the available SAP GUI tools for the requested task.");
+        return "Work in the user's open SAP GUI for Windows sessions. Call sap_sessions and verify which session the task refers to; the VERTEX system picker does not route these calls. "
+          + "For any screen or transaction use sap_transaction, sap_screen, sap_fill and sap_press; read an ALV grid with sap_grid and open a row with sap_open_row. Field, button, tab, menu and grid ids come from the last screen returned; do not guess them. Before saving, posting or deleting in SAP say what will change and ask, unless the user has already told you to do exactly that. "
+          + "To run a report, to check what it does or to find a defect in it, use sap_run_report. It starts the report from SE38 in its own window, fills the selection screen and records the run to its end. Call it with screen_only first. Which runs the question needs is yours to decide from the request and the selection screen: when the user asks for all scenarios, variants or cases, run the report once for each of them yourself, one run after another, without asking in between. Ask only for values you cannot derive. The report really runs in SAP: before running one that changes data, say so and ask. After each run read its history with smd_history before you draw conclusions: follow a wrong value with variable, then compare the same place in the runs. A run marked incomplete or with values_truncated proves nothing about what is missing. Read the code where source_code of the answer says: through ADT when the system is available there, otherwise with smd_source. Line numbers of a class method's include (...CM001) count from its METHOD statement, as read_sap_method does. Cite recorded steps as [session <first 8 characters of run_id> step <n>]; the citation opens the recorded run. "
+          + "To continue a program the user has already stopped in the ABAP debugger, call smd_discover first. If exactly one debugger matches the requested system and client, use its returned connection and session for smd_start, smd_state and smd_step. If several match, ask which one using their system, client and window title. If none match, report any skipped sessions and ask the user to pause in the ABAP Debugger. Prefer F8 when investigating a defect. Analyze the F8 stop summary, final values and recorded history before issuing further commands. If the trace is large or only partially displayed, use the stop summary and recording path. F5 advances the program and cannot reread that history. After a step timeout, do not retry the step or switch sessions. Use smd_discover once. If the prior debugger is absent and no sessions were skipped, report that it closed and that the final program outcome was not captured. Check the returned stop state before stepping again.";
       }
       return ext ? (own.instructions || "") + "\n\nSAP repository tools for this chat come from the MCP server " + ext.name
         + " (chosen in the VERTEX panel); VERTEX's own SAP read/write tools are not offered. The debugger and transpiler tools remain VERTEX's, and so does publish_sap_service_binding, which works on the system and client active in VERTEX."
@@ -637,6 +661,8 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     } });
     // Defined, not assigned: VERTEX's own set may hold these as read-only properties, which assignment would refuse.
     const define = (key, value) => Object.defineProperty(wrapped, key, { value, enumerable: true });
+    // For what VERTEX does itself, such as opening a clicked object: the picked server decides only what the model is offered.
+    define("own", own);
     define("prepare", prepare);
     define("localGui", () => guiMode(selected()));
     // What the request says and what it answers, for the checks of a call that need the user's word.
@@ -657,6 +683,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       }
       if (guiMode(selected())) {
         const run = current();
+        if (run && ownReads().some(tool => tool.name === name)) return llmQueryResult(await own.execute(name, queryArgs(own.schemas.find(tool => tool.name === name), args)), rowLimit());
         if (!run?.tools.some(tool => tool.name === name)) throw new Error("Tool is unavailable in " + selected() + ": " + name);
         return callExternal(run, name, args);
       }
@@ -728,8 +755,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
      reached by URL from SAP's extension, the write settings a server's entry uses, the server list otherwise. */
   function settingsQuery(name) {
     if (name === VERTEX) return "vertex.chat";
-    if (name === "MCP GUI") return "@id:vertex.chat.sapGuiPython @id:vertex.chat.sapGuiScript";
-    if (name === "MCP Smart Debugger") return "@id:vertex.chat.smartDebuggerPath";
+    if (guiMode(name)) return "@id:vertex.chat.sapGuiMcpPath";
     const entry = servers().find(s => s.name === name);
     if (!entry) return "vertex.chat.mcpServers";
     if (entry.url && /\$\{adtMcp/.test(JSON.stringify(entry))) return "adt.mcpServer";

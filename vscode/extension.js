@@ -938,6 +938,12 @@ function activate(context) {
     importDebugBlock: block => require("./sap-debug-history").importMcpBlock(
       String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
         || path.join(context.globalStorageUri.fsPath, "sap-debug-runs"), block),
+    // A report recorded through SAP GUI becomes one replay; its sources come through ADT when the system is configured here.
+    importDebugRun: (file, system) => require("./sap-debug-history").importMcpRun(
+      String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
+        || path.join(context.globalStorageUri.fsPath, "sap-debug-runs"), file,
+      system ? url => pinTo(system, () => sapCode.sourceAt(url)) : null),
+    adtSystems: () => systems().map(system => system.name),
     // The version and tool list of each server, read the last time it started: the catalog and the MCP Servers window use them.
     catalog: { get: () => context.globalState.get("vertex.mcpCatalog", {}), update: value => context.globalState.update("vertex.mcpCatalog", value) },
     // What each server may change, answered per system and client: server|system|client -> { setting: value }.
@@ -1007,7 +1013,7 @@ function activate(context) {
     instructions: debugTools.instructions + "\n\n" + TRANSPILER_AGENT_INSTRUCTIONS,
     call: async (deps, name, args) => {
       if (!transpilerSchemas.some(tool => tool.name === name)) return debugTools.call(deps, name, args);
-      try { return { content: [{ type: "text", text: JSON.stringify(await chatTools.execute(name, args || {})) }] }; }
+      try { return { content: [{ type: "text", text: JSON.stringify(await ownChatTools.execute(name, args || {})) }] }; }
       catch (error) { return { isError: true, content: [{ type: "text", text: error.message }] }; }
     }
   };
@@ -2017,7 +2023,7 @@ function activate(context) {
     vscode.commands.registerCommand("vertex.debugOut", () => stepFromSource("out")),
     vscode.commands.registerCommand("vertex.debugContinue", () => stepFromSource("continue"))
   );
-  require("./log-report").register(vscode, context, { openObject: object => chatTools.execute("open_sap_object", object),
+  require("./log-report").register(vscode, context, { openObject: object => ownChatTools.execute("open_sap_object", object),
     readVersion: reference => pinTo(reference.system, async () => {
       const source = await chatMcp.readVersion(reference);
       return vscode.commands.executeCommand("vertex.openLoggedSource", { source, title: reference.name + " · version " + reference.version });

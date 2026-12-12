@@ -3,7 +3,7 @@
 What is not done yet, in the order it is likely to be picked up. The work that landed is in
 [history.md](history.md); how it was built, stage by stage, is in [dev_history.md](dev_history.md).
 
-- Source for SAP GUI MCP replay. Resolve each recorded program or include to its matching ADT source and line coordinates. Cache source once per object and version. If ADT is unreachable, lacks read access, or cannot supply the recorded version and line mapping, transfer source separately through Smart Debugger MCP. Store it alongside the recording once per include and version so replay can open offline. Keep trace positions and values available when some sources cannot be obtained.
+- Source for SAP GUI MCP replay. A whole report run reads its sources through ADT, or takes them along from Smart Debugger when the system is not configured. Open: single F8 blocks still show only the lines around the stop; an include ADT cannot read is reported but not requested from Smart Debugger; the source version is not recorded or compared, and nothing is cached between runs.
 - Authorization on the ABAP side. The table resource lets any authenticated user read any
   transparent table; `S_TABU_DIS` / `S_TABU_NAM` are not checked anywhere yet. `SE16N` resolves
   both through `VIEW_AUTHORITY_CHECK`, and a refusal has to be a real 403 rather than an empty
