@@ -260,6 +260,23 @@ test("run and saved SAP-session citations link only when their session is known"
   assert.deepEqual(JSON.parse(JSON.stringify(posted[1])), { action: "openSession", session_id: "a1b2c3d4-0000-4000-8000-000000000000", step: 4 });
 });
 
+test("a conversation restored from history links its cited sessions", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "sidebar.js"), "utf8").replace(/\r\n/g, "\n");
+  const start = source.indexOf('"vertex.continueConversation", async found => {') + '"vertex.continueConversation", '.length;
+  const handler = source.slice(start, source.indexOf("\n  }));", start) + 4);
+  const known = [{ kind: "sap", session_id: "6db9a788-0000-4000-8000-000000000000" }], posted = [];
+  const context = { pendingChat: null, continuing: false, reviewSurface: null, reviewAsk: null, ready: true, contextPanel: null,
+    require: () => ({ reset() {} }), closeReview: async () => {}, showReview: async () => {},
+    ask: { confirmDiscardChanges: async () => true, restoreConversation: turns => turns.length, topics: () => [] },
+    currentView: { show() {}, webview: { postMessage: async message => posted.push(message) } },
+    vscode: { commands: { executeCommand: async name => name === "vertex.knownEvidenceSessions" ? known : undefined } } };
+  await vm.runInNewContext("(" + handler + ")", context)({ turns: [{ question: "Find the bug", answer: "VAT first [session 6db9a788 step 114]" }] });
+  const answer = posted.find(message => String(message.chat).startsWith("VERTEX: "));
+  assert.deepEqual(answer.runs, known);
+  const script = pageSources(), chat = script.slice(script.indexOf("if (event.data && event.data.chat)"));
+  assert.match(chat, /runLinks\(item, event\.data\.runs \|\| \[\]\)/);
+});
+
 test("direct search answer links both the program and its package", () => {
   const folder = path.join(__dirname, "..");
   const source = pageSources();

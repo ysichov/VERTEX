@@ -65,13 +65,14 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
     const localDateKey=time=>{const date=new Date(time);return Number.isFinite(date.getTime())?date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0"):"";};
     const questionTime=time=>{const date=new Date(time);if(!Number.isFinite(date.getTime()))return "";const hhmm=String(date.getHours()).padStart(2,"0")+":"+String(date.getMinutes()).padStart(2,"0");if(localDateKey(time)===localDateKey(Date.now()))return hhmm;return String(date.getDate()).padStart(2,"0")+"."+String(date.getMonth()+1).padStart(2,"0")+"."+String(date.getFullYear()).slice(-2)+" "+hhmm;};
     const first = found.turns.find(turn => turn.time), when = first ? questionTime(first.time) : "";
+    const runs = (await vscode.commands.executeCommand("vertex.knownEvidenceSessions")) || [];
 
     for (const turn of found.turns) {
       await view.webview.postMessage({ ...(turn.topic?{topic:{...turn.topic,label:restoredLabels.get(turn.topic.id)||turn.topic.label}}:{}), chat: "You: " + (turn.displayQuestion || turn.question)
         + (turn.images?.length ? "  [" + turn.images.length + " screenshot(s) restored]" : "")
         + (turn.missingScreenshots ? "  [" + turn.missingScreenshots + " screenshot(s) unavailable]" : ""),questionTime:questionTime(turn.time) });
       await view.webview.postMessage({ ...(turn.topic?{topic:{...turn.topic,label:restoredLabels.get(turn.topic.id)||turn.topic.label}}:{}), chat: "VERTEX: " + (turn.answer || (turn.failed
-        ? "(request did not complete; your question and available screenshots were restored for the next request)" : "(no answer was logged)")),logPromptKey:turn.key,logSessionId:turn.logId,logConversationId:turn.conversation,questionDate:localDateKey(turn.time) });
+        ? "(request did not complete; your question and available screenshots were restored for the next request)" : "(no answer was logged)")),logPromptKey:turn.key,logSessionId:turn.logId,logConversationId:turn.conversation,questionDate:localDateKey(turn.time),runs });
     }
     // Continue on a topic's last question: the whole conversation comes back, and the next question continues that topic.
     await view.webview.postMessage({ historyContinued: true, viewTopic: selectedTopic?.id || "all",...(selectedTopic?{routeTopics:true}:{}),topicList:restoredTopics });

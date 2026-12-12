@@ -3,7 +3,7 @@ const test = require('node:test'), assert = require('node:assert/strict'), vm = 
 const { reviewHtml } = require('../code-review');
 
 test('Jev review places each decision beside its own prompt, including split files',()=>{
- const source=require('node:fs').readFileSync(require.resolve('../code-review'),'utf8');
+ const source=require('node:fs').readFileSync(require.resolve('../code-review-page'),'utf8');
  const ui=source.slice(source.indexOf('function reviewJevUi(api)'),source.indexOf('const JEV_REVIEW_CSS'));
  function run(result,prompts){
   class Element{

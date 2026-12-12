@@ -1,3 +1,21 @@
+## Source names in SAP GUI recordings
+
+`showStop` in `visual-debug.html` passed no name to `show`, which then fell back to the URL: `vertex-source:/mcp/` with the include's `=` padding encoded. `recordedName` now builds the name from that address and the frame's unit, splitting the include at 30 characters as `adtSource` does. Other addresses are named as before. Eclipse does not replay SAP GUI recordings, so its copy of the page is unchanged. A regression covers the names; not checked in a running VS Code, no VSIX built.
+
+## Session citations in restored conversations
+
+A live answer carries `runs` from `vertex.knownEvidenceSessions` and the webview turns its citations into links with `runLinks`. `vertex.continueConversation` sends restored answers through the plain `chat` message, which had neither. The handler now reads the known sessions once per restore and sends them with every answer; the `chat` branch calls the same `runLinks`. A regression runs the real restore handler against a stubbed panel. Not checked in a running VS Code. Eclipse has no such links in its chat and is unchanged.
+
+## Longer SAP GUI recordings
+
+SAP-GUI-MCP continues F8 recording while blocks arrive. The 130-second watchdog now tracks inactivity. The VERTEX stdio client allows 3600 seconds for report execution, Codex allows 3660 seconds per tool on that server and CLI turns offering the report tool allow two hours. These client deadlines still apply. No live long SAP run was performed.
+
+## Review model separated from its page renderer
+
+`code-review.js` now preserves the public API and sends file-view responses to the webview. `code-review-model.js` holds object-aware line comparison, approved-source reconstruction and ASK AI context; `code-review-page.js` holds the renderer, highlighting, styles and page scripts. The page imports the model directly, with no circular dependency. Existing `review-hunks.js`, `review-state.js` and shared `review.html` handle AVE saved-review formats rather than this editor/local-file review. Existing controls, dialogs, task visuals and prompt bar are reused unchanged. The VSIX verifier requires both modules.
+
+Validation compared 128 rendering variants, waiting pages, exported API names, diff/reconstruction and ASK AI results with the pre-change source; output is unchanged after normalizing random CSP nonces. The Eclipse review bundle was regenerated using its existing prepare step, loaded in a browser VM and compared with the previous bundle. All three source modules parse. The focused VS Code/Eclipse suite has 186 tests: 178 pass, the same eight failing names before and after. `git diff --check` passes. No VSIX or Eclipse plugin build and no live review-host check were performed; version unchanged. Page CSS and browser scripts remain together for a later pass.
+
 ## Hide other chat MCP choices without an ADT system
 
 When the active system is unavailable and an MCP GUI entry exists, `mcp-external.js` exposes only MCP GUI through `choices()` and `selected()`. The configured preference is retained, so reconnecting an ADT system restores it. Source retrieval and replay are unchanged. A regression checks the empty-system picker, effective GUI mode, preserved preference and restoration. Focused MCP toolset suite: 14 tests, 9 pass, the same 5 failing names as the 13-test baseline; no new failures. No build or live GUI test performed.

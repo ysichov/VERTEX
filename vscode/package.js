@@ -8,6 +8,8 @@ const zlib = require("node:zlib");
 const { spawnSync } = require("node:child_process");
 const targets = ["universal", "win32-x64", "darwin-arm64"];
 const required = [
+    "extension/code-review-model.js",
+    "extension/code-review-page.js",
     "extension/sidebar-page.js",
     "extension/sidebar-style.js",
     "extension/sidebar-script.js",

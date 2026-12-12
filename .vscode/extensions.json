@@ -1,3 +1,6 @@
 {
-  "recommendations": ["larshp.vscode-abap"]
+  "recommendations": [
+    "larshp.vscode-abap",
+    "yuriisychov.vertex-abap"
+  ]
 }

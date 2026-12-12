@@ -125,7 +125,8 @@ function startClient(entry, env, timeoutMs, cleanup, cwd) {
       send({ jsonrpc: "2.0", method: "notifications/initialized" });
       return opened(init, await listTools(request));
     },
-    call: (name, args) => request("tools/call", { name, arguments: args || {} }),
+    call: (name, args) => request("tools/call", { name, arguments: args || {} },
+      entry.name === "MCP GUI" && name === "sap_run_report" && !args?.screen_only ? 3600000 : timeoutMs),
     alive: () => !exited,
     stop() { exited = exited || { code: "stopped" }; failAll(new Error("MCP server " + entry.name + " was stopped.")); try { child.kill(); } catch (_) { } if (cleanup) cleanup(); }
   };
@@ -387,7 +388,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       return { key: JSON.stringify(resolved), async start() {
         const env = { ...process.env, ...resolved.env };
         if (!commandExists(resolved.command, env)) throw missingCommand(resolved);
-        // A report run is recorded to its end in one call; the server gives up before this does.
+        // Full report recordings get a longer wait than screen operations.
         const client = startClient(resolved, env, 300000);
         try { return { client, ...(await client.open()) }; } catch (error) { client.stop(); throw error; }
       } };

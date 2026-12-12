@@ -914,7 +914,7 @@ window.addEventListener('message', event => {
     if (mine) { const question=event.data.chat.replace(/^You:\s*/,"");if(event.data.questionTime)showUserMessage(item,'You: '+question,event.data.questionTime);else item.textContent=event.data.chat; } else { markdown(event.data.chat, item); }
     if(event.data.topic)setTopic(item,event.data.topic);
     // Each found object is a link: a click opens it, as a single match is opened.
-    if (!mine) { links(item, event.data.choices || []);linkProjectFiles(item);linkSapNames(item); }
+    if (!mine) { links(item, event.data.choices || []);linkProjectFiles(item);linkSapNames(item);runLinks(item, event.data.runs || []); }
     let copy = null, logButtons=[];
     if (!mine) {
       copy = document.createElement('button');

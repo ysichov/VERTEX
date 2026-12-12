@@ -479,3 +479,22 @@ test("With values updates annotations without replacing the current view", () =>
   button.onclick();
   assert.deepEqual(states, [false, "annotations", "diagram", true, "annotations", "diagram"]);
 });
+
+test("A SAP GUI recording names its source as CLASS=>METHOD, never by its address", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
+  const start = html.indexOf("function recordedName("), end = html.indexOf("var recordCreated=", start);
+  const shown = [], address = include => "vertex-source:/mcp/" + encodeURIComponent(include);
+  const context = { flow: { timeline: [] }, markNow() {}, drawStack() {}, syncVarSwitches() {}, drawRecordedVars() {}, revealInEditor() {},
+    show: (url, name) => { shown.push(name); return new Promise(() => {}); } };
+  vm.runInNewContext(html.slice(start, end), context);
+  const stop = (url, unit) => ({ at: { url, line: 1 }, stack: [{ unit }] });
+  context.flow.timeline = [
+    stop(address("ZCL_CALC_FACADE===============CM002"), "RUN"),
+    stop(address("ZCL_ABCDEFGHIJKLMNOPQRSTUVWXYZCM001"), "ZIF_A~APPLY"),
+    stop(address("ZCL_CALC_FACADE===============CCIMP"), "RUN"),
+    stop(address("ZVERTEX_DEBUG_LAB"), "START-OF-SELECTION"),
+    stop("/sap/bc/adt/programs/programs/zrep/source/main", "START-OF-SELECTION"),
+  ];
+  context.flow.timeline.forEach((_, index) => context.showStop(index));
+  assert.deepEqual(shown, ["ZCL_CALC_FACADE=>RUN", "ZCL_ABCDEFGHIJKLMNOPQRSTUVWXYZ=>ZIF_A~APPLY", "ZCL_CALC_FACADE CCIMP", "ZVERTEX_DEBUG_LAB", null]);
+});

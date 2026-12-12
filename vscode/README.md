@@ -933,7 +933,7 @@ Then ask for what you need, for example: "Open SU01 and show the parameters of u
 3. The chat opens the report from SE38 in its own window, reads the selection screen, fills it and runs the report once for each case. Ask for breakpoints by line if recording should start later than the first statement.
 4. The answer cites the recorded steps. Click a citation, or open the run in **SAP & Transpiler Logs**, to replay it in VERTEX Smart Debugger.
 
-The report really runs, including its database changes. Code is read through ADT when the SAP system is configured in VERTEX under its system ID; otherwise Smart Debugger supplies it. A report without a selection screen cannot be recorded this way. Recordings are kept in `%LOCALAPPDATA%\SAP-GUI-MCP\runs` and can contain business data and source code.
+The report really runs, including its database changes. With the updated SAP-GUI-MCP server, each recorded block renews the 130-second progress timeout. VERTEX waits up to one hour per report call. Check the recording for incomplete data before drawing conclusions. Code is read through ADT when the SAP system is configured in VERTEX under its system ID; otherwise Smart Debugger supplies it. A report without a selection screen cannot be recorded this way. Recordings are kept in `%LOCALAPPDATA%\SAP-GUI-MCP\runs` and can contain business data and source code.
 
 To continue a program you have already stopped in the ABAP debugger, ask the chat to use it. If several debuggers are open, choose by system, client or window title. Each recorded F8 block also appears in **SAP & Transpiler Logs**.
 

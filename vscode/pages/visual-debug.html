@@ -2700,11 +2700,19 @@ function revealInEditor(t){
   if(typeof runFinished!=="undefined"&&runFinished)frame.finished=true;
   revealTimer=setTimeout(function(){revealTimer=null;sdeReveal(frame);},150);
 }
+/* A source recorded through SAP GUI has an address only VERTEX knows: it is named as SAP pads an include,
+   the class in the first 30 characters and its part after them. A method reads CLASS=>METHOD. */
+function recordedName(url,unit){
+  var m=/^vertex-source:\/mcp\/(.+)$/i.exec(String(url||""));if(!m)return null;
+  var include=decodeURIComponent(m[1]);if(include.length<=30)return include;
+  var name=include.slice(0,30).replace(/=+$/,""),part=include.slice(30);
+  return unit&&/^CM\w{3}$/i.test(part)?name+"=>"+unit:name+" "+part;
+}
 function showStop(i){
   var t=flow.timeline[i];markNow(t.cur,t.upto);if(t.stack)drawStack(t.stack);syncVarSwitches();drawRecordedVars(i);
   revealInEditor(t);
   if(!t.at)return Promise.resolve();
-  return show(t.at.url,null,t.at.line).then(function(){
+  return show(t.at.url,recordedName(t.at.url,t.stack&&t.stack[0]&&t.stack[0].unit),t.at.line).then(function(){
     document.querySelectorAll("#code .line.here").forEach(function(r){r.classList.remove("here");});
     var h=$("l"+t.at.line);if(h)h.classList.add("here");});
 }

@@ -1,3 +1,15 @@
+## Source names in SAP GUI recordings
+
+When a SAP GUI recording is replayed in VERTEX Debug, the **Source** line names the code as `ZCL_CALC_FACADE=>RUN`. It showed an internal address full of `%3D`.
+
+## Session links work in a restored conversation
+
+When a conversation is continued from history, citations such as `[session 6db9a788 step 114]` are links again and open VERTEX Smart Debugger at that step. They were plain text. A citation stays plain text when its recording is no longer saved.
+
+## Longer SAP GUI recordings
+
+Long SAP GUI reports keep recording past 80 seconds with the updated SAP-GUI-MCP executable. Restart the server to pick up the change.
+
 ## MCP picker without ADT connections
 
 When no VERTEX ADT system is available, the chat MCP picker shows only MCP GUI and uses it for SAP GUI requests. Adding an ADT system restores the full list and the saved server choice.

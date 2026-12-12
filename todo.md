@@ -1,5 +1,10 @@
 # TODO
 
+## BSE, Derivation and Formula for external MCP agents
+
+- Explore reusing the VERTEX analysis engine without an open debugger view. Start with History using recorded steps, values and sources from `smd_source`. Identify gaps when the recording or source is incomplete.
+- For Static, investigate how to retrieve dependencies outside the executed path without ADT or RFC. Evaluate authorization-checked ABAP source reads through the debugger script, including whether the script must remain active. Report unresolved dependencies explicitly.
+
 ## Search ABAP source from VERTEX
 
 - Verify **Search ABAP Source** in SAP Tools after installing the ADT resource. Search for `EmployeeBasicInfoSet` in one package and verify navigation to the matching line in a class implementation include.
