@@ -10,6 +10,8 @@
 // business data: the model configures the query, and SelecTor runs it and
 // shows the rows to the person who asked, not to the model.
 
+const { upper, pad, ok, fail } = require("./mcp");
+
 const OPTIONS = ["EQ", "NE", "GT", "GE", "LT", "LE", "CP", "NP", "BT", "NB"];
 const RANGED = ["BT", "NB"];
 
@@ -361,25 +363,8 @@ function names(list) {
     .filter(Boolean);
 }
 
-function upper(value) {
-  return String(value || "").trim().toUpperCase();
-}
-
 function truthy(flag) {
   return flag === true || flag === "X";
-}
-
-function pad(text, width) {
-  const s = String(text);
-  return s.length >= width ? s : s + " ".repeat(width - s.length);
-}
-
-function ok(text) {
-  return { content: [{ type: "text", text: text }] };
-}
-
-function fail(text) {
-  return { content: [{ type: "text", text: text }], isError: true };
 }
 
 exports.TOOLS = TOOLS;

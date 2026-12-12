@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
+const fs = require("node:fs");
 const path = require("node:path");
 const { run } = require("../org.vertex.abap.ui/assistant/bridge");
 
@@ -110,6 +111,17 @@ test("Chat reads over the host, opens through ADT and passes the active editor",
   assert.deepEqual(opened, [{ uri: "/sap/bc/adt/programs/programs/z_calc", name: "Z_CALC", type: "PROG/P" }]);
   assert.ok(paths.includes("/sap/bc/adt/programs/programs/z_calc/source/main"));
   assert.ok(paths.every(p => /^\/sap\/bc\/adt\/(repository\/informationsystem\/search\?operation=quickSearch&query=[A-Za-z0-9_%*+]+&maxResults=[0-9]+&objectType=(PROG%2FP|CLAS%2FOC|FUGR%2FFF)|programs\/programs\/[^/?#]+\/source\/main)$/.test(p)), paths.join("\n"));
+});
+
+test("AssistantBridge unpacks every module its files require", () => {
+  const assistantDir = path.join(__dirname, "../org.vertex.abap.ui/assistant");
+  const java = fs.readFileSync(path.join(__dirname, "../org.vertex.abap.ui/src/org/vertex/abap/ui/AssistantBridge.java"), "utf8");
+  const files = [...java.slice(java.indexOf("FILES = List.of("), java.indexOf(");", java.indexOf("FILES = List.of("))).matchAll(/"([^"]+\.js)"/g)].map(m => m[1]);
+  // Work in a local folder and a search without a project are VS Code only; Eclipse never gets to these two.
+  const hostOnly = ["folder-approval.js", "auth/systems.js"];
+  const missing = files.flatMap(file => [...fs.readFileSync(path.join(assistantDir, file), "utf8").matchAll(/require\("\.\/([^"]+)"\)/g)]
+    .map(m => m[1] + ".js").filter(name => !files.includes(name) && !hostOnly.includes(name)).map(name => file + " needs " + name));
+  assert.deepEqual(missing, []);
 });
 
 test("Eclipse chat opens a bare object name without starting an assistant", async () => {

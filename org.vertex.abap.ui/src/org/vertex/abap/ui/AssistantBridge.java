@@ -10,7 +10,8 @@ import org.eclipse.swt.widgets.Display;
 
 /** One private child process per request; lifetime is owned by its view. */
 final class AssistantBridge implements AutoCloseable {
-    private static final List<String> FILES = List.of("bridge.js", "assistant.js", "anthropic.js", "mcp.js", "selector.js", "versions.js", "chat.js", "session-log.js", "direct-search.js", "object-tools.js");
+    private static final List<String> FILES = List.of("bridge.js", "assistant.js", "anthropic.js", "mcp.js", "selector.js", "versions.js", "chat.js", "session-log.js", "direct-search.js", "object-tools.js",
+            "context-protection.js", "anthropic-pricing.js", "tool-result.js", "model-budget.js", "chat-progress.js");
     private static final String OBJECT = "/sap/bc/adt/(programs/programs/[^/?#]+|oo/classes/[^/?#]+|functions/groups/[^/?#]+/fmodules/[^/?#]+)";
     private final PageView view;
     private final Display display;

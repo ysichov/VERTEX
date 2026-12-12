@@ -35,11 +35,6 @@ What is not done yet, in the order it is likely to be picked up. The work that l
   of candidates around it, because `DD08L` offers dozens of them around a table like `BKPF`.
 - The rest of the 2026-12 external audit (VS Code and the source scan; the Eclipse Java code and SAP-side profiling
   were not part of it):
-  - The two commit dialogs in `vscode/code-review.js` (near the combined review and near the per-file review) are
-    copies that have drifted: one drives the progress indicator and `aria-busy`, the other does not. One dialog, used
-    by both.
-  - `upper`, `pad`, `ok` and `fail` are written twice, in `vscode/selector.js` and `vscode/versions.js`. A shared
-    module also has to join the file lists Eclipse copies: `eclipse/prepare.js` and `AssistantBridge.FILES`.
   - The largest modules mix the page's HTML, CSS and script with message handling and logic: `code-workbench.js`,
     `chat.js`, `sidebar.js`, `extension.js`, `log-flow.js`, `code-review.js`. The audit's order: `sidebar.js`,
     `code-review.js`, `local-run.js`.

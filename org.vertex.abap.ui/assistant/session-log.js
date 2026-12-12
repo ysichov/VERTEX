@@ -543,6 +543,7 @@ function summarize(result) {
       if (data[key] !== undefined && typeof data[key] !== "object") { keep[key] = typeof data[key] === "string" ? sanitizeText(data[key]) : data[key]; }
     }
     if (Array.isArray(data.objects)) { keep.objects = data.objects.length; }
+    if (data.format === "sap-gui-run/1") { keep.format = data.format; if (data.replay) keep.replay = { session_id: data.replay.session_id }; }
   }
   return JSON.stringify(Object.assign(keep, { result_characters: body.length, content: "not logged" }));
 }

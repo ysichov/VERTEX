@@ -275,17 +275,19 @@ test('history loads ten latest details and retrieves older commits only for a pe
 
 test('uncommitted refresh updates the same panel and clears obsolete review context',async t=>{
  const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{execFileSync}=require('node:child_process');
- const folder=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-refresh-'));let close,receive,html,panels=0;
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-refresh-'));let close,receive,html,panels=0;const posted=[];
  t.after(()=>{close?.();fs.rmSync(folder,{recursive:true,force:true});});
  const git=(...args)=>execFileSync('git',args,{cwd:folder,windowsHide:true});
  git('init');git('config','user.name','Test');git('config','user.email','test@example.test');
  fs.writeFileSync(path.join(folder,'a.txt'),'base');git('add','.');git('commit','-m','base');fs.writeFileSync(path.join(folder,'a.txt'),'first');
  let reveals=0;
- const vscode={ViewColumn:{Active:1},window:{createWebviewPanel(){panels++;return {webview:{set html(v){html=v;},onDidReceiveMessage(fn){receive=fn;},postMessage(){}},onDidDispose(fn){close=fn;},onDidChangeViewState(){},reveal(){reveals++;}};}}};
+ const vscode={ViewColumn:{Active:1},window:{createWebviewPanel(){panels++;return {webview:{set html(v){html=v;},onDidReceiveMessage(fn){receive=fn;},postMessage(m){posted.push(m);}},onDidDispose(fn){close=fn;},onDidChangeViewState(){},reveal(){reveals++;}};}}};
  const opening=history.openCommit(vscode,folder,{working:true});assert.match(html,/data-operation="generate"/);assert.match(html,/generate-scene/);assert.match(html,/Reading files and preparing/);await opening;assert.match(html,/id="review-refresh"/);assert.match(html,/first/);
  const existingHtml=html;await history.openCommit(vscode,folder,{working:true});
  assert.equal(reveals,1);assert.equal(panels,1);assert.equal(html,existingHtml);
  fs.writeFileSync(path.join(folder,'a.txt'),'second');await receive({action:'refresh'});assert.match(html,/second/);assert.equal(panels,1);
+ // A refresh asked for while another runs is answered, or the page would show its indicator for good.
+ const running=receive({action:'refresh'});await receive({action:'refresh'});assert.match(posted.at(-1).reviewRefreshError,/Another Git operation is running/);await running;
  git('checkout','--','a.txt');await receive({action:'refresh'});assert.match(html,/0 files/);assert.doesNotMatch(html,/id="commit-open"/);assert.match(html,/id="review-refresh"/);
 });
 test('uncommitted .md and .log files are hidden until toggled, left out of the AI snapshot, and still committed',async t=>{

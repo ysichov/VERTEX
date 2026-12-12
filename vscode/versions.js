@@ -11,6 +11,7 @@
 // rows are a different matter, and SelecTor's assistant still never sees one.
 
 const mcp = require("./mcp");
+const { upper, pad, ok, fail } = mcp;
 
 const TYPES = ["TR", "DEVC", "CLAS", "INTF", "PROG", "INCL", "FUGR", "FUNC",
                "DDLS", "TABL", "DOMA", "DTEL"];
@@ -382,23 +383,6 @@ async function checkPlan(deps, plan) {
 function sameKey(a, b) {
   return String(a || "").replace(/\s+$/, "").toUpperCase()
      === String(b || "").replace(/\s+$/, "").toUpperCase();
-}
-
-function upper(value) {
-  return String(value || "").trim().toUpperCase();
-}
-
-function pad(text, width) {
-  const s = String(text === undefined || text === null ? "" : text);
-  return s.length >= width ? s : s + " ".repeat(width - s.length);
-}
-
-function ok(text) {
-  return { content: [{ type: "text", text: text }] };
-}
-
-function fail(text) {
-  return { content: [{ type: "text", text: text }], isError: true };
 }
 
 exports.TOOLS = TOOLS;

@@ -338,8 +338,6 @@ function reviewHtml(parts, { before, after, objectName, objectType, system, ai =
   const blocks = hunkSections(parts, newLines, hl, i => i, Infinity, false, false, null, false, !before);
   return `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';"><title>Review ${escape(objectName)}</title><style nonce="${nonce}">
 ${STYLE}${INLINE_DIFF_STYLE}
-${taskVisual.css}
-.commit-progress{display:flex;align-items:center;gap:8px}#commit-dialog{max-width:none;width:calc(100% - 32px)}#commit-form .commit-progress{flex-direction:column;align-items:stretch;gap:0}#commit-form .commit-progress button{align-self:flex-start}#commit-working{display:block;width:100%}#commit-status{margin:4px 0 8px}.commit-progress p{flex:1;min-width:0}.commit-progress[aria-busy="true"]{min-height:48px}
 ${CONTROLS}
 
 ${OPERATION_STATUS_CSS}
@@ -354,31 +352,6 @@ ${require("./ai-availability").pageScript()}
 const api=acquireVsCodeApi(), blocks=[...document.querySelectorAll('.hunk')];
 const stored=api.getState()||{};
 (${reviewJevUi.toString()})(api);
-const refreshReview=document.getElementById('review-refresh');
-if(refreshReview){refreshReview.onclick=()=>{refreshReview.disabled=true;const loading=document.getElementById('review-loading');if(loading)loading.hidden=false;api.postMessage({action:'refresh'});};window.addEventListener('message',event=>{if(event.data?.reviewRefreshError){const loading=document.getElementById('review-loading');if(loading)loading.hidden=true;refreshReview.disabled=false;operationStatus(document.getElementById('status'),event.data.reviewRefreshError,'error');}});}
-
-const commitDialog=document.getElementById('commit-dialog');
-if(commitDialog){
- const summary=document.getElementById('commit-summary'),description=document.getElementById('commit-description'),status=document.getElementById('commit-status'),generate=document.getElementById('commit-generate'),submit=document.getElementById('commit-submit'),close=document.getElementById('commit-close');
- let pending=false,finished=false;
- function generationInfoText(info){
-   const n=value=>Number(value||0).toLocaleString();
-   const tokens=info.usage?'in '+n(info.usage.input_tokens)+' · out '+n(info.usage.output_tokens)+' · cache read '+n(info.usage.cache_read_input_tokens)+' · cache write '+n(info.usage.cache_creation_input_tokens):'tokens not reported';
-   const cost=typeof info.cost_usd==='number'&&Number.isFinite(info.cost_usd)?'$'+info.cost_usd.toLocaleString('en-US',{maximumSignificantDigits:21,useGrouping:false})+(info.partial?' (partial)':''):'cost not reported';
-   return 'Latest generation: '+(info.model||info.provider||'')+' · '+tokens+' · '+cost;
- }
- const showGeneration=info=>{const node=document.getElementById('commit-generation');if(!info||!node)return;node.hidden=false;node.textContent=generationInfoText(info);api.setState({...api.getState(),commitGeneration:info});};
- showGeneration(stored.commitGeneration);
- const saveDraft=()=>api.setState({...api.getState(),commitDraft:{summary:summary.value,description:description.value}});
- summary.value=stored.commitDraft?.summary||'';description.value=stored.commitDraft?.description||'';
- [summary,description].forEach(input=>input.addEventListener('input',saveDraft));
- const busy=value=>{pending=value;if(refreshReview)refreshReview.disabled=value||finished;generate.disabled=value||finished;submit.disabled=value||finished;summary.disabled=value;description.disabled=value;close.disabled=value;};
- document.getElementById('commit-open').onclick=()=>{commitDialog.showModal();summary.focus();};
- close.onclick=()=>commitDialog.close();commitDialog.addEventListener('cancel',event=>{if(pending)event.preventDefault();});
- generate.onclick=()=>{document.getElementById('commit-working').setAttribute('data-operation','generate');busy(true);operationStatus(status,'Generating commit message…\\nThe selected model is reviewing the diff fragments together and drafting Summary and Description. You can edit the result before committing.','working');api.postMessage({action:'generateCommit',summary:summary.value,description:description.value});};
- document.getElementById('commit-form').onsubmit=event=>{event.preventDefault();if(pending||finished||!summary.value.trim())return;document.getElementById('commit-working').setAttribute('data-operation','commit');busy(true);operationStatus(status,'Committing reviewed changes…\\nCreating a local Git commit from the reviewed files and the message above.','working');api.postMessage({action:'commitChanges',summary:summary.value,description:description.value});};
- window.addEventListener('message',event=>{const m=event.data||{};if(m.commitGeneration)showGeneration(m.commitGeneration);if(m.commitDraft){showGeneration(m.commitDraft.generation);summary.value=m.commitDraft.summary;description.value=m.commitDraft.description;saveDraft();operationStatus(status,'Review and edit the message, then select Commit.','info');busy(false);}else if(m.commitError){operationStatus(status,m.commitError,'error');busy(false);}else if(m.commitDone){finished=true;document.querySelector('.toolbar .identity strong').textContent='Committed '+m.commitDone.hash;operationStatus(status,'Committed '+m.commitDone.hash+(m.commitDone.warning?' · '+m.commitDone.warning:''),m.commitDone.warning?'warning':'success');busy(false);document.getElementById('commit-open').disabled=true;const pushButton=document.getElementById('push-open');if(pushButton){pushButton.hidden=false;const dialogPush=document.createElement('button');dialogPush.type='button';dialogPush.className='neutral';dialogPush.textContent='Push…';dialogPush.title='Push committed changes to a remote';dialogPush.addEventListener('click',()=>pushButton.click());window.addEventListener('message',event=>{if(event.data?.pushDone)dialogPush.hidden=true;});submit.hidden=true;submit.insertAdjacentElement('afterend',dialogPush);}}});
-}
 let decisions=stored.decisions||{},done=!!stored.done,busy=false;
 const persist=()=>api.setState({decisions,done});
 function paint(){let a=0,d=0;blocks.forEach((block,i)=>{const state=decisions[i]||'open';a+=state==='approved';d+=state==='declined';block.classList.toggle('approved',state==='approved');block.classList.toggle('declined',state==='declined');block.querySelector('.decision').textContent=state==='approved'?'✓ Approved':state==='declined'?'✕ Declined':'Open';block.querySelector('[data-action="undo"]').hidden=state==='open';block.querySelectorAll('button').forEach(b=>b.disabled=b.dataset.action!=='ask'&&b.dataset.action!=='ask-jev'&&(busy||done));});document.getElementById('progress').textContent='✓ '+a+'  ✕ '+d+'  / '+blocks.length;document.getElementById('apply').disabled=busy||done||!a;document.getElementById('all').disabled=busy||done;persist();}
@@ -464,7 +437,7 @@ const stored=api.getState()||{};
 (${reviewJevUi.toString()})(api);
 const hiddenFiles=document.getElementById('hidden-files');if(hiddenFiles)hiddenFiles.onclick=()=>{hiddenFiles.disabled=true;api.postMessage({action:'toggleHidden'});};
 const refreshReview=document.getElementById('review-refresh');
-if(refreshReview){refreshReview.onclick=()=>{refreshReview.disabled=true;api.postMessage({action:'refresh'});};window.addEventListener('message',event=>{if(event.data?.reviewRefreshError){refreshReview.disabled=false;operationStatus(document.getElementById('status'),event.data.reviewRefreshError,'error');}});}
+if(refreshReview){const loading=document.getElementById('review-loading');refreshReview.onclick=()=>{refreshReview.disabled=true;loading.hidden=false;api.postMessage({action:'refresh'});};window.addEventListener('message',event=>{if(event.data?.reviewRefreshError){loading.hidden=true;refreshReview.disabled=false;operationStatus(document.getElementById('status'),event.data.reviewRefreshError,'error');}});}
 
 
 

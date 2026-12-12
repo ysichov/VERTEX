@@ -1,3 +1,11 @@
+## The assistant in Eclipse finds all its files
+
+In Eclipse, an answer failed with *Cannot find module ./context-protection* when the assistant read from SAP or when the chat was logged. The plugin now carries every file the assistant needs. The fix takes effect with the next build of the Eclipse plugin.
+
+## Refreshing uncommitted changes shows progress
+
+In the review of uncommitted changes, **↻** now shows *Refreshing review…* until the list is updated. If another Git operation is still running, the review says so and the button can be used again; before, it stayed disabled.
+
 ## VSIX 0.9.136
 
 The VS Code extension version is 0.9.136. The VSIX is built after the version changes are approved.

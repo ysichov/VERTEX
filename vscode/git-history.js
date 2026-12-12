@@ -355,7 +355,9 @@ async function openCommitReview(vscode, folder, commit) {
       reviewSnapshots.delete(panel);if(snapshot)reviewSnapshots.set(panel,snapshot);render();return;
     }
     if (working && message?.action === "refresh") {
-      if(commitBusy||committed)return;commitBusy=true;
+      if(committed)return;
+      if(commitBusy){await panel.webview.postMessage({reviewRefreshError:"Another Git operation is running. Try again when it finishes."});return;}
+      commitBusy=true;
       try {
         const next=await readWorkingChanges(folder);
         const head=(await git(folder,["rev-parse","HEAD"])).trim();

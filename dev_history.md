@@ -1,3 +1,30 @@
+## Eclipse unpacks every module the assistant requires
+
+`AssistantBridge` copies a fixed list of files from the bundle into a temporary folder and starts `bridge.js` there. `mcp.js`, `session-log.js` and `anthropic.js` had since begun to require modules inside functions, so the process started and failed at the first tool call or log entry. `eclipse/prepare.js` copied `context-protection.js` since 94164f0, but `FILES` did not name it. The tests ran `bridge.js` from `assistant/`, where the files lie side by side, and did not see it.
+
+- `FILES` now also has `context-protection.js`, `anthropic-pricing.js`, `tool-result.js`, `model-budget.js` and `chat-progress.js`; `prepare.js` copies `tool-result.js` and `model-budget.js`. Eclipse does not reach the last two of `FILES` today (it passes no budget and no progress callback).
+- Left out on purpose: `folder-approval.js` (work in a local folder) and `auth/systems.js` (a search without a project), which only VS Code reaches. A new test in `eclipse/bridge.test.js` compares the requires of the listed files with `FILES` and names these two.
+- A chat question with a tool call and a log was run from a folder holding only the listed files, over the local MCP server with a stub CLI and over the Anthropic API with a stubbed reply: both fail with the old list and pass with the new one.
+- The copies of `assistant.js` and `session-log.js` in `assistant/` were behind their sources and were refreshed. The plugin was not compiled or built, and nothing was tried in Eclipse.
+
+## SelecTor and Versions take their helpers from mcp.js
+
+`upper`, `pad`, `ok` and `fail` were written in both `vscode/selector.js` and `vscode/versions.js`, and all but `upper` in `vscode/mcp.js` too. `mcp.js` now holds and exports the four. `versions.js` already required it, and it is in every list that carries these files, so no new module and no change to `eclipse/prepare.js` or `AssistantBridge.FILES` was needed.
+
+- The copies were the same but for `pad`: SelecTor's wrote `undefined` and `null` as words, the others write nothing. Every SelecTor call already passes a string, so its text does not change.
+- The three files under `org.vertex.abap.ui/assistant/` were copied again; the Eclipse plugin was not built.
+- 56 test files that touch these modules give the same failures before and after (110 of 1117). SelecTor's layout text and the tools' answers to missing arguments and a failing system are equal to those of the previous code.
+
+## One commit dialog in the review pages
+
+The audit saw two copies of the commit dialog in `vscode/code-review.js` that had drifted apart. Only one of them ever ran: the dialog markup and the **Commit…** button are written by `filesReviewHtml` alone, for uncommitted changes. `reviewHtml`, the review of one object, has neither, so its copy of the script stopped at the missing `commit-dialog` since it was added in 1222cd9.
+
+- The script copy and the styles that served only it (`taskVisual.css`, `.commit-progress`, `#commit-*`) are out of `reviewHtml`. The working dialog is unchanged, so no shared function was needed.
+- The handler of the refresh button (`review-refresh`) is out of `reviewHtml` for the same reason: only `filesReviewHtml` writes that button. That copy held the code that shows `review-loading`, which had landed in the wrong page in 71ce7be, so *Refreshing review…* never appeared. The handler in `filesReviewHtml` now shows it on a click and hides it on `reviewRefreshError`; a successful refresh redraws the page.
+- `git-history.js` dropped a refresh that came while another Git operation ran, for example while the branches load, and the button stayed disabled. It now answers with `reviewRefreshError`, as the branch and push actions do. The refresh test covers it.
+- `org.vertex.abap.ui/assistant/code-review.js` was regenerated with the step `eclipse/prepare.js` uses; the Eclipse plugin was not built.
+- The 420 tests of the files that touch the reviews give the same 73 failures before and after. In headless Edge with a stub host, approving and applying worked on the single review, and generating a message and committing on the uncommitted changes, with no script error.
+
 ## Prepare VSIX 0.9.136
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.

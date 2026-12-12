@@ -363,6 +363,10 @@ async function callTool(deps, name, args) {
   return fail("This server has no tool called " + name + ".");
 }
 
+function upper(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
 function ok(text) {
   return { content: [{ type: "text", text: text }] };
 }
@@ -756,6 +760,12 @@ exports.read = read;
 exports.reviewPath = reviewPath;
 exports.notReviewable = notReviewable;
 exports.BUDGET = BUDGET;
+// What the tools of SelecTor and Versions share with the ones here: a name as SAP keeps it, a padded column and
+// the two shapes of a tool result.
+exports.upper = upper;
+exports.pad = pad;
+exports.ok = ok;
+exports.fail = fail;
 // Exported for the tests that check the rendering without a system behind it.
 exports.changesText = changesText;
 exports.diffText = diffText;
