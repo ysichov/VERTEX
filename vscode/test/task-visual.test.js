@@ -9,7 +9,7 @@ test("review and commit scenes are distinct, theme-aware and static under reduce
 });
 
 test("chat review scene survives progress updates and is removed on completion or error",()=>{
- const dirname=path.join(__dirname,".."),sandbox={module:{exports:{}},require,__dirname:dirname};vm.runInNewContext(fs.readFileSync(path.join(dirname,"sidebar.js"),"utf8")+"\nmodule.exports.render=html;",sandbox);
+ const dirname=path.join(__dirname,".."),sandbox={module:{exports:{}},require,__dirname:dirname};sandbox.module.exports.render = require('../sidebar-page').html;
  const script=sandbox.module.exports.render("test").match(/<script nonce="test">([\s\S]*?)<\/script>/)[1],start=script.indexOf("function paintTaskScene("),end=script.indexOf("\n}\n",start)+2;
  const item={dataset:{},children:[],setAttribute(name,value){this[name]=value;},querySelector(){return this.children[0];},appendChild(child){this.children.push(child);}};
  const context={window:{},taskVisuals:{review:visual.html("review"),commit:visual.html("commit"),edit:visual.html("edit"),search:visual.html("search"),thinking:visual.html("thinking")},document:{createElement(){return {dataset:{},setAttribute(){},remove(){item.children=[];}};}}};vm.runInNewContext(script.slice(start,end),context);
@@ -71,7 +71,7 @@ test("screenshot recognition erases the miniature while bytes descend with the b
 
 test("recognition scene fills the miniature from the current screenshot", () => {
   const dirname=path.join(__dirname,".."),sandbox={module:{exports:{}},require,__dirname:dirname};
-  vm.runInNewContext(fs.readFileSync(path.join(dirname,"sidebar.js"),"utf8")+"\nmodule.exports.render=html;",sandbox);
+  sandbox.module.exports.render = require('../sidebar-page').html;
   const script=sandbox.module.exports.render("test").match(/<script nonce="test">([\s\S]*?)<\/script>/)[1];
   const start=script.indexOf("function paintTaskScene("),end=script.indexOf("\n}\n",start)+2;
   const attrs={};

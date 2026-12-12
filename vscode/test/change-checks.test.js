@@ -5,10 +5,10 @@ const checks = require("../change-checks");
 const change = (file, after, before = "") => ({ file, before, after, status: "changed" });
 
 test("static webview checking catches the actual Enter regression without executing project code", async () => {
-  const source = fs.readFileSync(path.join(__dirname, "../sidebar.js"), "utf8");
-  const broken = source.replace("let nextRequest = 0;\n", "");
+  const source = fs.readFileSync(path.join(__dirname, "../sidebar-script.js"), "utf8");
+  const broken = source.replace(/let nextRequest = 0;\r?\n/, "");
   assert.notEqual(source, broken);
-  const result = await checks.run({ changes: [change("sidebar.js", broken, source)] });
+  const result = await checks.run({ changes: [change("sidebar-script.js", broken, source)] });
   assert.equal(result.state, "failed");
   assert.ok(result.checks[0].errors.some(e => e.rule === "no-undef" && /nextRequest/.test(e.message) && e.script));
 });

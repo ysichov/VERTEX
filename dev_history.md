@@ -1,3 +1,15 @@
+## Sidebar styles and browser script separated from markup
+
+The sidebar renderer now composes `sidebar-style.js` (theme CSS) and `sidebar-script.js` (chat and shared conversation-history scripts). This follows the existing `jev-panel.js` template-generation pattern and reuses task visuals, review controls, prompt bar and model helpers. Styles and scripts remain nonce-protected inline content at runtime, so resource access and CSP behavior do not change. Both modules are required by the VSIX verifier.
+
+Chat and Jev HTML are byte-for-byte equal to the previous extraction stage. The generated chat and Jev scripts and all three renderer modules pass syntax checks. Focused tests: 61 total, 48 pass, the same 13 failing names as the pre-change working-tree baseline. Renderer tests now call the actual renderer; source assertions inspect the relevant markup/style/script modules, and the static Enter check targets the browser-script module. No VSIX built or live VS Code check performed; version unchanged. The next useful integration check is packaging and exercising chat send/stop, provider selection, restored conversations, Jev and both themes in the installed extension.
+
+## Sidebar page renderer separated from the extension host
+
+Moved the sidebar's logo, conversation-history script and complete chat/Jev HTML renderer into `vscode/sidebar-page.js`. `sidebar.js` imports the renderer and retains commands, request state, message handling and usage formatting. Existing shared page components remain in use; no suitable existing sidebar renderer was found among VS Code pages and the shared Eclipse resources. The VSIX verifier now requires the new module.
+
+Page tests read the renderer; host-handler tests continue to read `sidebar.js`. The static Enter-regression check now accepts both LF and CRLF. Chat and Jev HTML were compared byte-for-byte against the working tree before extraction and are identical. Focused checks: 51 tests, 39 pass, the same 12 failing names as the pre-change source baseline; the original working-tree baseline also failed the CRLF-sensitive static check. AI Review host checks: 10 tests, 9 pass, the same one failing name as before. Both modules pass Node syntax checks. A broader baseline including assistant/provider tests was stopped before completion and is not validation of this change. No live VS Code check or build; version unchanged. Inline CSS and browser script extraction remains open.
+
 ## Eclipse unpacks every module the assistant requires
 
 `AssistantBridge` copies a fixed list of files from the bundle into a temporary folder and starts `bridge.js` there. `mcp.js`, `session-log.js` and `anthropic.js` had since begun to require modules inside functions, so the process started and failed at the first tool call or log entry. `eclipse/prepare.js` copied `context-protection.js` since 94164f0, but `FILES` did not name it. The tests ran `bridge.js` from `assistant/`, where the files lie side by side, and did not see it.

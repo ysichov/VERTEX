@@ -1,11 +1,15 @@
 "use strict";
+function pageSources() {
+  return ["sidebar-page.js", "sidebar-style.js", "sidebar-script.js"].map(file =>
+    require("node:fs").readFileSync(require("node:path").join(__dirname, "..", file), "utf8")).join("\n");
+}
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 
 test("current topic refresh finishes with empty history and follows dependencies", () => {
   const folder = path.join(__dirname, "..");
   const sandbox = { module: { exports: {} }, require, __dirname: folder };
-  vm.runInNewContext(fs.readFileSync(path.join(folder, "sidebar.js"), "utf8") + "\nmodule.exports.render = html;", sandbox);
+  sandbox.module.exports.render = require('../sidebar-page').html;
   const script = sandbox.module.exports.render("topics").match(/<script nonce="topics">([\s\S]*?)<\/script>/)[1];
   const refresh = script.slice(script.indexOf("function refreshTopicView()"), script.indexOf("document.getElementById('topic-view-select').onchange"));
   const messages = { children: [] };
@@ -41,7 +45,7 @@ test("current topic refresh finishes with empty history and follows dependencies
 test("Edit scene changes to AI reasoning when the tool returns", () => {
   const folder = path.join(__dirname, "..");
   const sandbox = { module: { exports: {} }, require, __dirname: folder };
-  vm.runInNewContext(fs.readFileSync(path.join(folder, "sidebar.js"), "utf8") + "\nmodule.exports.renderForTest = html;", sandbox);
+  sandbox.module.exports.renderForTest = require('../sidebar-page').html;
   const markup = sandbox.module.exports.renderForTest("test-nonce");
   const script = markup.slice(markup.indexOf('<script nonce="test-nonce">') + '<script nonce="test-nonce">'.length, markup.indexOf("</script>"));
   const source = script.slice(script.indexOf("function paintTaskScene("), script.indexOf("let orchestratorSelected="));
@@ -58,7 +62,7 @@ test("Edit scene changes to AI reasoning when the tool returns", () => {
 
 test('chat sends while the model picker is still loading', () => {
   const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  vm.runInNewContext(fs.readFileSync(path.join(folder,'sidebar.js'),'utf8')+'\nmodule.exports.render=html;',sandbox);
+  sandbox.module.exports.render = require('../sidebar-page').html;
   const script=sandbox.module.exports.render('loading-send-test').match(/<script nonce="loading-send-test">([\s\S]*?)<\/script>/)[1];
   const nodes=new Map(),posted=[];
   const make=()=>({value:'',hidden:true,disabled:false,children:[],handlers:{},addEventListener(name,fn){this.handlers[name]=fn;},appendChild(child){this.children.push(child);}});
@@ -73,7 +77,7 @@ test('chat sends while the model picker is still loading', () => {
 
 test('Enter sends successive chat requests and clears the prompt', () => {
   const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  vm.runInNewContext(fs.readFileSync(path.join(folder,'sidebar.js'),'utf8')+'\nmodule.exports.render=html;',sandbox);
+  sandbox.module.exports.render = require('../sidebar-page').html;
   const script=sandbox.module.exports.render('send-test').match(/<script nonce="send-test">([\s\S]*?)<\/script>/)[1];
   const nodes=new Map(),posted=[];
   const make=()=>({value:'',hidden:true,children:[],handlers:{},addEventListener(name,fn){this.handlers[name]=fn;},appendChild(child){this.children.push(child);}});
@@ -97,7 +101,7 @@ test('Enter sends successive chat requests and clears the prompt', () => {
 
 test('sending a screenshot during processing forwards it and clears attachments', () => {
   const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  vm.runInNewContext(fs.readFileSync(path.join(folder,'sidebar.js'),'utf8')+'\nmodule.exports.render=html;',sandbox);
+  sandbox.module.exports.render = require('../sidebar-page').html;
   const script=sandbox.module.exports.render('addition-test').match(/<script nonce="addition-test">([\s\S]*?)<\/script>/)[1];
   const nodes=new Map(),posted=[];
   const get=id=>{if(!nodes.has(id))nodes.set(id,{value:'',addEventListener(name,fn){this[name]=fn;}});return nodes.get(id);};
@@ -132,7 +136,7 @@ test('early AI magic click opens the live flow when the session becomes availabl
 
 test('progress animation opens live Flow by click and keyboard', () => {
   const folder=path.join(__dirname,'..'), sandbox={module:{exports:{}},require,__dirname:folder};
-  vm.runInNewContext(fs.readFileSync(path.join(folder,'sidebar.js'),'utf8')+'\nmodule.exports.render=html;',sandbox);
+  sandbox.module.exports.render = require('../sidebar-page').html;
   const markup=sandbox.module.exports.render('scene-test');
   const script=markup.match(/<script nonce="scene-test">([\s\S]*?)<\/script>/)[1];
   assert.match(script, /scene\.addEventListener\('click',openCurrentFlow\)/);
@@ -142,7 +146,7 @@ test('progress animation opens live Flow by click and keyboard', () => {
 
 test('AI magic stays available before the log session is ready', () => {
   const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  vm.runInNewContext(fs.readFileSync(path.join(folder,'sidebar.js'),'utf8')+'\nmodule.exports.render=html;',sandbox);
+  sandbox.module.exports.render = require('../sidebar-page').html;
   const script=sandbox.module.exports.render('magic-test').match(/<script nonce="magic-test">([\s\S]*?)<\/script>/)[1];
   const nodes=new Map(), get=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},setAttribute(){},addEventListener(){}});return nodes.get(id);};
   const context={document:{getElementById:get},renderHistory(){get('new-conversation').disabled=false;}};
@@ -154,7 +158,7 @@ test('AI magic stays available before the log session is ready', () => {
 
 test('Stop stays at the left of the action row and retains its running state and action', () => {
   const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  vm.runInNewContext(fs.readFileSync(path.join(folder,'sidebar.js'),'utf8')+'\nmodule.exports.render=html;',sandbox);
+  sandbox.module.exports.render = require('../sidebar-page').html;
   const markup=sandbox.module.exports.render('stop-test');
   assert.match(markup, /<div class="chat-actions"><span id="topic-picker-label"[\s\S]*?id="chat-stop"[\s\S]*?id="new-conversation"/);
   assert.equal((markup.match(/id="chat-stop"/g)||[]).length,1);
@@ -172,9 +176,9 @@ test('Stop stays at the left of the action row and retains its running state and
 
 test("sidebar HTML contains an executable chat script", () => {
   const folder = path.join(__dirname, "..");
-  const source = fs.readFileSync(path.join(folder, "sidebar.js"), "utf8");
+  const source = pageSources();
   const sandbox = { module: { exports: {} }, require, __dirname: folder };
-  vm.runInNewContext(source + "\nmodule.exports.renderForTest = html;", sandbox);
+  sandbox.module.exports.renderForTest = require('../sidebar-page').html;
   const html = sandbox.module.exports.renderForTest("test-nonce");
   const script = html.slice(html.indexOf('<script nonce="test-nonce">') + '<script nonce="test-nonce">'.length, html.indexOf("</script>"));
   assert.doesNotThrow(() => new vm.Script(script));
@@ -200,7 +204,7 @@ test("sidebar HTML contains an executable chat script", () => {
 
 test("conversation history searches saved chats and continues the selected conversation", () => {
   const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  vm.runInNewContext(fs.readFileSync(path.join(folder,'sidebar.js'),'utf8')+'\nmodule.exports.renderForTest=html;',sandbox);
+  sandbox.module.exports.renderForTest = require('../sidebar-page').html;
   const html=sandbox.module.exports.renderForTest('test');
   const script=html.slice(html.indexOf('<script nonce="test">')+21,html.indexOf('</script>'));
   const nodes=new Map(),events=[],posted=[];
@@ -223,9 +227,9 @@ test("conversation history searches saved chats and continues the selected conve
 
 test("run and saved SAP-session citations link only when their session is known", () => {
   const folder = path.join(__dirname, "..");
-  const source = fs.readFileSync(path.join(folder, "sidebar.js"), "utf8");
+  const source = pageSources();
   const sandbox = { module: { exports: {} }, require, __dirname: folder };
-  vm.runInNewContext(source + "\nmodule.exports.renderForTest = html;", sandbox);
+  sandbox.module.exports.renderForTest = require('../sidebar-page').html;
   const html = sandbox.module.exports.renderForTest("test-nonce");
   const script = html.slice(html.indexOf('<script nonce="test-nonce">') + '<script nonce="test-nonce">'.length, html.indexOf("</script>"));
   const pick = name => script.slice(script.indexOf("function " + name + "("), script.indexOf("\n}\n", script.indexOf("function " + name + "(")) + 2);
@@ -258,9 +262,9 @@ test("run and saved SAP-session citations link only when their session is known"
 
 test("direct search answer links both the program and its package", () => {
   const folder = path.join(__dirname, "..");
-  const source = fs.readFileSync(path.join(folder, "sidebar.js"), "utf8");
+  const source = pageSources();
   const sandbox = { module: { exports: {} }, require, __dirname: folder };
-  vm.runInNewContext(source + "\nmodule.exports.renderForTest = html;", sandbox);
+  sandbox.module.exports.renderForTest = require('../sidebar-page').html;
   const html = sandbox.module.exports.renderForTest("test-nonce");
   const script = html.slice(html.indexOf('<script nonce="test-nonce">') + '<script nonce="test-nonce">'.length, html.indexOf("</script>"));
   const start = script.indexOf("function links("), end = script.indexOf("\n}", start) + 2;
@@ -282,7 +286,7 @@ test("direct search answer links both the program and its package", () => {
 });
 
 test("sidebar selection uses the VS Code clipboard for macOS Copy", () => {
-  const source = fs.readFileSync(path.join(__dirname, "../sidebar.js"), "utf8");
+  const source = pageSources();
   const sent = [], handlers = {};
   const context = vm.createContext({ api: { postMessage: value => sent.push(value) }, window: { getSelection: () => "Selected answer" },
     document: { activeElement: null, addEventListener: (name, fn) => { handlers[name] = fn; } } });
@@ -296,21 +300,21 @@ test("sidebar selection uses the VS Code clipboard for macOS Copy", () => {
 });
 
 test("task logo turns, and is hidden only without motion unless vertex.animations is on",()=>{
- const source=fs.readFileSync(path.join(__dirname,"..","sidebar.js"),"utf8");
+ const source=pageSources();
  assert.match(source,/#messages \.vertex\.task\.working::before \{ animation: vertex-task-turn 6s linear infinite;/);
  assert.doesNotMatch(source,/^#messages \.vertex\.task\.working::before \{ animation: none;/m);
  assert.match(source,/body\.vscode-reduce-motion:not\(\.vertex-motion-on\) #messages \.vertex\.task::before \{ display: none; \}/);
 });
 
 test('web citations create only HTTP links through host openExternal',()=>{
- const source=fs.readFileSync(path.join(__dirname,'..','sidebar.js'),'utf8'),sandbox={module:{exports:{}},require,__dirname:path.join(__dirname,'..')};
- vm.runInNewContext(source+'\nmodule.exports.render=html;',sandbox);const html=sandbox.module.exports.render('n');const script=html.match(/<script nonce="n">([\s\S]*?)<\/script>/)[1];const start=script.indexOf('function inline('),end=script.indexOf('\n}\n',start)+2;
+ const source=pageSources(),sandbox={module:{exports:{}},require,__dirname:path.join(__dirname,'..')};
+ sandbox.module.exports.render = require('../sidebar-page').html;const html=sandbox.module.exports.render('n');const script=html.match(/<script nonce="n">([\s\S]*?)<\/script>/)[1];const start=script.indexOf('function inline('),end=script.indexOf('\n}\n',start)+2;
  const children=[],posted=[];const context={document:{createElement:tag=>({tag,attrs:{},on:{},setAttribute(name,value){this.attrs[name]=value;},addEventListener(name,fn){this.on[name]=fn;}}),createTextNode:text=>({text})},api:{postMessage:m=>posted.push(m)}};vm.runInNewContext(script.slice(start,end),context);
  context.inline('[Source](https://example.com) [bad](javascript:alert)',{appendChild:n=>children.push(n)});const link=children.find(n=>n.tag==='a');assert.equal(link.href,undefined,'no href: VS Code would open it itself, and the host would ask again');assert.equal(link.title,'https://example.com');assert.equal(JSON.parse(link.attrs['data-vscode-context']).url,'https://example.com');assert.equal(children.filter(n=>n.tag==='a').length,1);link.on.click({preventDefault(){}});assert.equal(posted[0].action,'openWebLink');assert.equal(posted[0].url,'https://example.com');link.on.keydown({key:'Enter',preventDefault(){}});assert.equal(posted.length,2);
 });
 
 for (const gateway of ['vercel-api','openrouter-api','opencode-api']) test(gateway+' chat selects a model provider and filters models without losing current or off selection',()=>{
- const source=fs.readFileSync(path.join(__dirname,'..','sidebar.js'),'utf8'),sandbox={module:{exports:{}},require,__dirname:path.join(__dirname,'..')};vm.runInNewContext(source+'\nmodule.exports.render=html;',sandbox);const html=sandbox.module.exports.render('test');const script=html.match(/<script nonce="test">([\s\S]*?)<\/script>/)[1];
+ const source=pageSources(),sandbox={module:{exports:{}},require,__dirname:path.join(__dirname,'..')};sandbox.module.exports.render = require('../sidebar-page').html;const html=sandbox.module.exports.render('test');const script=html.match(/<script nonce="test">([\s\S]*?)<\/script>/)[1];
  const pick=name=>{const start=script.indexOf('function '+name+'(');return script.slice(start,script.indexOf('\n}\n',start)+2);};
  const nodes=Object.fromEntries(['provider-select','subprovider-select','model-select','model-status'].map(id=>[id,{value:'',replaceChildren(...items){this.options=items;}}]));nodes['provider-select'].value=gateway;const posted=[];
  const context={document:{body:{classList:{toggle(){},remove(){}}},getElementById:id=>nodes[id]},Option:function(text,value){this.text=text;this.value=value;},groupModels:require('../model-capabilities').groupModels,sortModels:require('../model-capabilities').sortModels,lastVercelModels:new Map(),modelCatalog:[{id:'openai/a',label:'A'},{id:'google/g1',label:'G1'},{id:'google/g2',label:'G2'}],drawModelCapabilities(){},api:{postMessage:m=>posted.push(m)}};
@@ -334,7 +338,7 @@ test("answer footer preserves actual Vercel cost precision, zero and missing cos
 });
 
 test('focused model selector copies the exact model ID rather than its display label',()=>{
- const source=fs.readFileSync(path.join(__dirname,'../sidebar.js'),'utf8'),sent=[],handlers={};
+ const source=pageSources(),sent=[],handlers={};
  const field={id:'model-select',value:'claude-fable-5-2'};
  vm.runInNewContext(source.slice(source.indexOf('let lastCopy = null;'),source.indexOf('const progressItems')),{
   api:{postMessage:m=>sent.push(m)},window:{getSelection:()=>''},document:{activeElement:field,addEventListener:(name,fn)=>{handlers[name]=fn;}}
@@ -345,7 +349,7 @@ test('focused model selector copies the exact model ID rather than its display l
 });
 
 test("provider switching stays available when model catalogs are pending or unavailable", () => {
-  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "sidebar.js"), "utf8");
+  const source = pageSources();
   assert.match(source, /body\.no-providers #provider-select,[^{]*body\.no-providers \.model-picker,[^{]*body\.no-providers #effort-select[^{]*\{ display:none !important; \}/);
   assert.doesNotMatch(source, /body\.(?:models-loading|no-choice|model-list-pending) #provider-select\b/);
   assert.match(source, /document\.body\.classList\.toggle\('no-providers', !select\.options\.length\);/);
@@ -359,12 +363,12 @@ test("provider switching stays available when model catalogs are pending or unav
    assert.match(source,/if \(!Array\.isArray\(event\.data\.ai\.providers\) \|\| !event\.data\.ai\.providers\.length\)[\s\S]*?classList\.remove\('models-loading', 'no-choice', 'model-list-pending'\)/);
    assert.match(source,/\} else if \(!Array\.isArray\(data\.models\) \|\| !data\.models\.length\)[\s\S]*?classList\.add\('no-choice'\)/);
 });
-test('topic badges accept numeric IDs and expose manual continuation using theme variables',()=>{const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};vm.runInNewContext(fs.readFileSync(path.join(folder,'sidebar.js'),'utf8')+'\nmodule.exports.renderForTest=html;',sandbox);const page=sandbox.module.exports.renderForTest('topic-test');assert.doesNotMatch(page,/id="optimize-context"/);assert.doesNotMatch(page,/id="route-topics"/);assert.match(page,/<option value="full">Full history<\/option><option value="auto">Auto \(Jev\)<\/option>/);assert.match(page,/class="vertex-segment-toggle" id="history-mode"/);assert.doesNotMatch(page,/New topic/);const start=page.indexOf('function setTopic('),end=page.indexOf("window.addEventListener('message'",start);const item={dataset:{},style:{},firstChild:null,querySelector:()=>null,insertBefore(value){this.badge=value;}};vm.runInNewContext(page.slice(start,end)+'\nsetTopic(item,{id:"topic_0001",label:"Code",dependencies:["topic_0002"]});',{item,document:{createElement:()=>({})}});assert.equal(item.dataset.topicId,'topic_0001');assert.match(item.style.borderLeft,/var\(--vscode-charts-/);assert.equal(item.badge.textContent,'topic_0001 · Code');assert.equal(item.badge.onclick,undefined);assert.match(item.badge.title,/topic_0002/);});
+test('topic badges accept numeric IDs and expose manual continuation using theme variables',()=>{const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};sandbox.module.exports.renderForTest = require('../sidebar-page').html;const page=sandbox.module.exports.renderForTest('topic-test');assert.doesNotMatch(page,/id="optimize-context"/);assert.doesNotMatch(page,/id="route-topics"/);assert.match(page,/<option value="full">Full history<\/option><option value="auto">Auto \(Jev\)<\/option>/);assert.match(page,/class="vertex-segment-toggle" id="history-mode"/);assert.doesNotMatch(page,/New topic/);const start=page.indexOf('function setTopic('),end=page.indexOf("window.addEventListener('message'",start);const item={dataset:{},style:{},firstChild:null,querySelector:()=>null,insertBefore(value){this.badge=value;}};vm.runInNewContext(page.slice(start,end)+'\nsetTopic(item,{id:"topic_0001",label:"Code",dependencies:["topic_0002"]});',{item,document:{createElement:()=>({})}});assert.equal(item.dataset.topicId,'topic_0001');assert.match(item.style.borderLeft,/var\(--vscode-charts-/);assert.equal(item.badge.textContent,'topic_0001 · Code');assert.equal(item.badge.onclick,undefined);assert.match(item.badge.title,/topic_0002/);});
 
 
 test('topic catalog refresh updates existing badges and stale incoming labels use the canonical title',()=>{
  const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
- vm.runInNewContext(fs.readFileSync(path.join(folder,'sidebar.js'),'utf8')+'\nmodule.exports.renderForTest=html;',sandbox);
+ sandbox.module.exports.renderForTest = require('../sidebar-page').html;
  const page=sandbox.module.exports.renderForTest('badge-test'),start=page.indexOf('function setTopic('),eventStart=page.indexOf("window.addEventListener('message'",start),end=page.indexOf("window.addEventListener('message'",eventStart+1);
  const item={dataset:{},style:{},firstChild:null,querySelector(){return this.badge||null;},insertBefore(badge){this.badge=badge;}},events=[];
  const picker={value:'full',options:[],append(option){this.options.push(option);}},prompt={focus(){this.focused=true;}};
@@ -451,7 +455,7 @@ test("chat topic changes filter Flow only for the same conversation", () => {
 });
 
 test("context bar measures enabled blocks before the first message and after clearing", () => {
-  const source = fs.readFileSync(path.join(__dirname, "../sidebar.js"), "utf8");
+  const source = pageSources();
   const draw = source.slice(source.indexOf("function drawContextBar(){"), source.indexOf("smartBar.onclick=", source.indexOf("function drawContextBar(){")));
   const level = source.slice(source.indexOf("function drawContextLevel(){"), source.indexOf("requestContextChecks.forEach", source.indexOf("function drawContextLevel(){")));
   const nodes = new Map();
@@ -497,7 +501,7 @@ test("a stopped or failed chat turn still refreshes the context measurement", ()
 });
 
 test("Void unchecks context sources and restores the previous selection", () => {
-  const source=fs.readFileSync(path.join(__dirname,"../sidebar.js"),"utf8");
+  const source=pageSources();
   const apply=source.slice(source.indexOf("function applyContextMode("),source.indexOf("${historyScript(false)}",source.indexOf("function applyContextMode(")));
   const sync=source.slice(source.indexOf("function syncReferenceContextChecks("),source.indexOf("document.getElementById('folder-name').onclick"));
   const requestContextChecks=[{checked:false},{checked:true}];
@@ -519,7 +523,7 @@ test("Void unchecks context sources and restores the previous selection", () => 
 test("Jev has its own webview and the sidebar keeps folder controls together", () => {
   const folder=path.join(__dirname,"..");
   const sandbox={module:{exports:{}},require,__dirname:folder};
-  vm.runInNewContext(fs.readFileSync(path.join(folder,"sidebar.js"),"utf8")+"\nmodule.exports.render=html;",sandbox);
+  sandbox.module.exports.render = require('../sidebar-page').html;
   const chat=sandbox.module.exports.render("test");
   const jev=sandbox.module.exports.render("test",true);
   assert.doesNotMatch(chat,/<form id="jev-panel"/);
@@ -535,7 +539,7 @@ test("Jev has its own webview and the sidebar keeps folder controls together", (
 });
 
 test("live context measurements are coalesced while a turn runs", () => {
-  const source = fs.readFileSync(path.join(__dirname, "../sidebar.js"), "utf8");
+  const source = pageSources();
   const start = source.indexOf("function requestContextMap(action,live){");
   const code = source.slice(start, source.indexOf("function drawContextBar(){", start));
   let sent = null, calls = 0, scheduled = null;

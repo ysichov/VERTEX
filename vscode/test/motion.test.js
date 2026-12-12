@@ -19,6 +19,6 @@ test("without motion the scenes and logos are hidden, and on overrides reduced m
   assert.match(scenes, /body\.vertex-motion-off \.vertex-task-visual\{display:none!important\}/);
   const page = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8");
   assert.match(page, /body\.vertex-motion-off #notice\.busy:before\{display:none\}/);
-  const sidebar = fs.readFileSync(path.join(__dirname, "..", "sidebar.js"), "utf8");
+  const sidebar = fs.readFileSync(path.join(__dirname, "..", "sidebar-style.js"), "utf8");
   assert.match(sidebar, /body\.vertex-motion-off #messages \.vertex\.task::before \{ display: none; \}/);
 });
