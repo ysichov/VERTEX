@@ -37,9 +37,10 @@ const initial = value => /^(?:0+(?:[.,]0+)?)?$/.test(value);
 
 /* The names Watch Follow watches as one value (point.group is the name followed): the value a name takes over from another one is
    no new value. These of them hold a new value at the last of the records. */
-function fresh(records, members) {
+function fresh(earlier, count, current, members) {
   const last = new Map(); let reached, found = [];
-  for (const record of records) {
+  for (let at = 0; at <= count; at++) {
+    const record = at < count ? earlier[at] : current;
     found = [];
     for (const point of members) {
       const name = point.name.toUpperCase(), [root, ...parts] = name.split("-");
@@ -60,18 +61,19 @@ function fresh(records, members) {
   return found;
 }
 
-function hits(record, earlier, watchpoints) {
-  const reached = reachedPoints(record, earlier, watchpoints), all = watchpoints || [];
+/* earlier: the records before this one - or the first count of them, so a caller holding the whole run need not copy it. */
+function hits(record, earlier, watchpoints, count = (earlier || []).length) {
+  const reached = reachedPoints(record, earlier, watchpoints, count), all = watchpoints || [];
   const groupOf = point => point.group || (all.some(other => other.group === point.name) ? point.name : "");
   const known = new Map();
   return reached.filter(point => {
     const group = groupOf(point); if (!group) return true;
-    if (!known.has(group)) known.set(group, fresh([...(earlier || []), record], all.filter(other => groupOf(other) === group)));
+    if (!known.has(group)) known.set(group, fresh(earlier || [], count, record, all.filter(other => groupOf(other) === group)));
     return known.get(group).includes(point);
   });
 }
 
-function reachedPoints(record, earlier, watchpoints) {
+function reachedPoints(record, earlier, watchpoints, count) {
   return (watchpoints || []).filter(point => {
     const direct = own(record?.changed, point.name.toUpperCase());
     const condition = conditionOf(point.name, point.condition);
@@ -80,7 +82,8 @@ function reachedPoints(record, earlier, watchpoints) {
     const key = own(record?.changed, root);
     if (key === undefined) return false;
     if (!parts.length) return reaches(record.changed[key], condition);
-    const previous = [...(earlier || [])].reverse().find(item => own(item.changed, root) !== undefined);
+    let previous;
+    for (let at = count - 1; at >= 0 && !previous; at--) if (own(earlier[at].changed, root) !== undefined) previous = earlier[at];
     const before = previous ? component(previous.changed[own(previous.changed, root)], parts) : undefined;
     const after = component(record.changed[key], parts);
     return JSON.stringify(before) !== JSON.stringify(after) && reaches(after, condition);

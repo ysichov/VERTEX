@@ -109,13 +109,14 @@ test("a structure type declared in another object is read from it, and what cann
   const { typeComponents } = require("../value-origin");
   const nl = String.fromCharCode(10);
   const intf = ["INTERFACE zif_t PUBLIC.", "  TYPES: BEGIN OF ty_ctx,", "           id TYPE char10,", "         END OF ty_ctx.", "ENDINTERFACE."].join(nl);
-  const variables = { globals: [{ name: "ls", type: "zif_t=>ty_ctx" }, { name: "lx", type: "zif_gone=>ty" }, { name: "lo", type: "REF TO zcl_a" }, { name: "lp", type: "char10" }],
+  const variables = { globals: [{ name: "ls", type: "zif_t=>ty_ctx" }, { name: "lx", type: "zif_gone=>ty" }, { name: "lo", type: "REF TO zcl_a" }, { name: "lp", type: "char10" },
+    { name: "lt", type: "STANDARD TABLE OF zif_t=>ty_ctx WITH EMPTY KEY" }, { name: "lr", type: "REF TO zif_t=>ty_ctx" }],
     routines: [{ params: [{ name: "iv", mode: "IMPORTING", type: "zif_t=>ty_ctx" }], locals: [] }] };
   const asked = [];
   const warnings = await completeStructures(variables, typeComponents, async owner => { asked.push(owner); if (owner === "ZIF_T") return intf; throw new Error("not found"); });
   assert.deepEqual(variables.globals[0].components.map(c => c.name), ["id"], "read from the interface");
   assert.deepEqual(variables.routines[0].params[0].components.map(c => c.name), ["id"], "for a parameter too");
-  assert.deepEqual(asked, ["ZIF_T", "ZIF_GONE"], "one read per owner, none for a reference or a plain type");
+  assert.deepEqual(asked, ["ZIF_T", "ZIF_GONE"], "one read per owner, none for a reference, a table or a plain type");
   assert.match(variables.globals[1].unresolved, /could not be read: not found/);
   assert.deepEqual(warnings, ["Structures of ZIF_GONE could not be read (not found)."], "and it is said once");
 });

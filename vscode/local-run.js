@@ -375,13 +375,17 @@ function stageRuntime(project) {
   function stage(name) {
     if (visited.has(name)) return;
     visited.add(name);
-    if (fs.existsSync(modulePath(outputRoot, name))) return;
     const source = modulePath(__dirname, name);
     if (!fs.existsSync(source)) throw new Error("Bundled " + name + " is missing. Reinstall the VS Code extension.");
-    const target = modulePath(outputRoot, name);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.cpSync(source, target, { recursive: true, force: true });
-    if (name === "@abaplint/runtime") stripMissingMaps(target);
+    const target = modulePath(outputRoot, name), staged = path.join(target, ".vertex-staged");
+    // A copy counts once it is complete: the mark is written last, so a copy cut short is made again, not used.
+    if (!fs.existsSync(staged)) {
+      fs.rmSync(target, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.cpSync(source, target, { recursive: true, force: true });
+      if (name === "@abaplint/runtime") stripMissingMaps(target);
+      fs.writeFileSync(staged, "");
+    }
     const metadata = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
     for (const dependency of Object.keys(metadata.dependencies || {})) stage(dependency);
   }
@@ -798,14 +802,13 @@ async function launch(vscode, debug, options = {}) {
   const bridge = !options.trace && !options.live && project.automatic && selectorQuery ? await startSelectorBridge() : null;
   if (options.trace || options.live) {
     const outputRoot = path.dirname(project.entry);
-    const traceFile = path.join(outputRoot, "vertex-local-trace.json");
     // The program written to call a method or function module is not recorded: the run shows the code it calls.
     const kinds = {};
     const instrumented = require("./local-trace").instrumentProject(outputRoot, !!options.live,
       driver ? [path.basename(driver)] : [], options.interventions || [], kinds);
     if (!instrumented) throw new Error("No generated ABAP source maps were found for tracing.");
     output.appendLine("Instrumented " + instrumented + " ABAP modules.");
-    const traceEntry = require("./local-trace").traceBootstrap(outputRoot, entry, traceFile, !!options.live, kinds);
+    const traceEntry = require("./local-trace").traceBootstrap(outputRoot, entry, !!options.live, kinds);
     output.appendLine("Trace ready; executing.");
     if (options.live) {
       const child = spawn(process.execPath, [traceEntry], { cwd: project.root, windowsHide: true, stdio: CONTROL_STDIO,
@@ -824,6 +827,8 @@ async function launch(vscode, debug, options = {}) {
         // The last statement's SELECTs, after the program: they belong to the last record.
         tail(sql) { const last = records[records.length - 1]; if (last) last.sql = (last.sql || []).concat(sql); },
         record(record) {
+          // The watchpoints compare the record with the run before it: they read the history in place, uncopied.
+          const watched = !!pending?.watchpoints?.length && require("./local-watchpoint").hits(record, records, pending.watchpoints).length > 0;
           records.push(record);
           if (initial === undefined) { initial = record; firstResolve(record); return; }
           if (!pending) return;
@@ -831,8 +836,6 @@ async function launch(vscode, debug, options = {}) {
           const depth = record.stack?.length || 1;
           const hit = pending.breakpoints.some(bp => bp.active && bp.line === record.line &&
             bp.url.toLowerCase() === record.file.toLowerCase());
-          const watched = pending.watchpoints?.length > 0 &&
-            require("./local-watchpoint").hits(record, records.slice(0, -1), pending.watchpoints).length > 0;
           const stop = pending.kind === "into" || pending.kind === "continue" && (hit || watched) ||
             pending.kind === "over" && depth <= pending.depth || pending.kind === "out" && depth < pending.depth;
           if (stop) { const done = pending; pending = null; done.resolve({ records: done.records, ended: false }); }
@@ -866,13 +869,17 @@ async function launch(vscode, debug, options = {}) {
       } };
     }
     try {
-      const startedAt = Date.now();
+      const startedAt = Date.now(), records = [];
       const result = await new Promise((resolve, reject) => {
         const child = spawn(process.execPath, [traceEntry], { cwd: project.root, windowsHide: true, stdio: CONTROL_STDIO,
           env: { ...process.env, VERTEX_SELECTOR_PIPE: "1" } });
         let stdout = "", stderr = "";
         child.stdout.on("data", chunk => { stdout += chunk; });
-        readControl(child, {});
+        readControl(child, {
+          record(record) { records.push(record); },
+          // The last statement's SELECTs, after the program: they belong to the last record.
+          tail(sql) { const last = records[records.length - 1]; if (last) last.sql = (last.sql || []).concat(sql); }
+        });
         child.stderr.on("data", chunk => { stderr += chunk; });
         child.on("error", reject);
         child.on("close", code => {
@@ -882,7 +889,7 @@ async function launch(vscode, debug, options = {}) {
           reject(new Error(said || stderr || "Local ABAP exited with code " + code));
         });
       });
-      return { records: JSON.parse(fs.readFileSync(traceFile, "utf8")), output: result.stdout,
+      return { records, output: result.stdout,
         durationMs: Date.now() - startedAt };
     } finally { bridge?.close(); }
   }

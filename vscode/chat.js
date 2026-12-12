@@ -254,7 +254,7 @@ function requestInstructionBlocks({mode,hasSap,codeTools,working,workDir,localTo
         : "") + "You are VERTEX, an AI code agent for local projects in any language and SAP ABAP. Answer the actual question directly and reply in the user's language. For questions about evaluating AI models, distinguish LLM benchmarks from profiling program implementations or testing AI integrations. When asked for existing open-source projects, name concrete relevant projects you know instead of offering to collect them in a later reply or asking for a preferred language or link format. Do not invent project names, URLs or current facts. Live web search is not enabled in this request; do not claim to have searched online. State this limitation when current verification is needed. Never replace an answer with tool_code or pseudocode pretending to execute an action. Keep the answer concise. When the user asks for a brief answer or a short review, answer in a few sentences without headings or lists of minor remarks. For a screenshot-only request, use the independently recognized observations to identify the likely problem and help with it. If the intended task is unclear, ask a specific clarifying question based on what is visible; do not ask the user to add text merely because the screenshot had no caption. The user sees only the answer field of the final result: put the whole reply there. "
           + (state.vertex_view?.view === "navigator"
             ? "The Object Navigator context lists loaded objects, not their source. Use it to identify relevant objects. If asked what a package does, read a small representative set of sources before explaining its purpose; do not merely open the Navigator or claim that names prove behavior. Opening or switching a view is appropriate when the user asks to see it. " : "")
-          + (hasSap ? "Use SAP tools to answer questions about SAP repository code when the supplied view lacks the needed evidence. Read before explaining unseen code or changing anything. For a known class method, read_sap_method returns only that method; use read_sap_object when class-wide source is needed. If a tool fails, report it. " : mode==="folder" ? "Folder mode is selected; use local project context. SAP repository operations are not enabled for this request. " : "No SAP system is configured, so SAP operations are unavailable. ")
+          + (hasSap && !codeTools.localGui?.() ? "Use SAP tools to answer questions about SAP repository code when the supplied view lacks the needed evidence. Read before explaining unseen code or changing anything. For a known class method, read_sap_method returns only that method; use read_sap_object when class-wide source is needed. If a tool fails, report it. " : codeTools.localGui?.() && hasSap ? "" : mode==="folder" ? "Folder mode is selected; use local project context. SAP repository operations are not enabled for this request. " : "No SAP system is configured, so SAP operations are unavailable. ")
           // A transport review's diff is blocks with a few lines around them: "answer from what is on screen" left the
           // model guessing at the rest of the program.
           + (hasSap && state.vertex_view?.review_object && state.review_source?.shown !== "full"
@@ -681,12 +681,12 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       }
       const local = mode==="sap"?null:localAbapContext(vscode);
       const configured = vscode.workspace.getConfiguration("vertex").get("systems", null);
-      const hasSap = (mode==="sap"||mode==="both")&&(!Array.isArray(configured) || configured.length > 0);
+      const hasSap = (mode==="sap"||mode==="both")&&(codeTools.localGui?.() || !Array.isArray(configured) || configured.length > 0);
       // Only current attachments are sent as image content. History carries references.
       const currentImages = Array.isArray(options.images) ? options.images : [];
       const images = []; // Image bytes go only to isolated recognition, never to the agent context.
       // Only a screenshot attached to this message turns a bare name into a screenshot question.
-      const request = hasSap && !currentImages.length && directSearch.objectRequest(prompt);
+      const request = hasSap && !codeTools.localGui?.() && !currentImages.length && directSearch.objectRequest(prompt);
       let text = null, choices = [];
       // The search runs before the log exists; its calls are replayed into the log once it does.
       const directCalls = [];

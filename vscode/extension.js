@@ -935,6 +935,9 @@ function activate(context) {
   // The chat's SAP tools: VERTEX's own, or those of the MCP server picked in the VERTEX panel.
   const chatMcp = require("./mcp-external").create({ vscode, active, password: system => authFacade.password(system),
     storage: context.globalStorageUri && context.globalStorageUri.fsPath,
+    importDebugBlock: block => require("./sap-debug-history").importMcpBlock(
+      String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
+        || path.join(context.globalStorageUri.fsPath, "sap-debug-runs"), block),
     // The version and tool list of each server, read the last time it started: the catalog and the MCP Servers window use them.
     catalog: { get: () => context.globalState.get("vertex.mcpCatalog", {}), update: value => context.globalState.update("vertex.mcpCatalog", value) },
     // What each server may change, answered per system and client: server|system|client -> { setting: value }.

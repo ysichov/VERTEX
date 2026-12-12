@@ -1,3 +1,27 @@
+## Replay Smart Debugger F8 in VERTEX
+
+Each recorded F8 block from MCP Smart Debugger appears in SAP & Transpiler Logs for replay.
+
+## SAP GUI modes in VERTEX chat
+
+The SAP tools dropdown offers MCP GUI for work in open SAP GUI sessions and MCP Smart Debugger for ABAP debugger scripting.
+
+## Local runs recover from an interrupted setup
+
+If VS Code was closed while a local ABAP run was copying its runtime, the next run of the same program no longer uses the half-copied files: it copies them again.
+
+## Fewer database reads in SAP source search
+
+A page of the SAP source search (the ABAP side of VERTEX) now reads the program directory once instead of once for every program, class, interface and function group on the page.
+
+## Long local runs finish
+
+A long recorded local run no longer fails at its end with "Invalid string length": its steps reach VS Code as they happen instead of being written out in one piece when the program ends. A loop of 20,000 iterations with a growing table now finishes with its 40,001 steps. Watchpoints in Local Debug and in a recorded run's replay no longer copy the run's history at every step.
+
+Value Origin on large classes is much faster: a class with 1,000 methods is analysed in under a second instead of about ten.
+
+Value Origin no longer tries to read an SAP object named after a table or reference type, such as `STANDARD TABLE OF ZIF_T`, and no longer warns that it could not be read.
+
 ## Local debugging of recursion and Value Origin calls
 
 A recursive FORM or method in a local run now shows each call as its own frame on the stack, so Step Over and Step Out stay in the call where you started. An object that two variables share is shown in both places instead of as `[circular]`. A WRITE whose text looks like VERTEX's own trace messages no longer breaks a live local debug session. With no watchpoints set, each step no longer copies the whole history of the run, so long runs stay fast.

@@ -42,6 +42,12 @@ CLASS zcl_vx_adt_res_src_scan DEFINITION PUBLIC
            END OF ty_hit,
            ty_hits TYPE STANDARD TABLE OF ty_hit WITH EMPTY KEY,
            ty_includes TYPE STANDARD TABLE OF progname WITH EMPTY KEY,
+           ty_owners TYPE STANDARD TABLE OF tadir WITH EMPTY KEY,
+           BEGIN OF ty_program,
+             name TYPE progname,
+             subc TYPE trdir-subc,
+           END OF ty_program,
+           ty_programs TYPE SORTED TABLE OF ty_program WITH UNIQUE KEY name,
            BEGIN OF ty_result,
              hits TYPE ty_hits,
              next_cursor TYPE ty_cursor,
@@ -55,8 +61,12 @@ CLASS zcl_vx_adt_res_src_scan DEFINITION PUBLIC
       RETURNING VALUE(result) TYPE ty_result RAISING cx_adt_res_bad_request.
     CLASS-METHODS source_at_hit IMPORTING input TYPE ty_request
       RETURNING VALUE(result) TYPE ty_result RAISING cx_adt_res_bad_request.
-    CLASS-METHODS includes IMPORTING owner TYPE tadir
+    CLASS-METHODS includes IMPORTING owner TYPE tadir programs TYPE ty_programs
       RETURNING VALUE(names) TYPE ty_includes.
+    CLASS-METHODS read_programs IMPORTING owners TYPE ty_owners
+      RETURNING VALUE(programs) TYPE ty_programs.
+    CLASS-METHODS include_head IMPORTING owner TYPE tadir
+      EXPORTING head TYPE string main TYPE progname suffix TYPE i.
     CLASS-METHODS can_display IMPORTING owner TYPE tadir RETURNING VALUE(allowed) TYPE abap_bool.
 ENDCLASS.
 
@@ -147,13 +157,16 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
     DATA(owner_count) = object_limit + 1.
     DATA(page_size) = COND i( WHEN input-max_hits > 0
                               THEN nmin( val1 = input-max_hits val2 = hit_limit ) ELSE hit_limit ).
+    DATA owners TYPE ty_owners.
     SELECT * FROM tadir
       WHERE pgmid = 'R3TR' AND object IN ( 'PROG', 'CLAS', 'INTF', 'FUGR' )
         AND devclass IN @package_filter AND obj_name IN @object_filter AND delflag = @space
         AND ( object > @input-cursor-object
            OR ( object = @input-cursor-object AND obj_name >= @input-cursor-name ) )
       ORDER BY object, obj_name
-      INTO TABLE @DATA(owners) UP TO @owner_count ROWS.
+      INTO TABLE @owners UP TO @owner_count ROWS.
+    " The page's programs and includes, with their program type, in one TRDIR read instead of one per object.
+    DATA(programs) = read_programs( owners ).
 
     DATA scanned TYPE HASHED TABLE OF progname WITH UNIQUE KEY table_line.
     DATA source TYPE string_table.
@@ -164,7 +177,7 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
       ENDIF.
       CHECK can_display( owner ) = abap_true.
       DATA(resuming) = xsdbool( owner-object = input-cursor-object AND owner-obj_name = input-cursor-name ).
-      DATA(names) = includes( owner ).
+      DATA(names) = includes( owner = owner programs = programs ).
       SORT names BY table_line.
       LOOP AT names INTO DATA(include).
         IF resuming = abap_true AND include < input-cursor-include.
@@ -182,10 +195,8 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
         CLEAR navigation.
         DATA(method_line) = 0.
         IF owner-object = 'PROG' AND include = owner-obj_name.
-          DATA subc TYPE trdir-subc.
-          CLEAR subc.
-          SELECT SINGLE subc FROM trdir WHERE name = @include INTO @subc.
-          navigation-editor_type = COND #( WHEN subc = 'I' THEN 'INCL' ELSE 'PROG' ).
+          READ TABLE programs INTO DATA(program) WITH TABLE KEY name = include.
+          navigation-editor_type = COND #( WHEN sy-subrc = 0 AND program-subc = 'I' THEN 'INCL' ELSE 'PROG' ).
         ELSEIF owner-object = 'CLAS'.
           CASE include+30.
             WHEN 'CCDEF'. navigation-editor_include = 'definitions'.
@@ -287,7 +298,7 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
     IF sy-subrc <> 0 OR can_display( owner ) = abap_false.
       RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = 'Source is unavailable'.
     ENDIF.
-    DATA(names) = includes( owner ).
+    DATA(names) = includes( owner = owner programs = read_programs( VALUE #( ( owner ) ) ) ).
     IF NOT line_exists( names[ table_line = input-include ] ) OR input-line < 1.
       RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = 'Invalid source location'.
     ENDIF.
@@ -311,12 +322,13 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
     allowed = xsdbool( sy-subrc = 0 ).
   ENDMETHOD.
 
-  METHOD includes.
-    DATA mask TYPE string.
+  METHOD include_head.
+    " What names an object's programs: its main program, and the head its includes start with - a class's or an
+    " interface's name padded to 30 with '=' and any ending, a function group's L<group> and exactly three characters.
+    CLEAR: head, main, suffix.
     CASE owner-object.
       WHEN 'PROG'.
-        APPEND owner-obj_name TO names.
-        RETURN.
+        main = owner-obj_name.
       WHEN 'FUGR'.
         DATA(group) = CONV string( owner-obj_name ).
         DATA namespace TYPE string.
@@ -328,26 +340,62 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
           namespace = substring( val = group len = separator + 1 ).
           group = substring( val = group off = separator + 1 ).
         ENDIF.
-        APPEND |{ namespace }SAPL{ group }| TO names.
-        mask = |{ namespace }L{ group }|.
+        main = |{ namespace }SAPL{ group }|.
+        head = |{ namespace }L{ group }|.
+        suffix = 3.
       WHEN 'CLAS' OR 'INTF'.
-        mask = |{ owner-obj_name WIDTH = 30 PAD = '=' }|.
-      WHEN OTHERS.
-        RETURN.
+        head = |{ owner-obj_name WIDTH = 30 PAD = '=' }|.
     ENDCASE.
-    REPLACE ALL OCCURRENCES OF '#' IN mask WITH '##'.
-    REPLACE ALL OCCURRENCES OF '_' IN mask WITH '#_'.
-    REPLACE ALL OCCURRENCES OF '%' IN mask WITH '#%'.
-    mask = mask && COND string( WHEN owner-object = 'FUGR' THEN '___' ELSE '%' ).
-    SELECT name FROM trdir WHERE name LIKE @mask ESCAPE '#'
-      ORDER BY name APPENDING TABLE @names.
+  ENDMETHOD.
+
+  METHOD read_programs.
+    DATA filter TYPE RANGE OF progname.
+    LOOP AT owners INTO DATA(owner).
+      include_head( EXPORTING owner = owner IMPORTING head = DATA(head) main = DATA(main) suffix = DATA(suffix) ).
+      " A program's own type decides how it opens; a function group's main program is listed without being read.
+      IF owner-object = 'PROG'.
+        APPEND VALUE #( sign = 'I' option = 'EQ' low = main ) TO filter.
+      ENDIF.
+      IF head IS NOT INITIAL.
+        REPLACE ALL OCCURRENCES OF '#' IN head WITH '##'.
+        REPLACE ALL OCCURRENCES OF '*' IN head WITH '#*'.
+        REPLACE ALL OCCURRENCES OF '+' IN head WITH '#+'.
+        APPEND VALUE #( sign = 'I' option = 'CP' low = head && COND string( WHEN suffix = 0 THEN `*` ELSE repeat( val = `+` occ = suffix ) ) ) TO filter.
+      ENDIF.
+    ENDLOOP.
+    IF filter IS INITIAL.
+      RETURN.
+    ENDIF.
+    SORT filter BY option low.
+    DELETE ADJACENT DUPLICATES FROM filter COMPARING option low.
+    SELECT name, subc FROM trdir WHERE name IN @filter INTO TABLE @programs.
+  ENDMETHOD.
+
+  METHOD includes.
+    include_head( EXPORTING owner = owner IMPORTING head = DATA(head) main = DATA(main) suffix = DATA(suffix) ).
+    IF main IS NOT INITIAL.
+      APPEND main TO names.
+    ENDIF.
+    IF head IS INITIAL.
+      RETURN.
+    ENDIF.
+    " The names that start with head lie together in the sorted list, from where head itself would stand.
+    DATA(length) = strlen( head ).
+    READ TABLE programs TRANSPORTING NO FIELDS WITH TABLE KEY name = CONV progname( head ).
+    DATA(from) = sy-tabix.
+    LOOP AT programs INTO DATA(program) FROM from.
+      IF program-name(length) <> head.
+        EXIT.
+      ENDIF.
+      CHECK suffix = 0 OR strlen( program-name ) = length + suffix.
+      APPEND program-name TO names.
+    ENDLOOP.
     IF owner-object = 'CLAS'.
       " CS is the combined class source. Search individual includes when
       " method implementations are available separately.
-      DATA(prefix) = |{ owner-obj_name WIDTH = 30 PAD = '=' }|.
       LOOP AT names INTO DATA(name).
         IF name+30(2) = 'CM'.
-          DELETE names WHERE table_line = |{ prefix }CS|.
+          DELETE names WHERE table_line = |{ head }CS|.
           EXIT.
         ENDIF.
       ENDLOOP.

@@ -715,6 +715,12 @@ who connects them: the extension, for one request, or you, once.
 
 ## Choose the chat's SAP tools
 
+On Windows, choose **MCP GUI** or **MCP Smart Debugger** in the SAP tools dropdown in VERTEX chat. These modes use open SAP GUI sessions. Use the gear next to the dropdown to open the path settings for the selected mode. Verify the session in the chat before running an action.
+
+- **MCP GUI** operates SAP screens and transactions. In VS Code settings set `vertex.chat.sapGuiScript` to the absolute path of `VERTEX_SAP_GUI/server.py` and set `vertex.chat.sapGuiPython` to the Python interpreter with the server's dependencies installed. Open SAP GUI with scripting enabled and ask the chat to list sessions.
+- **MCP Smart Debugger** runs debugger scripting commands. Set `vertex.chat.smartDebuggerPath` to the compiled `sap-gui-mcp.exe`, install `Z_SMART_DEBUGGER_MCP` in the target SAP system, and pause in the ABAP debugger before asking the chat to start the script. The chat discovers open ABAP Debugger sessions. If several match, choose by system, client or window title. When investigating a defect, the chat uses F8 first and receives the stop location, final variable previews and path to the complete recording at the top of the response. Each recorded F8 block also appears in **SAP & Transpiler Logs**. Open it to replay the recorded positions and values in VERTEX Smart Debugger.
+
+
 The **MCP** list in the VERTEX panel, beside the SAP system and client, picks
 where the VERTEX chat's SAP tools come from:
 

@@ -731,8 +731,17 @@ function declaredIn(body) {
   }
   return result.filter((one, at, all) => all.findIndex(x => x.name.toUpperCase() === one.name.toUpperCase()) === at);
 }
+// ACE's statements come parsed: their token list is joined once per statement list, not at every call - the index asks
+// for it once for each procedure of a source.
+const aceParsed = new WeakMap();
 function parse(source) {
-  if (source.aceStatements) return { tokens: source.aceStatements.flatMap(s => s.tokens), statements: source.aceStatements };
+  if (source.aceStatements) {
+    const statements = source.aceStatements, old = aceParsed.get(statements);
+    if (old?.count === statements.length) return old.parsed;
+    const parsed = { tokens: statements.flatMap(s => s.tokens), statements };
+    aceParsed.set(statements, { count: statements.length, parsed });
+    return parsed;
+  }
   const old = cache.get(source.id); if (old?.text === source.text) return old;
   // A source with no statements of its own is parsed by abaplint as every source is (value-origin-linter), not split
   // from its text here: a call is the parser's to tell.
@@ -743,7 +752,16 @@ function parse(source) {
   return parsed;
 }
 // A source's statements as abaplint parsed them (parse): FLOW reads its calls, conditions and writes from these.
+// Kept per source object while its text stays: the index asks again for each procedure the slice reaches.
+const localParsed = new WeakMap();
 function localStatements(source) {
+  const kept = localParsed.get(source);
+  if (kept?.text === source.text) return kept.statements;
+  const statements = readLocalStatements(source);
+  localParsed.set(source, { text: source.text, statements });
+  return statements;
+}
+function readLocalStatements(source) {
   // The text a step shows is the source's own - WRITE: / a, b. as written -, not the parser's re-joined tokens. A later
   // element of a chain is shown as its keyword with its own part: WRITE: b.
   const text = String(source.text || '');
@@ -917,11 +935,21 @@ function buildIndex(sources) {
   // the assembled class source. Attach every procedure to the matching METHOD
   // statement in the richest loaded class source so both the shown number and
   // the navigation position are meaningful to the reader.
+  // Each source's METHOD statements by name, the first of each, read once rather than for every procedure.
+  const methodStatements = new Map();
+  const methodStatement = (source, name) => {
+    if (!methodStatements.has(source)) {
+      const byName = new Map();
+      for (const raw of parse(source).statements) if (val(raw.tokens, 0) === 'METHOD') { const at = pathAt(raw.tokens, 1)?.name; if (!byName.has(at)) byName.set(at, raw); }
+      methodStatements.set(source, byName);
+    }
+    return methodStatements.get(source).get(name);
+  };
   for (const procedure of selected.values()) {
     const candidates = [];
     for (const source of sources) {
       if (U(source.objectName) !== procedure.owner || source.objectType === 'INTF' || source.aceOwnerType === 'INTF') continue;
-      const statement = parse(source).statements.find(raw => val(raw.tokens, 0) === 'METHOD' && pathAt(raw.tokens, 1)?.name === procedure.name);
+      const statement = methodStatement(source, procedure.name);
       if (statement) candidates.push({ source, statement });
     }
     candidates.sort((a, b) => b.source.text.length - a.source.text.length);
@@ -1252,24 +1280,44 @@ function analyze(sources, target, options = {}) {
   // ACE owns execution order. BSE contributes only the relevance mask; never
   // reconstruct this order from its backward dependency edges.
   const operationKinds = new Set(['calculation', 'select', 'call', 'parameter']);
+  // Lookups the per-step loops below make, built once per source: a step of a long flow no longer walks every procedure,
+  // statement and node. Each map keeps the match a linear search would have found first.
+  const firstBy = (items, key) => { const map = new Map(); for (const item of items) { const k = key(item); if (!map.has(k)) map.set(k, item); } return map; };
+  const lookups = new Map(sources.map(source => {
+    const procedures = index.procedures.filter(p => p.source.id === source.id);
+    const procedureByStatement = new Map();
+    for (const p of procedures) for (const s of p.body) if (!procedureByStatement.has(s.aceIndex)) procedureByStatement.set(s.aceIndex, p);
+    return [source.id, { procedures, procedureByStatement, global: procedures.find(p => p.name === 'GLOBAL'),
+      statementByLine: firstBy(source.aceStatements || [], statement => statement.line),
+      reachedIndex: new Set(), reachedOffset: new Set(), calculatedLines: new Set() }];
+  }));
+  for (const node of nodes) {
+    const at = lookups.get(node.source); if (!at) continue;
+    if (operationKinds.has(node.kind)) node.statementIndex !== undefined ? at.reachedIndex.add(node.statementIndex) : at.reachedOffset.add(node.statementOffset);
+    if (node.kind === 'calculation' || node.kind === 'select') at.calculatedLines.add(node.line);
+  }
   const stepsBySource = new Map();
   for (const source of sources) {
+    const at = lookups.get(source.id);
     const statements = new Map((source.aceStatements || []).map(statement => [statement.aceIndex ?? statement.idx, statement]));
+    const statementOf = step => statements.get(step.statement_index || step.idx) || at.statementByLine.get(step.line);
     const stepIds = new Set();
     const steps = (source.aceFlowSteps || []).filter(step => {
-      const statement = statements.get(step.statement_index || step.idx) || (source.aceStatements || []).find(item => item.line === step.line);
-      const reached = statement && nodes.some(node => node.source === source.id && operationKinds.has(node.kind) &&
-        (node.statementIndex !== undefined ? node.statementIndex === statement.aceIndex : node.statementOffset === statement.offset));
+      const statement = statementOf(step);
+      const reached = statement && (at.reachedIndex.has(statement.aceIndex) || at.reachedOffset.has(statement.offset));
       const stepId = step.line + ':' + (step.statement_index || step.idx || 0);
       if (stepIds.has(stepId) || !reached) return false;
       stepIds.add(stepId);
       return true;
-    }).map(step => ({
-      source: source.id, line: step.line, statementIndex: step.statement_index || step.idx || 0, text: (statements.get(step.statement_index || step.idx) || (source.aceStatements || []).find(item => item.line === step.line))?.text || (step.calculated || []).map(change => change.name).join(', '),
-      calculated: (step.calculated || []).map(change => String(change.name)), composed: (step.composed || []).map(item => String(item.name)),
-      scope: (source.aceOwner || source.objectName || source.name) + '->' + (index.procedures.find(p => p.source.id === source.id && p.body.some(s => s.aceIndex === (step.statement_index || step.idx)))?.name || step.eventname || 'GLOBAL'),
-      event: index.procedures.find(p => p.source.id === source.id && p.body.some(s => s.aceIndex === (step.statement_index || step.idx)))?.name || U(step.eventname)
-    })).sort((left, right) => left.line - right.line);
+    }).map(step => {
+      const procedure = at.procedureByStatement.get(step.statement_index || step.idx);
+      return {
+        source: source.id, line: step.line, statementIndex: step.statement_index || step.idx || 0, text: statementOf(step)?.text || (step.calculated || []).map(change => change.name).join(', '),
+        calculated: (step.calculated || []).map(change => String(change.name)), composed: (step.composed || []).map(item => String(item.name)),
+        scope: (source.aceOwner || source.objectName || source.name) + '->' + (procedure?.name || step.eventname || 'GLOBAL'),
+        event: procedure?.name || U(step.eventname)
+      };
+    }).sort((left, right) => left.line - right.line);
     stepsBySource.set(source.id, steps);
   }
   const callsAt = new Map();
@@ -1309,10 +1357,10 @@ function analyze(sources, target, options = {}) {
   // client only marks whether the already-built backward slice reached it.
   const flow = sources.flatMap(source => (source.aceFlowSteps || []).flatMap(step => (step.calculated || []).map(change => {
     const dependencies = (step.composed || []).map(dependency => String(dependency.name));
-    const included = nodes.some(node => node.source === source.id && node.line === change.line && (node.kind === 'calculation' || node.kind === 'select'));
+    const included = lookups.get(source.id).calculatedLines.has(change.line);
     const owner = U(change.class || source.aceOwner || source.objectName);
     const event = U(change.eventname);
-    const statement = (source.aceStatements || []).find(item => item.line === change.line);
+    const statement = lookups.get(source.id).statementByLine.get(change.line);
     return { id: source.id + ':' + change.line + ':' + U(change.name), source: source.id, include: source.name, line: change.line,
       scope: owner && event ? owner + '→' + event : (owner || source.name), changed: String(change.name), dependencies, included,
       text: statement?.text || String(change.name),
@@ -1322,16 +1370,23 @@ function analyze(sources, target, options = {}) {
   // the initial selected value. Link every dependency to that calculation in
   // the same ACE execution scope; unresolved values remain terminal inputs.
   // A whole structure calculated (SELECT ... INTO @DATA(ls_x)) is what any of its fields is read from: ls_x-price links to it.
+  const flowByScope = new Map();
+  for (const point of flow) { const key = point.source + '\n' + point.scope; if (!flowByScope.has(key)) flowByScope.set(key, []); flowByScope.get(key).push(point); }
   for (const point of flow) point.links = point.dependencies.map(name => {
-    const candidates = flow.filter(candidate => candidate.source === point.source && candidate.scope === point.scope && (U(candidate.changed) === U(name) || U(name).startsWith(U(candidate.changed) + '-')));
+    const candidates = flowByScope.get(point.source + '\n' + point.scope).filter(candidate => U(candidate.changed) === U(name) || U(name).startsWith(U(candidate.changed) + '-'));
     candidates.sort((left, right) => Math.abs(left.line - point.line) - Math.abs(right.line - point.line));
     return { name, pointId: candidates[0]?.id || '' };
   });
+  const conditionsByScope = new Map(), nodeById = firstBy(nodes, node => node.id), edgesTo = new Map();
+  for (const node of nodes) if (node.kind === 'condition') {
+    const key = node.source + '\n' + node.location; if (!conditionsByScope.has(key)) conditionsByScope.set(key, []); conditionsByScope.get(key).push(node);
+  }
+  for (const edge of edges) { if (!edgesTo.has(edge.to)) edgesTo.set(edge.to, []); edgesTo.get(edge.to).push(edge); }
   for (const point of flow) {
-    const condition = nodes.filter(node => node.kind === 'condition' && node.source === point.source && node.location === point.scope && node.line <= point.line).sort((left, right) => right.line - left.line)[0];
+    const condition = (conditionsByScope.get(point.source + '\n' + point.scope) || []).filter(node => node.line <= point.line).sort((left, right) => right.line - left.line)[0];
     point.condition = condition && {
       text: condition.text,
-      inputs: edges.filter(edge => edge.to === condition.id).map(edge => nodes.find(node => node.id === edge.from)?.text).filter(Boolean)
+      inputs: (edgesTo.get(condition.id) || []).map(edge => nodeById.get(edge.from)?.text).filter(Boolean)
     };
   }
   // FLOW is the ACE flow already collected for BSE.  Editor breakpoints only
@@ -1342,6 +1397,8 @@ function analyze(sources, target, options = {}) {
   // ACE's calculated records are deliberately a sparse BSE slice.  Full FLOW
   // needs the actual ABAP statement stream instead: calls, conditions, loops
   // and writes must remain visible even when they do not calculate a value.
+  const includedLines = new Map();
+  for (const point of boundedFlow) if (point.included) { if (!includedLines.has(point.source)) includedLines.set(point.source, new Set()); includedLines.get(point.source).add(point.line); }
   const fullFlow = sources.flatMap(source => {
     // A program's statements outside any form or method belong to the event
     // that opened them, and to START-OF-SELECTION when none did - that is
@@ -1355,18 +1412,19 @@ function analyze(sources, target, options = {}) {
     if(definition){if(first==='ENDCLASS'||first==='ENDINTERFACE')definition=false;return [];}
     if(classification.container||classification.procedureStart||classification.declaration)return [];
     if(classification.event){event=classification.event;return [];}
-    const procedure = index.procedures.find(item => item.source.id === source.id &&
+    const procedure = lookups.get(source.id).procedures.find(item =>
       statement.offset >= item.start && (statement.offset < item.end ||
         (isProcedureEnd(first) && statement.offset === item.end)) && item.name !== 'GLOBAL') ||
-      index.procedures.find(item => item.source.id === source.id && item.name === 'GLOBAL');
+      lookups.get(source.id).global;
     // A statement is the slice's where ACE's flow says so, or - with no ACE flow, as in a local analysis - where the
     // backward slice itself reached a calculation on its line.
     // A statement over several lines - SELECT ... INTO @DATA(x) - is reached on any of them: the slice names the line of its target.
     const head = statement.tokens[0], tail = statement.tokens[statement.tokens.length - 1];
     const lastLine = head && tail ? statement.line + (String(source.text || '').slice(head.offset, tail.endOffset).match(/\n/g) || []).length : statement.line;
     const onStatement = line => line >= statement.line && line <= lastLine;
-    const isBse = boundedFlow.some(point => point.source === source.id && onStatement(point.line) && point.included)
-      || (!(source.aceFlowSteps || []).length && nodes.some(node => node.source === source.id && onStatement(node.line) && (node.kind === 'calculation' || node.kind === 'select')));
+    const onAny = lines => { for (let line = statement.line; line <= lastLine; line++) if (lines.has(line)) return true; return false; };
+    const isBse = onAny(includedLines.get(source.id) || new Set())
+      || (!(source.aceFlowSteps || []).length && onAny(lookups.get(source.id).calculatedLines));
     return [{ id: source.id + ':full:' + statement.offset, source: source.id, line: statement.line, statementIndex,
       control: classification, text: statement.text, changed: statement.text, scope: ((procedure && procedure.name !== 'GLOBAL' && procedure.owner) || source.aceOwner || source.objectName || source.name) + '→' + (procedure && procedure.name !== 'GLOBAL' ? procedure.name : (event || 'START-OF-SELECTION')), included: isBse }];
   });
@@ -1392,11 +1450,14 @@ function analyze(sources, target, options = {}) {
     }
   }
   // What each routine declares and takes, for a panel that shows the variables before anything has run.
+  // A type's components are read once for all the routines that use it: each reading walks every statement of the sources.
+  const componentsByType = new Map();
+  const componentsOf = type => { if (!componentsByType.has(type)) componentsByType.set(type, typeComponents(sources, type)); return componentsByType.get(type); };
   const declarations = index.procedures.map(p => ({ source: p.source.id, owner: p.owner || p.source.objectName || '', name: p.name,
     // The routine ends at its ENDMETHOD, ENDFORM or ENDFUNCTION; without one, after the last line of its last statement.
     first: p.line, last: p.endLine || (p.body.length ? (p.body[p.body.length - 1].tokens?.at(-1)?.line || p.body[p.body.length - 1].line) : p.line) + 1,
     params: (p.declaration ? formParameters(p.declaration) : (index.signature(p) || []).length ? index.signature(p) : functionParameters(p)).map(x => {
-      const type = x.type || '', components = type && !/^(REF TO|STANDARD|SORTED|HASHED|TABLE)/i.test(type) ? typeComponents(sources, type) : null;
+      const type = x.type || '', components = type && !/^(REF TO|STANDARD|SORTED|HASHED|TABLE)\b/i.test(type) ? componentsOf(type) : null;
       return components ? { name: x.name, mode: x.mode, type, components } : { name: x.name, mode: x.mode, type };
     }),
     locals: declaredIn(p.body).map(local => {
@@ -1412,7 +1473,7 @@ function analyze(sources, target, options = {}) {
           }
         } else if (newOnly(expression)) type = 'REF TO ' + expression[1].value;
       }
-      const components = type && !/^(REF TO|STANDARD|SORTED|HASHED|TABLE)/i.test(type) ? typeComponents(sources, type) : null;
+      const components = type && !/^(REF TO|STANDARD|SORTED|HASHED|TABLE)\b/i.test(type) ? componentsOf(type) : null;
       return components ? { ...local, type, components } : { ...local, type };
     }) }));
   return { root, nodes, edges, callSites, declarations, calls: orderedCalls, flow, boundedFlow, fullFlow, executionFlow, flowBounds, flowLog, scenarios: radioGroups(sources), selectedVariable: U(target.variable), selectedSource: target.source, selectedProgram,
@@ -108781,7 +108842,7 @@ async function completeStructures(variables, typeComponents, read) {
   const entries = [...variables.globals, ...variables.routines.flatMap(routine => [...routine.params, ...routine.locals])];
   for (const entry of entries) {
     const type = String(entry.type || ""), at = type.indexOf("=>");
-    if (entry.components || at < 0 || /^(REF TO|STANDARD|SORTED|HASHED|TABLE)/i.test(type)) { continue; }
+    if (entry.components || at < 0 || /^(REF TO|STANDARD|SORTED|HASHED|TABLE)\b/i.test(type)) { continue; }
     const owner = upper(type.slice(0, at));
     if (!seen.has(owner)) {
       seen.set(owner, read(owner).then(text => ({ id: owner, name: owner, text, objectName: owner, objectType: "INTF" }),

@@ -123,20 +123,26 @@ function startClient(entry, env, timeoutMs, cleanup, cwd) {
       const init = await request("initialize", { protocolVersion: "2025-06-18", capabilities: {},
         clientInfo: { name: "vertex", version: "1" } }, Math.max(timeoutMs, 180000));
       send({ jsonrpc: "2.0", method: "notifications/initialized" });
-      const tools = [];
-      let cursor;
-      do {
-        const page = await request("tools/list", cursor ? { cursor } : {});
-        tools.push(...(page.tools || []));
-        cursor = page.nextCursor;
-      } while (cursor);
-      return { instructions: init && init.instructions || "", tools, version: String(init && init.serverInfo && init.serverInfo.version || "") };
+      return opened(init, await listTools(request));
     },
     call: (name, args) => request("tools/call", { name, arguments: args || {} }),
     alive: () => !exited,
     stop() { exited = exited || { code: "stopped" }; failAll(new Error("MCP server " + entry.name + " was stopped.")); try { child.kill(); } catch (_) { } if (cleanup) cleanup(); }
   };
 }
+
+/* Every page of a server's tools/list, and what VERTEX keeps of its initialize answer: the same for both transports. */
+async function listTools(request) {
+  const tools = [];
+  let cursor;
+  do {
+    const page = await request("tools/list", cursor ? { cursor } : {});
+    tools.push(...(page.tools || []));
+    cursor = page.nextCursor;
+  } while (cursor);
+  return tools;
+}
+const opened = (init, tools) => ({ instructions: init && init.instructions || "", tools, version: String(init && init.serverInfo && init.serverInfo.version || "") });
 
 /* One MCP server over Streamable HTTP that something else already runs (SAP's ADT MCP Server): each request is a
    POST, answered as JSON or as an event stream whose last data line is the answer; the session id it hands out
@@ -172,14 +178,7 @@ function startHttpClient(entry, timeoutMs) {
     async open() {
       const init = await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "vertex", version: "1" } });
       await post({ jsonrpc: "2.0", method: "notifications/initialized" });
-      const tools = [];
-      let cursor;
-      do {
-        const page = await request("tools/list", cursor ? { cursor } : {});
-        tools.push(...(page.tools || []));
-        cursor = page.nextCursor;
-      } while (cursor);
-      return { instructions: init && init.instructions || "", tools, version: String(init && init.serverInfo && init.serverInfo.version || "") };
+      return opened(init, await listTools(request));
     },
     call: (name, args) => request("tools/call", { name, arguments: args || {} }),
     alive: () => !stopped,
@@ -277,7 +276,7 @@ async function checkedArgs(tool, args, { system, parentOf, conversation }) {
 
 /* catalog keeps, per server, the version and tool list read the last time it started: { get(), update(value) }.
    fetchLatest(name) answers the newest version npm has of a package. */
-function create({ vscode, active, password, storage, catalog = null, access = null, fetchLatest = latestOnNpm }) {
+function create({ vscode, active, password, storage, catalog = null, access = null, fetchLatest = latestOnNpm, importDebugBlock }) {
   clearEnvFiles(storage);
   const runs = new Map();       // server name -> { key, name, note, client, instructions, tools, version }
   const starting = new Map();   // server name -> { key, promise } while it starts
@@ -306,7 +305,14 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     return asked.length > 0 && asked.every(option => storedAccess(serverName, option.setting));
   };
   // A setting that is not a list names no servers; picking one then fails loudly in prepare().
-  const servers = () => { const list = config().get("mcpServers"); return (Array.isArray(list) ? list : []).filter(s => s && s.name && (s.command || s.url) && s.name !== VERTEX && s.name !== ORCHESTRATOR); };
+  const guiMode = name => name === "MCP GUI" || name === "MCP Smart Debugger";
+  const servers = () => {
+    const settings = config();
+    const configured = settings.get("mcpServers");
+    const list = (Array.isArray(configured) ? configured : []).filter(s => s && s.name && (s.command || s.url) && s.name !== VERTEX && s.name !== ORCHESTRATOR);
+    const defaults = settings.inspect?.("mcpServers")?.defaultValue || [];
+    return list.concat(defaults.filter(s => guiMode(s.name) && !list.some(entry => entry.name === s.name)));
+  };
   const selected = () => String(config().get("mcpServer", VERTEX) || VERTEX);
   // What the VERTEX panel offers, in its order: VERTEX first, the orchestrator last.
   const choices = () => [VERTEX, ...servers().map(s => s.name), ORCHESTRATOR];
@@ -368,6 +374,25 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
         return { client, ...(await client.open()) };
       } };
     }
+    if (guiMode(name)) {
+      if (process.platform !== "win32") throw new Error(name + " requires SAP GUI for Windows.");
+      const values = {
+        sapGuiPython: config().get("sapGuiPython", "python"),
+        sapGuiScript: config().get("sapGuiScript", ""),
+        smartDebuggerPath: config().get("smartDebuggerPath", "sap-gui-mcp.exe")
+      };
+      if ((entry.args || []).includes("${sapGuiScript}") && !values.sapGuiScript.trim()) {
+        throw new Error("Set vertex.chat.sapGuiScript to the full path to VERTEX_SAP_GUI/server.py.");
+      }
+      const resolved = { ...entry, command: fill(entry.command, values), args: (entry.args || []).map(arg => fill(arg, values)),
+        pathSetting: name === "MCP GUI" ? "vertex.chat.sapGuiPython" : "vertex.chat.smartDebuggerPath" };
+      return { key: JSON.stringify(resolved), async start() {
+        const env = { ...process.env, ...entry.env };
+        if (!commandExists(resolved.command, env)) throw missingCommand(resolved);
+        const client = startClient(resolved, env, 120000);
+        try { return { client, ...(await client.open()) }; } catch (error) { client.stop(); throw error; }
+      } };
+    }
     const chosen = active();
     if (chosen.error) throw new Error(chosen.error);
     const system = chosen.system;
@@ -420,6 +445,10 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     if (run) { run.client.stop(); runs.delete(name); dropEnabled(name); }
     const promise = (async () => {
       const started = { key, name, note: entry.note || "", ...(await start()) };
+      if (name === "MCP Smart Debugger") {
+        const allowed = new Set(["smd_discover", "smd_start", "smd_state", "smd_step"]);
+        started.tools = started.tools.filter(tool => allowed.has(tool.name));
+      }
       runs.set(name, started);
       await remember(name, started);
       return started;
@@ -477,7 +506,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
   const dropEnabled = name => { for (const [set, e] of enabled) if (e.server === name) enabled.delete(set); };
   const pattern = glob => new RegExp("^" + String(glob).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
   // Jev orchestration does not expose toolset enabling; other modes keep always-marked sets.
-  const offered = () => selected() === ORCHESTRATOR ? [] : toolsets().filter(t => t.always === true && t.server !== selected());
+  const offered = () => selected() === ORCHESTRATOR || guiMode(selected()) ? [] : toolsets().filter(t => t.always === true && t.server !== selected());
   async function enableToolset(name) {
     const set = offered().find(t => t.name === name);
     if (!set) throw new Error("No toolset " + name + ". Toolsets: " + (offered().map(t => t.name).join(", ") || "none") + ".");
@@ -527,11 +556,30 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     };
     async function callExternal(run, name, given) {
       const tool = run.tools.find(t => t.name === name);
-      const chosen = active();
+      const chosen = guiMode(run.name) ? null : active();
       const { args, note } = await checkedArgs(tool, given, { system: chosen?.error ? "" : String(chosen?.system?.name || ""), parentOf, conversation });
       const result = await run.client.call(name, queryArgs(tool, args));
       const text = (result?.content || []).map(c => c.type === "text" ? c.text : JSON.stringify(c)).join("\n");
       if (result?.isError) throw new Error((text || name + " failed.") + (note ? "\n" + note : ""));
+      if (run.name === "MCP Smart Debugger" && name === "smd_step" && args.action === "F8") {
+        let block;
+        try { block = JSON.parse(text); } catch (_) { /* Keep the original response. */ }
+        const state = block?.state;
+        if (state?.PROTOCOL === "smd-mcp/1") {
+          const summary = {
+            status: state.STATUS, reason: state.REASON, revision: state.REVISION,
+            positions: state.MCP_TRACE?.length, location: state.STACK?.[0],
+            variables: state.VARIABLES?.slice(0, 40).map(({ NAME, VALUE }) =>
+              ({ name: NAME, value: typeof VALUE === "string" ? VALUE.slice(0, 256) : VALUE })),
+            recording: block.recording, historyTruncated: state.HISTORY_TRUNCATED
+          };
+          if (importDebugBlock && block.recording && state.MCP_TRACE?.length) {
+            try { summary.replay = await importDebugBlock(block); }
+            catch (error) { summary.replayError = error.message; }
+          }
+          return "F8 stop summary (variable previews): " + JSON.stringify(summary) + "\nFull F8 response:\n" + text;
+        }
+      }
       const answer = llmQueryResult(text, rowLimit());
       return note && typeof answer === "string" ? answer + "\n" + note : answer;
     }
@@ -568,6 +616,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     Object.defineProperty(wrapped, "schemas", { get() {
       if (selected() === ORCHESTRATOR) return own.schemas.map(asSchema);
       const ext = current();
+      if (guiMode(selected())) return (ext?.tools || []).map(asSchema);
       const base = ext ? own.schemas.filter(kept).concat(ext.tools) : own.schemas;
       const names = new Set(base.map(t => t.name));
       const extra = enabledTools().map(e => e.tool).filter(t => !names.has(t.name) && names.add(t.name));
@@ -575,6 +624,12 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     } });
     Object.defineProperty(wrapped, "instructions", { get() {
       const ext = current();
+      if (guiMode(selected())) {
+        const common = "Use the selected Windows SAP GUI MCP and verify which open SAP session the task refers to. The VERTEX system picker does not route these calls.";
+        return common + (selected() === "MCP Smart Debugger"
+          ? " Use this mode for ABAP debugger scripting. Call smd_discover first. If exactly one debugger matches the requested system and client, use its returned connection and session for smd_start, smd_state and smd_step. If several match, ask which one using their system, client and window title. If none match, report any skipped sessions and ask the user to pause in the ABAP Debugger. Prefer F8 when investigating a defect. Analyze the F8 stop summary, final values and recorded history before issuing further commands. If the trace is large or only partially displayed, use the stop summary and recording path. F5 advances the program and cannot reread that history. After a step timeout, do not retry the step or switch sessions. Use smd_discover once. If the prior debugger is absent and no sessions were skipped, report that it closed and that the final program outcome was not captured. Check the returned stop state before stepping again."
+          : " Use sap_list_sessions, then inspect the screen and use the available SAP GUI tools for the requested task.");
+      }
       return ext ? (own.instructions || "") + "\n\nSAP repository tools for this chat come from the MCP server " + ext.name
         + " (chosen in the VERTEX panel); VERTEX's own SAP read/write tools are not offered. The debugger and transpiler tools remain VERTEX's, and so does publish_sap_service_binding, which works on the system and client active in VERTEX."
         + (ext.note ? "\n\n" + ext.note : "")
@@ -583,12 +638,13 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     // Defined, not assigned: VERTEX's own set may hold these as read-only properties, which assignment would refuse.
     const define = (key, value) => Object.defineProperty(wrapped, key, { value, enumerable: true });
     define("prepare", prepare);
+    define("localGui", () => guiMode(selected()));
     // What the request says and what it answers, for the checks of a call that need the user's word.
     define("setConversation", value => { conversation = value; });
     define("orchestrator", () => selected() === ORCHESTRATOR);
     const fromToolset = name => enabledTools().find(e => e.tool.name === name);
-    define("external", name => { if(selected() === ORCHESTRATOR) return !!orchestratorRun?.tools.some(t=>t.name===name); const ext = current(); return !!(ext && ext.tools.some(t => t.name === name)) || !!fromToolset(name); });
-    define("mcpNote", () => { const ext = current(); return (ext ? "SAP tools come from the MCP server " + ext.name
+    define("external", name => { if(selected() === ORCHESTRATOR) return !!orchestratorRun?.tools.some(t=>t.name===name); const ext = current(); return !!ext?.tools.some(t => t.name === name) || (!guiMode(selected()) && !!fromToolset(name)); });
+    define("mcpNote", () => { if (guiMode(selected())) return ""; const ext = current(); return (ext ? "SAP tools come from the MCP server " + ext.name
       + "; the VERTEX tool names mentioned elsewhere (read_sap_object, read_sap_method, ...) are not available - use " + ext.name + "'s tools instead.\n" : "")
       + (selected() === ORCHESTRATOR ? "Jev selects tools from VERTEX and ARC-1 before execution. No other MCP servers or toolset enabling are available in this mode.\n"
         : offered().length ? "More SAP tools can be added with enable_toolset when the task needs them: " + offered().map(t => t.name + " - " + (t.description || t.tools.join(", ")) + (t.note ? " " + t.note : "")).join("; ") + ".\n" : ""); });
@@ -598,6 +654,11 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
         if (own.schemas.some(tool=>tool.name===name)) return llmQueryResult(await own.execute(name,queryArgs(own.schemas.find(tool=>tool.name===name),args)),rowLimit());
         if (!orchestratorRun?.client.alive() || !orchestratorRun.tools.some(tool=>tool.name===name)) throw new Error("Tool is unavailable in VERTEX Orchestrator: " + name);
         return callExternal(orchestratorRun, name, args);
+      }
+      if (guiMode(selected())) {
+        const run = current();
+        if (!run?.tools.some(tool => tool.name === name)) throw new Error("Tool is unavailable in " + selected() + ": " + name);
+        return callExternal(run, name, args);
       }
       if (name === "enable_toolset") return enableToolset(String(args && args.toolset || ""));
       const ext = current();
@@ -667,6 +728,8 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
      reached by URL from SAP's extension, the write settings a server's entry uses, the server list otherwise. */
   function settingsQuery(name) {
     if (name === VERTEX) return "vertex.chat";
+    if (name === "MCP GUI") return "@id:vertex.chat.sapGuiPython @id:vertex.chat.sapGuiScript";
+    if (name === "MCP Smart Debugger") return "@id:vertex.chat.smartDebuggerPath";
     const entry = servers().find(s => s.name === name);
     if (!entry) return "vertex.chat.mcpServers";
     if (entry.url && /\$\{adtMcp/.test(JSON.stringify(entry))) return "adt.mcpServer";

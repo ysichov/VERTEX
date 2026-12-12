@@ -17,7 +17,7 @@ function create(vscode, document, launch, publish, scope, more = {}) {
   let trace = [], traceIndex = 0, live = null, traceEnded = false, traceMs = 0, storedOutput = "";
   // more.watchpoints: those of the same program's window before this one, so the run it starts stops at them.
   let nextWatchpoint = 1, watchpoints = (more.watchpoints || []).map(w => ({ id: "LOCAL-WP" + nextWatchpoint++, name: w.name, condition: w.condition, ...(w.group ? { group: w.group } : {}) }));
-  const watchHit = (record, index = traceIndex) => watchHits(record, trace.slice(0, index), watchpoints);
+  const watchHit = (record, index = traceIndex) => watchHits(record, trace, watchpoints, index);
   /* The values at a step of the record: its routine's variables, the attributes of its class, and SY - the program's, whichever
      routine set it. */
   function valuesAt(index) {

@@ -642,6 +642,10 @@ function show(url,name,line){
   // A source read before is not read again.
   var known=texts[norm(url)];
   if(known){shown={url:url,lines:known,name:name||url};drawSource();if(line)scrollTo(line);return Promise.resolve();}
+  if(/^vertex-source:\/mcp\//i.test(url)){
+    shown={url:url,lines:[],name:(name||"ABAP")+" · source not recorded"};
+    drawSource();return Promise.resolve();
+  }
   return debug("source",{url:url}).then(function(d){shown={url:url,lines:String(d.source||"").split(/\r?\n/),name:name||url};texts[norm(url)]=shown.lines;drawSource();if(line)scrollTo(line);});
 }
 $("home").onclick=function(){show(object.url,object.name).catch(failed);};
@@ -2316,7 +2320,7 @@ var flowStale=false;
    so the sources of the record are read once, each one only if it is missing. */
 function stepSources(){
   var want={},list=[];
-  (flow.timeline||[]).forEach(function(t){var u=t.at&&t.at.url;if(u&&!texts[norm(u)]&&!want[u]){want[u]=1;list.push(u);}});
+  (flow.timeline||[]).forEach(function(t){var u=t.at&&t.at.url;if(u&&!/^vertex-source:\/mcp\//i.test(u)&&!texts[norm(u)]&&!want[u]){want[u]=1;list.push(u);}});
   // A source that cannot be read is said, with why: left out quietly, the formula showed "line 38" and nothing more.
   var failed=[];
   return list.reduce(function(p,url){return p.then(function(){

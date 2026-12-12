@@ -263,6 +263,12 @@ test("automatic configuration ignores unrelated ABAP files in the same src folde
     await transpile(project, { append: text => output.push(text) });
     assert.match(output.join(""), /files added from source/);
     stageRuntime(project);
+    // A copy cut short - no completion mark, a file missing - is made again rather than used.
+    const runtime = path.join(path.dirname(project.entry), "node_modules", "@abaplint", "runtime");
+    fs.rmSync(path.join(runtime, ".vertex-staged"));
+    fs.rmSync(path.join(runtime, "package.json"));
+    stageRuntime(project);
+    assert.ok(fs.existsSync(path.join(runtime, "package.json")) && fs.existsSync(path.join(runtime, ".vertex-staged")));
     initializeSelectorDatabase(project);
     const entry = entryFor(project, document);
     assert.match(execFileSync(process.execPath, [entry], { cwd: root, encoding: "utf8" }), /8/);

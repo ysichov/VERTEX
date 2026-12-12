@@ -1,3 +1,30 @@
+## Convert Smart Debugger F8 recordings
+
+The MCP chat imports each recorded F8 block through the SAP history checkpoint writer. Replay uses recorded positions and values, with partial source and observed stack frames. The raw capture remains available if the import fails.
+
+## SAP GUI MCP in VS Code chat
+
+The existing MCP selector starts the configured GUI processes over stdio. Both use open Windows SAP GUI sessions and start independently of ADT credentials. Smart Debugger exposes only debugger discovery and the three script tools, with the same allowlist in the MCP tools window. The chat skips repository shortcuts when either GUI mode is selected.
+
+## Staged runtime marked complete; one tools/list reader
+
+- `stageRuntime` took any existing `node_modules/<package>` folder in a run's output as staged, so a copy cut short (VS Code closed, disk full) stayed broken for that folder. Each staged package now gets `.vertex-staged` after its copy and the map cleanup; a folder without it is removed and copied again. Folders staged before this change have no mark and are copied once more. The local-run test removes the mark and a file and expects both back.
+- `mcp-external.js` read `tools/list` page by page in both transports with the same loop; `listTools` and `opened` are now shared. Not covered by the test suite; checked by hand against a stub stdio server with two pages.
+- The rest of the audit is listed in `Next.md`.
+
+## Source search reads TRDIR once per page
+
+`ZCL_VX_ADT_RES_SRC_SCAN->search` ran one `SELECT ... FROM trdir WHERE name LIKE` per class, interface and function group in `includes()`, and one `SELECT SINGLE subc` per program, so a page of 100 objects made up to about 100 TRDIR reads. `read_programs` now builds one range from the page's objects - `EQ` for a program, `CP` `<name padded to 30 with =>*` for a class or interface, `CP` `[/ns/]L<group>+++` for a function group - and reads `name, subc` into a sorted table in one `SELECT`. `includes()` takes its names from that table: a binary `READ` finds where the head would stand and the loop runs while the names start with it, with the function group's exact three-character ending checked in ABAP. If the database pattern is wider than intended (an unescaped `_`), the prefix check still keeps the result the same. `source_at_hit` uses the same path with one object; the shared head rules are in `include_head`. The batch read lists the includes of every object on the page, also when the scan stops early at the include or hit limit. The code passed the ALC syntax check with the source unsaved; it was not written to SAP or run there, and the database time was not measured.
+
+## Local trace streamed, watchpoints without copies, Value Origin lookups
+
+Second part of the external audit (P1).
+
+- The trace wrapper kept every record in the child and wrote `vertex-local-trace.json` with one `JSON.stringify` in `finally`; the parent read and parsed it. A `DO 20000 TIMES` loop appending to a table (40,001 records, each with the whole table) died with `RangeError: Invalid string length` there. Each record now goes to fd 3 as it is made, in both modes; the child keeps only a `recorded` flag for the tail SELECTs, and the parent collects records in `readControl`. The file is gone. The same loop now finishes (about 115 s on this machine; the time is `safe()` serialising the growing table at every step, which this does not change).
+- `local-watchpoint.hits` takes an optional count of earlier records and reads the history in place; `fresh` and the backward search no longer spread or reverse it. The live step passes the record array before pushing, and `local-debug-adapter` passes `trace` with the index instead of `trace.slice(0, index)`.
+- `value-origin-model.js` builds per-source lookups once: the procedure of each ACE statement index, the first statement of each line, the reached statement indexes and offsets, the lines of calculations and SELECTs, the flow points by scope, conditions by scope, edges by target and nodes by id. Each keeps the match the replaced linear search found first. A CPU profile then showed where the time went: `parse()` joined all token lists of an ACE source again at every call, and `buildIndex` calls it for each procedure; `localStatements` rebuilt every statement of a source for each procedure the slice reached; `typeComponents` walked every statement for each declared parameter and local; the navigation pass searched each source's statements for every procedure's METHOD. `parse()` now keeps the joined list per ACE statement array (by length), `localStatements` keeps its result per source object while its text stays, the METHOD statements are read once per source into a map, and the declarations read each type's components once. Synthetic class (one method calling N methods of ten statements), median of five runs in one warmed process: 300 methods 1355 ms → 199 ms, 1000 methods 9710 ms → 699 ms; growth with N is now close to linear.
+- Three type checks (`value-origin-model.js` twice, `value-origin-points.js` once, since 0.7.15) held a literal backspace (0x08) where `\b` was meant, so `/^(REF TO|STANDARD|…|TABLE)…/` never matched. In the declarations it only cost a useless component search; in `completeStructures` a type such as `STANDARD TABLE OF zif_t=>ty` was read from SAP as an object named `STANDARD TABLE OF ZIF_T` and left a "could not be read" warning. Both now skip table and reference types; the test asks for no read for either.
+
 ## Local trace stack, control pipe and Value Origin entry routine
 
 Found in an external audit; each fix has a test that fails on the previous code.
@@ -8,7 +35,7 @@ Found in an external audit; each fix has a test that fails on the previous code.
 - Each live step called `local-watchpoint.hits` with `records.slice(0, -1)`, which copies the whole history, even with no watchpoints (O(n²) over a run). It is skipped when there are none; with watchpoints the copy remains.
 - `value-origin-model.js` started `emitFlow` with no routine, so every step of the target source was emitted at depth 0, including a callee of the same source after it had already been emitted at its call. The breakpoint bounds were checked against the source only, so a callee in the same source was cut. The flow now starts in the routine around the selection and applies the bounds only at depth 0.
 
-Not done from the audit: indexing procedures in the Value Origin step loop, streaming the trace file, checking that the staged runtime is complete, the ABAP `SELECT` in a loop, and duplicated code.
+The rest of the audit is listed in `Next.md`.
 
 ## Prepare VSIX 0.9.135
 

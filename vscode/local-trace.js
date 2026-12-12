@@ -162,13 +162,15 @@ function instrumentProject(outputRoot, live = false, skip = [], interventions = 
   for (const item of interventions) if (!matched.has(item.id)) throw new Error("Intervention target " + item.object_name + " line " + item.line + " was not found in executable transpiled code.");
   return count;
 }
-function traceBootstrap(outputRoot, entry, traceFile, live = false, kinds = {}) {
+/* The run keeps none of its records: each goes to VS Code as it is made, on the control pipe (fd 3), so a long run is
+   held once, by VS Code, and nothing is written out at its end. */
+function traceBootstrap(outputRoot, entry, live = false, kinds = {}) {
   const wrapper = path.join(outputRoot, "vertex-local-trace.mjs");
   const relative = "./" + path.relative(outputRoot, entry).replaceAll("\\", "/");
   fs.writeFileSync(wrapper, `import fs from 'node:fs';\n` +
     (live ? `import readline from 'node:readline';\nlet resumeTrace;\n` +
       `readline.createInterface({input:process.stdin}).on('line',line=>{try{if(JSON.parse(line).vertexTrace==='resume'){const done=resumeTrace;resumeTrace=null;done?.();}}catch{}});\n` : "") +
-    `const kinds=${JSON.stringify(kinds)};const records=[]; const last=new Map();const injectionHits=new Map();const injections=[];\n` +
+    `const kinds=${JSON.stringify(kinds)};let recorded=false;const last=new Map();const injectionHits=new Map();const injections=[];\n` +
     // Only an object inside itself is circular: the same object reached twice side by side is written twice.
     `function safe(value){try {const path=[];const json=JSON.stringify(value,function(_key,item){\n` +
     ` if(typeof item==='bigint')return item.toString();\n` +
@@ -209,14 +211,14 @@ function traceBootstrap(outputRoot, entry, traceFile, live = false, kinds = {}) 
     ` if(!fields[name])continue;const [signature,plain]=safe(this.read(fields[name]));if(last.get('sy-'+name)!==signature){sy[name.toUpperCase()]=plain;last.set('sy-'+name,signature);}}}catch{}\n` +
     ` const record={file,line,owner,routine,stack:stack.length?stack:[{owner,unit:routine}],changed};if(same.length)record.same=same;if(Object.keys(more).length)record.attributes=more;\n` +
     ` if(injections.length)record.interventions=injections.splice(0);\n` +
-    ` if(Object.keys(sy).length)record.sy=sy;if(this.sql.length)record.sql=this.sql.splice(0);records.push(record);\n` +
-    (live ? ` fs.writeSync(3,JSON.stringify({record})+'\\n');await new Promise(resolve=>{resumeTrace=resolve;});` : "") +
+    ` if(Object.keys(sy).length)record.sy=sy;if(this.sql.length)record.sql=this.sql.splice(0);recorded=true;\n` +
+    ` fs.writeSync(3,JSON.stringify({record})+'\\n');` +
+    (live ? `await new Promise(resolve=>{resumeTrace=resolve;});` : "") +
     `}};\n` +
     // The SELECTs of the last statement have no next step: they go with the last one.
     `try { await import(${JSON.stringify(relative)}); } finally {\n` +
-    ` const tail=globalThis.__vertexTrace.sql.splice(0);if(tail.length&&records.length){const at=records[records.length-1];at.sql=(at.sql||[]).concat(tail);` +
-    (live ? `fs.writeSync(3,JSON.stringify({tail})+'\\n');` : "") + `}\n` +
-    ` fs.writeFileSync(${JSON.stringify(traceFile)},JSON.stringify(records)); process.stdin.destroy(); }\n`);
+    ` const tail=globalThis.__vertexTrace.sql.splice(0);if(tail.length&&recorded)fs.writeSync(3,JSON.stringify({tail})+'\\n');\n` +
+    ` process.stdin.destroy(); }\n`);
   return wrapper;
 }
 

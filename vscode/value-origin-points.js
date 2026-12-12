@@ -122,7 +122,7 @@ async function completeStructures(variables, typeComponents, read) {
   const entries = [...variables.globals, ...variables.routines.flatMap(routine => [...routine.params, ...routine.locals])];
   for (const entry of entries) {
     const type = String(entry.type || ""), at = type.indexOf("=>");
-    if (entry.components || at < 0 || /^(REF TO|STANDARD|SORTED|HASHED|TABLE)/i.test(type)) { continue; }
+    if (entry.components || at < 0 || /^(REF TO|STANDARD|SORTED|HASHED|TABLE)\b/i.test(type)) { continue; }
     const owner = upper(type.slice(0, at));
     if (!seen.has(owner)) {
       seen.set(owner, read(owner).then(text => ({ id: owner, name: owner, text, objectName: owner, objectType: "INTF" }),

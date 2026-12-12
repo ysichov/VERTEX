@@ -75,4 +75,63 @@ function remove(folder, file) {
   fs.unlinkSync(containedFile(folder, file));
 }
 
-module.exports = { save, checkpoint, load, list, rename, remove };
+function importMcpBlock(folder, block, created = new Date().toISOString()) {
+  const { state } = block;
+  if (state?.PROTOCOL !== "smd-mcp/1" || !state.MCP_TRACE?.length)
+    throw new Error("No Smart Debugger trace to replay.");
+  const first = state.MCP_TRACE[0], last = state.STACK?.[0] || state.MCP_TRACE.at(-1);
+  const toFrame = frame => ({
+    url: "vertex-source:/mcp/" + encodeURIComponent(frame.INCLUDE || frame.PROGRAM),
+    line: frame.LINE, label: frame.EVENTNAME, unit: frame.EVENTNAME,
+    program: frame.PROGRAM, include: frame.INCLUDE, level: frame.STACKLEVEL
+  });
+  const modern = Object.hasOwn(state, "INITIAL_VALUES");
+  const changes = new Map();
+  function queue(step, activation, name, value, table) {
+    if (!changes.has(step)) changes.set(step, []);
+    changes.get(step).push({ activation, name, value, table });
+  }
+  for (const item of state.INITIAL_VALUES || []) queue(Math.max(1, item.STEP), item.ACTIVATION, item.NAME, item.VALUE);
+  for (const item of state.CHANGES || []) queue(Math.max(1, item.STEP - (modern ? 0 : 1)),
+    item.LOCATION?.ACTIVATION, item.NAME, item.NEW_VALUE);
+  for (const table of state.TABLES || []) queue(Math.max(1, table.STEP), table.ACTIVATION, table.NAME, null, table);
+  const values = new Map(), frames = [];
+  const timeline = state.MCP_TRACE.map((stop, index) => {
+    const position = toFrame(stop);
+    while (frames.length && frames.at(-1).level >= position.level) frames.pop();
+    frames.push(position);
+    for (const change of changes.get(index + 1) || []) {
+      if (!values.has(change.activation)) values.set(change.activation, new Map());
+      const scope = values.get(change.activation);
+      if (!change.table) { scope.set(change.name, { name: change.name, value: change.value }); continue; }
+      const table = change.table;
+      const rows = table.IS_DELTA === "X" || table.IS_DELTA === true ? (scope.get(change.name)?.rows || []).slice() : [];
+      const offset = rows.length ? table.DELTA_FROM - 1 : 0;
+      const updated = rows.slice(0, offset).concat(table.ROWS_JSON || [], rows.slice(offset + (table.DELTA_DEL || 0)));
+      scope.set(change.name, { name: change.name, rows: updated, value: JSON.stringify(updated.map(row => {
+        try { return JSON.parse(row); } catch (_) { return row; }
+      })) });
+    }
+    const visible = new Map(values.get(stop.ACTIVATION));
+    if (index + 1 === state.MCP_TRACE.length) {
+      for (const item of state.VARIABLES || []) {
+        if (item.AVAILABLE === false || visible.has(item.NAME) && visible.get(item.NAME).rows) continue;
+        visible.set(item.NAME, { name: item.NAME, value: item.VALUE, type: item.TYPE_NAME });
+      }
+    }
+    return { upto: 0, cur: { owner: position.include || position.program, name: position.unit },
+      at: { url: position.url, line: position.line, ord: index, name: position.label },
+      stack: frames.slice().reverse(),
+      vars: [{ name: "Recorded values", children: [...visible.values()].map(({ rows, ...item }) => item) }] };
+  });
+  const sources = {};
+  if (state.SOURCE?.length && Number.isInteger(state.SOURCE_START) && state.SOURCE_START > 0 && state.SOURCE_START <= 100000) {
+    sources[toFrame(last).url] = "\n".repeat(state.SOURCE_START - 1) + state.SOURCE.join("\n");
+  }
+  const record = { format: 1, session_id: randomUUID(), meta: { name: first.PROGRAM === last.PROGRAM ? first.PROGRAM : last.PROGRAM,
+    type: "PROG", created, recording: "Smart Debugger F8", historyTruncated: state.HISTORY_TRUNCATED,
+    sourceRecording: block.recording }, timeline, sources, flow: { nodes: {}, edges: {}, order: [] } };
+  return checkpoint(folder, record);
+}
+
+module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock };
