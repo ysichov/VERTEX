@@ -126,6 +126,158 @@ function build(sf,mode){
   nodes.forEach(function(n){if(!n.branch||!/^WHEN[\s.]/i.test(n.text))return;var into=diagramEdges.filter(function(e){return e.to===n.id;});if(!into.length)return;n.diagramHidden=true;var out=diagramEdges.filter(function(e){return e.from===n.id;});diagramEdges=diagramEdges.filter(function(e){return e.to!==n.id&&e.from!==n.id;});into.forEach(function(e){out.forEach(function(o){diagramEdges.push({from:e.from,to:o.to,label:e.label||o.label});});});});
   return {nodes:[],edges:[],formula:{nodes:[],edges:[]},bseFlow:{nodes:nodes,edges:edges,palette:palette,diagramEdges:diagramEdges,grouped:mode==="steps"||mode==="logic"},originTitle:"",maxStack:deepest,maxLevel:0,bseFlowHtml:"",sequence:sequence,ids:idOf,said:said};
 }
-var api={build:build,palette:palette,routineColor:routineColor};
+// A recorded stack is leaf-first. Reuse one block per routine across callers.
+function callSpace(timeline, poolName) {
+  const byName = new Map(), links = new Map(), levels = [], paths = [];
+  let previous = [];
+  timeline.forEach((step, index) => {
+    const path = [], edges = [];
+    let same = true;
+    (step.stack || []).slice().reverse().forEach((frame, depth) => {
+      const owner = poolName(frame.program) || frame.include || "?";
+      const unit = String(frame.unit || owner).replace(/^(METHOD|FORM|FUNCTION|EVENT|MODULE)\s+/i, "");
+      const key = JSON.stringify([owner, unit]);
+      if (!byName.has(key)) {
+        const row = levels[depth] || (levels[depth] = []);
+        const node = {owner, unit, visits: [], depth};
+        row.push(node);
+        byName.set(key, node);
+      }
+      const node = byName.get(key);
+      same = same && node === previous[depth];
+      if (!same) node.visits.push(index);
+      if (depth) {
+        const from = path[depth - 1];
+        if (!links.has(from)) links.set(from, new Map());
+        const targets = links.get(from);
+        if (!targets.has(node)) targets.set(node, {from, to:node, first:index});
+        edges.push(targets.get(node));
+      }
+      path.push(node);
+    });
+    paths.push({path, edges});
+    previous = path;
+  });
+  let y = 0;
+  for (const row of levels) {
+    const cols = Math.min(4, row.length);
+    row.forEach((node, i) => {
+      const count = Math.min(cols, row.length - Math.floor(i / cols) * cols);
+      node.x = (i % cols - (count - 1) / 2) * 190;
+      node.y = y + Math.floor(i / cols) * 94;
+      node.z = Math.abs(node.x) * .27;
+    });
+    y += 94 * Math.ceil(row.length / cols) + 52;
+  }
+  for (const node of byName.values()) node.y -= (y - 146) / 2;
+  return {nodes:Array.from(byName.values()), edges:Array.from(links.values()).flatMap(m => Array.from(m.values())), paths};
+}
+
+function space(canvas, status, poolName, replay) {
+  const ctx = canvas.getContext("2d");
+  let model, source, at, yaw, pitch, zoom, dx, dy, drag, hits = [];
+  function fit() {
+    yaw = -.13; pitch = .52; zoom = 1; dx = dy = 0;
+    paint();
+  }
+  function paint() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!model || !w || !h) return;
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = w * ratio; canvas.height = h * ratio;
+    hits = [];
+    const current = model.paths[at] || {path:[], edges:[]};
+    const leaf = current.path[current.path.length - 1];
+    status.textContent = leaf ? leaf.owner + " · " + leaf.unit : "No recorded stack at this step";
+    if (!model.nodes.length) return;
+    const css = getComputedStyle(canvas);
+    const accent = css.getPropertyValue("--vscode-focusBorder").trim() || "Highlight";
+    const fg = css.color, bg = css.getPropertyValue("--vscode-editor-background").trim() || "Canvas";
+    function project(x,y,z) {
+      const u = x*Math.cos(yaw)-y*Math.sin(yaw), v = y*Math.cos(yaw)+x*Math.sin(yaw);
+      return [u,v*Math.cos(pitch)+z*Math.sin(pitch),v*Math.sin(pitch)-z*Math.cos(pitch)];
+    }
+    let width = 0, height = 0;
+    for (const n of model.nodes) {
+      n.p = project(n.x,n.y,n.z);
+      width = Math.max(width, Math.abs(n.p[0])+100);
+      height = Math.max(height, Math.abs(n.p[1])+65);
+    }
+    const scale = zoom*Math.min(1.6,w/(2*width),h/(2*height));
+    ctx.scale(ratio,ratio); ctx.translate(w/2+dx,h/2+dy); ctx.scale(scale,scale);
+    function line(points,color,size,fill) {
+      ctx.beginPath();
+      for (const p of points) ctx.lineTo(p[0],p[1]);
+      if (fill) {ctx.closePath();ctx.fillStyle=fill;ctx.fill();}
+      ctx.strokeStyle=color;ctx.lineWidth=size;ctx.stroke();
+    }
+    for (const edge of model.edges) {
+      const a=edge.from.p,b=edge.to.p, live=current.edges.includes(edge);
+      ctx.globalAlpha=live?1:edge.first<=at?.5:.15;
+      const ink=live?accent:fg;
+      line([a,b],ink,live?4:1.5);
+      ctx.save();ctx.translate((a[0]+b[0])/2,(a[1]+b[1])/2);
+      ctx.rotate(Math.atan2(b[1]-a[1],b[0]-a[0]));
+      line([[7,0],[-6,-5],[-6,5]],ink,1,ink);ctx.restore();
+    }
+    for (const n of model.nodes.slice().sort((a,b)=>a.p[2]-b.p[2])) {
+      const active=current.path.includes(n), ink=active?accent:fg;
+      const visits=n.visits.filter(i=>i<=at).length;
+      const top=-Math.min(36,8+visits*5);
+      const face=z=>[[-81,-26],[81,-26],[81,26],[-81,26]].map(([x,y])=>project(n.x+x,n.y+y,n.z+z));
+      const base=face(13), lid=face(top);
+      ctx.globalAlpha=visits?1:.4;
+      for (const j of [0,1,3,2]) {
+        const k=(j+1)%4;
+        line([base[j],base[k],lid[k],lid[j]],ink,1,bg);
+        ctx.save();ctx.globalAlpha*=j===2?.28:.13;
+        line([base[j],base[k],lid[k],lid[j]],ink,1,ink);ctx.restore();
+      }
+      line(lid,ink,n===leaf?4:1.5,bg);
+      if(active){ctx.globalAlpha=n===leaf?.34:.12;line(lid,ink,1,ink);ctx.globalAlpha=1;}
+      const [x,y]=project(n.x,n.y,n.z+top);
+      ctx.fillStyle=fg;ctx.textAlign="center";ctx.font="bold 13px monospace";
+      ctx.fillText(n.owner,x,y-3,150);ctx.font="12px monospace";
+      ctx.fillText(n.unit+" ×"+visits,x,y+13,150);
+      hits.push({n,x:w/2+dx+x*scale,y:h/2+dy+y*scale,scale});
+    }
+  }
+  function hit(e) {
+    return hits.slice().reverse().find(t=>Math.abs(e.offsetX-t.x)<82*t.scale&&Math.abs(e.offsetY-t.y)<26*t.scale);
+  }
+  canvas.onpointerdown=e=>{
+    canvas.setPointerCapture(e.pointerId);
+    drag={x:e.clientX,y:e.clientY,yaw,pitch,dx,dy,pan:e.shiftKey};
+  };
+  canvas.onpointermove=e=>{
+    if(!drag){
+      const t=hit(e);
+      canvas.title=t?t.n.owner+" · "+t.n.unit:"Drag to rotate · Shift + drag to pan";
+      canvas.style.cursor=t?"pointer":"grab";return;
+    }
+    const x=e.clientX-drag.x,y=e.clientY-drag.y;
+    if(drag.pan){dx=drag.dx+x;dy=drag.dy+y;}
+    else{yaw=drag.yaw+x*.005;pitch=Math.min(1,Math.max(.15,drag.pitch+y*.005));}
+    paint();
+  };
+  canvas.onpointercancel=()=>{drag=null;};
+  canvas.onpointerup=e=>{
+    const click=drag&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<4;
+    drag=null;
+    const t=click&&hit(e);
+    if(t){const v=t.n.visits;replay(v.find(i=>i>at)??v[0]);}
+  };
+  canvas.onwheel=e=>{e.preventDefault();zoom=Math.min(20,Math.max(.4,zoom*Math.exp(-e.deltaY*.001)));paint();};
+  new ResizeObserver(paint).observe(canvas);
+  fit();
+  return {fit,update(timeline,index){
+    if(source!==timeline||model.paths.length!==timeline.length){
+      model=callSpace(timeline,poolName);source=timeline;
+    }
+    at=index==null?timeline.length-1:index;paint();
+  }};
+}
+
+var api={space:space,callSpace:callSpace,build:build,palette:palette,routineColor:routineColor};
 if(typeof module!=="undefined"&&module.exports){module.exports=api;}else{root.vertexFlowGraph=api;}
 })(typeof window!=="undefined"?window:this);

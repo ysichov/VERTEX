@@ -88,6 +88,20 @@ function adtSource({ program, include, event }) {
   return { url: sourceUrl(include === program ? "PROG" : "INCL", include) };
 }
 
+async function readAdtSource(step, readSource, cache) {
+  const { url, method } = adtSource(step);
+  if (!cache.has(url)) cache.set(url, Promise.resolve().then(() => readSource(url)));
+  const text = await cache.get(url);
+  if (!method) return text;
+  const { extract } = require("./sap-method"), lines = [];
+  for (let from = 1; from; ) {
+    const part = extract(text, method, from, 250);
+    if (!part.found) throw new Error("Method " + method + " was not found in the class source.");
+    lines.push(part.source); from = part.next_line;
+  }
+  return lines.join("\n");
+}
+
 /* A report recorded to its end through SAP GUI as one replay. Its steps keep their numbers and the session ID is the
    run ID, so a step cited from the run's history is the step that opens here.
    READSOURCE(url) reads a source through ADT; without it the sources are those the recording took along. */
@@ -116,17 +130,7 @@ async function importMcpRun(folder, file, readSource) {
     const key = replayFrame(step).url;
     if (!readSource) { if (run.sources?.[step.include]?.length) sources[key] = run.sources[step.include].join("\n"); else unread.push(step.include); continue; }
     try {
-      const { url, method } = adtSource(step);
-      if (!read.has(url)) read.set(url, readSource(url));
-      const text = await read.get(url);
-      if (!method) { sources[key] = text; continue; }
-      const { extract } = require("./sap-method"), lines = [];
-      for (let from = 1; from; ) {
-        const part = extract(text, method, from, 250);
-        if (!part.found) throw new Error("Method " + method + " was not found in the class source.");
-        lines.push(part.source); from = part.next_line;
-      }
-      sources[key] = lines.join("\n");
+      sources[key] = await readAdtSource(step, readSource, read);
     } catch (error) { unread.push(step.include + ": " + error.message); }
   }
   checkpoint(folder, { format: 1, session_id: run.run_id, meta: { name: run.program, type: "PROG", created: run.created, system: run.system,
@@ -135,10 +139,17 @@ async function importMcpRun(folder, file, readSource) {
   return { session_id: run.run_id, steps: timeline.length, ...(unread.length ? { sources_not_read: unread } : {}) };
 }
 
-function importMcpBlock(folder, block, created = new Date().toISOString()) {
+function importMcpBlock(folder, block, created = new Date().toISOString(), { useAdt = false } = {}) {
   const { state } = block;
   if (state?.PROTOCOL !== "smd-mcp/1" || !state.MCP_TRACE?.length)
     throw new Error("No Smart Debugger trace to replay.");
+  const sessionId = block.recording_id || randomUUID();
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId))
+    throw new Error("Invalid Smart Debugger recording ID.");
+  const file = path.join(folder, sessionId + ".vertex-debug.json");
+  const previous = fs.existsSync(file) ? load(file) : null;
+  if (previous && Number.isInteger(state.REVISION) && state.REVISION <= previous.meta.mcpRevision) return file;
+  const firstStep = previous?.timeline.length || 0;
   const first = state.MCP_TRACE[0], last = state.STACK?.[0] || state.MCP_TRACE.at(-1);
   const toFrame = frame => ({
     url: "vertex-source:/mcp/" + encodeURIComponent(frame.INCLUDE || frame.PROGRAM),
@@ -155,7 +166,9 @@ function importMcpBlock(folder, block, created = new Date().toISOString()) {
   for (const item of state.CHANGES || []) queue(Math.max(1, item.STEP - (modern ? 0 : 1)),
     item.LOCATION?.ACTIVATION, item.NAME, item.NEW_VALUE);
   for (const table of state.TABLES || []) queue(Math.max(1, table.STEP), table.ACTIVATION, table.NAME, null, table);
-  const values = new Map(), frames = [];
+  const values = new Map(), frames = block.initial_stack?.length
+    ? block.initial_stack.slice().reverse().map(toFrame)
+    : previous?.timeline.at(-1)?.stack?.slice().reverse() || [];
   const timeline = state.MCP_TRACE.map((stop, index) => {
     const position = toFrame(stop);
     while (frames.length && frames.at(-1).level >= position.level) frames.pop();
@@ -180,18 +193,59 @@ function importMcpBlock(folder, block, created = new Date().toISOString()) {
       }
     }
     return { upto: 0, cur: { owner: position.include || position.program, name: position.unit },
-      at: { url: position.url, line: position.line, ord: index, name: position.label },
+      at: { url: position.url, line: position.line, ord: firstStep + index, name: position.label },
       stack: frames.slice().reverse(),
-      vars: [{ name: "Recorded values", children: [...visible.values()].map(({ rows, ...item }) => item) }] };
+      ...(block.steps_only ? { stepsOnly: true } : {
+        vars: [{ name: "Recorded values", children: [...visible.values()].map(({ rows, ...item }) => item) }]
+      }) };
   });
-  const sources = {};
-  if (state.SOURCE?.length && Number.isInteger(state.SOURCE_START) && state.SOURCE_START > 0 && state.SOURCE_START <= 100000) {
-    sources[toFrame(last).url] = "\n".repeat(state.SOURCE_START - 1) + state.SOURCE.join("\n");
+  const sources = { ...previous?.sources };
+  for (const snapshot of useAdt ? [] : [block.initial_state, state]) {
+    if (!snapshot?.SOURCE?.length || !Number.isInteger(snapshot.SOURCE_START) || snapshot.SOURCE_START < 1 || snapshot.SOURCE_START > 100000) continue;
+    const frame = snapshot.STACK?.[0] || (snapshot === state ? last : null);
+    if (!frame) continue;
+    const url = toFrame(frame).url;
+    if (previous?.meta.adtSources?.[url] === true) continue;
+    const lines = sources[url]?.split("\n") || [];
+    while (lines.length < snapshot.SOURCE_START - 1) lines.push("");
+    lines.splice(snapshot.SOURCE_START - 1, snapshot.SOURCE.length, ...snapshot.SOURCE);
+    sources[url] = lines.join("\n");
   }
-  const record = { format: 1, session_id: randomUUID(), meta: { name: first.PROGRAM === last.PROGRAM ? first.PROGRAM : last.PROGRAM,
-    type: "PROG", created, recording: "Smart Debugger F8", historyTruncated: state.HISTORY_TRUNCATED,
-    sourceRecording: block.recording }, timeline, sources, flow: { nodes: {}, edges: {}, order: [] } };
+  if (!useAdt) for (const item of state.TRACE_SOURCES || []) {
+    if (item.INCLUDE && item.LINES?.length)
+      sources["vertex-source:/mcp/" + encodeURIComponent(item.INCLUDE)] = item.LINES.join("\n");
+  }
+  const record = { format: 1, session_id: sessionId, meta: { name: block.program || first.PROGRAM,
+    type: "PROG", created, recording: "Smart Debugger F8", ...previous?.meta, mcpRevision: state.REVISION,
+    historyTruncated: previous?.meta.historyTruncated || state.HISTORY_TRUNCATED,
+    sourceRecording: previous?.meta.sourceRecording || block.recording },
+    timeline: (previous?.timeline || []).concat(timeline), sources, flow: { nodes: {}, edges: {}, order: [] } };
   return checkpoint(folder, record);
 }
 
-module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun };
+async function hydrateMcpSources(folder, file, block, readSource) {
+  const previous = load(file);
+  const attempted = previous.meta.adtSources || {};
+  const positions = [...(block.initial_stack || []), ...block.state.MCP_TRACE];
+  const includes = new Map(positions.filter(frame => frame.INCLUDE && !frame.INCLUDE.startsWith("<"))
+    .map(frame => ["vertex-source:/mcp/" + encodeURIComponent(frame.INCLUDE), frame]));
+  const cache = new Map(), sources = {}, status = {};
+  const pending = [...includes].filter(([key]) => !Object.hasOwn(attempted, key));
+  for (let index = 0; index < pending.length; index += 4) {
+    await Promise.all(pending.slice(index, index + 4).map(async ([key, frame]) => {
+      try {
+        const text = await readAdtSource({ program: frame.PROGRAM, include: frame.INCLUDE, event: frame.EVENTNAME }, readSource, cache);
+        if (typeof text !== "string" || !text.trim()) throw new Error("ADT returned no source.");
+        sources[key] = text;
+        status[key] = true;
+      } catch (_) { status[key] = false; }
+    }));
+  }
+  if (pending.length) {
+    const current = load(file);
+    checkpoint(folder, { ...current, meta: { ...current.meta, adtSources: { ...current.meta.adtSources, ...status } },
+      sources: { ...current.sources, ...sources } });
+  }
+}
+
+module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun, hydrateMcpSources };

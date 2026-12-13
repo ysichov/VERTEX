@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
 const page=require("./tools-page").toolsPage("metrics.html");
-const source=page.slice(page.indexOf("function visiblePackageMetricRows("),page.indexOf("function setMetricMapZoom("))+
+const source=page.slice(page.indexOf("function includedMetricUnits("),page.indexOf("function selectedMetricTotals("))+page.slice(page.indexOf("function visiblePackageMetricRows("),page.indexOf("function setMetricMapZoom("))+
  page.slice(page.indexOf("function metricMapRisk("),page.indexOf("function updateMetricView("));
 
 test("Metrics map shows names and values and opens the selected method",()=>{
@@ -10,7 +10,7 @@ test("Metrics map shows names and values and opens the selected method",()=>{
   replaceChildren(...children){this.children=children;},addEventListener(event,handler){this[event]=handler;}});
  const root=element("root"),legend=element("legend"),opened=[];
  const context=vm.createContext({document:{getElementById:id=>id==="root"?root:legend,createElement:element},
-  window:{},units:[{unit_name:"ZCL_AVE_POPUP=>ADD_CR_DIAG",cyclomatic:4,loc:7},{unit_name:"ZCL_AVE_POPUP=>ADD_CR_TIMING",cyclomatic:2,loc:34}],
+  window:{},excludedUnits:new Set(),units:[{unit_name:"ZCL_AVE_POPUP=>ADD_CR_DIAG",cyclomatic:4,loc:7},{unit_name:"ZCL_AVE_POPUP=>ADD_CR_TIMING",cyclomatic:2,loc:34}],
   metricMapKey:"cyclomatic",packageMetrics:null,threeRenderer:null,chosenKey:"",partKeyOf:name=>name.split("=>").pop(),
   metricMapZoom:1,
   cellValue:unit=>unit.unit_name.split("=>").pop(),classMetrics:()=>true,rounded:value=>value,
@@ -39,6 +39,10 @@ test("Metrics map shows names and values and opens the selected method",()=>{
  context.metricMapKey="loc";context.renderMetricMap();
  const locTiles=root.children.filter(child=>child.tag==="button");
  assert.ok(Number(locTiles[1].dataset.area)>Number(locTiles[0].dataset.area),"Selecting LOC must resize the tiles");
+ context.excludedUnits.add(context.units[1]);
+ context.window.THREE = { WebGLRenderer() { assert.fail("Map should not initialize a WebGL renderer"); } };
+ context.renderMetricMap();
+ assert.deepEqual(root.children.filter(child=>child.tag==="button").map(tile=>tile.dataset.key),["ADD_CR_DIAG"]);
 });
 
 test("Map zoom reveals tile details without enlarging text",()=>{
@@ -128,8 +132,8 @@ test("package indicator selector and totals omit derived counts and averages",()
  const context=vm.createContext({packageMetrics:{objects:[]},metricMapKey:"avg_cyclomatic",mode:"metrics",COLUMNS:[],rounded:value=>value,
   document:{getElementById:id=>id==="totals"?totals:select,createElement:element,createTextNode:text=>({textContent:text})}});
  vm.runInContext(page.slice(page.indexOf("var OBJECT_COLUMNS ="),page.indexOf("var units =")),context);
- vm.runInContext(page.slice(page.indexOf("function renderTotals("),page.indexOf("function sorted(")),context);
- vm.runInContext(page.slice(page.indexOf("function refreshMetricMapChoices("),page.indexOf("function updateMetricView(")),context);
+ vm.runInContext(page.slice(page.indexOf("function renderTotals("),page.indexOf("function compareMetricRows(")),context);
+ vm.runInContext(page.slice(page.indexOf("function refreshMetricMapChoices("),page.indexOf("function refreshMetricSortChoices(")),context);
  context.refreshMetricMapChoices();
  context.renderTotals({units:5,cyclomatic:8,avg_cyclomatic:1.6,loc:30,lloc:20,cloc:0,volume:10,effort:10,time_t:1,bugs:0});
  assert.equal(context.metricMapKey,"cyclomatic");

@@ -1,3 +1,25 @@
+## SAP GUI in VERTEX Orchestrator
+
+A chat request can use MCP GUI for Smart Debugger and `vertex_sap_gui` for SAP GUI navigation and input. Both can work on the same SAP GUI session in sequence.
+
+Jev now chooses the external MCP servers before startup. A request that uses VERTEX tools or only the GUI servers no longer starts ARC-1 automatically.
+
+The first analytical pass in SAP GUI can use **Rec steps** to measure the recorded path and stack depth without capturing variable values.
+
+SAP & Transpiler Logs shows one replay per debugger session, with continuous step numbers across trace blocks. Rec steps records custom ABAP positions. Replay source comes from ADT when available and from the SAP debugger on systems without ADT.
+
+## Smart Debugger 3D call network
+
+The 3D tab beside Flow shows recorded calls as blocks. Scrub the replay to highlight the current stack or click a routine to jump to its next recorded entry.
+
+## Metrics table selection and sorting
+
+Exclude routines or method groups with checkboxes. The table totals, Map and City follow the selection. Sort the table and method groups by a metric in either direction. The 2D Map draws its tiles without a separate WebGL pass.
+
+## VSIX 0.9.140
+
+The VS Code extension version is 0.9.140. The VSIX is built after the version changes are approved.
+
 ## VSIX 0.9.139
 
 The VS Code extension version is 0.9.139. The VSIX is built after the version changes are approved.

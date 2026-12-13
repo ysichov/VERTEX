@@ -323,6 +323,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
   };
   // A setting that is not a list names no servers; picking one then fails loudly in prepare().
   const guiMode = name => name === "MCP GUI";
+  const generalGui = name => name === "vertex_sap_gui";
   const servers = () => {
     const settings = config();
     const configured = settings.get("mcpServers");
@@ -414,9 +415,9 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
         return { client, ...(await client.open()) };
       } };
     }
-    if (guiMode(name)) {
+    if (guiMode(name) || generalGui(name)) {
       if (process.platform !== "win32") throw new Error(name + " requires SAP GUI for Windows.");
-      const resolved = { ...entry, command: fill(entry.command, { sapGuiMcpPath: config().get("sapGuiMcpPath", "sap-gui-mcp.exe") }),
+      const resolved = generalGui(name) ? entry : { ...entry, command: fill(entry.command, { sapGuiMcpPath: config().get("sapGuiMcpPath", "sap-gui-mcp.exe") }),
         env: { SMD_MCP_SCRIPT: config().get("sapGuiMcpScript", "Z_SMART_DEBUGGER_MCP"), ...entry.env },
         pathSetting: "vertex.chat.sapGuiMcpPath" };
       return { key: JSON.stringify(resolved), async start() {
@@ -624,30 +625,70 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
         return isRequest(parent) ? parent : "";
       } catch (_) { return ""; }   // not readable: SAP decides
     };
+    const legacyDebugRecordings = new WeakMap();
+    const debuggerSessions = new WeakMap();
     async function callExternal(run, name, given) {
       if (guiMode(run.name) && name === "sap_run_report") return runReport(run, given || {});
       const tool = run.tools.find(t => t.name === name);
-      const chosen = guiMode(run.name) ? null : active();
+      const chosen = guiMode(run.name) || generalGui(run.name) ? null : active();
       const { args, note } = await checkedArgs(tool, given, { system: chosen?.error ? "" : String(chosen?.system?.name || ""), parentOf, conversation });
+      if (guiMode(run.name) && name === "smd_step" && args.action === "F8_STEPS" && tool.inputSchema?.properties?.include_sources) {
+        const session = debuggerSessions.get(run)?.get(`/app/con[${args.connection}]/ses[${args.session}]`);
+        if (session) args.include_sources = !adtSystems().some(name => name.toUpperCase() === session.system.toUpperCase());
+      }
       const result = await run.client.call(name, queryArgs(tool, args));
       const text = (result?.content || []).map(c => c.type === "text" ? c.text : JSON.stringify(c)).join("\n");
       if (result?.isError) throw new Error((text || name + " failed.") + (note ? "\n" + note : ""));
-      if (guiMode(run.name) && name === "smd_step" && args.action === "F8") {
+      if (guiMode(run.name) && name === "smd_discover") {
+        try { debuggerSessions.set(run, new Map(JSON.parse(text).debuggers.map(session => [session.id, session]))); }
+        catch (_) { /* The original response is still returned. */ }
+      }
+      const recordingStep = name === "smd_step" && ["F8", "F8_STEPS"].includes(args.action);
+      if (guiMode(run.name) && (name === "smd_start" || recordingStep)) {
         let block;
         try { block = JSON.parse(text); } catch (_) { /* Keep the original response. */ }
         const state = block?.state;
-        if (state?.PROTOCOL === "smd-mcp/1") {
+        if (state?.PROTOCOL === "smd-mcp/1" && !block.recording_id) {
+          let sessions = legacyDebugRecordings.get(run);
+          if (!sessions) legacyDebugRecordings.set(run, sessions = new Map());
+          const key = block.session || `${args.connection}/${args.session}`;
+          let recording = sessions.get(key);
+          if (!recording || state.REVISION < recording.revision || name === "smd_start" && state.REVISION === 1) {
+            recording = { id: crypto.randomUUID(), program: state.STACK?.[0]?.PROGRAM || state.MCP_TRACE?.[0]?.PROGRAM };
+            sessions.set(key, recording);
+          }
+          if (name === "smd_start") recording.initialState = state;
+          if (recordingStep && recording.initialState) {
+            block.initial_state = recording.initialState;
+            block.initial_stack = recording.initialState.STACK;
+            delete recording.initialState;
+          }
+          recording.revision = state.REVISION;
+          block.recording_id = recording.id;
+          block.program = recording.program;
+          if (state.STATUS === "ended") sessions.delete(key);
+        }
+        if (recordingStep && state?.PROTOCOL === "smd-mcp/1") {
+          const identity = debuggerSessions.get(run)?.get(block.session);
+          block.system ||= identity?.system;
+          block.client ||= identity?.client;
+          block.steps_only = args.action === "F8_STEPS";
           const summary = {
             status: state.STATUS, reason: state.REASON, revision: state.REVISION,
             positions: state.MCP_TRACE?.length, location: state.STACK?.[0],
             variables: state.VARIABLES?.slice(0, 40).map(({ NAME, VALUE }) =>
               ({ name: NAME, value: typeof VALUE === "string" ? VALUE.slice(0, 256) : VALUE })),
-            recording: block.recording, historyTruncated: state.HISTORY_TRUNCATED
+            recording: block.recording, recordingId: block.recording_id, historyTruncated: state.HISTORY_TRUNCATED
           };
+          if (args.action === "F8_STEPS") {
+            summary.maxStackDepth = (state.MCP_TRACE || []).reduce((depth, frame) => Math.max(depth, frame.STACKLEVEL || 0), 0);
+            delete summary.variables;
+          }
           if (importDebugBlock && block.recording && state.MCP_TRACE?.length) {
             try { summary.replay = await importDebugBlock(block); }
             catch (error) { summary.replayError = error.message; }
           }
+          if (args.action === "F8_STEPS") return "Rec steps block summary: " + JSON.stringify(summary);
           return "F8 stop summary (variable previews): " + JSON.stringify(summary) + "\nFull F8 response:\n" + text;
         }
       }
@@ -655,23 +696,48 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       return note && typeof answer === "string" ? answer + "\n" + note : answer;
     }
     const wrapped = Object.create(own);
-    let orchestratorRun = null;
+    const orchestratorRuns = new Map();
+    const guiQueues = new Map();
+    const orchestratorRoute = name => orchestratorRuns.get(name);
+    const serverScopes = [
+      { name: "ARC-1", choice: "use_arc1_mcp", description: "Additional SAP ADT functions for transports, ATC, ABAP Unit, Git, service bindings and repository operations beyond VERTEX built-ins. Do not select for ordinary ABAP source reads, SQL SELECT or SAP GUI debugger recording." },
+      { name: "MCP GUI", choice: "use_sap_debugger_mcp", description: "SAP GUI Smart Debugger: run and record ABAP reports, control a paused debugger and read recorded history. For Enter-driven reports, also select general SAP GUI to navigate and send Enter." },
+      { name: "vertex_sap_gui", choice: "use_sap_navigation_mcp", description: "General SAP GUI interaction: discover windows, open transactions, inspect screens and grids, fill fields and press Enter. Select alongside Smart Debugger when the workflow needs both." }
+    ];
+    const configuredScopes = () => serverScopes.filter(scope =>
+      servers().some(server => server.name === scope.name) && serverOn(scope.name));
+    Object.defineProperty(wrapped, "orchestratorServers", {value: () => configuredScopes().map(scope => ({
+      name: scope.choice, description: scope.description,
+      inputSchema: { type: "object", properties: {} }
+    }))});
     defineOrchestratorTools();
     function defineOrchestratorTools() {
       Object.defineProperty(wrapped, "orchestratorTools", {value:async (options = {}) => {
-        orchestratorRun = null;
-        const entry = servers().find(server => server.name === "ARC-1");
-        if (!entry) throw new Error("Configure the ARC-1 MCP server before using VERTEX Orchestrator.");
-        // The orchestrator starts ARC-1 itself: prepare() skips the orchestrator toolset, so without this the
-        // start happens with no scene and no log entry, inside whatever status the caller last reported.
-        const cold = !isRunning(entry.name);
-        if (cold) options.onStarting?.({ name: entry.name, installing: needsInstall(entry.name) });
-        const run = await ensure(entry.name);
-        if (cold) options.onReady?.({ name: entry.name, tools: run.tools.length });
-        orchestratorRun = run;
+        orchestratorRuns.clear();
+        const selectedServers = new Set(options.selectedServers || []);
         const names = new Set(own.schemas.map(tool=>tool.name));
-        if (run.tools.some(tool=>names.has(tool.name))) throw new Error("VERTEX and ARC-1 have conflicting tool names.");
-        return own.schemas.concat(run.tools).map(asSchema);
+        const catalog = [...own.schemas];
+        for (const server of configuredScopes().filter(scope => selectedServers.has(scope.choice))) {
+          if (options.signal?.aborted) throw options.signal.reason;
+          const cold = !isRunning(server.name);
+          if (cold) options.onStarting?.({ name: server.name, installing: needsInstall(server.name) });
+          let run;
+          try { run = await ensure(server.name); }
+          catch (error) { options.onUnavailable?.({ name: server.name, error: error.message }); continue; }
+          if (cold) options.onReady?.({ name: server.name, tools: run.tools.length });
+          for (const tool of run.tools) {
+            const debug = guiMode(run.name);
+            if (debug && !/^(smd_|sap_run_report$|sap_sessions$)/.test(tool.name)) continue;
+            if (generalGui(run.name) && (!/^sap_/.test(tool.name) || tool.name === "sap_run_report")) continue;
+            if (names.has(tool.name)) throw new Error("Conflicting orchestrator tool name: " + tool.name);
+            names.add(tool.name);
+            orchestratorRuns.set(tool.name, run);
+            catalog.push(run.name === "ARC-1" ? tool : { ...tool, description: (debug
+              ? "SAP GUI debugger and recording. Use sap_sessions to match connection/session to the intended window. "
+              : "General SAP GUI navigation and input. Use sap_list_sessions and specify session_id explicitly. ") + (tool.description || "") });
+          }
+        }
+        return catalog.map(asSchema);
       }});
     }
     const toolsetSchema = () => {
@@ -718,17 +784,23 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     define("setConversation", value => { conversation = value; });
     define("orchestrator", () => selected() === ORCHESTRATOR);
     const fromToolset = name => enabledTools().find(e => e.tool.name === name);
-    define("external", name => { if(selected() === ORCHESTRATOR) return !!orchestratorRun?.tools.some(t=>t.name===name); const ext = current(); return !!ext?.tools.some(t => t.name === name) || (!guiMode(selected()) && !!fromToolset(name)); });
+    define("external", name => { if(selected() === ORCHESTRATOR) return !!orchestratorRoute(name)?.tools.some(t=>t.name===name); const ext = current(); return !!ext?.tools.some(t => t.name === name) || (!guiMode(selected()) && !!fromToolset(name)); });
     define("mcpNote", () => { if (guiMode(selected())) return ""; const ext = current(); return (ext ? "SAP tools come from the MCP server " + ext.name
       + "; the VERTEX tool names mentioned elsewhere (read_sap_object, read_sap_method, ...) are not available - use " + ext.name + "'s tools instead.\n" : "")
-      + (selected() === ORCHESTRATOR ? "Jev selects tools from VERTEX and ARC-1 before execution. No other MCP servers or toolset enabling are available in this mode.\n"
+      + (selected() === ORCHESTRATOR ? "Use MCP GUI for debugger discovery, recording and history, and vertex_sap_gui for ordinary SAP GUI interaction. Verify the system, client and session before acting. When an Enter with /h opens a separate ABAP Debugger window, use smd_discover while the Enter call is pending, then use the returned debugger session for smd_start and smd_step. Do not repeat Enter while it is pending. For the first analytical pass use F8_STEPS when supported: record only execution positions and stack depth. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
         : offered().length ? "More SAP tools can be added with enable_toolset when the task needs them: " + offered().map(t => t.name + " - " + (t.description || t.tools.join(", ")) + (t.note ? " " + t.note : "")).join("; ") + ".\n" : ""); });
     define("execute", async (name, args) => {
       if (selected() === ORCHESTRATOR) {
         if (name === "enable_toolset") throw new Error("Toolset enabling is unavailable in Jev orchestration.");
         if (own.schemas.some(tool=>tool.name===name)) return llmQueryResult(await own.execute(name,queryArgs(own.schemas.find(tool=>tool.name===name),args)),rowLimit());
-        if (!orchestratorRun?.client.alive() || !orchestratorRun.tools.some(tool=>tool.name===name)) throw new Error("Tool is unavailable in VERTEX Orchestrator: " + name);
-        return callExternal(orchestratorRun, name, args);
+        const run = orchestratorRoute(name);
+        if (!run?.client.alive() || !run.tools.some(tool=>tool.name===name)) throw new Error("Tool is unavailable in VERTEX Orchestrator: " + name);
+        if (!guiMode(run.name) && !generalGui(run.name)) return callExternal(run, name, args);
+        // Enter may block the navigation server until the separate debugger session resumes.
+        const previous = guiQueues.get(run.name) || Promise.resolve();
+        const result = previous.then(() => callExternal(run, name, args));
+        guiQueues.set(run.name, result.catch(() => {}));
+        return result;
       }
       if (guiMode(selected())) {
         const run = current();

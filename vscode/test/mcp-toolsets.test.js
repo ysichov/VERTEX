@@ -36,16 +36,17 @@ test('LLM query rows default to 100, preserve fetched totals and follow configur
 });
 
 /* A Streamable HTTP MCP server in miniature: three tools, answers as JSON, the first call as an event stream. */
-function fakeServer(extraTools = [], source = null) {
+function fakeServer(extraTools = [], source = null, beforeCall = async () => {}) {
   const calls = [];
   const tools = ["abap_objects_generator_list", "abap_business_service_list", "abap_object_read_file"]
     .map(name => ({ name, description: name, inputSchema: { type: "object", properties: {} } })).concat(extraTools);
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", chunk => { body += chunk; });
-    req.on("end", () => {
+    req.on("end", async () => {
       if (req.headers.authorization !== "Bearer t0k") { res.writeHead(401); res.end(); return; }
       const message = JSON.parse(body);
+      if (message.method === "tools/call") await beforeCall(message.params);
       if (message.id === undefined) { res.writeHead(202); res.end(); return; }
       const result = message.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, instructions: "fake" }
         : message.method === "tools/list" ? { tools }
@@ -115,24 +116,55 @@ test("a toolset is offered by enable_toolset and its tools join only when enable
   } finally { fake.server.close(); }
 });
 
-test("the orchestrator catalogs only VERTEX and ARC-1 and never enables other toolsets", async () => {
+test("the orchestrator catalogs both GUI servers by role alongside VERTEX and ARC-1", async () => {
  const fake=await fakeServer();
+ const schema = name => ({ name, inputSchema: {type:"object",properties:{}} });
+ const debug=await fakeServer(["sap_sessions","smd_discover","sap_press"].map(schema));
+ let releasePress;
+ const pressBlocked=new Promise(resolve=>{releasePress=resolve;});
+ let pressStarted;
+ const enterSent=new Promise(resolve=>{pressStarted=resolve;});
+ const gui=await fakeServer(["sap_list_sessions","sap_press","smd_discover"].map(schema),null,async ({name})=>{
+   if(name==="sap_press"){pressStarted();await pressBlocked;}
+ });
  try {
   const settings={"vertex.chat.mcpServer":"VERTEX Orchestrator","vertex.chat.mcpServers":[{name:"ARC-1",url:"http://127.0.0.1:${adtMcpPort}/mcp",headers:{Authorization:"Bearer ${adtMcpToken}"}},{name:"Other",command:"must-not-start"}],"vertex.chat.toolsets":[{name:"Other",server:"Other",tools:["*"]}],"adt.mcpServer.port":fake.port,"adt.mcpServer.token":"t0k"};
   const vscode={workspace:{getConfiguration:section=>({get:(key,fallback)=>settings[section+"."+key]??fallback})}};
-  const mcp=require('../mcp-external').create({vscode,active:()=>({error:'not used'}),password:async()=>'',storage:null});
+  settings["vertex.chat.mcpServers"].push(
+    {name:"MCP GUI",url:"http://127.0.0.1:"+debug.port+"/mcp",headers:{Authorization:"Bearer t0k"}},
+    {name:"vertex_sap_gui",url:"http://127.0.0.1:"+gui.port+"/mcp",headers:{Authorization:"Bearer t0k"}});
+  const mcp=require('../mcp-external').create({vscode,active:()=>({system:{name:'ALC'}}),password:async()=>'',storage:null});
   const own={schemas:[{name:'read_sap_object'}],instructions:'own',execute:async()=> 'own'};
   const tools=mcp.wrap(own);
   assert.deepEqual(tools.schemas,own.schemas);
-  const catalog=await tools.orchestratorTools();
-  assert.equal(catalog.length,4);assert.ok(!catalog.some(t=>t.name==='enable_toolset'));
-  assert.match(tools.mcpNote(),/Jev selects tools from VERTEX and ARC-1/);
+  const choices=tools.orchestratorServers().map(tool=>tool.name);
+  assert.deepEqual(choices,["use_arc1_mcp","use_sap_debugger_mcp","use_sap_navigation_mcp"]);
+  assert.deepEqual(await tools.orchestratorTools(),own.schemas);
+  for (const name of ["ARC-1","MCP GUI","vertex_sap_gui"]) assert.equal(mcp.isRunning(name),false);
+  const guiCatalog=await tools.orchestratorTools({selectedServers:choices.slice(1)});
+  assert.equal(guiCatalog.length,5);
+  assert.equal(mcp.isRunning("ARC-1"),false);
+  assert.equal(mcp.isRunning("MCP GUI"),true);
+  assert.equal(mcp.isRunning("vertex_sap_gui"),true);
+  const catalog=await tools.orchestratorTools({selectedServers:choices});
+  assert.equal(catalog.length,8);assert.ok(!catalog.some(t=>t.name==='enable_toolset'));
+  assert.match(tools.mcpNote(),/use smd_discover while the Enter call is pending/);
   assert.equal(tools.external('abap_object_read_file'),true);
   assert.equal(await tools.execute('abap_object_read_file',{}),'ran abap_object_read_file');
+  const press=tools.execute('sap_press',{session_id:'/app/con[0]/ses[1]'});
+  await enterSent;
+  let deadline;
+  try {
+   const timeout=new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Debugger discovery waited for Enter')),2000);});
+   assert.equal(await Promise.race([tools.execute('smd_discover',{}),timeout]),'ran smd_discover');
+  } finally {clearTimeout(deadline);releasePress();}
+  assert.equal(await press,'ran sap_press');
+  assert.deepEqual(debug.calls.map(t=>t.name),['smd_discover']);
+  assert.deepEqual(gui.calls.map(t=>t.name),['sap_press']);
   await assert.rejects(tools.execute('enable_toolset',{toolset:'Other'}),/unavailable/);
   await assert.rejects(tools.execute('other_tool',{}),/unavailable/);
   assert.deepEqual(fake.calls.map(t=>t.name),['abap_object_read_file']);mcp.stop();
- } finally {fake.server.close();}
+ } finally {releasePress();fake.server.close();debug.server.close();gui.server.close();}
 });
 
 test("SAPManage tells the model not to create a Z package in component LOCAL", async () => {
@@ -141,7 +173,7 @@ test("SAPManage tells the model not to create a Z package in component LOCAL", a
     const settings = { "vertex.chat.mcpServer": "VERTEX Orchestrator", "vertex.chat.mcpServers": [{ name: "ARC-1", url: "http://127.0.0.1:${adtMcpPort}/mcp", headers: { Authorization: "Bearer ${adtMcpToken}" } }], "adt.mcpServer.port": fake.port, "adt.mcpServer.token": "t0k" };
     const vscode = { workspace: { getConfiguration: section => ({ get: (key, fallback) => settings[section + "." + key] ?? fallback }) } };
     const mcp = require("../mcp-external").create({ vscode, active: () => ({ error: "not used" }), password: async () => "", storage: null });
-    const tools = await mcp.wrap({ schemas: [], instructions: "", execute: async () => "" }).orchestratorTools();
+    const tools = await mcp.wrap({ schemas: [], instructions: "", execute: async () => "" }).orchestratorTools({selectedServers:["use_arc1_mcp"]});
     const manage = tools.find(tool => tool.name === "SAPManage");
     assert.match(manage.description, /^Manage\. Before create_package .*always pass softwareComponent.*TDEVC.*ask the user/);
     assert.ok(tools.filter(tool => tool !== manage).every(tool => !/create_package/.test(tool.description || "")));

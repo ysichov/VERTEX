@@ -15,6 +15,12 @@ In VERTEX Smart Debugger, the watched variables stand first in **Variables**, un
 a variable to watch it and again to stop, or choose **+ add**, enter its name and press Enter. Each row shows the variable, its condition, and its value with the state; the row of a watch that has been reached is highlighted.
 **Search** lists the recorded stops where a watched variable changed and its condition holds; click one to go to that stop.
 In SAP, **F8** stops at a watched variable in any routine the program enters, whatever the record is set to; with **No record** the value analysis finds the places that change it, the program runs from one to the next, and only the watched variables are read there; a change the analysis cannot see - through a field symbol, a dynamic call or SAP's own code - is passed, and with no place found the run does not start; a transpiler run stops at them from its start. **Clear** removes all of them.
+
+For the first analytical pass through a report in SAP GUI, use **Rec steps** in the Smart Debugger MCP panel, or `smd_step` with `action: "F8_STEPS"` through the orchestrator. Each block can run up to 5,000 debugger iterations and records positions in custom ABAP and their stack depth without collecting variable or internal table values. SAP & Transpiler Logs keeps the blocks of a debugger session in one replay with continuous step numbers. VERTEX reads replay source through ADT in the debugger's system and client. For systems without ADT, the SAP debugger sends the source with the recording. Use ordinary F8 when you need variable values.
+
+For an action that leaves the report open, pass the last executable line before control returns to the GUI as the trace target (`program`, `include`, and `line`). Repeat the target with each block. The `trace_target` stop saves the trace before executing that line. Resume separately and inspect the result in the original SAP GUI session.
+
+If the boundary is a return from the report into SAP standard code, use `stop_on_z_exit: true` with `F8_STEPS`. The debugger checks the whole stack after each step or return. A call into SAP standard code can continue while an application frame is still on the stack. The first stop with no application frame returns `left_z_code` and saves the final block.
 Without a condition, the same control stops SAP or a live transpiler run on any change;
 a recorded transpiler run can also continue to its next recorded change. The optional
 **When** field accepts a comparison of the new value such as `>= 10` or `= 'DONE'`.

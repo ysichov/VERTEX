@@ -935,9 +935,17 @@ function activate(context) {
   // The chat's SAP tools: VERTEX's own, or those of the MCP server picked in the VERTEX panel.
   const chatMcp = require("./mcp-external").create({ vscode, active, password: system => authFacade.password(system),
     storage: context.globalStorageUri && context.globalStorageUri.fsPath,
-    importDebugBlock: block => require("./sap-debug-history").importMcpBlock(
-      String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
-        || path.join(context.globalStorageUri.fsPath, "sap-debug-runs"), block),
+    importDebugBlock: async block => {
+      const history = require("./sap-debug-history");
+      const folder = String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
+        || path.join(context.globalStorageUri.fsPath, "sap-debug-runs");
+      const adtSystem = block.system && block.client && systems().find(system => system.name.toUpperCase() === block.system.toUpperCase());
+      const useAdt = !!adtSystem;
+      const file = history.importMcpBlock(folder, block, undefined, { useAdt });
+      if (useAdt)
+        await history.hydrateMcpSources(folder, file, block, url => pinTo(adtSystem.name, () => sapCode.sourceAt(url), block.client));
+      return file;
+    },
     // A report recorded through SAP GUI becomes one replay; its sources come through ADT when the system is configured here.
     importDebugRun: (file, system) => require("./sap-debug-history").importMcpRun(
       String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()

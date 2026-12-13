@@ -307,6 +307,8 @@ dump opens the same way.
 UML, metrics, Calls, Logic, Parts and Value Origin use standard ADT source reads
 and the shared abaplint analysis engine. The SAP connection belongs to the
 selected Eclipse project. See Versions and code review above for review storage.
+In **Metrics → Table** for a program or class, clear **Include** beside a routine or method group to omit it from subtotals, totals, Map and City. Select a metric under **Sort by** to order rows and method groups by its value. Use the arrow to reverse the order.
+
 Package Metrics has an **Expand all / Collapse all** button above Objects for the unit tables.
 Package Metrics includes classes, interfaces and programs. **Map** draws each object as a tile sized by the selected metric and split into its methods, forms and events; double-click a unit to open its source.
 For a class or program, Metrics switches between **Table**, **Map** and **City**. In Map, tile area scales with the selected indicator and each tile shows its unit name and value. CC and MI colours follow the table's risk grades; other indicators use a relative ranking within the object. Single-click a tile to select it; double-click or press Enter to open its ADT source.

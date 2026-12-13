@@ -1,3 +1,29 @@
+## SAP GUI routing in VERTEX Orchestrator
+
+The orchestrator adds debugger tools from MCP GUI and navigation tools from `vertex_sap_gui` to Jev's candidate catalog. Calls route to their originating server and share a queue within the chat. GUI reads bypass the orchestrator cache because the screen can change between calls. The MCP integration fixture verifies that debugger discovery and ordinary input reach different servers in one request.
+
+The server decision uses local capability descriptions, so it can run without connecting to an MCP server. Only explicit inclusions open connections. The normal tool decision then uses the live schemas of the selected servers alongside the built-in VERTEX tools.
+
+The GUI queue is now per server. A navigation call can wait for the SAP program to resume while the other MCP discovers and controls its separate debugger window. The regression test holds Enter pending while debugger discovery completes.
+
+`F8_STEPS` uses the Smart Debugger step recorder with variable collection disabled in both the stepping loop and the final snapshot. The MCP server saves the block for replay, and the orchestrator returns its position count and maximum stack depth without sending the full trace to the model.
+
+The live debugger publishes a per-session recording ID. SAP GUI MCP appends raw blocks to that session's journal, and VERTEX checkpoints one replay with stable naming, continuous ordinals and deduplication by revision. Steps-only capture keeps custom ABAP positions while stepping through standard code to catch callbacks. The replay resolves sources through ADT in the debugger's client, with source carried in the trace for systems without ADT.
+
+## Smart Debugger 3D call network
+
+The shared flow graph asset projects recorded stack frames onto a canvas in VS Code and Eclipse. Entry counts use changes in the root-first stack prefix. Calls between samples cannot be inferred. Tested with synthetic stacks and the browser host fixture in both themes.
+
+## Metrics table selection and Map rendering
+
+Standalone Metrics tracks excluded rows by identity for the loaded result, so identically named routines in different includes remain independent. The selection feeds totals, chat context, Map and City. The table reuses the package inclusion checkbox and the numeric column sort. Closed method groups build their tables on demand. Map uses the existing theme-aware CSS tile fill for all tiles, ranks against sorted values and lays out tiles in a single forward traversal after sorting. City retains its WebGL renderer and uses the same rank lookup.
+
+Validation: 51 focused tests passed. Edge exercised row and group inclusion, sorting, Map and City in both themes. On 5,671 synthetic units, median Map render plus layout fell from 1,257 ms to 440 ms over three runs per revision.
+
+## Prepare VSIX 0.9.140
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Prepare VSIX 0.9.139
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.

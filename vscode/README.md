@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.139**
+**Version: 0.9.140**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -515,6 +515,8 @@ In the main **VERTEX Tools** window, choose **Local Folder** from the object typ
 to pick a folder directly. The selected folder stays visible beside a **Browse...** button;
 switch between UML diagram and Metrics in the function list.
 Both views show analysis progress, the object count and elapsed time. Switching views reuses parsed local source until a file changes.
+In **Metrics → Table** for a program or class, clear **Include** beside a routine or method group to omit it from subtotals, totals, Map and City. Select a metric under **Sort by** to order rows and method groups by its value. Use the arrow to reverse the order.
+
 In package Metrics, **Expand all / Collapse all** above Objects opens or closes every object's unit table.
 In **Metrics → Table** for a local folder or SAP package, objects are listed by name. Clear an object's checkbox to exclude it from the totals and the Map. Check it again to restore it. All objects start checked.
 Package Metrics includes classes, interfaces and programs. **Map** sizes each object by the selected metric and subdivides it into methods, forms and events. Double-click a unit or press Enter to open its source; click the object header to open its unit table. A program's forms and events, including those in its INCLUDEs, count toward its program. Indicators without fixed risk thresholds use one relative colour scale for all visible units in the package. The Objects filter of Map and City can hide classes, programs, interfaces or individual objects without rerunning analysis. The map heading shows the sum of the selected indicator for visible objects, such as total LOC.
@@ -833,7 +835,12 @@ Open **Steps (chronological)** in a logged prompt to see events in recorded orde
 
 Choose **VERTEX Orchestrator** in the MCP list. A single Jev request selects the functions
 needed for the task and chooses `direct` or `staged`. Its catalog contains short descriptions,
-actions and schema sizes rather than full parameter schemas. Only VERTEX and ARC-1 participate.
+actions and schema sizes rather than full parameter schemas. VERTEX and ARC-1 provide the SAP repository tools.
+On Windows, configure **MCP GUI** for Smart Debugger and add the general GUI server to
+`vertex.chat.mcpServers` with the name `vertex_sap_gui`, its Python command and the path to its
+`server.py` in `args`. Set `VERTEX_SAP_ENABLE_ACTIONS` to `"1"` in that entry's `env` to allow
+navigation and input. In **VERTEX Orchestrator**, a single request can use both servers. They can
+take turns on the same SAP GUI session. Report recording through `sap_run_report` opens its own window.
 SQL SELECT and code reading remain the read-only baseline. Raw server-wide guides and excluded
 function references are hidden from the executor.
 
@@ -859,7 +866,9 @@ tasks cannot run new ATC/Unit/syntax checks or write data. Existing host access 
 
 The gear beside the MCP list, or **VERTEX: Configure Orchestrator Jev Model**, selects the shared
 Jev decision model used by Auto (Jev) and review assessments. Enable that model and its key in
-**LLM Providers** first. ARC-1 must be configured and reachable. A missing model or invalid decision stops before execution; a failed staged selection does not advance the plan.
+**LLM Providers** first. Jev decides which configured MCP servers the task needs before any are started.
+Requests covered by VERTEX's built-in tools can run without an external MCP. A missing decision model
+or invalid decision stops before execution. A failed staged selection does not advance the plan.
 
 In **Session Logs**, tool selection and Jev stage verification appear inside their parent conversation. The log shows the selected execution mode, function set and verification result. JSON plans and stage reports appear only for staged runs. Each Jev stage records its subtask, decisions and probabilities, selected and deferred tools, authorization exclusions, time and usage. Detailed inputs require question logging; stage result bodies respect answer logging.
 
@@ -1083,3 +1092,7 @@ What changed in each version: [history.md](https://github.com/ysichov/VERTEX/blo
 ## Licence
 
 MIT. See [the project](https://github.com/ysichov/VERTEX).
+
+## Smart Debugger 3D call network
+
+Open a recording and select **3D** beside **Flow**. Each block represents a routine. Its height reflects recorded entries and the highlighted path shows the current stack. Click a block to replay its next entry. Drag to rotate, Shift-drag to pan, scroll to zoom and use **Fit** to reset.

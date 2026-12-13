@@ -39,7 +39,8 @@ const html=read('vscode/pages/visual-debug.html').replace('/*INIT*/null/*INIT*/'
     else throw new Error('Unexpected native command '+command);
     return JSON.stringify(value);
    });
-   await page.setContent(html);
+   await page.route('https://vertex.test/', route=>route.fulfill({contentType:'text/html',body:html}));
+   await page.goto('https://vertex.test/');
    await page.waitForFunction(()=>document.getElementById('vars').textContent.includes('LV_RESULT'));
    await page.locator('#more').click();await page.locator('[data-rec="values"]').click();
    await page.locator('#over').click();
@@ -47,11 +48,31 @@ const html=read('vscode/pages/visual-debug.html').replace('/*INIT*/null/*INIT*/'
    await page.evaluate(()=>{chosenValue={name:'LV_RESULT'};return readChosenValue();});
    await page.locator('#over').click();
    await page.waitForFunction(()=>flow.timeline.length===3 && flow.timeline[2].watch?.read?.length);
+   await page.locator('[data-pane="spacepane"]').click();
+   await page.waitForFunction(()=>document.getElementById('spaceStatus').textContent.includes('ZVERTEX'));
+   await page.locator('#spaceFull').click();
+   await page.keyboard.press('Escape');
+   await page.screenshot({path:path.join(out,'space-'+colorScheme+'.png')});
+   await page.evaluate(()=>{
+     const root=flow.timeline[0].stack[0], facade={program:'ZCL_CALC_FACADE',unit:'RUN'};
+     const log={program:'ZCL_CALC_LOG',unit:'ADD'};
+     const timeline=[{stack:[root]},{stack:[facade,root]}];
+     for(const name of ['FUEL','CUSTOMS','HAZARD','TAX']){
+       const stack=[{program:'ZCL_MOD_'+name,unit:'APPLY'},facade,root];
+       timeline.push({stack},{stack:[log,...stack]},{stack:[facade,root]});
+     }
+     spaceView.update(timeline,9);
+   });
+   await page.screenshot({path:path.join(out,'network-'+colorScheme+'.png')});
+   await page.evaluate(()=>drawSpace());
    const saved=await page.evaluate(()=>JSON.stringify(flow.timeline));
    await page.locator('#fprev').click();
    await page.waitForFunction(()=>replayAt===1);
    assert.equal(await page.evaluate(()=>JSON.stringify(flow.timeline)),saved,'replay must not mutate the record');
+   await page.waitForFunction(()=>window.lastRevealed?.line===5);
    assert.equal(await page.evaluate(()=>window.lastRevealed.line),5,'player reveals the selected recorded source');
+   await page.locator('#spaceCanvas').click();
+   await page.waitForFunction(()=>replayAt===0);
    await page.locator('#more').click();await page.locator('#flast').click();await page.keyboard.press('Escape');
    await page.locator('[data-pane="bpsec"]').click();
    await page.screenshot({path:path.join(out,'visual-debug-'+colorScheme+'.png'),fullPage:true});

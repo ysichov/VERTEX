@@ -1371,18 +1371,38 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       }
       if (hasSap && typeof codeTools.orchestrator === "function" && codeTools.orchestrator()) {
         if(modelCapabilities?.tools===false)throw new Error("Select a tool-capable executor for VERTEX Orchestrator.");
-        // Refuse before starting ARC-1: a missing decision model must not cost an MCP server start.
-        const jevConnection = await require("./orchestrator-plan").connect(vscode);
-        let arcStarted = 0;
+        const routing=require("./orchestrator-plan");
+        const jevConnection = await routing.connect(vscode);
+        const serverChoices = codeTools.orchestratorServers();
+        let serverDecision;
+        if (serverChoices.length) {
+          reportProgress({status:"Selecting MCP servers with Jev…"});
+          serverDecision = await routing.select(vscode,prompt,{
+            context:requestOptions.prompt.slice(0,12000),
+            vertex_tools:codeTools.schemas.map(tool=>({name:tool.name,description:String(tool.description||"").slice(0,160)})),
+            required_tools:matchedSkill?.requiredTools || []
+          },serverChoices,{serverSelection:true,connection:jevConnection,signal:turn.controller.signal});
+        }
+        const selectedServers=serverDecision?.tools.map(tool=>tool.name) || [];
+        log?.orchestration({kind:"mcp_selection",selectedServers});
+        if(serverDecision) plannerInfo={model:serverDecision.model,provider:jevConnection.provider,usage:{...serverDecision.usage},waitedMs:serverDecision.waitedMs||0};
+        let serverStarted = 0;
+        const unavailableServers = [];
         const candidates = hasSap ? await codeTools.orchestratorTools({
+          selectedServers, signal:turn.controller.signal,
           onStarting: ({name,installing}) => {
-            arcStarted = Date.now();
+            serverStarted = Date.now();
             log?.orchestration({kind:"mcp_start",server:name,installing:!!installing});
             reportProgress({status:(installing?"Installing ":"Starting ")+"MCP server "+name+"…",kind:installing?"install":"start",subject:name});
           },
           onReady: ({name,tools}) => {
-            log?.orchestration({kind:"mcp_started",server:name,tools,elapsedMs:arcStarted?Date.now()-arcStarted:null});
+            log?.orchestration({kind:"mcp_started",server:name,tools,elapsedMs:serverStarted?Date.now()-serverStarted:null});
             reportProgress({status:"MCP server "+name+" is ready.",kind:"thinking"});
+          },
+          onUnavailable: ({name,error}) => {
+            unavailableServers.push(name);
+            log?.orchestration({kind:"mcp_start_failed",server:name,error});
+            reportProgress({status:"MCP server "+name+" is unavailable: "+error,kind:"thinking"});
           }
         }) : [];
         reportProgress({status:"Selecting tools with Jev…"});
@@ -1396,7 +1416,6 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         // read tools are: Jev may not drop the whole folder. Write and command tools still need the permissions.
         const fixedTools=[...requiredTools,...(localTools?.schemas || []).map(tool=>tool.name)];
         if (modelCapabilities?.tools === false) available.length = 0;
-        const routing=require("./orchestrator-plan");
         const verifyStage=async(stage,report,evidence)=>{
           reportProgress({status:"Checking stage completion with Jev…"});
           const verification=await routing.verifyStage(vscode,prompt,stage,report,evidence,{connection:jevConnection,signal:turn.controller.signal,
@@ -1417,7 +1436,8 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
             plannerInfo.waitedMs+=selection.waitedMs||0;
             reportProgress({status:"Jev stage "+selection.stage+": "+selection.tools.length+" tools selected. Executing with "+model+"…"});
           }});
-        const executorContext=requestOptions.prompt.replace(/\n\nVERTEX navigation instructions:[\s\S]*?(?=\n\n|$)/,"");
+        const executorContext=requestOptions.prompt.replace(/\n\nVERTEX navigation instructions:[\s\S]*?(?=\n\n|$)/,"")
+          + (unavailableServers.length ? "\nSelected MCP servers failed to start: "+unavailableServers.join(", ")+". Their tools are unavailable." : "");
         const initialContext=executorContext.slice(0,12000);
         const quiet=event=>onModelCall({...event,withheld:true});
         plannedRun=async()=>{
