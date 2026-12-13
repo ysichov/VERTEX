@@ -41,8 +41,10 @@ const TOOLS = [
 ];
 
 const PLAN_SCHEMA = {
-  type: "object", additionalProperties: false, required: ["answer", "navigation"],
-  properties: { answer: { type: "string" }, navigation: objectTools.navigationSchema }
+  // answer comes last: after a long text Claude can lose the tool-call markup, and every field that follows is
+  // swallowed into the text. The CLI then rejects the call as incomplete until it gives up.
+  type: "object", additionalProperties: false, required: ["navigation", "answer"],
+  properties: { navigation: objectTools.navigationSchema, answer: { type: "string" } }
 };
 
 const INSTRUCTIONS = [

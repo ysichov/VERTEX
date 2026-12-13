@@ -841,6 +841,7 @@ On Windows, configure **MCP GUI** for Smart Debugger and add the general GUI ser
 `server.py` in `args`. Set `VERTEX_SAP_ENABLE_ACTIONS` to `"1"` in that entry's `env` to allow
 navigation and input. In **VERTEX Orchestrator**, a single request can use both servers. They can
 take turns on the same SAP GUI session. Report recording through `sap_run_report` opens its own window.
+When the request uses the SAP GUI debugger, VERTEX shows its action plan before it runs any debugger tools. Choose **Continue** or **Stop** under the plan. It stays visible above the result.
 SQL SELECT and code reading remain the read-only baseline. Raw server-wide guides and excluded
 function references are hidden from the executor.
 
@@ -1095,4 +1096,4 @@ MIT. See [the project](https://github.com/ysichov/VERTEX).
 
 ## Smart Debugger 3D call network
 
-Open a recording and select **3D** beside **Flow**. Each block represents a routine. Its height reflects recorded entries and the highlighted path shows the current stack. Click a block to replay its next entry. Drag to rotate, Shift-drag to pan, scroll to zoom and use **Fit** to reset.
+For a call graph from SAP GUI, use the Smart Debugger MCP tool `flow`. It saves stack changes in blocks of up to 10,000 executed steps. Open the saved recording and select **3D** beside **Flow**. Use **Stack depth** to hide calls deeper than the selected recorded level. Each block represents a routine. Its height reflects recorded entries and the highlighted path shows the current stack. Click a block to replay its next entry. Drag to rotate, Shift-drag to pan, scroll to zoom and use **Fit** to reset.

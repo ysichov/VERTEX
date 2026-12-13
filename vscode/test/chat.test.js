@@ -1519,7 +1519,7 @@ test('Stop during a model call of an API provider lets the call finish and repor
   ask.dispose();
 });
 
-function routingTools(orchestrator=true){const schemas=[{name:'read_evidence',description:'Read evidence',inputSchema:{type:'object',properties:{}}},{name:'write_evidence',description:'Write evidence',inputSchema:{type:'object',properties:{}}}];return {orchestrator:()=>orchestrator,orchestratorTools:async()=>schemas,schemas,instructions:'Available tools',editorContext:()=>null};}
+function routingTools(orchestrator=true){const schemas=[{name:'read_evidence',description:'Read evidence',inputSchema:{type:'object',properties:{}}},{name:'write_evidence',description:'Write evidence',inputSchema:{type:'object',properties:{}}}];return {orchestrator:()=>orchestrator,orchestratorServers:()=>[],orchestratorTools:async()=>schemas,schemas,instructions:'Available tools',editorContext:()=>null};}
 function jsonPlan(task='user question'){return {goal:task,stages:[{id:1,task,operation:"read",depends_on:[],completion_checks:['Evidence obtained']}]};}
 function stageReport(answer,id=1){return {answer,navigation:null,build_command:'',stage_id:id,stage_status:'complete',evidence:['Verified result'],remaining:[]};}
 test('Jev chooses direct execution and functions in one request without a planning model call',async t=>{
@@ -1530,7 +1530,90 @@ test('Jev chooses direct execution and functions in one request without a planni
  t.mock.method(router,'select',async(_v,task,_c,tools,options)=>{events.push('jev');assert.ok(options.decideMode);assert.equal(task,'user question');return {tools:tools.filter(t=>t.name==='read_evidence'),executionMode:'direct',model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{input_tokens:10}};});
  t.mock.method(compatible,'ask',async options=>{events.push('execute');assert.ok(!options.structuredResult);assert.equal(options.schema.properties.stage_id,undefined);assert.deepEqual(options.tools.map(t=>t.name),['read_evidence']);await assert.rejects(async()=>options.callTool('write_evidence',{}),/unavailable/);return {plan:{answer:'done',navigation:null,build_command:''},model:'weak'};});
  const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),routingTools(),null,{});
- const result=await ask('user question');assert.deepEqual(events,['jev','execute']);assert.equal(result.answer,'done');assert.equal(result.planner.usage.input_tokens,10);assert.equal(result.taskVerification,null);ask.dispose();
+ const result=await ask('user question',{contextMode:'sap'});assert.deepEqual(events,['jev','execute']);assert.equal(result.answer,'done');assert.equal(result.planner.usage.input_tokens,10);assert.equal(result.taskVerification,null);ask.dispose();
+});
+test('SAP GUI debugging publishes a tool-free plan before direct tool execution',async t=>{
+ const router=require('../orchestrator-plan'),events=[];
+ const step={name:'smd_step',description:'Record a block',inputSchema:{type:'object',properties:{action:{enum:['F8_STEPS','F5']}}}};
+ const tools={...routingTools(),orchestratorTools:async()=>[step],execute:async(name,args)=>{
+   assert.equal(name,'smd_step');assert.equal(args.action,'F8_STEPS');events.push('tool');return 'saved replay';
+ }};
+ t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
+ t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
+ t.mock.method(router,'select',async()=>({tools:[step],executionMode:'direct',model:'jev-latest',
+   provider:'typesafe-api',permissions:{write:false,execute:true},usage:{}}));
+ t.mock.method(compatible,'ask',async options=>{
+   if(options.structuredResult){
+     events.push('plan');options.onProgress({answer:'{"goal":"raw"}'});assert.deepEqual(options.tools,[]);assert.match(options.instructions,/F8_STEPS/);
+     return {plan:jsonPlan('Record the first block'),model:'weak'};
+   }
+   events.push('execute');assert.match(options.prompt,/published_plan/);
+   await options.callTool('smd_step',{action:'F8_STEPS'});
+   return {plan:{answer:'Saved',navigation:null,build_command:''},model:'weak'};
+ });
+ const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),tools,null,{});
+ try {
+   let approve, shown;
+   const visible=new Promise(resolve=>{shown=resolve;});
+   const pending=ask('Capture a report trace',{contextMode:'sap',
+     confirmPlan:()=>new Promise(resolve=>{approve=resolve;}),
+     onProgress:update=>{
+       assert.ok(!String(update.answer||'').includes('raw'),'the raw plan JSON stays out of the chat');
+       if(update.plan?.includes('1. Record the first block')) {
+         assert.match(update.status,/Continue or Stop/);
+         assert.equal(update.planPending,true);events.push('shown');shown();
+       }
+     }});
+   await visible;
+   assert.deepEqual(events,['plan','shown']);
+   approve(true);
+   const result=await pending;
+   assert.equal(result.answer,'Saved');
+   assert.deepEqual(events,['plan','shown','execute','tool']);
+   events.length=0;
+   const stopped=await ask('Capture another trace',{contextMode:'sap',confirmPlan:async()=>false});
+   assert.equal(stopped.stopped,true);
+   assert.deepEqual(events,['plan']);
+ } finally {await ask.dispose();}
+});
+test('a rejected Claude debugger plan is returned to the model once with the defect named',async t=>{
+ const router=require('../orchestrator-plan'),cli=require('../assistant'),prompts=[];
+ const step={name:'smd_step',description:'Record a block',inputSchema:{type:'object',properties:{}}};
+ t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
+ t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
+ t.mock.method(router,'select',async()=>({tools:[step],executionMode:'direct',model:'jev-latest',
+   provider:'typesafe-api',permissions:{write:false,execute:true},usage:{}}));
+ let good=true;
+ t.mock.method(cli,'ask',async options=>{
+   assert.equal(options.proseAnswer,true);assert.doesNotMatch(options.instructions,/"operation"/);
+   prompts.push(options.prompt);
+   const plan=jsonPlan('Record the first block');delete plan.stages[0].operation;
+   if(prompts.length===1 || !good)delete plan.stages[0].completion_checks;
+   return {plan:{answer:'```json\n'+JSON.stringify(plan)+'\n```'},model:'claude-sonnet-5',usage:{output_tokens:5}};
+ });
+ const ask=chat.create(fakeVscode({provider:'claude-subscription',model:'claude-sonnet-5'}),{...routingTools(),orchestratorTools:async()=>[step]},{start:async()=>({url:'http://127.0.0.1/mcp'}),token:'x'},{});
+ try {
+   let shown='';
+   const result=await ask('Capture a report trace',{contextMode:'sap',confirmPlan:async()=>false,onProgress:update=>{if(update.plan)shown=update.plan;}});
+   assert.equal(result.stopped,true);assert.match(shown,/1\. Record the first block/);
+   assert.equal(prompts.length,2);assert.match(prompts[1],/rejected: .*stage 1 needs 1 to 4 completion_checks/);
+   prompts.length=0;good=false;
+   await assert.rejects(ask('Capture again',{contextMode:'sap',confirmPlan:async()=>false}),/completion_checks/);
+   assert.equal(prompts.length,2,'one retry, then the defect is reported');
+ } finally {await ask.dispose();}
+});
+test('a stage plan is read from a fenced JSON answer and surrounding prose is still rejected',()=>{
+ const router=require('../orchestrator-plan'),plan=jsonPlan('Record the first block'),json=JSON.stringify(plan,null,2);
+ assert.deepEqual(router.parsePlan('```json\n'+json+'\n```'),plan);
+ assert.deepEqual(router.parsePlan(json),plan);
+ assert.throws(()=>router.parsePlan('Here is the plan:\n'+json),/Invalid JSON stage plan/);
+ const bare=jsonPlan('Record the first block');delete bare.stages[0].operation;
+ assert.deepEqual(router.parsePlan(bare,{direct:true}),bare);
+ assert.throws(()=>router.parsePlan(bare),/stage 1 needs an operation/);
+ assert.ok(!('operation' in router.DIRECT_PLAN_SCHEMA.properties.stages.items.properties));
+ assert.ok('operation' in router.PLAN_SCHEMA.properties.stages.items.properties);
+ const schema=router.stageSchema({type:'object',required:['answer','navigation'],properties:{answer:{type:'string'},navigation:{type:'null'}}},1);
+ assert.equal(Object.keys(schema.properties).at(-1),'answer');assert.equal(schema.required.at(-1),'answer');
 });
 test('Jev failure blocks execution and Stop cancels initial selection after the JSON plan',async t=>{
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));

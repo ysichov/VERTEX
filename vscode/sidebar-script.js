@@ -577,7 +577,8 @@ function paintTaskScene(item,update){
       if(typeof update.subject==='string')item.dataset.taskSubject=update.subject;
       let scene=item.querySelector('.task-scene');
       if(scene&&item.dataset.taskKind==='edit'&&scene.parentElement!==item)item.appendChild(scene);
-      if(update.done){if(scene)scene.remove();}
+      if(update.kind==='quiet'){delete item.dataset.taskKind;delete item.dataset.taskSubject;}
+      if(update.done||update.kind==='quiet'){if(scene)scene.remove();}
       else if(taskVisuals[item.dataset.taskKind]){if(!scene){scene=document.createElement('span');scene.className='task-scene';scene.setAttribute('role','button');scene.setAttribute('tabindex','0');scene.setAttribute('aria-label','Open live Flow');scene.title='Open live Flow';scene.addEventListener('click',openCurrentFlow);scene.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openCurrentFlow();}});item.appendChild(scene);}const want=item.dataset.taskKind,said=item.dataset.taskSubject||'';
         if(scene.dataset.kind!==want||scene.dataset.said!==said||(want==='recognize'&&scene.dataset.imageIndex!==String(update.imageIndex||0))){scene.dataset.kind=want;scene.dataset.said=said;scene.dataset.imageIndex=String(update.imageIndex||0);
         scene.innerHTML=want==='start'&&window.vertexTaskVisual?window.vertexTaskVisual.html('start',true,said):taskVisuals[want];
@@ -680,6 +681,8 @@ window.addEventListener('message', event => {
       // The text first, the waiting scene right under it.
       let body = item.querySelector('.progress-body');
       if (!body) { body = document.createElement('div'); body.className = 'progress-body streaming-answer'; item.appendChild(body); }
+      if(typeof update.plan==='string') addChatPlan(item,update.plan,update.planPending
+        ? approved=>api.postMessage({action:'debugPlanDecision',id:update.id,approved}) : null);
       paintTaskScene(item,update);
       const requestTimer = item.querySelector('.request-timer');
       if (requestTimer) item.appendChild(requestTimer);
@@ -733,6 +736,9 @@ window.addEventListener('message', event => {
       }
       if (update.done && update.usage && limitsLine) limitsLine.remove();
       if (update.done) {
+        item.querySelector('.debug-plan-actions')?.remove();
+        const planSummary=item.querySelector('.debug-plan summary');
+        if(planSummary)planSummary.textContent='Plan';
         requestScreenshots.delete(update.id);
         item.classList.remove('working');
         item.stopRequestTimer?.();
@@ -917,6 +923,7 @@ window.addEventListener('message', event => {
     const item = document.createElement(mine ? 'p' : 'div');
     item.className = mine ? 'you' : 'vertex';
     if (mine) { const question=event.data.chat.replace(/^You:\s*/,"");if(event.data.questionTime)showUserMessage(item,'You: '+question,event.data.questionTime);else item.textContent=event.data.chat; } else { markdown(event.data.chat, item); }
+    if(!mine && typeof event.data.plan==='string')addChatPlan(item,event.data.plan,null);
     if(event.data.topic)setTopic(item,event.data.topic);
     // Each found object is a link: a click opens it, as a single match is opened.
     if (!mine) { links(item, event.data.choices || []);linkProjectFiles(item);linkSapNames(item);runLinks(item, event.data.runs || []); }
@@ -941,6 +948,23 @@ window.addEventListener('message', event => {
     box.scrollTop = box.scrollHeight;
   }
 });
+function addChatPlan(item,text,decide) {
+  if(item.querySelector('.debug-plan'))return;
+  const plan=document.createElement('details');plan.className='debug-plan';plan.open=true;
+  const title=document.createElement('summary');title.textContent=decide?'Plan · waiting for approval':'Plan';
+  const content=document.createElement('div');content.className='streaming-answer';content.textContent=text;
+  plan.append(title,content);
+  if(decide){
+    const actions=document.createElement('div');actions.className='debug-plan-actions';
+    for(const [label,approved] of [['Continue',true],['Stop',false]]){
+      const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;
+      button.addEventListener('click',()=>{actions.remove();title.textContent='Plan';decide(approved);});
+      actions.appendChild(button);
+    }
+    plan.appendChild(actions);
+  }
+  item.insertBefore(plan,item.firstChild);
+}
 // Log and Flow buttons under an answer whose conversation log is known (live or restored).
 function answerLogButtons(data) {
   if(!data||!data.logSessionId)return [];

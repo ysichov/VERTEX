@@ -4,6 +4,47 @@ const fs = require("fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
 
+/* MCP replays repeat the same stack frames at thousands of stops. Store those
+   frames once so checkpoints and privacy filtering handle a compact record. */
+function packMcpStacks(record) {
+  if (!Number.isInteger(record.meta?.mcpRevision) || record.stackFrames) return record;
+  const stackFrames = [], ids = new Map(), byObject = new WeakMap();
+  const timeline = record.timeline.map(step => {
+    if (!Array.isArray(step.stack)) return step;
+    const { stack, ...rest } = step;
+    const stackRefs = stack.map(frame => {
+      if (!frame || typeof frame !== "object") throw new Error("Invalid SAP debug stack frame.");
+      if (byObject.has(frame)) return byObject.get(frame);
+      const key = JSON.stringify(frame);
+      if (!ids.has(key)) {
+        ids.set(key, stackFrames.length);
+        stackFrames.push(frame);
+      }
+      const id = ids.get(key);
+      byObject.set(frame, id);
+      return id;
+    }).join(",");
+    return { ...rest, stackRefs };
+  });
+  return { ...record, timeline, stackFrames };
+}
+
+function unpackMcpStacks(record) {
+  if (!Array.isArray(record.stackFrames)) return record;
+  const { stackFrames, ...rest } = record;
+  return { ...rest, timeline: record.timeline.map(step => {
+    if (typeof step.stackRefs !== "string") return step;
+    const { stackRefs, ...fields } = step;
+    const stack = stackRefs ? stackRefs.split(",").map(ref => {
+      const index = Number(ref);
+      if (!Number.isInteger(index) || index < 0 || index >= stackFrames.length)
+        throw new Error("Invalid SAP debug stack reference.");
+      return stackFrames[index];
+    }) : [];
+    return { ...fields, stack };
+  }) };
+}
+
 function save(file, record) {
   if (!record || record.format !== 1 || !Array.isArray(record.timeline) || !record.timeline.length)
     throw new Error("There are no recorded SAP debug steps to save.");
@@ -20,19 +61,19 @@ function checkpoint(folder, record) {
   fs.mkdirSync(folder, { recursive: true });
   const file = path.join(folder, record.session_id + ".vertex-debug.json");
   const temporary = file + ".tmp";
-  fs.writeFileSync(temporary, JSON.stringify(require("./context-protection").protect(record)) + "\n", "utf8");
+  fs.writeFileSync(temporary, JSON.stringify(require("./context-protection").protect(packMcpStacks(record))) + "\n", "utf8");
   fs.renameSync(temporary, file);
   return file;
 }
 
-function load(file) {
+function readProtected(file) {
   let record;
   try { record = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch (error) { throw new Error("Cannot read SAP debug recording: " + error.message); }
   if (!record || record.format !== 1 || !record.meta || !Array.isArray(record.timeline) || !record.timeline.length
     || !record.sources || typeof record.sources !== "object")
     throw new Error("This is not a VERTEX SAP debug recording.");
-  record = require("./context-protection").protect(record);
+  record = require("./context-protection").protect(packMcpStacks(record));
   if (!record.session_id) {
     record.session_id = randomUUID();
     const temporary = file + ".tmp";
@@ -42,13 +83,17 @@ function load(file) {
   return record;
 }
 
+function load(file) {
+  return unpackMcpStacks(readProtected(file));
+}
+
 function list(folder) {
   if (!fs.existsSync(folder)) return [];
   return fs.readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith(".vertex-debug.json"))
     .map(entry => {
       const file = path.join(folder, entry.name);
       try {
-        const record = load(file);
+        const record = readProtected(file);
         return { file, session_id: record.session_id, name: String(record.meta.name || "Unknown"), type: String(record.meta.type || ""),
           created: String(record.meta.created || fs.statSync(file).mtime.toISOString()), steps: record.timeline.length };
       } catch (_) { return null; }
@@ -67,7 +112,7 @@ function rename(folder, file, name) {
   record.meta.name = String(name || "").trim();
   if (!record.meta.name) throw new Error("Enter a name for this recording.");
   const temporary = target + ".tmp";
-  fs.writeFileSync(temporary, JSON.stringify(record, null, 2) + "\n", { encoding: "utf8", flag: "w" });
+  fs.writeFileSync(temporary, JSON.stringify(packMcpStacks(record), null, 2) + "\n", { encoding: "utf8", flag: "w" });
   fs.renameSync(temporary, target);
 }
 
@@ -139,9 +184,32 @@ async function importMcpRun(folder, file, readSource) {
   return { session_id: run.run_id, steps: timeline.length, ...(unread.length ? { sources_not_read: unread } : {}) };
 }
 
+function flowTimeline(block, prior, toFrame, firstStep) {
+  let stack = (block.initial_stack || block.state.FLOW_BASE).map(toFrame);
+  const timeline = [];
+  const append = () => {
+    const head = stack[0];
+    timeline.push({ upto: 0, cur: head ? { owner: head.include || head.program, name: head.unit } : {},
+      at: { url: head?.url, line: head?.line, ord: firstStep + timeline.length, name: head?.unit },
+      stack, stepsOnly: true, stackFlow: true });
+  };
+  if (!prior || stack.length !== prior.stack?.length || stack.some((frame, i) => {
+    const previous = prior.stack[i];
+    return frame.level !== previous.level || frame.program !== previous.program
+      || frame.include !== previous.include || frame.unit !== previous.unit;
+  })) append();
+  for (const { REMOVED, PUSHED } of block.state.FLOW_CHANGES || []) {
+    if (!Number.isInteger(REMOVED) || REMOVED < 0 || REMOVED > stack.length || !Array.isArray(PUSHED))
+      throw new Error("Invalid Smart Debugger stack change.");
+    stack = PUSHED.map(toFrame).concat(stack.slice(REMOVED));
+    append();
+  }
+  return timeline;
+}
+
 function importMcpBlock(folder, block, created = new Date().toISOString(), { useAdt = false } = {}) {
   const { state } = block;
-  if (state?.PROTOCOL !== "smd-mcp/1" || !state.MCP_TRACE?.length)
+  if (state?.PROTOCOL !== "smd-mcp/1" || (block.stack_flow ? !(block.initial_stack || state.FLOW_BASE)?.length : !state.MCP_TRACE?.length))
     throw new Error("No Smart Debugger trace to replay.");
   const sessionId = block.recording_id || randomUUID();
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId))
@@ -150,7 +218,8 @@ function importMcpBlock(folder, block, created = new Date().toISOString(), { use
   const previous = fs.existsSync(file) ? load(file) : null;
   if (previous && Number.isInteger(state.REVISION) && state.REVISION <= previous.meta.mcpRevision) return file;
   const firstStep = previous?.timeline.length || 0;
-  const first = state.MCP_TRACE[0], last = state.STACK?.[0] || state.MCP_TRACE.at(-1);
+  const first = state.MCP_TRACE?.[0] || (block.initial_stack || state.FLOW_BASE)[0];
+  const last = state.STACK?.[0] || state.MCP_TRACE?.at(-1);
   const toFrame = frame => ({
     url: "vertex-source:/mcp/" + encodeURIComponent(frame.INCLUDE || frame.PROGRAM),
     line: frame.LINE, label: frame.EVENTNAME, unit: frame.EVENTNAME,
@@ -169,7 +238,8 @@ function importMcpBlock(folder, block, created = new Date().toISOString(), { use
   const values = new Map(), frames = block.initial_stack?.length
     ? block.initial_stack.slice().reverse().map(toFrame)
     : previous?.timeline.at(-1)?.stack?.slice().reverse() || [];
-  const timeline = state.MCP_TRACE.map((stop, index) => {
+  const timeline = block.stack_flow ? flowTimeline(block, previous?.timeline.at(-1), toFrame, firstStep)
+    : state.MCP_TRACE.map((stop, index) => {
     const position = toFrame(stop);
     while (frames.length && frames.at(-1).level >= position.level) frames.pop();
     frames.push(position);
@@ -216,7 +286,7 @@ function importMcpBlock(folder, block, created = new Date().toISOString(), { use
       sources["vertex-source:/mcp/" + encodeURIComponent(item.INCLUDE)] = item.LINES.join("\n");
   }
   const record = { format: 1, session_id: sessionId, meta: { name: block.program || first.PROGRAM,
-    type: "PROG", created, recording: "Smart Debugger F8", ...previous?.meta, mcpRevision: state.REVISION,
+    type: "PROG", created, recording: block.stack_flow ? "Smart Debugger Flow" : "Smart Debugger F8", ...previous?.meta, mcpRevision: state.REVISION,
     historyTruncated: previous?.meta.historyTruncated || state.HISTORY_TRUNCATED,
     sourceRecording: previous?.meta.sourceRecording || block.recording },
     timeline: (previous?.timeline || []).concat(timeline), sources, flow: { nodes: {}, edges: {}, order: [] } };
@@ -226,7 +296,8 @@ function importMcpBlock(folder, block, created = new Date().toISOString(), { use
 async function hydrateMcpSources(folder, file, block, readSource) {
   const previous = load(file);
   const attempted = previous.meta.adtSources || {};
-  const positions = [...(block.initial_stack || []), ...block.state.MCP_TRACE];
+  const positions = [...(block.initial_stack || block.state.FLOW_BASE || []), ...(block.state.MCP_TRACE || []),
+    ...(block.state.FLOW_CHANGES || []).flatMap(change => change.PUSHED)];
   const includes = new Map(positions.filter(frame => frame.INCLUDE && !frame.INCLUDE.startsWith("<"))
     .map(frame => ["vertex-source:/mcp/" + encodeURIComponent(frame.INCLUDE), frame]));
   const cache = new Map(), sources = {}, status = {};

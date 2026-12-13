@@ -127,7 +127,8 @@ function startClient(entry, env, timeoutMs, cleanup, cwd) {
       return opened(init, await listTools(request));
     },
     call: (name, args) => request("tools/call", { name, arguments: args || {} },
-      entry.name === "MCP GUI" && name === "sap_run_report" && !args?.screen_only ? 3600000 : timeoutMs),
+      entry.name === "MCP GUI" && name === "sap_run_report" && !args?.screen_only ? 3600000
+        : entry.name === "MCP GUI" && name === "flow" ? Math.max(timeoutMs, 600000) : timeoutMs),
     alive: () => !exited,
     stop() { exited = exited || { code: "stopped" }; failAll(new Error("MCP server " + entry.name + " was stopped.")); try { child.kill(); } catch (_) { } if (cleanup) cleanup(); }
   };
@@ -385,6 +386,17 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     });
     return packagesOf(entry).some(spec => !have(spec));
   }
+
+  function startsFromExe(name) {
+    const entry = servers().find(server => server.name === name);
+    if (!entry?.command || entry.url) return false;
+    const command = fill(entry.command, {
+      sapGuiMcpPath: config().get("sapGuiMcpPath", "sap-gui-mcp.exe"),
+      vspPath: config().get("vspPath", "vsp")
+    });
+    return /\.exe$/i.test(command.trim().replace(/^"|"$/g, ""));
+  }
+  const startInfo = name => ({ name, installing: needsInstall(name), animate: !startsFromExe(name) });
   const stored = () => { const value = catalog && catalog.get(); return value && typeof value === "object" ? value : {}; };
   async function remember(name, opened) {
     if (!catalog) return;
@@ -482,11 +494,6 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     if (run) { run.client.stop(); runs.delete(name); dropEnabled(name); }
     const promise = (async () => {
       const started = { key, name, note: entry.note || "", ...(await start()) };
-      if (guiMode(name)) {
-        const allowed = new Set(["sap_run_report", "smd_history", "smd_source", "sap_sessions", "sap_screen", "sap_grid", "sap_open_row", "sap_fill", "sap_press", "sap_transaction",
-          "smd_discover", "smd_start", "smd_state", "smd_step"]);
-        started.tools = started.tools.filter(tool => allowed.has(tool.name));
-      }
       await remember(name, started);
       // The switched-on tools, read at each use: a tool switched off while the server runs is gone at once.
       const allTools = started.tools;
@@ -510,7 +517,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     const name = selected();
     if (name === VERTEX || name === ORCHESTRATOR) return null;
     const starting = !isRunning(name);
-    if (starting) options.onStarting?.({ name, installing: needsInstall(name) });
+    if (starting) options.onStarting?.(startInfo(name));
     const run = await ensure(name);
     if (starting) options.onReady?.({ name, tools: run.tools.length });
     return run;
@@ -643,7 +650,8 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
         try { debuggerSessions.set(run, new Map(JSON.parse(text).debuggers.map(session => [session.id, session]))); }
         catch (_) { /* The original response is still returned. */ }
       }
-      const recordingStep = name === "smd_step" && ["F8", "F8_STEPS"].includes(args.action);
+      const stackFlow = name === "flow";
+      const recordingStep = stackFlow || name === "smd_step" && ["F5", "F6", "F7", "F8", "F8_STEPS", "FAST", "RUN_TO"].includes(args.action);
       if (guiMode(run.name) && (name === "smd_start" || recordingStep)) {
         let block;
         try { block = JSON.parse(text); } catch (_) { /* Keep the original response. */ }
@@ -669,13 +677,33 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
           if (state.STATUS === "ended") sessions.delete(key);
         }
         if (recordingStep && state?.PROTOCOL === "smd-mcp/1") {
+          if (stackFlow) {
+            block.stack_flow = true;
+            const summary = {
+              status: state.STATUS, reason: state.REASON, revision: state.REVISION,
+              stepsScanned: state.FLOW_STEPS, stackChanges: state.FLOW_CHANGES?.length || 0,
+              location: state.STACK?.[0], recording: block.recording, recordingId: block.recording_id
+            };
+            if (importDebugBlock && state.STATUS !== "error") {
+              try { summary.replay = await importDebugBlock(block); }
+              catch (error) { summary.replayError = error.message; }
+            }
+            return "Flow block summary: " + JSON.stringify(summary);
+          }
           const identity = debuggerSessions.get(run)?.get(block.session);
           block.system ||= identity?.system;
           block.client ||= identity?.client;
           block.steps_only = args.action === "F8_STEPS";
+          if (!state.MCP_TRACE?.length && state.STATUS === "stopped" && state.STACK?.[0]
+            && state.REVISION > args.revision
+            && (args.action === "FAST" && state.REASON === "continue" || args.action === "RUN_TO" && state.REASON === "run_to"
+              || ["F5","F6","F7"].includes(args.action) && ["step","breakpoint"].includes(state.REASON))) {
+            // A movement without a trace can only contribute its observed landing position.
+            block = { ...block, state: { ...state, MCP_TRACE: [state.STACK[0]] } };
+          }
           const summary = {
             status: state.STATUS, reason: state.REASON, revision: state.REVISION,
-            positions: state.MCP_TRACE?.length, location: state.STACK?.[0],
+            positions: block.state.MCP_TRACE?.length, location: state.STACK?.[0],
             variables: state.VARIABLES?.slice(0, 40).map(({ NAME, VALUE }) =>
               ({ name: NAME, value: typeof VALUE === "string" ? VALUE.slice(0, 256) : VALUE })),
             recording: block.recording, recordingId: block.recording_id, historyTruncated: state.HISTORY_TRUNCATED
@@ -684,12 +712,15 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
             summary.maxStackDepth = (state.MCP_TRACE || []).reduce((depth, frame) => Math.max(depth, frame.STACKLEVEL || 0), 0);
             delete summary.variables;
           }
-          if (importDebugBlock && block.recording && state.MCP_TRACE?.length) {
+          if (importDebugBlock && block.state.MCP_TRACE?.length) {
             try { summary.replay = await importDebugBlock(block); }
             catch (error) { summary.replayError = error.message; }
           }
           if (args.action === "F8_STEPS") return "Rec steps block summary: " + JSON.stringify(summary);
-          return "F8 stop summary (variable previews): " + JSON.stringify(summary) + "\nFull F8 response:\n" + text;
+          if (args.action === "F8") return "F8 stop summary (variable previews): " + JSON.stringify(summary) + "\nFull F8 response:\n" + text;
+          return JSON.stringify({ ...JSON.parse(text), recording_id: block.recording_id,
+            ...(summary.replay ? { replay: summary.replay } : {}),
+            ...(summary.replayError ? { replayError: summary.replayError } : {}) });
         }
       }
       const answer = llmQueryResult(text, rowLimit());
@@ -712,6 +743,8 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     }))});
     defineOrchestratorTools();
     function defineOrchestratorTools() {
+      Object.defineProperty(wrapped, "orchestratorDebuggerTools", { value: () =>
+        [...orchestratorRuns].filter(([, run]) => guiMode(run.name)).map(([name]) => name) });
       Object.defineProperty(wrapped, "orchestratorTools", {value:async (options = {}) => {
         orchestratorRuns.clear();
         const selectedServers = new Set(options.selectedServers || []);
@@ -720,15 +753,15 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
         for (const server of configuredScopes().filter(scope => selectedServers.has(scope.choice))) {
           if (options.signal?.aborted) throw options.signal.reason;
           const cold = !isRunning(server.name);
-          if (cold) options.onStarting?.({ name: server.name, installing: needsInstall(server.name) });
+          if (cold) options.onStarting?.(startInfo(server.name));
           let run;
           try { run = await ensure(server.name); }
           catch (error) { options.onUnavailable?.({ name: server.name, error: error.message }); continue; }
           if (cold) options.onReady?.({ name: server.name, tools: run.tools.length });
           for (const tool of run.tools) {
             const debug = guiMode(run.name);
-            if (debug && !/^(smd_|sap_run_report$|sap_sessions$)/.test(tool.name)) continue;
-            if (generalGui(run.name) && (!/^sap_/.test(tool.name) || tool.name === "sap_run_report")) continue;
+            if (generalGui(run.name) && (!/^sap_/.test(tool.name) || tool.name === "sap_run_report"
+              || guiMode(orchestratorRuns.get(tool.name)?.name))) continue;
             if (names.has(tool.name)) throw new Error("Conflicting orchestrator tool name: " + tool.name);
             names.add(tool.name);
             orchestratorRuns.set(tool.name, run);
@@ -787,7 +820,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     define("external", name => { if(selected() === ORCHESTRATOR) return !!orchestratorRoute(name)?.tools.some(t=>t.name===name); const ext = current(); return !!ext?.tools.some(t => t.name === name) || (!guiMode(selected()) && !!fromToolset(name)); });
     define("mcpNote", () => { if (guiMode(selected())) return ""; const ext = current(); return (ext ? "SAP tools come from the MCP server " + ext.name
       + "; the VERTEX tool names mentioned elsewhere (read_sap_object, read_sap_method, ...) are not available - use " + ext.name + "'s tools instead.\n" : "")
-      + (selected() === ORCHESTRATOR ? "Use MCP GUI for debugger discovery, recording and history, and vertex_sap_gui for ordinary SAP GUI interaction. Verify the system, client and session before acting. When an Enter with /h opens a separate ABAP Debugger window, use smd_discover while the Enter call is pending, then use the returned debugger session for smd_start and smd_step. Do not repeat Enter while it is pending. For the first analytical pass use F8_STEPS when supported: record only execution positions and stack depth. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
+      + (selected() === ORCHESTRATOR ? "Use MCP GUI for debugger discovery, recording and history, and vertex_sap_gui for ordinary SAP GUI interaction. Verify the system, client and session before acting. After activating /h, send the Enter that opens ABAP Debugger with sap_send_vkey, key 0 and wait_for_completion=false when supported. Use smd_discover while the Enter call is pending, then use the returned debugger session for smd_start and smd_step. Do not repeat Enter while it is pending. Use flow for a call graph or a stack-change recording. It returns up to 10,000 scanned steps per block, with only call stack changes saved. Use F8_STEPS for a line-by-line trace without values. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
         : offered().length ? "More SAP tools can be added with enable_toolset when the task needs them: " + offered().map(t => t.name + " - " + (t.description || t.tools.join(", ")) + (t.note ? " " + t.note : "")).join("; ") + ".\n" : ""); });
     define("execute", async (name, args) => {
       if (selected() === ORCHESTRATOR) {
@@ -900,7 +933,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     await config().update(setting, value, vscode.ConfigurationTarget.Global);
   }
 
-  return { VERTEX, ORCHESTRATOR, choices, needsInstall, checkUpdates, update, refresh, overview, servers, selected, prepare, runTool, readVersion, wrap, stop, toolsets, settingsQuery, saveSwitches, writeOptions, setWriteOption, accessRemembered, isRunning,
+  return { VERTEX, ORCHESTRATOR, choices, needsInstall, startInfo, checkUpdates, update, refresh, overview, servers, selected, prepare, runTool, readVersion, wrap, stop, toolsets, settingsQuery, saveSwitches, writeOptions, setWriteOption, accessRemembered, isRunning,
     select: name => config().update("mcpServer", name, vscode.ConfigurationTarget.Global) };
 }
 

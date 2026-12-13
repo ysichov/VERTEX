@@ -228,6 +228,8 @@ as VS Code. It does not open a debugger of its own: it drives the ADT debug sess
 has, through SAP's `IAbapThread` / `IAbapStackFrame` / `IAbapVariable` and Eclipse debug events, so
 there is still one listener per user.
 
+Open a recording and select **3D** beside **Flow**. Use **Stack depth** to hide calls deeper than the selected recorded level.
+
 For a fast recorded run, turn off **Window → Preferences → Run/Debug → Activate the debug view when a
 breakpoint is hit**. With it on, Eclipse brings its Debug view back at every stop - every step of a
 run is one - and redraws it each time, whatever VERTEX hides.

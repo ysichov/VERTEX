@@ -110,6 +110,9 @@ body[data-provider="vercel-api"] .model-picker, body[data-provider="opencode-api
 #model-details-dialog .model-detail { margin: 8px 0; white-space: normal; overflow-wrap: anywhere; }
 #model-details-dialog form { margin-top: 12px; }
 #messages .streaming-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+#messages .debug-plan { margin: 0 0 .65em; }
+#messages .debug-plan summary { cursor: pointer; }
+#messages .debug-plan-actions { display: flex; gap: .4em; margin-top: .4em; }
 #messages .vertex p, #messages .vertex ul, #messages .vertex ol { margin: .4em 0; color: inherit; }
 #messages .vertex ul, #messages .vertex ol { padding-left: 1.4em; }
 #messages .vertex code { font-family: var(--vscode-editor-font-family); background: var(--vscode-textCodeBlock-background); padding: 0 3px; border-radius: 3px; }

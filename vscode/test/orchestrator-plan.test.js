@@ -294,3 +294,18 @@ test('Task-wide selection honours explicit exclusion even at low confidence; may
  const tools=[{name:'read_1'},{name:'read_2'},{name:'read_3'}],answers={tool_0:{type:'choice',choice:'include'},tool_1:{type:'choice',choice:'exclude',confidence:0.55},tool_2:{type:'choice',choice:'maybe'}};
  assert.deepEqual(router.apply(tools,answers,{keepUncertain:false}).map(t=>t.name),['read_1','read_3']);
 });
+
+test("GUI navigation includes screen inspection even when Jev excludes it", async t => {
+ const tools = ["sap_open_transaction", "sap_set_text", "sap_get_screen", "flow"].map(name => ({name}));
+ t.mock.method(require("../ai-accounting"), "begin", () => ({callbacks:{},decision(){},selection(){},finish(){},fail(){}}));
+ t.mock.method(require("../jev"), "evaluate", async () => ({model:"jev-latest",usage:{},answers:{
+  execution_mode:{type:"choice",choice:"direct"},
+  tool_0:{type:"choice",choice:"include"},tool_1:{type:"choice",choice:"include"},
+  tool_2:{type:"choice",choice:"exclude"},tool_3:{type:"choice",choice:"include"}
+ }}));
+ const options = {decideMode:true,connection:{provider:"typesafe-api",model:"jev-latest",key:"test"}};
+ const result = await router.select({}, "Prepare a screen and record", {}, tools, options);
+ assert.deepEqual(result.tools.map(tool => tool.name), ["sap_open_transaction","sap_set_text","flow","sap_get_screen"]);
+ const readOnly = await router.select({}, "Inspect", {}, tools, {...options,permissions:{execute:false,write:false}});
+ assert.deepEqual(readOnly.tools, []);
+});

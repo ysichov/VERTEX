@@ -16,11 +16,19 @@ a variable to watch it and again to stop, or choose **+ add**, enter its name an
 **Search** lists the recorded stops where a watched variable changed and its condition holds; click one to go to that stop.
 In SAP, **F8** stops at a watched variable in any routine the program enters, whatever the record is set to; with **No record** the value analysis finds the places that change it, the program runs from one to the next, and only the watched variables are read there; a change the analysis cannot see - through a field symbol, a dynamic call or SAP's own code - is passed, and with no place found the run does not start; a transpiler run stops at them from its start. **Clear** removes all of them.
 
-For the first analytical pass through a report in SAP GUI, use **Rec steps** in the Smart Debugger MCP panel, or `smd_step` with `action: "F8_STEPS"` through the orchestrator. Each block can run up to 5,000 debugger iterations and records positions in custom ABAP and their stack depth without collecting variable or internal table values. SAP & Transpiler Logs keeps the blocks of a debugger session in one replay with continuous step numbers. VERTEX reads replay source through ADT in the debugger's system and client. For systems without ADT, the SAP debugger sends the source with the recording. Use ordinary F8 when you need variable values.
+For the first analytical pass through a report in SAP GUI, use **Rec steps** in the Smart Debugger MCP panel, or `smd_step` with `action: "F8_STEPS"` through the orchestrator. Each block can run up to 5,000 debugger iterations and records positions in custom and SAP standard code without collecting variable or internal table values. SAP & Transpiler Logs keeps the blocks of a debugger session in one replay with continuous step numbers. VERTEX reads replay source through ADT in the debugger's system and client. For systems without ADT, the SAP debugger sends the source with the recording. Use ordinary F8 when you need variable values.
+
+In **3D**, SAP standard calls have a separate color. Turn off **SAP standard** to see only custom calls. The toggle changes the diagram without removing positions from the replay.
 
 For an action that leaves the report open, pass the last executable line before control returns to the GUI as the trace target (`program`, `include`, and `line`). Repeat the target with each block. The `trace_target` stop saves the trace before executing that line. Resume separately and inspect the result in the original SAP GUI session.
 
 If the boundary is a return from the report into SAP standard code, use `stop_on_z_exit: true` with `F8_STEPS`. The debugger checks the whole stack after each step or return. A call into SAP standard code can continue while an application frame is still on the stack. The first stop with no application frame returns `left_z_code` and saves the final block.
+
+VERTEX automatically appends each observed debugger movement to the same session replay when the tool returns, from a single F5/F6/F7 step to a block stopped by a limit. SAP & Transpiler Logs refreshes after the replay is updated. A native continue or run-to can add its observed landing position only.
+
+For an Enter-driven SAP GUI report, turn on debugging with `/h` first. Then submit the Enter that triggers the debugger with `sap_send_vkey`, `key: 0`, and `wait_for_completion: false`. Use the debugger MCP to find the new debugger window. The application window can stay busy until the debugger resumes.
+
+In a paused SAP GUI debugger, `smd_step` with `action: "SET_BREAKPOINT"` sets a source breakpoint and keeps the program paused. Supply the exact `program`, `include`, and executable `line`. With `RUN_TO`, the debugger resumes execution toward the requested line.
 Without a condition, the same control stops SAP or a live transpiler run on any change;
 a recorded transpiler run can also continue to its next recorded change. The optional
 **When** field accepts a comparison of the new value such as `>= 10` or `= 'DONE'`.

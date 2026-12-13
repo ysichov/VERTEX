@@ -127,19 +127,26 @@ function build(sf,mode){
   return {nodes:[],edges:[],formula:{nodes:[],edges:[]},bseFlow:{nodes:nodes,edges:edges,palette:palette,diagramEdges:diagramEdges,grouped:mode==="steps"||mode==="logic"},originTitle:"",maxStack:deepest,maxLevel:0,bseFlowHtml:"",sequence:sequence,ids:idOf,said:said};
 }
 // A recorded stack is leaf-first. Reuse one block per routine across callers.
-function callSpace(timeline, poolName) {
+function stackLevel(frame, index, stack) {
+  return frame.level > 0 ? Number(frame.level) : stack.length - index;
+}
+
+function callSpace(timeline, poolName, isStandard = () => false, showStandard = true, maxDepth = Infinity) {
   const byName = new Map(), links = new Map(), levels = [], paths = [];
   let previous = [];
   timeline.forEach((step, index) => {
     const path = [], edges = [];
     let same = true;
-    (step.stack || []).slice().reverse().forEach((frame, depth) => {
+    const frames = (step.stack || []).filter((frame, index, stack) => stackLevel(frame, index, stack) <= maxDepth)
+      .map(frame => ({ frame, standard: isStandard(frame) }))
+      .filter(entry => showStandard || !entry.standard).reverse();
+    frames.forEach(({frame, standard}, depth) => {
       const owner = poolName(frame.program) || frame.include || "?";
       const unit = String(frame.unit || owner).replace(/^(METHOD|FORM|FUNCTION|EVENT|MODULE)\s+/i, "");
       const key = JSON.stringify([owner, unit]);
       if (!byName.has(key)) {
         const row = levels[depth] || (levels[depth] = []);
-        const node = {owner, unit, visits: [], depth};
+        const node = {owner, unit, visits: [], depth, standard};
         row.push(node);
         byName.set(key, node);
       }
@@ -173,9 +180,9 @@ function callSpace(timeline, poolName) {
   return {nodes:Array.from(byName.values()), edges:Array.from(links.values()).flatMap(m => Array.from(m.values())), paths};
 }
 
-function space(canvas, status, poolName, replay) {
+function space(canvas, status, poolName, replay, isStandard, depthInput, depthOutput) {
   const ctx = canvas.getContext("2d");
-  let model, source, at, yaw, pitch, zoom, dx, dy, drag, hits = [];
+  let model, source, showStandard, maxDepth, at, yaw, pitch, zoom, dx, dy, drag, hits = [];
   function fit() {
     yaw = -.13; pitch = .52; zoom = 1; dx = dy = 0;
     paint();
@@ -192,6 +199,8 @@ function space(canvas, status, poolName, replay) {
     if (!model.nodes.length) return;
     const css = getComputedStyle(canvas);
     const accent = css.getPropertyValue("--vscode-focusBorder").trim() || "Highlight";
+    const standardInk = css.getPropertyValue("--vscode-charts-orange").trim()
+      || css.getPropertyValue("--vscode-descriptionForeground").trim() || "GrayText";
     const fg = css.color, bg = css.getPropertyValue("--vscode-editor-background").trim() || "Canvas";
     function project(x,y,z) {
       const u = x*Math.cos(yaw)-y*Math.sin(yaw), v = y*Math.cos(yaw)+x*Math.sin(yaw);
@@ -214,14 +223,14 @@ function space(canvas, status, poolName, replay) {
     for (const edge of model.edges) {
       const a=edge.from.p,b=edge.to.p, live=current.edges.includes(edge);
       ctx.globalAlpha=live?1:edge.first<=at?.5:.15;
-      const ink=live?accent:fg;
+      const ink=edge.to.standard?standardInk:live?accent:fg;
       line([a,b],ink,live?4:1.5);
       ctx.save();ctx.translate((a[0]+b[0])/2,(a[1]+b[1])/2);
       ctx.rotate(Math.atan2(b[1]-a[1],b[0]-a[0]));
       line([[7,0],[-6,-5],[-6,5]],ink,1,ink);ctx.restore();
     }
     for (const n of model.nodes.slice().sort((a,b)=>a.p[2]-b.p[2])) {
-      const active=current.path.includes(n), ink=active?accent:fg;
+      const active=current.path.includes(n), ink=n.standard?standardInk:active?accent:fg;
       const visits=n.visits.filter(i=>i<=at).length;
       const top=-Math.min(36,8+visits*5);
       const face=z=>[[-81,-26],[81,-26],[81,26],[-81,26]].map(([x,y])=>project(n.x+x,n.y+y,n.z+z));
@@ -236,7 +245,7 @@ function space(canvas, status, poolName, replay) {
       line(lid,ink,n===leaf?4:1.5,bg);
       if(active){ctx.globalAlpha=n===leaf?.34:.12;line(lid,ink,1,ink);ctx.globalAlpha=1;}
       const [x,y]=project(n.x,n.y,n.z+top);
-      ctx.fillStyle=fg;ctx.textAlign="center";ctx.font="bold 13px monospace";
+      ctx.fillStyle=n.standard?standardInk:fg;ctx.textAlign="center";ctx.font="bold 13px monospace";
       ctx.fillText(n.owner,x,y-3,150);ctx.font="12px monospace";
       ctx.fillText(n.unit+" ×"+visits,x,y+13,150);
       hits.push({n,x:w/2+dx+x*scale,y:h/2+dy+y*scale,scale});
@@ -270,12 +279,39 @@ function space(canvas, status, poolName, replay) {
   canvas.onwheel=e=>{e.preventDefault();zoom=Math.min(20,Math.max(.4,zoom*Math.exp(-e.deltaY*.001)));paint();};
   new ResizeObserver(paint).observe(canvas);
   fit();
-  return {fit,update(timeline,index){
-    if(source!==timeline||model.paths.length!==timeline.length){
-      model=callSpace(timeline,poolName);source=timeline;
+  function update(timeline, index, includeStandard = true) {
+    const recordingChanged = source !== timeline || model.paths.length !== timeline.length;
+    if (recordingChanged && depthInput) {
+      const showAll = depthInput.value === depthInput.max;
+      let deepest = 0;
+      for (const step of timeline) {
+        (step.stack || []).forEach((frame, i, stack) => {
+          deepest = Math.max(deepest, stackLevel(frame, i, stack));
+        });
+      }
+      depthInput.max = Math.max(1, deepest);
+      depthInput.disabled = deepest <= 1;
+      if (showAll) depthInput.value = depthInput.max;
     }
-    at=index==null?timeline.length-1:index;paint();
-  }};
+    const limit = depthInput && depthInput.value !== depthInput.max ? Number(depthInput.value) : Infinity;
+    if (depthOutput) depthOutput.value = Number.isFinite(limit) ? String(limit) : "all";
+    if (recordingChanged || showStandard !== includeStandard || maxDepth !== limit) {
+      model = callSpace(timeline, poolName, isStandard, includeStandard, limit);
+      source = timeline;
+      showStandard = includeStandard;
+      maxDepth = limit;
+    }
+    at = index == null ? timeline.length - 1 : index;
+    paint();
+  }
+  if (depthInput) {
+    let pending;
+    depthInput.oninput = () => {
+      cancelAnimationFrame(pending);
+      pending = requestAnimationFrame(() => update(source, at, showStandard));
+    };
+  }
+  return {fit, update};
 }
 
 var api={space:space,callSpace:callSpace,build:build,palette:palette,routineColor:routineColor};

@@ -1,5 +1,7 @@
 # Project rules
 
+- Never implement task behavior by matching phrases, keywords, or regular expressions in the user's message, or by hard-coding an automatic tool call for a particular wording. Express intent, tool choice, sequencing, and stopping conditions in prompts and tool descriptions. Let the planner interpret the task and the executor call the selected tools. Host code may enforce generic tool capabilities and lifecycle rules, such as publishing the plan before any SAP GUI debugger actions.
+
 - Use an existing abapGit XML file of the same object type in `src/` as the template for new metadata. For classes, use `src/zcl_vx_adt_res_store.clas.xml` as a reference. Compare the files byte-for-byte outside the object-specific fields and preserve the UTF-8 BOM (`EF BB BF`), line endings, and final newline. A missing BOM can appear as a first-line-only diff in abapGit.
 
 - Before creating anything new (a control, an icon or image, a style, an animation, a helper, a module), search the project for an existing solution that already does the job - in both hosts, `vscode/`, `org.vertex.abap.ui/` and its `resources/` - and reuse it. Create something new only when nothing suitable exists, and say what you searched.

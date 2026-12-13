@@ -237,7 +237,15 @@ function parseSession(text, file, listOnly = false) {
       }
       continue;
     }
-    if(record.type==="vertex_orchestration"){if(current)current.details.push({type:record.report?.kind==="plan"?"Orchestrator JSON plan":record.report?.kind==="execution_mode"?"Orchestrator mode":record.report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(record.report)});continue;}
+    if(record.type==="vertex_orchestration"){
+      if(current){
+        const report=record.report;
+        current.details.push({type:report?.kind==="plan"?"Orchestrator JSON plan":report?.kind==="execution_mode"?"Orchestrator mode":report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(report)});
+        if(report?.kind==="plan" && report.published!==false && typeof report.plan?.goal==="string" && Array.isArray(report.plan.stages))
+          current.publishedPlan=[report.plan.goal,"",...report.plan.stages.filter(stage=>typeof stage?.task==="string").map((stage,index)=>(index+1)+". "+stage.task)].join("\n");
+      }
+      continue;
+    }
     if(record.type==="vertex_tool_selection"){if(current)current.details.push({type:"Orchestrator tool selection",text:prettyJson(record.report)});continue;}
     if(record.type==="vertex_task_recovery" || record.type==="vertex_task_verification" && record.report?.recovery){if(current)current.details.push({type:"Recovery: "+(record.report?.recovery||"state"),text:[record.report?.attempt?"Attempt "+record.report.attempt:"",record.report?.status?"Last verdict: "+record.report.status:"",record.report?.error||""].filter(Boolean).join("\n"),failed:record.report?.recovery==="error"});continue;}
     if(record.type==="vertex_task_verification"){if(current)current.details.push({type:record.report?.scope==="changes"?"Change verification with Jev":"Task verification with Jev",verification:record.report,text:prettyJson(record.report),failed:record.report?.status==="failed"});continue;}
@@ -671,6 +679,7 @@ function conversationTurns(report, sessionId, point) {
       } catch (_) { missing.push(shot); }
     }
     return { ...(prompt.topic?{topic:prompt.topic}:{}), question: prompt.modelQuestion || prompt.text, ...(prompt.modelQuestion ? { displayQuestion: prompt.text } : {}), answer: notLogged(answer) ? "" : answer, provider: prompt.provider, model: prompt.model, time: prompt.time, logId: prompt.logId, conversation:session.conversation, key: prompt.key,
+      ...(prompt.publishedPlan ? { plan:prompt.publishedPlan } : {}),
       ...(index === sourceIndex ? { restoredSourceCalls: savedSourceCalls(prompt) } : {}), ...(incomplete ? { failed: true } : {}), ...(images.length ? { images } : {}), ...(missing.length ? { missingScreenshots: missing.length } : {}) };
   });
   if (turns.every(turn => !turn.answer && !turn.failed)) {

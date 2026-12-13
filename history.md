@@ -1,16 +1,30 @@
 ## SAP GUI in VERTEX Orchestrator
 
+Long SAP GUI recordings use compact replay checkpoints to reduce the work of saving each block. Existing recordings still open normally.
+
 A chat request can use MCP GUI for Smart Debugger and `vertex_sap_gui` for SAP GUI navigation and input. Both can work on the same SAP GUI session in sequence.
+
+When Jev selects the Smart Debugger server, all enabled tools from that server are available for the task. Jev still selects individual tools from the other servers.
 
 Jev now chooses the external MCP servers before startup. A request that uses VERTEX tools or only the GUI servers no longer starts ARC-1 automatically.
 
 The first analytical pass in SAP GUI can use **Rec steps** to measure the recorded path and stack depth without capturing variable values.
 
-SAP & Transpiler Logs shows one replay per debugger session, with continuous step numbers across trace blocks. Rec steps records custom ABAP positions. Replay source comes from ADT when available and from the SAP debugger on systems without ADT.
+SAP & Transpiler Logs shows one replay per debugger session, with continuous step numbers across trace blocks. Rec steps records custom ABAP and SAP standard code. The 3D graph colors standard calls separately and can hide them without changing the replay. Replay source comes from ADT when available and from the SAP debugger on systems without ADT.
+
+VERTEX Orchestrator shows an action plan before using the SAP GUI debugger MCP, even for direct execution. The chat waits for Continue or Stop and keeps the plan above the answer.
+
+The SAP GUI session replay updates after each observed debugger movement, including manual steps and blocks stopped by a limit.
+
+MCP servers started from an executable show a text status without a launch animation.
+
+For Enter-driven debugging, the navigation MCP can dispatch Enter in the background so VERTEX can attach to the debugger while the report window is busy.
+
+Fixed: requests through Claude Code and EPAM CodeMie could fail with `error_max_structured_output_retries`, including before a SAP GUI debugger plan was shown.
 
 ## Smart Debugger 3D call network
 
-The 3D tab beside Flow shows recorded calls as blocks. Scrub the replay to highlight the current stack or click a routine to jump to its next recorded entry.
+The 3D tab beside Flow shows recorded calls as blocks. The **Stack depth** slider limits which recorded call levels are visible. The Smart Debugger MCP tool `flow` records calls and returns in blocks of up to 10,000 executed steps. Scrub the replay to highlight the current stack or click a routine to jump to its next recorded entry.
 
 ## Metrics table selection and sorting
 

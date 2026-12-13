@@ -19,6 +19,11 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
   let reviewSurface = null;
   let contextPanel;
   const contextInspector = require("./request-context-panel");
+  const showMcpStart = (view, name, running = false) => {
+    const { installing, animate } = chatMcp.startInfo(name);
+    return view.webview.postMessage({ mcpStart: { name, running, installing,
+      scene: animate ? require("./task-visual").html(installing ? "install" : "start", false, name) : "" } });
+  };
   // ASK AI of a review: the blocks on the chip above the input, attached to the next question only when it is sent.
   let reviewAsk = null;
   const review = require("./code-review");
@@ -72,7 +77,8 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
         + (turn.images?.length ? "  [" + turn.images.length + " screenshot(s) restored]" : "")
         + (turn.missingScreenshots ? "  [" + turn.missingScreenshots + " screenshot(s) unavailable]" : ""),questionTime:questionTime(turn.time) });
       await view.webview.postMessage({ ...(turn.topic?{topic:{...turn.topic,label:restoredLabels.get(turn.topic.id)||turn.topic.label}}:{}), chat: "VERTEX: " + (turn.answer || (turn.failed
-        ? "(request did not complete; your question and available screenshots were restored for the next request)" : "(no answer was logged)")),logPromptKey:turn.key,logSessionId:turn.logId,logConversationId:turn.conversation,questionDate:localDateKey(turn.time),runs });
+        ? "(request did not complete; your question and available screenshots were restored for the next request)" : "(no answer was logged)")),
+        ...(turn.plan ? {plan:turn.plan} : {}),logPromptKey:turn.key,logSessionId:turn.logId,logConversationId:turn.conversation,questionDate:localDateKey(turn.time),runs });
     }
     // Continue on a topic's last question: the whole conversation comes back, and the next question continues that topic.
     await view.webview.postMessage({ historyContinued: true, viewTopic: selectedTopic?.id || "all",...(selectedTopic?{routeTopics:true}:{}),topicList:restoredTopics });
@@ -375,8 +381,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
             const name = chatMcp.selected();
             if (name && name !== chatMcp.VERTEX && name !== chatMcp.ORCHESTRATOR && !chatMcp.isRunning(name)
                 && chatMcp.servers().some(server => server.name === name)) {
-              await view.webview.postMessage({ mcpStart: { name, running: false, installing: chatMcp.needsInstall(name),
-                scene: require("./task-visual").html(chatMcp.needsInstall(name) ? "install" : "start", false, name) } });
+              await showMcpStart(view, name);
               try {
                 const started = await chatMcp.prepare();
                 await view.webview.postMessage({ mcpDone: { name, tools: started ? started.tools.length : 0 } });
@@ -416,6 +421,10 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
               message: report.configured ? (items.length ? "" : "No conversations for this period.")
                 : "Choose a log folder in Session Logs to save and continue conversations." } });
           } catch (error) { await view.webview.postMessage({ conversationHistory: { requestId, items: [], message: error.message } }); }
+          return;
+        }
+        if (message.action === "debugPlanDecision") {
+          if(pendingChat?.id===message.id && typeof message.approved==="boolean") pendingChat.resolvePlan?.(message.approved);
           return;
         }
         if (message.action === "continueHistory") {
@@ -640,6 +649,17 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
             pending.started=true;
             const reply = await ask(asked ? review.askRequest(asked.review_result ? shown : message.text, asked) : shown, {...(asked ? { displayQuestion: shown, gitReview: asked.system === "local" && !!asked.prompt_kind } : {}), model: message.model, state, web,webDecision,topicView:message.topicView,requestContext:message.requestContext,requestContextEdits:message.requestContextEdits,excludedHistory:message.excludedHistory,routeTopics:!!message.routeTopics,contextMode:asked?.system==="local"?"folder":asked?"sap":ask.state().contextMode,
               interjections: pending.interjections,
+              confirmPlan: signal => new Promise(resolve => {
+                const finish = approved => {
+                  signal.removeEventListener("abort", abort);
+                  delete pending.resolvePlan;
+                  resolve(approved);
+                };
+                const abort = () => finish(false);
+                if(signal.aborted) { abort(); return; }
+                pending.resolvePlan = finish;
+                signal.addEventListener("abort", abort, { once: true });
+              }),
               ...(images.length ? { images } : {}),
               onProgress: update => {
                 if(pending.cancelled)return;
@@ -708,9 +728,8 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
             return;
           }
           // Installing when npx does not have the package yet; starting (the orbiter with the name on its hull) otherwise.
-          const installing = chatMcp.needsInstall(String(message.name));
-          await view.webview.postMessage({ mcpStart: { name: String(message.name), running: !!(chatMcp.servers().find(item => item.name === String(message.name)) || {}).url,
-            installing, scene: require("./task-visual").html(installing ? "install" : "start", false, String(message.name)) } });
+          const name = String(message.name);
+          await showMcpStart(view, name, !!chatMcp.servers().find(item => item.name === name)?.url);
           try {
             const started = await chatMcp.prepare();
             await view.webview.postMessage({ mcpDone: { name: String(message.name), tools: started ? started.tools.length : 0 } });

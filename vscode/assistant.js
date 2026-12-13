@@ -858,6 +858,10 @@ function readClaude(result, lastText, proseAnswer) {
     throw named(new Error("Claude Code answered without a plan"
                           + (answer.result ? ": " + answer.result : ".")), model);
   }
+  // Claude may close its own argument inside the text; that markup is not part of the answer.
+  if (typeof answer.structured_output.answer === "string") {
+    answer.structured_output.answer = answer.structured_output.answer.replace(/(?:\s*<\/(?:answer|parameter|invoke)>)+\s*$/, "");
+  }
   const read = { plan: answer.structured_output, model: model, usage: totalUsage(answer) };
   // Claude Code's list-price estimate; this is not the CodeMie project's billed cost.
   if (typeof answer.total_cost_usd === "number" && isFinite(answer.total_cost_usd)) { read.cost = answer.total_cost_usd; }

@@ -2,13 +2,25 @@
 
 The orchestrator adds debugger tools from MCP GUI and navigation tools from `vertex_sap_gui` to Jev's candidate catalog. Calls route to their originating server and share a queue within the chat. GUI reads bypass the orchestrator cache because the screen can change between calls. The MCP integration fixture verifies that debugger discovery and ordinary input reach different servers in one request.
 
+The Smart Debugger contributes all enabled tools to the fixed task tool set after server selection. If the navigation server publishes the same name, the debugger server owns that route. Other external tools remain subject to individual selection.
+
 The server decision uses local capability descriptions, so it can run without connecting to an MCP server. Only explicit inclusions open connections. The normal tool decision then uses the live schemas of the selected servers alongside the built-in VERTEX tools.
 
 The GUI queue is now per server. A navigation call can wait for the SAP program to resume while the other MCP discovers and controls its separate debugger window. The regression test holds Enter pending while debugger discovery completes.
 
 `F8_STEPS` uses the Smart Debugger step recorder with variable collection disabled in both the stepping loop and the final snapshot. The MCP server saves the block for replay, and the orchestrator returns its position count and maximum stack depth without sending the full trace to the model.
 
-The live debugger publishes a per-session recording ID. SAP GUI MCP appends raw blocks to that session's journal, and VERTEX checkpoints one replay with stable naming, continuous ordinals and deduplication by revision. Steps-only capture keeps custom ABAP positions while stepping through standard code to catch callbacks. The replay resolves sources through ADT in the debugger's client, with source carried in the trace for systems without ADT.
+The live debugger publishes a per-session recording ID. SAP GUI MCP appends raw blocks to that session's journal, and VERTEX checkpoints one replay with stable naming, continuous ordinals and deduplication by revision. Steps-only capture retains both custom and standard positions. The shared 3D graph filters stack frames at render time and retains the original replay indices. The depth filter uses recorded stack levels and falls back to frame order for older recordings. The replay resolves sources through ADT in the debugger's client, with source carried in the trace for systems without ADT.
+
+MCP replay checkpoints store repeated frames in a shared table before context protection. The loader expands each recorded stack for replay and also reads existing checkpoints with inline stacks. The `flow` MCP tool sends a baseline stack and pop/push deltas per block. VERTEX expands the deltas into replay positions for the existing 3D graph.
+
+The orchestrator uses the selected SAP GUI debugging capabilities to require a tool-free plan and publish it before execution. Prompt instructions explain which debugger action saves a replay and how to honor a user-requested stop. The host does not match request phrases or issue a debugger movement on behalf of the model.
+
+The sidebar renders a debugger plan separately from streamed responses and waits for the user's Continue or Stop decision before any debugger action. The same plan is restored from the orchestration log with the conversation.
+
+The navigation MCP exposes an optional background Enter and a status tool that does not touch SAP or wait for its GUI lock. The orchestrator prompt selects that option for the Enter that opens ABAP Debugger, allowing the separate debugger MCP to attach without waiting for the application window.
+
+`error_max_structured_output_retries` on Claude Code has one cause in the chat, Git drafts and the debugger plan, and the earlier note that the model never called `StructuredOutput` was wrong. Replaying the logged requests on Sonnet 5 (CLI 2.1.346) showed calls arriving with `answer` only: its text ended in `</answer><parameter name="navigation">null`, so the required fields after it were swallowed and the CLI rejected the call five times. The logged commit request failed in 5 of 10 replays; with `answer` as the last property, 15 of 15 were accepted at the first call. `RESULT_SCHEMA` in both hosts and `stageSchema` now end with `answer`, and `readClaude` removes closing call markup left at the end of the text. The task plan has no such safe order (its nested stages broke in about half of the runs under every wording tried), so Claude Code and CodeMie return it as JSON text, validated by `parsePlan`; `decode` removes a Markdown fence around the whole answer. A plan that fails validation is returned to the model once with the defect named, in place of the CLI's own retries. A direct run's steps are a checklist, so `DIRECT_PLAN_SCHEMA` leaves out `operation`, the field Sonnet most often dropped. The raw plan text is kept out of the chat: streamed as an answer, it pushed the Continue and Stop buttons above the visible area. Git drafts and the guard-stop summary stay plain text: they have one field.
 
 ## Smart Debugger 3D call network
 

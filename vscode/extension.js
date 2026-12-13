@@ -942,6 +942,7 @@ function activate(context) {
       const adtSystem = block.system && block.client && systems().find(system => system.name.toUpperCase() === block.system.toUpperCase());
       const useAdt = !!adtSystem;
       const file = history.importMcpBlock(folder, block, undefined, { useAdt });
+      if (sapDebugRunsPanel) void sapDebugRunsPanel.webview.postMessage({ type: "recordingsChanged" });
       if (useAdt)
         await history.hydrateMcpSources(folder, file, block, url => pinTo(adtSystem.name, () => sapCode.sourceAt(url), block.client));
       return file;

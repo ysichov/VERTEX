@@ -972,6 +972,16 @@ test("a run that never called StructuredOutput falls back to the model's last pl
   await assert.rejects(assistant.ask(common(run(""), "claude", { onProgress() {} })), /error_max_structured_output_retries/);
 });
 
+test("call markup left at the end of a structured answer is removed", async () => {
+  const spawn = spawner(call => {
+    call.child.stdout.emit("data", JSON.stringify({ type: "result", subtype: "success", is_error: false,
+      structured_output: { navigation: null, answer: "Use <b>x</b>.</answer>\n</invoke>\n" }, modelUsage: {} }) + "\n");
+    call.child.emit("close", 0);
+  });
+  const result = await assistant.ask(common(spawn, "claude", { onProgress() {} }));
+  assert.equal(result.plan.answer, "Use <b>x</b>.");
+});
+
 test("a silent caller (no onProgress) still gets the plain-text fallback", async () => {
   const spawn = spawner(call => {
     const send = event => call.child.stdout.emit("data", JSON.stringify(event) + "\n");

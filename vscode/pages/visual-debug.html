@@ -232,7 +232,7 @@ header .dropbox{margin-left:auto}
 #fdepthbox{display:inline-flex;align-items:center;gap:8px;margin-left:4px}
 #fdepthbox[hidden]{display:none}
 .fdepth{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-#fdepth{width:90px;vertical-align:middle}
+#fdepth,#spaceDepth{width:90px;vertical-align:middle;accent-color:var(--vscode-focusBorder)}
 #recbar{display:flex;flex:1 1 180px;align-items:center;gap:6px}
 #bpscope[hidden]{display:none}
 #vmenu button[hidden]{display:none}
@@ -397,7 +397,7 @@ body.vertex-docked-debug #right{width:100%}
     <section id="runscreen" hidden><h3><span id="runscreentitle">Selection screen</span><span class="grow"></span><button id="runexecute" class="primary">Execute (F8)</button></h3><div id="runscreenbody"></div></section>
     <section id="outsec" hidden><h3><span>Output</span><span class="grow"></span><button id="runback" hidden title="Back to the selection screen, to run again (F3)">Back (F3)</button></h3><pre id="outbox" class="list"></pre></section>
     <section id="spacepane" hidden>
-      <h3><span id="spaceStatus" class="grow">Record a run to see calls</span><button id="spaceFit">Fit</button><button id="spaceFull" title="The whole window (Esc to leave)">&#10530;</button></h3>
+      <h3><span id="spaceStatus" class="grow">Record a run to see calls</span><label class="fdepth" title="Maximum recorded stack level to show">Stack depth <input type="range" id="spaceDepth" min="1" max="1" value="1" step="1" disabled><output id="spaceDepthValue" for="spaceDepth" class="dim">all</output></label><button id="spaceStandard" class="vertex-toggle on" aria-pressed="true" title="Show SAP standard code in the 3D call network">SAP standard</button><button id="spaceFit">Fit</button><button id="spaceFull" title="The whole window (Esc to leave)">&#10530;</button></h3>
       <div style="position:relative;flex:1;min-height:0"><canvas id="spaceCanvas" style="position:absolute;width:100%;height:100%;touch-action:none" aria-label="Recorded calls. Drag to rotate, Shift-drag to pan, scroll to zoom. Click a block to replay."></canvas></div>
       <small>Drag to rotate · Shift + drag to pan · Scroll to zoom · Click for next visit</small>
     </section>
@@ -1881,11 +1881,13 @@ function drawSpace(){
   if(!paneOn("spacepane"))return;
   loadFlowGraph().then(function(){
     if(!paneOn("spacepane"))return;
-    if(!spaceView)spaceView=window.vertexFlowGraph.space($("spaceCanvas"),$("spaceStatus"),poolName,replay);
-    spaceView.update(flow&&flow.timeline||[],replayAt);
+    if(!spaceView)spaceView=window.vertexFlowGraph.space($("spaceCanvas"),$("spaceStatus"),poolName,replay,
+      function(frame){return !INITIAL.local&&!!frame.program&&!customer(frame.program);}, $("spaceDepth"), $("spaceDepthValue"));
+    spaceView.update(flow&&flow.timeline||[],replayAt,$("spaceStandard").classList.contains("on"));
   }).catch(failed);
 }
 $("spaceFit").onclick=function(){if(spaceView)spaceView.fit();};
+$("spaceStandard").onclick=function(){this.setAttribute("aria-pressed",String(this.classList.toggle("on")));drawSpace();};
 $("spaceFull").onclick=function(){$("spacepane").classList.toggle("full");};
 document.addEventListener("keydown",function(e){if(e.key==="Escape")$("spacepane").classList.remove("full");});
 var flowGraphReady=null;

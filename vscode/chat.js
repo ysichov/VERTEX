@@ -45,12 +45,14 @@ function sameProjectFolder(left, right) {
 const RESULT_SCHEMA = {
   // Every property is required (an empty build_command where there is none): strict structured output - Codex,
   // OpenAI-compatible APIs - accepts no optional properties.
-  type: "object", additionalProperties: false, required: ["answer", "navigation", "build_command"],
-  properties: { answer: { type: "string", description: "The complete reply shown to the user, with every result, table and evidence citation. Text written outside this field is replaced by it and lost, so never put a summary or a reference to an earlier message here." },
-    navigation: objectTools.navigationSchema,
+  // answer comes last: after a long text Claude can lose the tool-call markup, and every field that follows is
+  // swallowed into the text. The CLI then rejects the call as incomplete until it gives up.
+  type: "object", additionalProperties: false, required: ["navigation", "build_command", "answer"],
+  properties: { navigation: objectTools.navigationSchema,
     // In a working copy: the command that builds or checks the project after a change, taken from its own rules
     // and files. VERTEX offers it to the user after Apply and runs it in the user's folder.
-    build_command: { type: "string", description: "Only when working in a working copy of a local project and files were changed: the one shell command, run from the folder's root, that the project's rules or build files say builds or tests it after a change (for example npm test, mvn -q package, dotnet build, ./build.ps1). Respect the user's current request, including build without tests: do not add a test suite when the user asked to skip it. This command takes precedence over the remembered command for this review. Empty when there is none or nothing changed; a standalone build request with no edits must instead be executed using Bash. On Windows it runs in PowerShell." } }
+    build_command: { type: "string", description: "Only when working in a working copy of a local project and files were changed: the one shell command, run from the folder's root, that the project's rules or build files say builds or tests it after a change (for example npm test, mvn -q package, dotnet build, ./build.ps1). Respect the user's current request, including build without tests: do not add a test suite when the user asked to skip it. This command takes precedence over the remembered command for this review. Empty when there is none or nothing changed; a standalone build request with no edits must instead be executed using Bash. On Windows it runs in PowerShell." },
+    answer: { type: "string", description: "The complete reply shown to the user, with every result, table and evidence citation. Text written outside this field is replaced by it and lost, so never put a summary or a reference to an earlier message here." } }
 };
 
 // Folder mode has no SAP object to open: the schema itself allows only null, so a model that ignores
@@ -812,9 +814,9 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       if (superseded()) return replaced();
       // The MCP server picked in the panel is started before its tools are listed; a failure stops the request.
       if (hasSap && typeof codeTools.prepare === "function") await codeTools.prepare({
-        onStarting: ({ name, installing }) => reportProgress({
+        onStarting: ({ name, installing, animate }) => reportProgress({
           status: (installing ? "Installing " : "Starting ") + "MCP server " + name + "…",
-          kind: installing ? "install" : "start", subject: name
+          kind: animate === false ? "quiet" : installing ? "install" : "start", subject: name
         }),
         onReady: ({ name }) => reportProgress({ status: "MCP server " + name + " is ready.", kind: "thinking" })
       });
@@ -1390,10 +1392,10 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         const unavailableServers = [];
         const candidates = hasSap ? await codeTools.orchestratorTools({
           selectedServers, signal:turn.controller.signal,
-          onStarting: ({name,installing}) => {
+          onStarting: ({name,installing,animate}) => {
             serverStarted = Date.now();
             log?.orchestration({kind:"mcp_start",server:name,installing:!!installing});
-            reportProgress({status:(installing?"Installing ":"Starting ")+"MCP server "+name+"…",kind:installing?"install":"start",subject:name});
+            reportProgress({status:(installing?"Installing ":"Starting ")+"MCP server "+name+"…",kind:animate===false?"quiet":installing?"install":"start",subject:name});
           },
           onReady: ({name,tools}) => {
             log?.orchestration({kind:"mcp_started",server:name,tools,elapsedMs:serverStarted?Date.now()-serverStarted:null});
@@ -1414,7 +1416,8 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         if (!hasSap) available.push(...toolSchemas.filter(tool=>/abap_transpiler/.test(tool.name)));
         // The user enabled a folder for this request, so its tools are fixed for the selection the way the SAP
         // read tools are: Jev may not drop the whole folder. Write and command tools still need the permissions.
-        const fixedTools=[...requiredTools,...(localTools?.schemas || []).map(tool=>tool.name)];
+        const debuggerBaseline = selectedServers.includes("use_sap_debugger_mcp") ? codeTools.orchestratorDebuggerTools?.() || [] : [];
+        const fixedTools=[...requiredTools,...debuggerBaseline,...(localTools?.schemas || []).map(tool=>tool.name)];
         if (modelCapabilities?.tools === false) available.length = 0;
         const verifyStage=async(stage,report,evidence)=>{
           reportProgress({status:"Checking stage completion with Jev…"});
@@ -1444,6 +1447,51 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
           const decision=await routing.select(vscode,prompt,{context:initialContext,sap_identity:identity(),missing_skill_tools:missingRequiredTools},available,{decideMode:true,requiredTools:fixedTools,connection:jevConnection,signal:turn.controller.signal});
           if(!["direct","staged"].includes(decision.executionMode))throw new Error("Jev did not return a valid execution mode.");
           log?.orchestration({kind:"execution_mode",mode:decision.executionMode,requested_mode:decision.requestedMode,tools:decision.tools.map(t=>t.name)});
+          const debuggerTools = selectedServers.includes("use_sap_debugger_mcp")
+            || decision.tools.some(tool=>["smd_start","smd_step","smd_discover","smd_state","smd_history","sap_run_report","flow"].includes(tool.name));
+          const debugGuidance = debuggerTools ? "\n"+routing.SAP_GUI_DEBUG_GUIDANCE : "";
+          let planning, plan;
+          if(debuggerTools || decision.executionMode==="staged") {
+            reportProgress({status:"Preparing a structured task plan…"});
+            const directPlan=decision.executionMode==="direct", planSchema=directPlan ? routing.DIRECT_PLAN_SCHEMA : routing.PLAN_SCHEMA;
+            const planInstructions=directPlan ? routing.DIRECT_PLAN_INSTRUCTIONS : routing.PLAN_INSTRUCTIONS;
+            // Claude Code's StructuredOutput retries can fail even on this tool-free call.
+            // The host validates the plan in either transport before it can reach the executor.
+            const claudePlan = id === "claude" || id === "codemie";
+            const responseFormat = claudePlan ? "\nWrite only the JSON object as the complete response. JSON schema: "+JSON.stringify(planSchema) : "";
+            const planRequest={...requestOptions,instructions:planInstructions+debugGuidance+responseFormat,
+              prompt:JSON.stringify({task:contextProtection.text(prompt),sap_identity:identity(),context:initialContext,
+                ...(debuggerTools ? { selected_tools:decision.tools.map(({name,description,inputSchema})=>({name,description,actions:inputSchema?.properties?.action?.enum})) } : {})}),
+              schema:planSchema,structuredResult:true,structuredFallback:false,proseAnswer:claudePlan,textOnly:true,capabilities:{tools:false},maxRounds:1,maxOutputTokens:2500,
+              workDir:undefined,localTools:false,reviewAfter:false,images:undefined,onModelCall:quiet,
+              // The plan's raw JSON is not an answer: the panel gets the parsed plan below.
+              onProgress:update=>{if(typeof update.answer!=="string")reportProgress(update);}};
+            planning=await runModel(planRequest,[]);
+            try { plan=routing.parsePlan(claudePlan ? planning.plan?.answer : planning.plan,{direct:directPlan}); }
+            catch(error) {
+              // Without --json-schema the CLI does not send an invalid plan back, so it is sent back here, once.
+              if(!claudePlan || error.code!=="STRUCTURED_FORMAT") throw error;
+              const first=planning;
+              planning=await runModel({...planRequest,prompt:planRequest.prompt+"\n\nYour previous plan was rejected: "+error.message
+                +"\nReturn the whole corrected plan. Previous plan:\n"+String(first.plan?.answer||"")},[]);
+              planning.usage ||= {};
+              for(const [key,value] of Object.entries(first.usage||{}))if(typeof value==="number")planning.usage[key]=(planning.usage[key]||0)+value;
+              if(typeof first.cost==="number")planning.cost=(planning.cost||0)+first.cost;
+              plan=routing.parsePlan(planning.plan?.answer,{direct:directPlan});
+            }
+            log?.orchestration({kind:"plan",plan,published:debuggerTools});
+            if(debuggerTools) {
+              const approval = options.confirmPlan?.(turn.controller.signal);
+              reportProgress({plan:[plan.goal,"",...plan.stages.map(stage=>stage.id+". "+stage.task)].join("\n"),
+                planPending:!!approval,...(approval ? {status:"Waiting for Continue or Stop in the plan above…"} : {})});
+              if (approval && !await approval) {
+                if (!turn.controller.signal.aborted) ask.stop();
+                throw new Error("Stopped before execution of the SAP GUI debugger plan.");
+              }
+              if (turn.controller.signal.aborted || superseded()) throw new Error("Debugger plan cancelled.");
+              if (approval) reportProgress({status:"Executing the plan…"});
+            }
+          }
           if(decision.executionMode==="direct") {
             orchestration=makeSession(decision,decision.permissions);
             await orchestration.start(prompt,{id:1,direct:true});
@@ -1451,10 +1499,16 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
             stageController=new AbortController();const cancel=()=>stageController?.abort();turn.controller.signal.addEventListener("abort",cancel,{once:true});
             const directRequest={...requestOptions,signal:stageController.signal,maxRounds:34,
               instructions:routing.expose([{name:"__host_instructions",description:requestOptions.instructions},...toolSchemas],available)[0].description
-                +"\nJev selected direct execution. Complete the original task with this selected function set; no planning or stage reports are required. Read actual schemas, avoid identical failed retries, reuse supplied evidence and report unverified requirements honestly. Original authorization and host review remain enforced.",
-              prompt:JSON.stringify({task:contextProtection.text(prompt),sap_identity:identity(),context:executorContext})};
+                +"\nJev selected direct execution. Complete the original task with this selected function set. Read actual schemas, avoid identical failed retries, reuse supplied evidence and report unverified requirements honestly. Original authorization and host review remain enforced."
+                +(plan ? "\nThe plan has already been shown to the user. Execute it with the selected tools and give the final result." : "")+debugGuidance,
+              prompt:JSON.stringify({task:contextProtection.text(prompt),sap_identity:identity(),context:executorContext,...(plan ? {published_plan:plan} : {})})};
             try{
               const result=await runModel(directRequest,toolSchemas);
+              if(planning) {
+                result.usage ||= {};
+                for(const [key,value] of Object.entries(planning.usage||{}))if(typeof value==="number")result.usage[key]=(result.usage[key]||0)+value;
+                if(typeof planning.cost==="number")result.cost=(result.cost||0)+planning.cost;
+              }
               // Direct execution has one stage: the global completion gate checks its final result once.
               return result;
             }catch(error){
@@ -1476,13 +1530,6 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
           plannerInfo.waitedMs+=decision.waitedMs||0;
           orchestration=makeSession(null,decision.permissions);
 
-          reportProgress({status:"Preparing a structured task plan…"});
-          const planning=await runModel({...requestOptions,instructions:routing.PLAN_INSTRUCTIONS,
-            prompt:JSON.stringify({task:contextProtection.text(prompt),sap_identity:identity(),context:initialContext}),schema:routing.PLAN_SCHEMA,
-            structuredResult:true,structuredFallback:false,textOnly:true,capabilities:{tools:false},maxRounds:1,maxOutputTokens:2500,
-            workDir:undefined,localTools:false,reviewAfter:false,images:undefined,onModelCall:quiet},[]);
-          const plan=routing.parsePlan(planning.plan);
-          log?.orchestration({kind:"plan",plan});
           const outcome=await routing.runPlanned({plan,session:orchestration,verify:verifyStage,signal:turn.controller.signal,
             onEvent:event=>{log?.orchestration(event);if(event.kind==="stage_start")reportProgress({status:"Stage "+event.stage+"/"+event.total+": "+event.task});},
             execute:async(stage,context)=>{
@@ -1492,7 +1539,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
               const stageRequest={...requestOptions,
                 instructions:routing.expose([{name:"__host_instructions",description:requestOptions.instructions},...toolSchemas],available)[0].description
                   +"\nExecute ONLY the current JSON stage. Other stages are controlled by VERTEX. Do not call stage-transition tools or describe future work instead of executing. Return the required JSON stage report: complete only when the supplied completion checks are met; otherwise blocked with remaining items. A metadata hit is not source evidence. Do not infer dates or latest historical versions from request numbers or active/inactive comparison. Original user constraints remain authoritative. "
-                  +"Give only a concise stage result. A separate tool-free synthesis answers the original request after all feasible stages.",
+                  +"Give only a concise stage result. A separate tool-free synthesis answers the original request after all feasible stages."+debugGuidance,
                 prompt:JSON.stringify({original_task:contextProtection.text(prompt),sap_identity:identity(),current_stage:stage,dependency_results:context.previous_reports,cached_results:context.cached_results,action_budget:context.action_budget,previous_attempt:context.previous_attempt,context:executorContext}),
                 schema:routing.stageSchema(requestOptions.schema,stage.id),signal:stageController.signal,maxRounds:routing.MAX_STAGE_CALLS+2,
                 onModelCall:event=>{for(const [key,value] of Object.entries(event.usage||{}))if(typeof value==="number")stageUsage[key]=(stageUsage[key]||0)+value;quiet(event);}};
@@ -2089,8 +2136,8 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
     log?.setContext(snapshot.folder ? {mode:"folder",folder:snapshot.folder} : require("./log-report").currentPlace(vscode));
     const custom=await require("./prompt-files").promptFile(pr?"git-pr":"git-commit","read");
     const prompt=require("./context-protection").create().text(pr?helper.prPrompt(snapshot,draft,custom.exists?custom.text:undefined):helper.prompt(snapshot,draft,custom.exists?custom.text:undefined));
-    // A draft message is prose. Asking Claude Code for it under a schema demanded a StructuredOutput call the model
-    // never made, and the run ended in error_max_structured_output_retries; without a schema its own text is the answer.
+    // A draft message is prose. Under a schema Claude Code called StructuredOutput with the later fields swallowed into
+    // answer, and the run ended in error_max_structured_output_retries; without a schema its own text is the answer.
     const prose=compatible.PROVIDERS[id]||id==="anthropic-api"||id==="copilot"||id==="claude"||id==="codemie";
     const instructions="Generate only a draft "+what+" from the supplied snapshot. Tools, filesystem access and Git actions are unavailable. Never commit, push or claim to have done so. "
       + (prose ? "Reply as plain text only: one "+(pr?"Title":"Summary")+" line, blank line, then Description. No JSON, answer-field wrapper, labels or commentary."

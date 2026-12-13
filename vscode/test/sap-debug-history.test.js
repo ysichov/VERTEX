@@ -27,6 +27,9 @@ test("MCP blocks append to one replay, with continuous steps and ADT source taki
     assert.equal(history.importMcpBlock(folder, second, undefined, { useAdt: true }), file);
     const replay = history.load(file);
     assert.equal(history.list(folder).length, 1);
+    const stored = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.ok(stored.timeline.every(step => typeof step.stackRefs === "string" && !step.stack));
+    assert.deepEqual(replay.timeline[1].stack.map(frame => frame.line), [111]);
     assert.deepEqual(replay.timeline.map(step => [step.at.ord, step.at.line, step.stepsOnly]), [[0, 110, true], [1, 111, true]]);
     assert.equal(replay.sources[z], "REPORT zsde2.\n* Read through ADT");
     assert.equal(replay.meta.name, "ZSDE2");
@@ -144,5 +147,34 @@ test("without ADT a recorded report replays with the sources Smart Debugger took
     fs.writeFileSync(file, JSON.stringify(run));
     assert.deepEqual((await history.importMcpRun(folder, file, null)).sources_not_read, [method]);
     assert.equal(history.load(history.list(folder)[0].file).sources["vertex-source:/mcp/ZREP"], "REPORT zrep.\nDATA a.");
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("flow replays stack changes across scanned blocks and preserves call graph edges", () => {
+  const {callSpace} = require("../../org.vertex.abap.ui/resources/vertex-flow-graph.js");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-flow-blocks-"));
+  const frame = (program, level, line = 1) => ({
+    PROGRAM: program, INCLUDE: program, EVENTNAME: "RUN", STACKLEVEL: level, LINE: line
+  });
+  const root = frame("ZMAIN", 1), child = frame("ZCALLEE", 2), next = frame("ZNEXT", 2);
+  const block = { recording_id: "48647647-1234-4567-8901-123456789abc", stack_flow: true };
+  const append = (revision, initial_stack, changes) => history.importMcpBlock(folder, {
+    ...block, initial_stack, state: { PROTOCOL: "smd-mcp/1", REVISION: revision, FLOW_CHANGES: changes }
+  });
+  try {
+    const file = append(2, [root], [{ REMOVED: 0, PUSHED: [child] }]);
+    append(3, [{ ...child, LINE: 14 }, root], []);
+    const second = [{ REMOVED: 1, PUSHED: [next] }, { REMOVED: 2, PUSHED: [] }];
+    append(4, [child, root], second);
+    append(4, [child, root], second);
+    const replay = history.load(file);
+    assert.deepEqual(replay.timeline.map(step => step.stack.map(item => item.program)), [
+      ["ZMAIN"], ["ZCALLEE", "ZMAIN"], ["ZNEXT", "ZMAIN"], []
+    ]);
+    assert.ok(replay.timeline.every(step => step.stackFlow && !step.vars));
+    assert.equal(replay.meta.mcpRevision, 4);
+    assert.deepEqual(callSpace(replay.timeline, name => name).edges.map(edge => [edge.from.owner, edge.to.owner]), [
+      ["ZMAIN", "ZCALLEE"], ["ZMAIN", "ZNEXT"]
+    ]);
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
