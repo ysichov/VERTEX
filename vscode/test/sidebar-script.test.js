@@ -42,6 +42,50 @@ test("current topic refresh finishes with empty history and follows dependencies
   assert.deepEqual(messages.children.map(item => item.hidden), [false, true, true, true]);
 });
 
+test("topic progress reveals a hidden in-flight exchange in the selected topic", () => {
+  const markup = require("../sidebar-page").html("topic-progress");
+  const refresh = markup.slice(markup.indexOf("function refreshTopicView()"), markup.indexOf("function selectedContextTopic()"));
+  const beforeProgress = markup.slice(markup.indexOf("window.addEventListener('message',e=>{const d=e.data||{};if(d.historyContinued)"), markup.indexOf("function setTopic("));
+  const progress = markup.slice(markup.indexOf("      if(update.topic){"), markup.indexOf("      // The text first, the waiting scene right under it."));
+  const message = (kind, topicId) => ({
+    dataset: { topicId }, classList: { contains: name => name === kind }, textContent: kind
+  });
+  const existing = message("you", "topic_0001");
+  const question = message("you");
+  const item = message("vertex");
+  item.previousElementSibling = question;
+  const nodes = {
+    messages: { children: [existing, question, item] },
+    "topic-view": {},
+    "topic-view-select": { replaceChildren() {}, appendChild() {} }
+  };
+  const context = vm.createContext({
+    document: { getElementById: id => nodes[id], createElement: () => ({}) },
+    window: { addEventListener(_name, listener) { context.onMessage = listener; } },
+    queueMicrotask: callback => callback(),
+    topicViewMode: "topic_0001", explicitTopicSelection: true,
+    topicCatalog: [{ id: "topic_0001", label: "First" }],
+    setTopic(node, topic) { node.dataset.topicId = topic.id; },
+    item, update: { topic: { id: "topic_0001", label: "First" } }
+  });
+  vm.runInContext(refresh + beforeProgress + "\nrefreshTopicView();", context);
+  assert.equal(question.hidden, true);
+  assert.equal(item.hidden, true);
+  context.onMessage({ data: { progress: context.update } });
+  vm.runInContext(progress, context);
+  assert.equal(question.hidden, false);
+  assert.equal(item.hidden, false);
+  assert.equal(nodes["topic-view-select"].value, "topic_0001");
+
+  context.update.topic = { id: "topic_0002", label: "Second" };
+  context.onMessage({ data: { progress: context.update } });
+  vm.runInContext(progress, context);
+  assert.equal(question.hidden, false);
+  assert.equal(item.hidden, false);
+  assert.equal(existing.hidden, true);
+  assert.equal(nodes["topic-view-select"].value, "current");
+});
+
 test("Edit scene changes to AI reasoning when the tool returns", () => {
   const folder = path.join(__dirname, "..");
   const sandbox = { module: { exports: {} }, require, __dirname: folder };

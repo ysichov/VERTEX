@@ -1,3 +1,33 @@
+## Prepare VSIX 0.9.137
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
+## Method arguments of run_abap_transpiler
+
+A chat passed `$entry: { IV_NET, IV_RATE }` for an instance method whose constructor takes `IV_RATE`. `driverSource` reads `$entry.parameters` and `$entry.creation`, but the tool schema never said so; the flat keys were ignored and `needs_input` named `constructor IV_RATE`, which the model then tried as a key. The schema now gives the form with an example, `normalizeEntry` refuses unknown keys and sections with the form and the known names (as `normalizeSelection` does for report screens), and missing values are named by path, such as `$entry.creation.IV_RATE`. A flat list is not sorted into sections, because a method and its constructor can share a parameter name.
+
+Validation: the tool's unit tests pass, and a class with a constructor rate ran through the bundled transpiler (200 at 20 % gave 240). The call was not repeated from a running VS Code chat.
+
+## Switch MCP servers and tools on and off
+
+`mcp-window.js` took the layout of LLM Providers and saves ticks to `vertex.chat.mcpConfig` (`off`, `hidden` per server), so a tool a server adds later is on. `mcp-external.js` applies it: a started server's `tools` is read through the setting at each use, which reaches offering, running, toolsets and the orchestrator in one place; `allTools` keeps the full list for the catalog and for historical versions, which VERTEX reads itself. The first version kept only the switched-on tools of an enabled toolset, so a tool switched on again did not return; a test found it. The panel's Update button is gone, and with it the npm check at every start that only fed it; the window checks when it opens. The server in use cannot be switched off, as with the provider in use. The orchestrator needs ARC-1 and says so when it is off. The page was checked in a browser with light and dark stand-in themes, not in a running VS Code; no VSIX built.
+
+## SAP Logon entry for MCP servers
+
+`${sapLogonName}` in a server's `env` is resolved by `logonName` in `mcp-external.js` from `landscape()` of `system-setup.js`, by host and, where `rfc.sysnr` is set, instance. A fixed connection name beside the active system's password would send that password to another system. No entry, or entries of different instances, stops the start with an error. It is resolved only for an entry that uses it. Tests cover both systems of a switch, an escaped name and both errors; not checked in a running VS Code, no VSIX built.
+
+## Google Antigravity as a VS Code provider
+
+The assistant dispatch uses ACP over stdio and the existing per-request VERTEX MCP endpoint over loopback HTTP. It obtains models from the CLI and permits only the requested VERTEX MCP tool names through ACP permission requests. VERTEX still handles permissions in its own tools. A live test with CLI 1.5.30 and Gemini 4 Hydrogen (Low) read a synthetic ABAP program through VERTEX MCP and returned 43. The version was kept unchanged.
+
+## Faster conversation restore in VS Code
+
+Continue in the sidebar and Session Logs matches session headers by conversation ID before parsing full logs. It loads the files needed to restore branches across providers. A saved question without an answer record now restores as an incomplete turn with its available attachments. Regression tests cover both cases.
+
+## Live questions in a selected chat topic
+
+Topic progress now reapplies the sidebar filter after assigning the topic to the question and its live answer. A regression covers an exchange already hidden by the selected topic and an exchange routed to a different topic. Version unchanged.
+
 ## Source names in SAP GUI recordings
 
 `showStop` in `visual-debug.html` passed no name to `show`, which then fell back to the URL: `vertex-source:/mcp/` with the include's `=` padding encoded. `recordedName` now builds the name from that address and the frame's unit, splitting the include at 30 characters as `adtSource` does. Other addresses are named as before. Eclipse does not replay SAP GUI recordings, so its copy of the page is unchanged. A regression covers the names; not checked in a running VS Code, no VSIX built.

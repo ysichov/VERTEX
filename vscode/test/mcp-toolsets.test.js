@@ -161,12 +161,10 @@ test("Update is offered for a newer npm version and installs nothing until asked
   const latest = { "arc-1": "1.11.0", "@mcp-abap-adt/core-ro": "23.1.0" };
   const mcp = require("../mcp-external").create({ vscode, active: () => ({ error: "not used" }), password: async () => "", storage: null,
     fetchLatest: async name => { if (!latest[name]) throw new Error("offline"); return latest[name]; } });
-  let told = 0; mcp.onUpdates(() => told++);
   const found = await mcp.checkUpdates();
   assert.deepEqual(found["ARC-1"], [{ name: "arc-1", installed: "1.10.1", latest: "1.11.0" }]);
   assert.deepEqual(found["mcp-abap-adt"], []);
   assert.match(found.Down.error, /Could not check for a newer version: offline/);
-  assert.equal(told, 1);
   assert.equal(settings["vertex.chat.mcpVersions"], undefined, "checking installs nothing");
   await assert.rejects(mcp.update("ARC-1"), /no system|not used/i, "the update starts the server and fails loudly when it cannot");
   assert.deepEqual(settings["vertex.chat.mcpVersions"], { "arc-1": "1.11.0" });

@@ -9,6 +9,7 @@ const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { landscape, landscapeFiles } = require("./system-setup");
 
 const VERTEX = "VERTEX";
 /* Jev selects a task-specific subset of VERTEX and ARC-1 tools before execution. */
@@ -218,6 +219,21 @@ function fill(value, values) {
   return String(value).replace(/\$\{(\w+)\}/g, (all, key) => Object.hasOwn(values, key) ? values[key] : all);
 }
 
+/* The SAP Logon entry that opens SYSTEM, for a server that drives SAP GUI: the same host, and the same instance where
+   the system names one. No entry, or entries of different instances, is an error - another entry would be logged on
+   to with this system's password. */
+function logonName(system, files) {
+  const rfc = system.rfc || {}, hosts = [rfc.ashost, rfc.mshost, new URL(system.url).hostname].filter(Boolean).map(host => host.toLowerCase());
+  const found = landscape(files).systems.filter(entry => hosts.includes(entry.host.toLowerCase())
+    && (!rfc.sysnr || !entry.instance || entry.instance === String(rfc.sysnr)));
+  if (!found.length) throw new Error("SAP Logon has no entry for " + system.name + " (" + hosts[0] + (rfc.sysnr ? ", instance " + rfc.sysnr : "") + ").");
+  if (new Set(found.map(entry => entry.id + "|" + entry.instance)).size > 1) {
+    throw new Error("SAP Logon has several entries for " + system.name + " (" + hosts[0] + "): " + found.map(entry => entry.title).join(", ") + ". Set rfc.sysnr of the system in vertex.systems.");
+  }
+  const marks = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };
+  return found[0].title.replace(/&(amp|lt|gt|quot|apos);/g, (_, mark) => marks[mark]);
+}
+
 /* An npm package spec in a server's command line: name@version, scoped names included. */
 function npmSpec(arg) {
   const m = /^(@[^@/\s]+\/[^@\s]+|[^@\s/][^@\s]*)@(\d[^\s]*)$/.exec(String(arg));
@@ -277,7 +293,7 @@ async function checkedArgs(tool, args, { system, parentOf, conversation }) {
 
 /* catalog keeps, per server, the version and tool list read the last time it started: { get(), update(value) }.
    fetchLatest(name) answers the newest version npm has of a package. */
-function create({ vscode, active, password, storage, catalog = null, access = null, fetchLatest = latestOnNpm, importDebugBlock, importDebugRun, adtSystems = () => [] }) {
+function create({ vscode, active, password, storage, catalog = null, access = null, fetchLatest = latestOnNpm, importDebugBlock, importDebugRun, adtSystems = () => [], logonFiles = landscapeFiles }) {
   clearEnvFiles(storage);
   const runs = new Map();       // server name -> { key, name, note, client, instructions, tools, version }
   const starting = new Map();   // server name -> { key, promise } while it starts
@@ -319,9 +335,27 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     try { const chosen = active(); return !chosen || !!chosen.error || !chosen.system; }
     catch (_) { return true; }
   };
+  /* What the user switched off in VERTEX: MCP Servers (vertex.chat.mcpConfig): a whole server, or single tools of one.
+     A tool a server adds later is on. What is off is neither offered nor run. */
+  const switches = () => { const value = config().get("mcpConfig"); return value && typeof value === "object" ? value : {}; };
+  const serverOn = name => !switches()[name]?.off;
+  const toolOn = (name, tool) => !(switches()[name]?.hidden || []).includes(tool);
+  async function saveSwitches(values) {
+    const all = { ...switches() }, known = new Set(servers().map(s => s.name));
+    for (const [name, value] of Object.entries(values || {})) {
+      if (!known.has(name)) throw new Error("No MCP server " + name + " is configured.");
+      if (value.off && name === selected()) throw new Error(name + " is in use. Pick another MCP server in the VERTEX panel first.");
+      // No list: the window has not read this server's tools, so what is saved for them stays.
+      const hidden = [...new Set((value.hidden || switches()[name]?.hidden || []).map(String))];
+      if (value.off || hidden.length) all[name] = { ...(value.off ? { off: true } : {}), ...(hidden.length ? { hidden } : {}) };
+      else delete all[name];
+    }
+    await config().update("mcpConfig", all, vscode.ConfigurationTarget.Global);
+    for (const [name, run] of runs) if (all[name]?.off) { run.client.stop(); runs.delete(name); dropEnabled(name); }
+  }
   const selected = () => guiOnly() ? "MCP GUI" : String(config().get("mcpServer", VERTEX) || VERTEX);
   // What the VERTEX panel offers, in its order: VERTEX first, the orchestrator last.
-  const choices = () => guiOnly() ? ["MCP GUI"] : [VERTEX, ...servers().map(s => s.name), ORCHESTRATOR];
+  const choices = () => guiOnly() ? ["MCP GUI"] : [VERTEX, ...servers().map(s => s.name).filter(serverOn), ORCHESTRATOR];
 
   /* Versions the user updated to (vertex.chat.mcpVersions, package -> version) replace the ones a server's
      command line names. */
@@ -410,6 +444,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
         arc1AllowWrites: access.allowWrites, arc1AllowTransportWrites: access.allowTransportWrites,
         arc1AllowedPackages: access.allowedPackages, arc1AllowDataPreview: access.allowDataPreview, arc1AllowFreeSql: access.allowFreeSql, arc1AllowGitWrites: access.allowGitWrites, abapAdtPackage,
         vspReadOnly: vsp.readOnly, vspTransports: vsp.transports, vspPath };
+      if (Object.values(entry.env || {}).some(v => String(v).includes("${sapLogonName}"))) values.sapLogonName = logonName(system, logonFiles());
       let env = { ...process.env };
       for (const [k, v] of Object.entries(entry.env || {})) env[k] = fill(v, values);
       env = require("./assistant").nodeEnv(env);
@@ -437,6 +472,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
   async function ensure(name) {
     const entry = servers().find(s => s.name === name);
     if (!entry) throw new Error("MCP server " + name + " is not in vertex.chat.mcpServers. Pick a server in the VERTEX panel.");
+    if (!serverOn(name)) throw new Error("MCP server " + name + " is switched off in VERTEX: MCP Servers.");
     const { key, start } = plan(entry);
     const run = runs.get(name);
     if (run && run.key === key && run.client.alive()) return run;
@@ -450,8 +486,12 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
           "smd_discover", "smd_start", "smd_state", "smd_step"]);
         started.tools = started.tools.filter(tool => allowed.has(tool.name));
       }
-      runs.set(name, started);
       await remember(name, started);
+      // The switched-on tools, read at each use: a tool switched off while the server runs is gone at once.
+      const allTools = started.tools;
+      Object.defineProperty(started, "allTools", { value: allTools });
+      Object.defineProperty(started, "tools", { get: () => allTools.filter(tool => toolOn(name, tool.name)) });
+      runs.set(name, started);
       return started;
     })();
     starting.set(name, { key, promise });
@@ -488,7 +528,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       || decodeURIComponent(reference.uri).split("/").some(part => part === ".." || part === ".")) throw new Error("Invalid historical version URI.");
     const server = reference.toolset && ![VERTEX,ORCHESTRATOR].includes(reference.toolset) ? reference.toolset : "ARC-1";
     const run = await ensure(server);
-    const tool = run.tools.find(tool => tool.name === "SAPRead");
+    const tool = run.allTools.find(tool => tool.name === "SAPRead");
     if (!tool?.inputSchema?.properties?.type?.enum?.includes("VERSION_SOURCE")) throw new Error(server + " does not offer SAPRead VERSION_SOURCE.");
     const response = await run.client.call("SAPRead", { type: "VERSION_SOURCE", name: reference.name, versionUri: reference.uri });
     let source = (response?.content || []).filter(block => block.type === "text").map(block => block.text).join("\n");
@@ -507,7 +547,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
   const dropEnabled = name => { for (const [set, e] of enabled) if (e.server === name) enabled.delete(set); };
   const pattern = glob => new RegExp("^" + String(glob).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
   // Jev orchestration does not expose toolset enabling; other modes keep always-marked sets.
-  const offered = () => selected() === ORCHESTRATOR || guiMode(selected()) ? [] : toolsets().filter(t => t.always === true && t.server !== selected());
+  const offered = () => selected() === ORCHESTRATOR || guiMode(selected()) ? [] : toolsets().filter(t => t.always === true && t.server !== selected() && serverOn(t.server));
   async function enableToolset(name) {
     const set = offered().find(t => t.name === name);
     if (!set) throw new Error("No toolset " + name + ". Toolsets: " + (offered().map(t => t.name).join(", ") || "none") + ".");
@@ -515,13 +555,14 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     if (!entry) throw new Error("Toolset " + name + " names MCP server " + set.server + ", which is not in vertex.chat.mcpServers.");
     const run = await ensure(set.server);
     const wanted = set.tools.map(pattern);
-    const tools = run.tools.filter(t => wanted.some(w => w.test(t.name)));
+    // The whole set is kept, so a tool switched on again comes back; enabledTools() leaves out what is off.
+    const all = run.allTools.filter(t => wanted.some(w => w.test(t.name))), tools = all.filter(t => toolOn(set.server, t.name));
     if (!tools.length) throw new Error("MCP server " + set.server + " offers none of the tools of toolset " + name + " (" + set.tools.join(", ") + ").");
-    enabled.set(name, { server: set.server, run, tools });
+    enabled.set(name, { server: set.server, run, tools: all });
     return { enabled: name, server: set.server, tools: tools.map(t => t.name),
       note: "API and Copilot executors receive these tools on the next step of this same request; Claude Code and Codex receive them from the next question" + (set.note ? ". " + set.note : ".") + (entry.note ? " " + entry.note : "") };
   }
-  const enabledTools = () => [...enabled.values()].filter(e => e.server !== selected() && e.run.client.alive()).flatMap(e => e.tools.map(tool => ({ tool, run: e.run })));
+  const enabledTools = () => [...enabled.values()].filter(e => e.server !== selected() && e.run.client.alive()).flatMap(e => e.tools.filter(tool => toolOn(e.server, tool.name)).map(tool => ({ tool, run: e.run })));
 
   /* VERTEX's own tool set wrapped: with an external server chosen, its tools replace VERTEX's SAP repository
      tools; the debugger (debug_*) and the ABAP transpiler stay VERTEX's. */
@@ -654,16 +695,18 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     } });
     Object.defineProperty(wrapped, "instructions", { get() {
       const ext = current();
+      const off = ext ? ext.allTools.filter(t => !toolOn(ext.name, t.name)).map(t => t.name) : [];
+      const offNote = off.length ? "\n\nThe user switched off these tools of " + ext.name + "; do not plan with them: " + off.join(", ") + "." : "";
       if (guiMode(selected())) {
         return "Work in the user's open SAP GUI for Windows sessions. Call sap_sessions and verify which session the task refers to; the VERTEX system picker does not route these calls. "
-          + "For any screen or transaction use sap_transaction, sap_screen, sap_fill and sap_press; read an ALV grid with sap_grid and open a row with sap_open_row. Field, button, tab, menu and grid ids come from the last screen returned; do not guess them. Before saving, posting or deleting in SAP say what will change and ask, unless the user has already told you to do exactly that. "
+          + "For any screen or transaction use sap_transaction, sap_screen, sap_fill and sap_press; read an ALV grid with sap_grid and open a row with sap_open_row. For a classic list, pass an id from list_items as sap_press.button. In SE24, choose the Execute Method icon on the same row as the method name. Field, button, tab, menu, list item and grid ids come from the last screen returned; do not guess them. Before saving, posting or deleting in SAP say what will change and ask, unless the user has already told you to do exactly that. "
           + "To run a report, to check what it does or to find a defect in it, use sap_run_report. It starts the report from SE38 in its own window, fills the selection screen and records the run to its end. Call it with screen_only first. Which runs the question needs is yours to decide from the request and the selection screen: when the user asks for all scenarios, variants or cases, run the report once for each of them yourself, one run after another, without asking in between. Ask only for values you cannot derive. The report really runs in SAP: before running one that changes data, say so and ask. After each run read its history with smd_history before you draw conclusions: follow a wrong value with variable, then compare the same place in the runs. A run marked incomplete or with values_truncated proves nothing about what is missing. Read the code where source_code of the answer says: through ADT when the system is available there, otherwise with smd_source. Line numbers of a class method's include (...CM001) count from its METHOD statement, as read_sap_method does. Cite recorded steps as [session <first 8 characters of run_id> step <n>]; the citation opens the recorded run. "
-          + "To continue a program the user has already stopped in the ABAP debugger, call smd_discover first. If exactly one debugger matches the requested system and client, use its returned connection and session for smd_start, smd_state and smd_step. If several match, ask which one using their system, client and window title. If none match, report any skipped sessions and ask the user to pause in the ABAP Debugger. Prefer F8 when investigating a defect. Analyze the F8 stop summary, final values and recorded history before issuing further commands. If the trace is large or only partially displayed, use the stop summary and recording path. F5 advances the program and cannot reread that history. After a step timeout, do not retry the step or switch sessions. Use smd_discover once. If the prior debugger is absent and no sessions were skipped, report that it closed and that the final program outcome was not captured. Check the returned stop state before stepping again.";
+          + "To continue a program the user has already stopped in the ABAP debugger, call smd_discover first. If exactly one debugger matches the requested system and client, use its returned connection and session for smd_start, smd_state and smd_step. If several match, ask which one using their system, client and window title. If none match, report any skipped sessions and ask the user to pause in the ABAP Debugger. Prefer F8 when investigating a defect. Analyze the F8 stop summary, final values and recorded history before issuing further commands. If the trace is large or only partially displayed, use the stop summary and recording path. F5 advances the program and cannot reread that history. After a step timeout, do not retry the step or switch sessions. Use smd_discover once. If the prior debugger is absent and no sessions were skipped, report that it closed and that the final program outcome was not captured. Check the returned stop state before stepping again." + offNote;
       }
       return ext ? (own.instructions || "") + "\n\nSAP repository tools for this chat come from the MCP server " + ext.name
         + " (chosen in the VERTEX panel); VERTEX's own SAP read/write tools are not offered. The debugger and transpiler tools remain VERTEX's, and so does publish_sap_service_binding, which works on the system and client active in VERTEX."
         + (ext.note ? "\n\n" + ext.note : "")
-        + (ext.instructions ? "\n\n" + ext.name + " says:\n" + ext.instructions : "") : own.instructions;
+        + (ext.instructions ? "\n\n" + ext.name + " says:\n" + ext.instructions : "") + offNote : own.instructions;
     } });
     // Defined, not assigned: VERTEX's own set may hold these as read-only properties, which assignment would refuse.
     const define = (key, value) => Object.defineProperty(wrapped, key, { value, enumerable: true });
@@ -703,13 +746,9 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     return wrapped;
   }
 
-  /* Newer npm versions of the servers' packages, checked once after the window loads: server -> [{ name,
+  /* Newer npm versions of the servers' packages, checked when MCP Servers opens: server -> [{ name,
      installed, latest }] or { error }. Nothing is installed here; update() does it when the user asks. */
   let updates = {};
-  const listeners = new Set();
-  // Called when what checkUpdates() or update() found changes: the VERTEX panel redraws its Update button.
-  const onUpdates = fn => { listeners.add(fn); return { dispose: () => listeners.delete(fn) }; };
-  const told = () => { for (const fn of listeners) fn(); };
   async function checkUpdates() {
     const next = {};
     for (const entry of servers()) {
@@ -724,7 +763,6 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       } catch (error) { next[entry.name] = { error: "Could not check for a newer version: " + error.message }; }
     }
     updates = next;
-    told();
     return updates;
   }
   /* The user's Update: the newer versions go into vertex.chat.mcpVersions, the server starts on them, and the
@@ -735,7 +773,6 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     await config().update("mcpVersions", { ...versions(), ...Object.fromEntries(found.map(u => [u.name, u.latest])) }, vscode.ConfigurationTarget.Global);
     await refresh(name);
     delete updates[name];
-    told();
   }
   /* Starts server NAME once to read and keep its tool list; the chosen server is restarted instead. */
   async function refresh(name) {
@@ -751,9 +788,9 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       const sets = toolsets().filter(t => t.server === entry.name).map(t => ({ name: t.name, description: t.description || "", always: t.always === true,
         tools: own ? own.tools.filter(tool => t.tools.map(pattern).some(w => w.test(tool.name))).map(tool => tool.name) : [] }));
       const inSet = new Set(sets.flatMap(t => t.tools));
-      return { name: entry.name, description: entry.description || "", version: own ? own.version : "", savedAt: own ? own.savedAt : "",
+      return { name: entry.name, on: serverOn(entry.name), description: entry.description || "", version: own ? own.version : "", savedAt: own ? own.savedAt : "",
         packages: packagesOf(entry), update: updates[entry.name] || null, toolsets: sets,
-        tools: own ? own.tools.map(tool => ({ ...tool, toolsets: sets.filter(t => t.tools.includes(tool.name)).map(t => t.name) })) : null,
+        tools: own ? own.tools.map(tool => ({ ...tool, on: toolOn(entry.name, tool.name), toolsets: sets.filter(t => t.tools.includes(tool.name)).map(t => t.name) })) : null,
         outside: own ? own.tools.filter(tool => !inSet.has(tool.name)).length : 0 };
     });
   }
@@ -791,7 +828,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     await config().update(setting, value, vscode.ConfigurationTarget.Global);
   }
 
-  return { VERTEX, ORCHESTRATOR, choices, needsInstall, checkUpdates, onUpdates, update, refresh, overview, servers, selected, prepare, runTool, readVersion, wrap, stop, toolsets, settingsQuery, writeOptions, setWriteOption, accessRemembered, isRunning,
+  return { VERTEX, ORCHESTRATOR, choices, needsInstall, checkUpdates, update, refresh, overview, servers, selected, prepare, runTool, readVersion, wrap, stop, toolsets, settingsQuery, saveSwitches, writeOptions, setWriteOption, accessRemembered, isRunning,
     select: name => config().update("mcpServer", name, vscode.ConfigurationTarget.Global) };
 }
 

@@ -9,7 +9,7 @@ const schema = {
     object_name: { type: "string", description: "Local report declaration or file stem when that report is open in the editor; otherwise exact SAP technical name. A matching open file is always the source, including when system is provided." },
     entry_line: { type: "integer", minimum: 1, description: "Line inside the class method or function module to execute. Required for CLAS." },
     screen_only: { type: "boolean", description: "Return the selection screen or method argument fields without executing." },
-    selection: { type: "object", description: "Selection screen values. Radio group IDs map to chosen parameter names; other values go in $parameters. For a method or function module, supply its $entry arguments.", additionalProperties: true },
+    selection: { type: "object", description: "Selection screen values. Radio group IDs map to chosen parameter names; other values go in $parameters. For a method or function module use $entry with two sections: { \"$entry\": { \"parameters\": { \"IV_NET\": \"200\" }, \"creation\": { \"IV_RATE\": \"20\" } } }. parameters holds the arguments of the method or function module, creation those of the class constructor. screen_only lists both.", additionalProperties: true },
     interventions: { type: "array", maxItems: 10, description: "Local transpiler only: replace a scalar ABAP variable before the chosen source line. Each replacement is recorded in the run history.", items: { type: "object", additionalProperties: false,
       required: ["object_name", "line", "name", "value"], properties: {
         object_name: { type: "string", description: "Exact program, class, include or function module name containing the line." },
@@ -92,13 +92,39 @@ function missingSelection(screen, selection) {
   }).map(e => e.name);
 }
 
+// The arguments of a method or function module, as driverSource() takes them: the call's own in parameters, the
+// constructor's in creation. The two can have the same name, so a key outside its section is refused, not guessed.
+function normalizeEntry(entry, selection) {
+  const names = { parameters: (entry.parameters || []).filter(p => ["importing", "changing", "tables"].includes(p.direction)).map(p => p.name.toUpperCase()),
+    creation: (entry.creation || []).map(p => p.name.toUpperCase()) };
+  const shape = "Use $entry: { parameters: { " + (names.parameters.join(", ") || "none") + " }, creation: { "
+    + (names.creation.join(", ") || "none") + " } }; creation holds the constructor's arguments.";
+  const isObject = value => value && typeof value === "object" && !Array.isArray(value);
+  const result = { parameters: {}, creation: {} };
+  for (const [key, value] of Object.entries(selection || {})) {
+    if (key.toUpperCase() !== "$ENTRY") throw new Error("Selection key " + key + " is not for a method or function module. " + shape);
+    if (!isObject(value)) throw new Error("$entry must be an object. " + shape);
+    for (const [section, values] of Object.entries(value)) {
+      const known = names[section.toLowerCase()];
+      if (!known) throw new Error("$entry has no section " + section + ". " + shape);
+      if (!isObject(values)) throw new Error("$entry." + section + " must be an object. " + shape);
+      for (const [name, argument] of Object.entries(values)) {
+        if (!known.includes(name.toUpperCase())) throw new Error(name + " is not an argument in $entry." + section.toLowerCase() + ". " + shape);
+        result[section.toLowerCase()][name.toUpperCase()] = argument;
+      }
+    }
+  }
+  return result;
+}
+
+// Each missing argument by the place its value goes to.
 function missingEntry(entry, selection) {
   const values = selection.$entry || {};
   return [
     ...(entry.creation || []).filter(p => !p.optional && !p.default && values.creation?.[p.name] === undefined)
-      .map(p => "constructor " + p.name),
+      .map(p => "$entry.creation." + p.name),
     ...(entry.parameters || []).filter(p => ["importing", "changing", "tables"].includes(p.direction)
-      && !p.optional && !p.default && values.parameters?.[p.name] === undefined).map(p => p.name)
+      && !p.optional && !p.default && values.parameters?.[p.name] === undefined).map(p => "$entry.parameters." + p.name)
   ];
 }
 
@@ -142,4 +168,4 @@ function createRunQueue() {
   };
 }
 
-module.exports = { schema, validate, describeScreen, normalizeSelection, missingSelection, missingEntry, createRunQueue, activeLocalReport, findLocalReport, runLocalReport };
+module.exports = { schema, validate, describeScreen, normalizeSelection, missingSelection, normalizeEntry, missingEntry, createRunQueue, activeLocalReport, findLocalReport, runLocalReport };

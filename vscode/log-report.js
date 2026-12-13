@@ -442,10 +442,15 @@ function readSessions(root, filter = {}) {
   const folder = path.join(root, "claude_compatible");
   if (!fs.existsSync(folder)) return { configured: true, folder, sessions: [] };
   const cacheKey = path.resolve(folder), cached = sessionFileCache.get(cacheKey) || new Map(), liveFiles = new Set(), sessions = [], placeCounts=new Map();
-  const currentNames=new Set(require("./session-log").currentFiles(root).map(file=>path.basename(file)));
-  for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+  const sessionLog = require("./session-log");
+  const entries = fs.readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith(".jsonl"));
+  const selectedName = filter.conversationSessionId === undefined ? null : String(filter.conversationSessionId) + ".jsonl";
+  if (selectedName !== null && !entries.some(entry => entry.name === selectedName)) return { configured: true, folder, sessions: [] };
+  const selectedConversation = selectedName === null ? null : sessionLog.readHeader(path.join(folder, selectedName), true)?.vertex_conversation;
+  const currentNames=new Set(sessionLog.currentFiles(root).map(file=>path.basename(file)));
+  for (const entry of entries) {
     liveFiles.add(entry.name);
+    if (selectedName !== null && !selectedConversation && entry.name !== selectedName) continue;
     if(fileNameDate(entry.name)&&!fileInDateRange(entry.name,null,filter,currentNames))continue;
     const file = path.join(folder, entry.name);
     let stat;
@@ -453,8 +458,13 @@ function readSessions(root, filter = {}) {
     if (!fileInDateRange(entry.name, stat, filter, currentNames)) continue;
     const signature = stat.size + ":" + stat.mtimeMs + ":" + stat.ctimeMs;
     let item = cached.get(entry.name);
+    if (selectedName !== null && entry.name !== selectedName) {
+      const conversation = (item?.signature === signature && item.header?.vertex_conversation)
+        || sessionLog.readHeader(file, true)?.vertex_conversation;
+      if (conversation !== selectedConversation) continue;
+    }
     if (!item || item.signature !== signature) {
-      item = { signature, header: require("./session-log").readHeader(file), session: null };
+      item = { signature, header: sessionLog.readHeader(file), session: null };
     }
     const context=item.header?.vertex_context||null,key=placeKey(context),conversation=item.header?.vertex_related_conversation||item.header?.vertex_conversation||entry.name;
     if(!placeCounts.has(key))placeCounts.set(key,{key,context,conversations:new Set()});
@@ -642,7 +652,8 @@ function conversationTurns(report, sessionId, point) {
   const sourceIndex = prompts.findLastIndex(prompt => savedSourceCalls(prompt).length);
   const turns = prompts.map((prompt, index) => {
     const answers = prompt.details.filter(detail => detail.type === "answer").map(detail => detail.text);
-    const answer = !prompt.failed && answers.length ? answers[answers.length - 1] : "";
+    const incomplete = prompt.failed || (!answers.length && !notLogged(prompt.text));
+    const answer = !incomplete && answers.length ? answers[answers.length - 1] : "";
     const images = [], missing = [];
     for (const shot of prompt.screenshots || []) {
       try {
@@ -660,9 +671,9 @@ function conversationTurns(report, sessionId, point) {
       } catch (_) { missing.push(shot); }
     }
     return { ...(prompt.topic?{topic:prompt.topic}:{}), question: prompt.modelQuestion || prompt.text, ...(prompt.modelQuestion ? { displayQuestion: prompt.text } : {}), answer: notLogged(answer) ? "" : answer, provider: prompt.provider, model: prompt.model, time: prompt.time, logId: prompt.logId, conversation:session.conversation, key: prompt.key,
-      ...(index === sourceIndex ? { restoredSourceCalls: savedSourceCalls(prompt) } : {}), ...(prompt.failed ? { failed: true } : {}), ...(images.length ? { images } : {}), ...(missing.length ? { missingScreenshots: missing.length } : {}) };
+      ...(index === sourceIndex ? { restoredSourceCalls: savedSourceCalls(prompt) } : {}), ...(incomplete ? { failed: true } : {}), ...(images.length ? { images } : {}), ...(missing.length ? { missingScreenshots: missing.length } : {}) };
   });
-  if (turns.every(turn => !turn.answer) && !prompts.some(prompt => prompt.failed)) {
+  if (turns.every(turn => !turn.answer && !turn.failed)) {
     throw new Error("This conversation was logged without its answers; turn on vertex.ai.log.answers for conversations to come.");
   }
   const later = all.some(p => p.branch === target.branch && all.indexOf(p) > all.indexOf(target));
@@ -892,7 +903,8 @@ function open(vscode, options = {}, context) {
     if (message?.action === "continueConversation") {
       try {
         const root = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
-        const found = conversationTurns(readSessions(root), String(message.id || ""));
+        const id = String(message.id || "");
+        const found = conversationTurns(readSessions(root, { conversationSessionId: id }), id);
         if(typeof message.topicId==="string"&&/^topic_\d{4,8}$/.test(message.topicId))found.topicId=message.topicId;
         await vscode.commands.executeCommand("vertex.continueConversation", found);
       } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }

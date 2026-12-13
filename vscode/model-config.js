@@ -24,6 +24,7 @@ const mf0 = require("./mf0-models");
 const PROVIDERS = [
   { id: "claude", setting: "claude-subscription", label: "Claude subscription (Claude Code)", short: "Claude" },
   { id: "codex", setting: "codex-subscription", label: "ChatGPT subscription (Codex)", short: "ChatGPT" },
+  { id: "antigravity", setting: "antigravity", label: "Google Antigravity (CLI)", short: "Antigravity" },
   { id: "copilot", setting: "copilot", label: "GitHub Copilot (VS Code)", short: "Copilot" },
   { id: "codemie", setting: "codemie", label: "EPAM CodeMie (CodeMie CLI)", short: "CodeMie" },
   { id: "vercel-api", setting: "vercel-api", label: "Vercel API (key)", short: "Vercel API" },
@@ -42,7 +43,7 @@ const PROVIDERS = [
 // Official product pages opened when a provider name is selected in LLM Providers.
 const PROVIDER_URLS = Object.freeze({
   claude: "https://claude.ai/", codex: "https://chatgpt.com/", copilot: "https://github.com/features/copilot",
-  codemie: "https://www.codemie.ai/", "vercel-api": "https://vercel.com/ai-gateway", "openrouter-api": "https://openrouter.ai/",
+  antigravity: "https://antigravity.google/", codemie: "https://www.codemie.ai/", "vercel-api": "https://vercel.com/ai-gateway", "openrouter-api": "https://openrouter.ai/",
   "opencode-api": "https://opencode.ai/console", "typesafe-api": "https://typesafe.ai/", "anthropic-api": "https://console.anthropic.com/",
   "openai-api": "https://platform.openai.com/", "mistral-api": "https://console.mistral.ai/", "gemini-api": "https://aistudio.google.com/",
   "mf0-api": "https://www.mf0.ai/", "groq-api": "https://console.groq.com/", "cerebras-api": "https://cloud.cerebras.ai/",

@@ -80,7 +80,7 @@ function refreshTopicView(){
 }
 function selectedContextTopic(){return topicViewMode==='current'&&explicitTopicSelection ? (refreshTopicView() || 'current') : topicViewMode;}
 document.getElementById('topic-view-select').onchange=e=>{topicViewMode=e.target.value;explicitTopicSelection=true;const topic=refreshTopicView();api.postMessage({action:'selectContextTopic',topic});requestContextMap('syncRequestContext');};
-window.addEventListener('message',e=>{const d=e.data||{};if(d.historyContinued){topicViewMode=d.viewTopic||'all';explicitTopicSelection=true;}/* A pinned topic from Continue a chat must not hide the exchange that just arrived under a new topic. */if(d.progress?.topic&&topicViewMode.startsWith('topic_')&&topicViewMode!==d.progress.topic.id){topicViewMode='current';explicitTopicSelection=false;}if(d.chat||d.cleared||d.topicList||d.historyContinued||d.progress?.topic||d.progress?.done)queueMicrotask(refreshTopicView);});
+window.addEventListener('message',e=>{const d=e.data||{};if(d.historyContinued){topicViewMode=d.viewTopic||'all';explicitTopicSelection=true;}if(d.chat||d.cleared||d.topicList||d.historyContinued)queueMicrotask(refreshTopicView);});
 function setTopic(item,topic){if(!topic||!/^topic_\\d{4,8}$/.test(topic.id))return;const canonical=typeof topicCatalog!=='undefined'&&topicCatalog.find(t=>t.id===topic.id);if(canonical)topic={...topic,label:canonical.label};item.dataset.topicId=topic.id;const colors=['blue','green','orange','purple','red','yellow'];const color='var(--vscode-charts-'+colors[Number(topic.id.slice(6))%colors.length]+',var(--vscode-focusBorder))';item.style.borderLeft='3px solid '+color;/* The topic is named once, in the Conversations header. A badge on every message said it twice per exchange and the
    working status said it a third time, all repeating the question standing right there; the coloured stripe on the
    left still groups the pair. */
@@ -435,7 +435,6 @@ document.getElementById('mcp-start-go').addEventListener('click', () => {
 document.getElementById('mcp-start-node').addEventListener('click', () => api.postMessage({ action: 'openWebLink', url: 'https://nodejs.org' }));
 document.getElementById('mcp-settings').addEventListener('click', () => api.postMessage({ action: 'mcpSettings', name: document.getElementById('mcp-select').value }));
 document.getElementById('mcp-servers').addEventListener('click', () => api.postMessage({ action: 'mcpServers' }));
-document.getElementById('mcp-update').addEventListener('click', () => api.postMessage({ action: 'mcpServers' }));
 document.getElementById('mcp-select').addEventListener('change', event => {
   api.postMessage({ action: 'mcp', name: event.target.value });
 });
@@ -668,7 +667,16 @@ window.addEventListener('message', event => {
     }
     if (item && update.remove) { item.stopRequestTimer?.(); item.remove(); progressItems.delete(update.id);requestScreenshots.delete(update.id); }
     else if (item) {
-      if(update.topic){setTopic(item,update.topic);let prior=item.previousElementSibling;if(prior?.classList.contains('you'))setTopic(prior,update.topic);}
+      if(update.topic){
+        setTopic(item,update.topic);
+        const question=item.previousElementSibling;
+        if(question?.classList.contains('you'))setTopic(question,update.topic);
+        if(topicViewMode.startsWith('topic_')&&topicViewMode!==update.topic.id){
+          topicViewMode='current';
+          explicitTopicSelection=false;
+        }
+      }
+      if(update.topic||update.done)refreshTopicView();
       // The text first, the waiting scene right under it.
       let body = item.querySelector('.progress-body');
       if (!body) { body = document.createElement('div'); body.className = 'progress-body streaming-answer'; item.appendChild(body); }
@@ -840,9 +848,6 @@ window.addEventListener('message', event => {
     mcpSelect.title = mcpSelect.value || "Select the MCP server for SAP tools";
     mcpSelect.hidden = document.getElementById('mcp-settings').hidden = document.getElementById('mcp-servers').hidden = false;
     document.getElementById('mcp-settings').title=document.getElementById('mcp-settings').ariaLabel=orchestratorSelected?'Configure orchestrator Jev model':'Settings of the selected MCP server';
-    const waiting = event.data.mcp.updates || [], update = document.getElementById('mcp-update');
-    const selectedUpdate = waiting.includes(event.data.mcp.selected);
-    update.hidden = !selectedUpdate; update.title = selectedUpdate ? 'A newer version is out for ' + event.data.mcp.selected + '. Opens MCP Servers, where you update it.' : '';
   }
   if (event.data && event.data.ai) {
     const select = document.getElementById('provider-select');

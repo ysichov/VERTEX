@@ -33,7 +33,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
   // Beside the gear in the panel's title: LLM providers (the SAP Systems table is extension.js's).
   context.subscriptions.push(vscode.commands.registerCommand("vertex.openModelSettings", () => ask.configModels()));
   context.subscriptions.push(vscode.commands.registerCommand("vertex.configureOrchestrator", async () => {try{const planner=await ask.configOrchestrator();if(currentView)await currentView.webview.postMessage({planner});return planner;}catch(error){vscode.window.showErrorMessage("VERTEX orchestrator: "+error.message);}}));
-  if (chatMcp) context.subscriptions.push(vscode.commands.registerCommand("vertex.mcpServers", () => require("./mcp-window").open(vscode, chatMcp)));
+  if (chatMcp) context.subscriptions.push(vscode.commands.registerCommand("vertex.mcpServers", name => require("./mcp-window").open(vscode, chatMcp, name)));
   context.subscriptions.push(vscode.commands.registerCommand("vertex.generateCommitMessage", async (snapshot,draft) => {try{return await ask.generateCommitMessage(snapshot,draft);}catch(error){return {error:error.message,generation:error.generation};}}));
   context.subscriptions.push(vscode.commands.registerCommand("vertex.generatePullRequest", async (snapshot,draft) => {try{return await ask.generateCommitMessage(snapshot,draft,"pr");}catch(error){return {error:error.message,generation:error.generation};}}));
   // Continue a conversation from Session Logs: a new conversation in the panel whose history is the logged questions
@@ -307,8 +307,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
           labels: systems().map(item => item.name),
           ai,
           // Where the chat's SAP tools come from: VERTEX itself or an MCP server of vertex.chat.mcpServers.
-          mcp: chatMcp ? { servers: chatMcp.choices(), selected: chatMcp.selected(),
-            updates: chatMcp.overview().filter(s => Array.isArray(s.update) && s.update.length).map(s => s.name) } : null,
+          mcp: chatMcp ? { servers: chatMcp.choices(), selected: chatMcp.selected() } : null,
           planner: ask.plannerState(),
           effort: String(vscode.workspace.getConfiguration("vertex.ai").get("effort", "") || "")
         });
@@ -423,8 +422,9 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
           try {
             if (pendingChat) throw new Error("Stop or finish the current request first.");
             const logs = require("./log-report");
-            const report = logs.readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""));
-            await vscode.commands.executeCommand("vertex.continueConversation", logs.conversationTurns(report, String(message.id || "")));
+            const id = String(message.id || "");
+            const report = logs.readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""), { conversationSessionId: id });
+            await vscode.commands.executeCommand("vertex.continueConversation", logs.conversationTurns(report, id));
           } catch (error) { await view.webview.postMessage({ historyError: error.message }); }
           return;
         }
@@ -672,12 +672,13 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
             await view.webview.postMessage({contextTurnCompleted:true}); }
           return;
         }
-        // The gear beside the MCP list: the settings of the server picked there, where they live - VERTEX's own, or,
-        // for SAP ADT, those of SAP's ABAP Development Tools, which decide what that server may do.
+        // The gear beside the MCP list: the server picked there in MCP Servers, where its own gear opens its settings.
+        // VERTEX itself has none there, so its settings open.
         if (message.action === "mcpServers") { await vscode.commands.executeCommand("vertex.mcpServers"); return; }
         if (message.action === "mcpSettings") {
           if (!chatMcp) return;
           if(String(message.name)===chatMcp.ORCHESTRATOR){await vscode.commands.executeCommand("vertex.configureOrchestrator");return;}
+          if (chatMcp.servers().some(server => server.name === message.name)) { await vscode.commands.executeCommand("vertex.mcpServers", String(message.name)); return; }
           await vscode.commands.executeCommand("workbench.action.openSettings", chatMcp.settingsQuery(String(message.name || "")));
           return;
         }
@@ -743,8 +744,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
       // A catalog the panel could not read may be read later elsewhere (LLM Providers, after signing in): show it then.
       ask.onModelsLoaded = () => { if (modelsFailed) { modelsFailed = false; void refresh(); } };
       const clientSwitch = clients.onChange(() => { void refresh(); });
-      const mcpUpdates = chatMcp ? chatMcp.onUpdates(() => { void refresh(); }) : { dispose() {} };
-      view.onDidDispose(() => { void reviewSurface?.dispose(); reviewSurface=null; currentView = undefined; ready = false; messages.dispose(); changes.dispose(); folderWatch.forEach(watch => watch.dispose()); clientSwitch.dispose(); mcpUpdates.dispose(); });
+      view.onDidDispose(() => { void reviewSurface?.dispose(); reviewSurface=null; currentView = undefined; ready = false; messages.dispose(); changes.dispose(); folderWatch.forEach(watch => watch.dispose()); clientSwitch.dispose(); });
     }
   };
   // The panel holds the chat: switching to Explorer and back must not wipe the conversation on screen.

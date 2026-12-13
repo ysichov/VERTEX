@@ -284,9 +284,9 @@ function open(vscode, context, deps, initial) {
       // Every configured MCP server with the tools kept from its last start - what the Tools window's pickers list.
       if(message.call === "mcpServers") {
         let payload;
-        try { payload = { servers: deps.mcp.overview().map(s => ({ name: s.name, description: s.description, version: s.version,
+        try { payload = { servers: deps.mcp.overview().filter(s => s.on).map(s => ({ name: s.name, description: s.description, version: s.version,
           toolsets: (s.toolsets || []).map(t => ({ name: t.name, tools: t.tools })),
-          tools: (s.tools || []).map(t => ({ name: t.name, description: t.about || t.description || "", inputSchema: t.inputSchema || null, toolsets: t.toolsets || [] })) })) }; }
+          tools: (s.tools || []).filter(t => t.on).map(t => ({ name: t.name, description: t.about || t.description || "", inputSchema: t.inputSchema || null, toolsets: t.toolsets || [] })) })) }; }
         catch(error) { payload = { error: String(error && error.message || error) }; }
         await panel.webview.postMessage({type:"mcpServers",payload:JSON.stringify(payload)});return;
       }

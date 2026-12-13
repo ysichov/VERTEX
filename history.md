@@ -1,3 +1,23 @@
+## VSIX 0.9.137
+
+The VS Code extension version is 0.9.137. The VSIX is built after the version changes are approved.
+
+## Transpiler runs of methods with a constructor
+
+The assistant now knows how to pass constructor arguments to the ABAP transpiler separately from the method's own. A wrongly placed argument is answered with the expected form and the argument names instead of a message that the value is missing.
+
+## Switch MCP servers and tools on and off
+
+**VERTEX: MCP Servers** now has a tick for each server and, in its opened table, for each tool, as LLM Providers has for models. The gear beside the MCP list opens it at the picked server; each server's own settings are behind the gear on its row. **Update** for a newer server version is there too and no longer in the chat panel.
+
+## SAP Logon entry for MCP servers
+
+An MCP server that drives SAP GUI can take the active system's SAP Logon entry with `${sapLogonName}` in `vertex.chat.mcpServers`, so it logs on to the same system as the user and password it receives.
+
+## Google Antigravity in the VS Code chat
+
+The provider picker offers Antigravity immediately after ChatGPT. VERTEX uses the signed-in Antigravity CLI for its model catalog and passes the selected VERTEX tools to it.
+
 ## Source names in SAP GUI recordings
 
 When a SAP GUI recording is replayed in VERTEX Debug, the **Source** line names the code as `ZCL_CALC_FACADE=>RUN`. It showed an internal address full of `%3D`.

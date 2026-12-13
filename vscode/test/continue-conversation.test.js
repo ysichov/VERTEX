@@ -129,6 +129,25 @@ test("a conversation that changed provider is continued from all its files, in o
   assert.ok(again.sessions.filter(s => s.conversation === continued).length >= 4, "the continued conversation keeps logging under its id");
 });
 
+test("a question with no answer record can be restored after an unexpected restart", () => {
+  const sessionLog = require("../session-log"), report = require("../log-report");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vx-restart-"));
+  try {
+    sessionLog.reset();
+    const log = sessionLog.current(root, "codex", { questions: true, answers: true });
+    log.user("A question interrupted before its answer");
+    const id = path.basename(log.file, ".jsonl");
+    const scoped = report.readSessions(root, { conversationSessionId: id });
+    const [turn] = report.conversationTurns(scoped, id).turns;
+    assert.equal(turn.question, "A question interrupted before its answer");
+    assert.equal(turn.answer, "");
+    assert.equal(turn.failed, true);
+  } finally {
+    sessionLog.reset();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a conversation logged without answers or questions says so instead of continuing", () => {
   const sessionLog = require("../session-log"), report = require("../log-report");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vx-continue-"));

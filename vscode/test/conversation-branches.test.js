@@ -18,6 +18,13 @@ test('forked history excludes later original answers and survives provider chang
     await new Promise(r => setTimeout(r, 5));
     const next = log.current(root, 'codex', {questions:true, answers:true});
     next.user('alternative'); next.assistant({text:'alternative answer'});
+    log.reset();
+    const unrelated = log.current(root, 'claude', {questions:true, answers:true});
+    unrelated.user('unrelated'); unrelated.assistant({text:'unrelated answer'});
+    const scoped = report.readSessions(root, { conversationSessionId: source.id });
+    assert.equal(scoped.sessions.length, 2);
+    assert.ok(scoped.sessions.every(session => session.conversation === source.conversation));
+    assert.deepEqual(report.conversationTurns(scoped, source.id).turns.map(t=>t.question), ['one', 'alternative']);
     read = report.readSessions(root);
     const resumed = report.conversationTurns(read, source.id);
     assert.deepEqual(resumed.turns.map(t=>t.question), ['one', 'alternative']);

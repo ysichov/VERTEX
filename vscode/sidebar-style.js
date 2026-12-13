@@ -88,8 +88,8 @@ body[data-provider="vercel-api"] #subprovider-select, body[data-provider="openco
 body[data-provider="vercel-api"] .model-picker, body[data-provider="opencode-api"] .model-picker, body[data-provider="openrouter-api"] .model-picker { flex:1 1 170px; }
 .model-picker { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .model-picker #model-select { flex: 1 1 auto; min-width: 0; }
-.line #model-details-button[hidden], .line #mcp-settings[hidden], .line #mcp-servers[hidden], .line #mcp-update[hidden] { display: none; }
-.line #model-details-button, .line #mcp-settings, .line #mcp-servers, .line #mcp-update { flex: none; margin: 0; padding: 3px 8px; }
+.line #model-details-button[hidden], .line #mcp-settings[hidden], .line #mcp-servers[hidden] { display: none; }
+.line #model-details-button, .line #mcp-settings, .line #mcp-servers { flex: none; margin: 0; padding: 3px 8px; }
 #context-smart-bar { position:relative; isolation:isolate; overflow:hidden; min-width:175px; color:var(--vscode-foreground); background:var(--vscode-editorWidget-background); border:1px solid var(--vscode-panel-border); }
 #system-context[hidden] { display:none !important; }
 #context-smart-bar[data-overflow="true"] { color:var(--vscode-errorForeground); border-color:var(--vscode-errorForeground); }

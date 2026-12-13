@@ -85,6 +85,7 @@ function subscriptionProvider(vscode) {
   }
   if (selected === "claude-subscription") { return "claude"; }
   if (selected === "codex-subscription") { return "codex"; }
+  if (selected === "antigravity") { return "antigravity"; }
   if (selected === "anthropic-api") { return "anthropic-api"; }
   if (selected === "copilot") { return "copilot"; }
   if (selected === "codemie") { return "codemie"; }
@@ -1289,8 +1290,8 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       requestOptions.prompt = contextProtection.text(requestOptions.prompt);
       requestOptions.instructions = contextProtection.text(requestOptions.instructions);
       if (localTools) requestOptions.instructions += "\nAfter your edits VERTEX automatically checks changed JavaScript/JSON and static webview scripts, plus configured project verification commands. The host reports actual pass/fail/unverified results and may ask for one repair. Do not equate a completed edit or a packaged archive with tested behavior. Project tests still need to cover runtime/data-contract errors.";
-      if (images.length && !compatible.PROVIDERS[id] && id !== "claude" && id !== "codemie" && id !== "codex") {
-        throw new Error("Screenshots are sent to Claude Code, Codex and EPAM CodeMie. Remove them or switch the provider; nothing was sent.");
+      if (images.length && !compatible.PROVIDERS[id] && !["claude", "codemie", "codex", "antigravity"].includes(id)) {
+        throw new Error("Screenshots require an image-capable provider. Remove them or switch the provider; nothing was sent.");
       }
       const runModel=async (request,schemas=toolSchemas)=>{
         const isCli=!compatible.PROVIDERS[id]&&id!=="anthropic-api"&&id!=="copilot";

@@ -26,8 +26,23 @@ test("transpiler agent tool asks for required method arguments", () => {
     { name: "IV_SCENARIO", direction: "importing", optional: false },
     { name: "EV_RESULT", direction: "exporting", optional: false }
   ] };
-  assert.deepEqual(tool.missingEntry(entry, {}), ["IV_SCENARIO"]);
+  assert.deepEqual(tool.missingEntry(entry, {}), ["$entry.parameters.IV_SCENARIO"]);
   assert.deepEqual(tool.missingEntry(entry, { $entry: { parameters: { IV_SCENARIO: "CLEAN" } } }), []);
+});
+
+test("transpiler agent tool keeps constructor arguments apart and refuses arguments outside their section", () => {
+  const entry = { creation: [{ name: "IV_RATE", direction: "importing" }],
+    parameters: [{ name: "IV_NET", direction: "importing" }, { name: "RV_GROSS", direction: "returning" }] };
+  assert.deepEqual(tool.missingEntry(entry, { $entry: tool.normalizeEntry(entry, {}) }), ["$entry.creation.IV_RATE", "$entry.parameters.IV_NET"]);
+  const given = tool.normalizeEntry(entry, { $entry: { parameters: { iv_net: "200" }, creation: { IV_RATE: "20" } } });
+  assert.deepEqual(given, { parameters: { IV_NET: "200" }, creation: { IV_RATE: "20" } });
+  assert.deepEqual(tool.missingEntry(entry, { $entry: given }), []);
+  assert.throws(() => tool.normalizeEntry(entry, { $entry: { IV_NET: "200", IV_RATE: "20" } }),
+    /no section IV_NET.*parameters: { IV_NET }, creation: { IV_RATE }/);
+  assert.throws(() => tool.normalizeEntry(entry, { $entry: { parameters: { IV_RATE: "20" } } }), /IV_RATE is not an argument in \$entry\.parameters/);
+  assert.throws(() => tool.normalizeEntry(entry, { $entry: { parameters: { RV_GROSS: "1" } } }), /RV_GROSS is not an argument/);
+  assert.throws(() => tool.normalizeEntry(entry, { $parameters: { IV_NET: "200" } }), /\$parameters is not for a method/);
+  assert.match(tool.schema.inputSchema.properties.selection.description, /creation/);
 });
 
 test("source acquisition queue orders requests and recovers after failure", async () => {

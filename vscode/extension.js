@@ -949,8 +949,6 @@ function activate(context) {
     // What each server may change, answered per system and client: server|system|client -> { setting: value }.
     access: { get: () => context.globalState.get("vertex.mcpAccess", {}), update: value => context.globalState.update("vertex.mcpAccess", value) } });
   context.subscriptions.push({ dispose: () => chatMcp.stop() });
-  // Once per window load: newer npm versions of the servers' packages, shown as Update; nothing is installed here.
-  chatMcp.checkUpdates().catch(() => {});
   /* A server picked earlier starts with the extension, in the background, so the first question does not wait for
      it - but not in folder context, where the chat may never ask SAP anything and the start would log on, and ask
      for a password, for nothing. There the first SAP question starts it. */
@@ -1786,11 +1784,11 @@ function activate(context) {
       if (screen) options.selection = require("./transpiler-tool").normalizeSelection(screen, options.selection);
       const missing = require("./transpiler-tool").missingSelection(screen, options.selection || {});
       if (entry?.error) throw new Error(entry.error);
+      if (entry) options.selection = { $entry: require("./transpiler-tool").normalizeEntry(entry, options.selection) };
       if (entry) missing.push(...require("./transpiler-tool").missingEntry(entry, options.selection || {}));
       if (missing.length) return { status: "needs_input", mode: "transpiler", object_name: shown.object_name,
         missing, selection_screen: entry || require("./transpiler-tool").describeScreen(screen) };
-      const selection = entry ? { ...options.selection, $entry: options.selection?.$entry || { parameters: {}, creation: {} } }
-        : options.selection || {};
+      const selection = options.selection || {};
       const buildKey = project + "|" + read.fingerprint;
       let ready = agentBuilds.get(buildKey), result, privateDocument = null;
       if (!ready) {

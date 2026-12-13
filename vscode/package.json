@@ -25,7 +25,7 @@
     "codex",
     "reviewer"
   ],
-  "version": "0.9.136",
+  "version": "0.9.137",
   "publisher": "YuriiSychov",
   "engines": {
     "vscode": "^1.85.0"
@@ -365,7 +365,7 @@
         },
         "vertex.chat.mcpServers": {
           "type": "array",
-          "markdownDescription": "MCP servers the VERTEX chat can take its SAP tools from. Each is started over stdio with `command` and `args`; `env` values may use `${sapUrl}`, `${sapUser}`, `${sapPassword}`, `${sapClient}`, `${sapInsecure}` (`true`/`false`), `${tlsRejectUnauthorized}` (`0`/`1`) from the active SAP system, `${arc1AllowWrites}`, `${arc1AllowTransportWrites}`, `${arc1AllowedPackages}`, `${arc1AllowDataPreview}`, `${arc1AllowFreeSql}`, `${arc1AllowGitWrites}` from `#vertex.chat.arc1Access#`, `${abapAdtPackage}` from `#vertex.chat.abapAdtAccess#`, `${vspReadOnly}` and `${vspTransports}` from `#vertex.chat.vspAccess#`, and `${vspPath}` (usable as `command`) from `#vertex.chat.vspPath#`. `download` names where to get a command that is not found. An entry with `url` instead of `command` is a server that already runs and is reached over Streamable HTTP, such as SAP's ADT MCP Server; its `url` and `headers` may use `${adtMcpPort}` and `${adtMcpToken}` from SAP's `adt.mcpServer` settings, and `notRunning` says what to switch on when nothing answers. For a server that reads its connection only from a file, `envFile` lists the lines of a temporary `.env` that VERTEX writes in its own storage while the server runs and deletes when it stops; `${envFile}` in `args` is that file's path. The password comes from the OS credential store and is never written to settings; it is on disk only in that temporary file. `npx` needs Node.js installed.",
+          "markdownDescription": "MCP servers the VERTEX chat can take its SAP tools from. Each is started over stdio with `command` and `args`; `env` values may use `${sapUrl}`, `${sapUser}`, `${sapPassword}`, `${sapClient}`, `${sapInsecure}` (`true`/`false`), `${tlsRejectUnauthorized}` (`0`/`1`) and `${sapLogonName}` (its entry in SAP Logon, for a server that drives SAP GUI) from the active SAP system, `${arc1AllowWrites}`, `${arc1AllowTransportWrites}`, `${arc1AllowedPackages}`, `${arc1AllowDataPreview}`, `${arc1AllowFreeSql}`, `${arc1AllowGitWrites}` from `#vertex.chat.arc1Access#`, `${abapAdtPackage}` from `#vertex.chat.abapAdtAccess#`, `${vspReadOnly}` and `${vspTransports}` from `#vertex.chat.vspAccess#`, and `${vspPath}` (usable as `command`) from `#vertex.chat.vspPath#`. `download` names where to get a command that is not found. An entry with `url` instead of `command` is a server that already runs and is reached over Streamable HTTP, such as SAP's ADT MCP Server; its `url` and `headers` may use `${adtMcpPort}` and `${adtMcpToken}` from SAP's `adt.mcpServer` settings, and `notRunning` says what to switch on when nothing answers. For a server that reads its connection only from a file, `envFile` lists the lines of a temporary `.env` that VERTEX writes in its own storage while the server runs and deletes when it stops; `${envFile}` in `args` is that file's path. The password comes from the OS credential store and is never written to settings; it is on disk only in that temporary file. `npx` needs Node.js installed.",
           "items": {
             "type": "object",
             "required": [
@@ -748,6 +748,11 @@
             }
           ]
         },
+        "vertex.chat.mcpConfig": {
+          "type": "object",
+          "default": {},
+          "markdownDescription": "What is switched off in **VERTEX: MCP Servers**, per server name of `#vertex.chat.mcpServers#`: `off: true` leaves the whole server out, `hidden` lists its tools that are neither offered to the chat nor run."
+        },
         "vertex.chat.mcpVersions": {
           "type": "object",
           "additionalProperties": {
@@ -959,6 +964,7 @@
           "enum": [
             "claude-subscription",
             "codex-subscription",
+            "antigravity",
             "copilot",
             "codemie",
             "anthropic-api",
@@ -978,6 +984,12 @@
           ],
           "default": "codex-subscription",
           "markdownDescription": "AI provider used by the VERTEX assistant. API keys are kept in SecretStorage."
+        },
+        "vertex.ai.antigravityPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path to the Google Antigravity CLI executable (agy). Leave empty to use PATH or the standard installation directory."
         },
         "vertex.git.hiddenExtensions": {
           "type": "array",

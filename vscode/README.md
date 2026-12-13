@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.136**
+**Version: 0.9.137**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -12,7 +12,7 @@ VERTEX can work as an AI coding agent for an ordinary local Git repository: Pyth
 - Search and read project files, explain code, implement changes and work with Git diffs.
 - Review the agent's edits in an isolated Git working copy, then approve files and **Apply** them to your folder; decline files to discard their changes, or use **Delete Declined** / **Delete All Changes**.
 - Run the project's own build and test commands after Apply; failures can be sent back to the agent for correction.
-- Use Claude Code, Codex / ChatGPT subscription, EPAM CodeMie, GitHub Copilot or a supported API provider, with optional session logs.
+- Use Claude Code, Codex / ChatGPT subscription, Google Antigravity, EPAM CodeMie, GitHub Copilot or a supported API provider, with optional session logs.
 
 **Quick start:** open a local Git folder → open the VERTEX panel → choose a provider/model in **LLM Providers** → ask for a change → review the diff → **Apply**.
 
@@ -538,6 +538,7 @@ for a position in the source, not for a name, so the chat says which key does it
 |---|---|---|
 | **Claude subscription (Claude Code)** | Your Claude subscription | The Claude Code extension, signed in |
 | **ChatGPT subscription (Codex)** | Your ChatGPT subscription | The Codex (OpenAI) extension, signed in |
+| **Google Antigravity (CLI)** | Your Google account and Antigravity plan | Antigravity CLI with ACP support, signed in |
 | **GitHub Copilot (VS Code)** | Your Copilot access | The Copilot extension, signed in |
 | **EPAM CodeMie (CodeMie CLI)** | Your CodeMie project | Claude Code and the CodeMie CLI (`npm install -g @codemieai/code`), with a profile made by `codemie setup` |
 | **Anthropic API (key)** | Tokens, billed to the API key | Nothing — only the key |
@@ -546,6 +547,8 @@ for a position in the source, not for a name, so the chat says which key does it
 | **Ollama (local server)** | Free; runs on your computer | [Ollama](https://ollama.com) running with a pulled model, e.g. `ollama pull qwen2.5-coder` (`http://localhost:11434/v1`) |
 
 A provider offers in chat only the models ticked in **LLM Providers**. A model the provider adds to its catalog later appears in the table marked **new** and stays off until you tick it; the VERTEX panel says how many new models are waiting and links to LLM Providers. A ticked model the catalog no longer lists stays in the table marked **not in catalog** and is not offered; if it is the chosen model, the panel says so and asks for another one. The catalog is read again each time the VERTEX panel opens.
+
+To use **Antigravity**, install the [Antigravity CLI](https://antigravity.google/docs/cli/acp/) and sign in with `agy acp --login`. Select **Antigravity** immediately after **ChatGPT** in the VERTEX provider picker. VERTEX loads the models offered by the signed-in CLI and gives it the SAP or folder tools selected for the request. For a portable installation, set `vertex.ai.antigravityPath` to the full executable path.
 
 LM Studio and Ollama start switched off in **VERTEX: LLM Providers**; switch one on there to offer it in the provider picker. When LM Studio or Ollama is picked, VERTEX says at once whether it is installed, whether its server answers and how many models it has; when it is not installed, **Download** opens its site. A local server on another address or port is set in `vertex.ai.lmstudioUrl` or `vertex.ai.ollamaUrl`.
 VERTEX does not load local models: start one in LM Studio (`lms load <model>`) or Ollama (`ollama run <model>`). The panel offers only running models; choose one that supports tool calls for SAP and folder work.
@@ -730,8 +733,18 @@ where the VERTEX chat's SAP tools come from:
 - **SAP ADT** - the ADT MCP Server of SAP's own
   [ABAP Development Tools for VS Code](https://marketplace.visualstudio.com/items?itemName=SAPSE.adt-vscode).
 
-The **⚙** beside the list opens the settings of the picked server: its write access (ARC-1, mcp-abap-adt,
-vibing-steampunk and its path), SAP's `adt.mcpServer` settings for SAP ADT, or the chat's settings for VERTEX.
+The **⚙** beside the list opens **VERTEX: MCP Servers** at the picked server. There you can:
+
+- clear the tick before a server to switch it off: it leaves the MCP list and is not started. The server in use
+  cannot be switched off; pick another one first;
+- open a server with **▸** and clear the ticks of single tools, or use **Select all** and **Clear all** for the tools
+  the filter shows. A tool switched off is neither offered to the chat nor run. A server that was never started
+  lists its tools after **Read tools**;
+- press **⚙** on a server's row for its settings: its write access (ARC-1, mcp-abap-adt, vibing-steampunk and its
+  path), the path of MCP GUI, or SAP's `adt.mcpServer` settings for SAP ADT.
+
+**Save** applies the ticks at once, also to a running server; Claude Code and Codex see the change from the next
+question. With VERTEX picked, the **⚙** beside the list opens the chat's settings, and with VERTEX Orchestrator its Jev model.
 
 With an MCP server picked, its tools replace VERTEX's SAP read and write
 tools in the chat; the debugger and ABAP transpiler tools stay VERTEX's.
@@ -779,7 +792,7 @@ no write access - SAP's settings decide. To use it:
    `adt.mcpServer.enableEditFileToolForABAPObjects`; without it SAP ADT can create
    objects but not write their source.
 
-The **⚙** beside the MCP list opens these settings when SAP ADT is picked. After a
+The **⚙** on SAP ADT's row in **VERTEX: MCP Servers** opens these settings. After a
 change to them SAP's extension restarts its server and logs off: log on to the
 system there again.
 
@@ -856,10 +869,9 @@ The ⓘ button beside the MCP list opens **VERTEX: MCP Servers**: every server w
 its description, version, toolsets and a table of its tools - the toolset each is
 in and whether it may change SAP. Versions and tool lists are those kept from each
 server's last start in VERTEX, so nothing has to run to show them; **Read tools**
-starts a server once to read them. After VS Code loads, and again each time this window opens, VERTEX asks npm whether
-a newer ARC-1 or mcp-abap-adt is out; if so, **Update** appears beside the MCP list
-when the selected server has an update, and in the window beside each server that
-can be updated. Nothing is installed until you press it: the newer version is
+starts a server once to read them. Each time this window opens, VERTEX asks npm whether
+a newer ARC-1 or mcp-abap-adt is out; if so, **Update** appears on the row of each
+server that can be updated. Nothing is installed until you press it: the newer version is
 written to `vertex.chat.mcpVersions`, the server starts on it and its tool list is
 kept. SAP ADT updates with SAP's extension and vibing-steampunk with its own
 executable; for them the window shows the version the server reports.
@@ -880,12 +892,16 @@ Settings:
 - `vertex.chat.mcpServers` - the servers in the list: name, command, arguments
   and environment, with `${sapUrl}`, `${sapUser}`, `${sapPassword}`,
   `${sapClient}` and the other placeholders filled from the active system. Add an
-  entry to put another MCP server into the list.
+  entry to put another MCP server into the list. For a server that drives SAP GUI,
+  `${sapLogonName}` in `env` is the active system's entry in SAP Logon; the server
+  does not start when SAP Logon has no matching entry.
 - `vertex.chat.mcpServer` - the server picked in the panel.
 - `vertex.chat.toolsets` - the sets the chat may enable on demand: name, server,
   description, tool patterns, a note, and `always` to offer it with every choice
   (default: SAP RAP, always; the mcp-abap-adt sets, ARC-1 and vibing-steampunk for
   the orchestrator).
+- `vertex.chat.mcpConfig` - the servers and tools switched off in **VERTEX: MCP
+  Servers**.
 - `vertex.chat.mcpVersions` - package versions that replace the ones in
   `vertex.chat.mcpServers`, written by **Update**.
 - A server's `description` in `vertex.chat.mcpServers` is what the orchestrator's
