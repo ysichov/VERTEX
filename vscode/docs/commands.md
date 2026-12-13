@@ -52,8 +52,8 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
   between the view and the server's own text. A server offers its tools here once VERTEX has read them, in the
   chat or with **Read tools** in the MCP Servers window.
 
-  Metrics for a class or program has a **Table / Visual** switch. In Visual, tile area scales with the selected indicator and every tile shows its method or unit name and value. CC and MI colours follow the table's risk grades; other indicators use a relative ranking within the object. Single-click a tile to select it; double-click or press Enter to open its source beside the view.
-  Visual has a 2–300% scale control and a Fit button that fits the whole map into the pane. Fit and the ± buttons animate scale changes; Ctrl+wheel changes scale immediately, as in UML, while ordinary scrolling moves around the map. Zoom changes tile space and reveals more labels without enlarging text.
+  Metrics for a class or program has a **Table / Map / City** switch. In Map, tile area scales with the selected indicator and every tile shows its method or unit name and value. CC and MI colours follow the table's risk grades; other indicators use a relative ranking within the object. Single-click a tile to select it; double-click or press Enter to open its source beside the view.
+  Map has a 2–300% scale control and a Fit button that fits the whole map into the pane. Fit and the ± buttons animate scale changes; Ctrl+wheel changes scale immediately, as in UML, while ordinary scrolling moves around the map. Zoom changes tile space and reveals more labels without enlarging text.
 
   Logic opens on **Code**: the method's lines as written, coloured by token in the theme's colours (keywords,
   strings, numbers, comments, method calls, classes), with their line numbers - a click on a number opens the line

@@ -5,7 +5,7 @@
 **[VS Code — the Marketplace](https://marketplace.visualstudio.com/items?itemName=YuriiSychov.vertex-abap)**
 · **[Eclipse ADT — the update site](https://ysichov.github.io/VERTEX/)**
 
-Current VS Code extension: **0.9.137**.
+Current VS Code extension: **0.9.138**.
 
 For VS Code, the recommended companion is
 [ABAP Syntax Highlighting by Lars Hvam](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap)
@@ -323,8 +323,8 @@ In VS Code, choose **Analyze Local ABAP Package** on a folder in Explorer to see
 Click a method in UML to open its source in VS Code or Eclipse; this also works for local ABAP files in VS Code.
 In VS Code, UML method links open code beside the diagram and keep focus on UML.
 Metrics method links use the same side-by-side opening in VS Code, including package tables.
-For a class or program, Metrics switches between **Table** and **Visual**. In Visual, each unit's area scales with the selected indicator; the tile shows its name and value. CC and MI colours follow the table's risk grades; other indicators use a relative ranking within the object. Single-click a tile to select it; double-click or press Enter to open its source.
-Visual has a 2–300% scale control and a Fit button that fits the whole map into the pane. Fit and the ± buttons animate scale changes; Ctrl+wheel changes scale immediately, as in UML, while ordinary scrolling moves around the map. Zoom changes tile space and reveals more labels without enlarging text.
+For a class or program, Metrics switches between **Table**, **Map** and **City**. In Map, each unit's area scales with the selected indicator; the tile shows its name and value. CC and MI colours follow the table's risk grades; other indicators use a relative ranking within the object. Single-click a tile to select it; double-click or press Enter to open its source.
+Map has a 2–300% scale control and a Fit button that fits the whole map into the pane. Fit and the ± buttons animate scale changes; Ctrl+wheel changes scale immediately, as in UML, while ordinary scrolling moves around the map. Zoom changes tile space and reveals more labels without enlarging text.
 UML includes methods implemented through interfaces as well as methods declared directly by a class.
 An abapGit folder tree may contain subpackages; VERTEX combines them for this view. Source lookup prefers the opened file's folder and reports duplicate names in a selected tree.
 The same command is available from the VS Code Command Palette and opens a folder picker.
@@ -332,7 +332,8 @@ The main VERTEX Tools type list also has **Local Folder**, which opens the picke
 UML and Metrics show the current analysis stage, object count and elapsed time. Switching between them for a local folder reuses parsed source until a file changes.
 UML and Metrics show the current analysis stage, object count and elapsed time. Switching between them for a local folder reuses parsed source until a file changes.
 Package Metrics has **Expand all / Collapse all** above Objects to open or close every object's unit table.
-Package Metrics includes classes, interfaces and programs. **Visual** draws each object as a tile sized by the selected metric and split into its methods, forms and events.
+Package Metrics includes classes, interfaces and programs. **Map** draws each object as a tile sized by the selected metric and split into its methods, forms and events.
+**Metrics → City** shows the same units as towers in 3D: the base follows LOC, the height and colour follow the selected indicator, so a short but tangled method stands out as a narrow tall tower. Drag to rotate, Shift+drag or right-drag to move, turn the wheel to zoom; **Fit** restores the starting view. **⤢** gives the view the whole VERTEX window; **⤡** or Esc returns. An object's name is written on its platform, a unit's name on its tower and the indicator's value on the roof; a name that does not fit appears when you zoom in or hover over the tower. Double-click a tower to open its source, or a platform in a package to open its unit table. For MI a taller tower is worse; Volume, Effort and Time use a logarithmic height.
 FLOW and Value Origin diagrams support graphs with more than 500 edges in both hosts.
 Eclipse Tools selects the active ADT class or program when opened from its editor.
 Each API provider can have several named keys, with one selected manually.

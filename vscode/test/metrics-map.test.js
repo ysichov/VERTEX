@@ -41,7 +41,7 @@ test("Metrics map shows names and values and opens the selected method",()=>{
  assert.ok(Number(locTiles[1].dataset.area)>Number(locTiles[0].dataset.area),"Selecting LOC must resize the tiles");
 });
 
-test("Visual zoom reveals tile details without enlarging text",()=>{
+test("Map zoom reveals tile details without enlarging text",()=>{
  const flags={},properties={},tile={dataset:{baseWidth:"50",baseHeight:"30"},classList:{toggle(name,on){flags[name]=on;}}};
  const root={style:{setProperty(name,value){properties[name]=value;}},querySelectorAll:()=>[tile]};
  const context=vm.createContext({metricMapZoom:1});vm.runInContext(source,context);
@@ -57,7 +57,7 @@ test("Visual zoom reveals tile details without enlarging text",()=>{
  assert.equal(.4*parseFloat(root.style.fontSize),12);
 });
 
-test("package Visual nests methods and forms within area-scaled objects",()=>{
+test("package Map nests methods and forms within area-scaled objects",()=>{
  const element=tag=>({tag,children:[],style:{},dataset:{},clientWidth:560,textContent:"",
   append(...children){this.children.push(...children);},appendChild(child){this.children.push(child);},prepend(child){this.children.unshift(child);},
   replaceChildren(...children){this.children=children;},addEventListener(event,handler){this[event]=handler;}});
@@ -102,7 +102,7 @@ test("package Visual nests methods and forms within area-scaled objects",()=>{
  assert.equal(shownTotals.at(-1).loc,0,"empty filter clears the summary");
 });
 
-test("package Visual object list excludes one object and can search names",()=>{
+test("package Map object list excludes one object and can search names",()=>{
  const element=tag=>({tag,children:[],dataset:{},textContent:"",checked:false,
   append(...children){this.children.push(...children);},appendChild(child){this.children.push(child);},replaceChildren(...children){this.children=children;},
   setAttribute(){},addEventListener(event,handler){this[event]=handler;}});
@@ -137,7 +137,7 @@ test("package indicator selector and totals omit derived counts and averages",()
  assert.ok(!totals.children.some(item=>/units|avg CC/.test(item.children[0].textContent)));
 });
 
-test("package table checkboxes share exclusions with Visual and recalculate totals",()=>{
+test("package table checkboxes share exclusions with Map and recalculate totals",()=>{
  const element=tag=>({tag,children:[],dataset:{},style:{},textContent:"",
   appendChild(child){this.children.push(child);},setAttribute(){},addEventListener(event,handler){this[event]=handler;}});
  const root=element("div"),shownTotals=[];
@@ -177,7 +177,7 @@ test("package table checkboxes share exclusions with Visual and recalculate tota
  assert.equal(shownTotals.at(-1),totals);
 });
 
-test("Visual Fit scales the whole map to the pane without changing its layout",()=>{
+test("Map Fit scales the whole map to the pane without changing its layout",()=>{
  const root={className:"metric-map",style:{width:"600px",height:"1200px"}},list={clientWidth:600,clientHeight:600,scrollTop:80,scrollLeft:20};
  const input={value:"100"},output={textContent:"100%"};
  const frames=[];
@@ -196,11 +196,99 @@ test("Visual Fit scales the whole map to the pane without changing its layout",(
  assert.equal(output.textContent,"49%");
 });
 
-test("Visual and UML use the same Ctrl-wheel zoom direction",()=>{
+test("Map and UML use the same Ctrl-wheel zoom direction",()=>{
  const context=vm.createContext({});
  vm.runInContext(page.slice(page.indexOf("function zoomFactorForWheel("),page.indexOf("function visiblePackageMetricRows(")),context);
  assert.ok(context.zoomFactorForWheel(-1)>1);
  assert.ok(context.zoomFactorForWheel(1)<1);
  assert.match(page,/setZoom\(zoom\*zoomFactorForWheel\(e\.deltaY\)\)/);
  assert.match(page,/setMetricMapZoom\(metricMapZoom\*zoomFactorForWheel\(event\.deltaY\)\)/);
+});
+
+test("City keeps the LOC base while the indicator changes height and colour",()=>{
+ const context=vm.createContext({packageMetrics:null});vm.runInContext(source,context);
+ const rows=[{unit_name:"LONG",loc:200,cyclomatic:2,mi:100},{unit_name:"TANGLED",loc:20,cyclomatic:60,mi:40}];
+ const cc=context.metricCityLayout(rows,"cyclomatic",false,140,100),loc=context.metricCityLayout(rows,"loc",false,140,100);
+ const [long,tangled]=cc.towers;
+ assert.ok(long.w*long.d>tangled.w*tangled.d,"the longer unit has the larger base");
+ assert.ok(tangled.h>long.h,"the more complex unit is taller");
+ assert.equal(long.risk,0);assert.equal(tangled.risk,3);
+ assert.equal(JSON.stringify(loc.towers.map(({x,z,w,d})=>[x,z,w,d])),JSON.stringify(cc.towers.map(({x,z,w,d})=>[x,z,w,d])),"changing the indicator does not move the towers");
+ const mi=context.metricCityLayout(rows,"mi",false,140,100).towers;
+ assert.ok(mi[1].h>mi[0].h,"a low MI is bad and stands taller");
+ assert.equal(context.metricCityLayout([{unit_name:"A",cyclomatic:1}],"cyclomatic",false,140,100).skipped,1,"a unit without LOC is reported, not drawn");
+});
+
+test("City heights are logarithmic for Volume, Effort and Time only",()=>{
+ const context=vm.createContext({packageMetrics:null});vm.runInContext(source,context);
+ const heights=(key,values)=>Array.from(context.metricCityHeights(key,values));
+ assert.deepEqual(heights("cyclomatic",[0,5,10]),[0,.5,1]);
+ for(const key of ["volume","effort","time_t"]){const [zero,low,middle,top]=heights(key,[0,10,1000,100000]);assert.equal(zero,0);assert.equal(low,0);assert.ok(Math.abs(middle-.5)<1e-9);assert.equal(top,1);}
+ assert.deepEqual(heights("effort",[7,7]),[1,1],"equal values stand equally tall");
+ assert.deepEqual(heights("mi",[100,50,0]),[0,.5,0],"zero MI is ungraded and stays flat");
+ assert.deepEqual(heights("cyclomatic",[0,0]),[0,0]);
+ assert.deepEqual(heights("cyclomatic",[]),[]);
+});
+
+test("City places every unit of a package inside its object's plot",()=>{
+ const context=vm.createContext({packageMetrics:null});vm.runInContext(source,context);
+ const objects=[{object:"ZCL_A",object_type:"CLAS",loc:30,cyclomatic:3,unit_rows:[{unit_name:"ZCL_A=>RUN",loc:30,cyclomatic:3}]},
+  {object:"ZREP",object_type:"PROG",loc:90,cyclomatic:9,unit_rows:[{unit_name:"FORM A",loc:40,cyclomatic:4},{unit_name:"FORM B",loc:50,cyclomatic:5}]},
+  {object:"ZIF_A",object_type:"INTF",loc:0,cyclomatic:0,unit_rows:[]}];
+ const {plots,towers}=context.metricCityLayout(objects,"cyclomatic",true,140,100);
+ assert.deepEqual(Array.from(plots,plot=>plot.object.object),["ZCL_A","ZREP","ZIF_A"]);
+ assert.equal(towers.length,3);
+ for(const tower of towers){const plot=plots.find(item=>item.object===tower.object);assert.ok(tower.x>=plot.x&&tower.z>=plot.z&&tower.x+tower.w<=plot.x+plot.w+1e-9&&tower.z+tower.d<=plot.z+plot.d+1e-9);}
+});
+
+test("City writes a name on the wall that faces the camera and only where it stays readable",()=>{
+ const context=vm.createContext({packageMetrics:null});vm.runInContext(source,context);
+ const camera={x:0,y:20,z:100},scale=()=>5;
+ const places=(w,h,d,edge)=>context.metricCityPlaces(0,0,0,w,h,d,camera,edge);
+ const walls=places(20,10,20,0).filter(place=>!place.normal[1]);
+ assert.equal(JSON.stringify(walls.map(place=>place.normal)),"[[0,0,1],[0,0,1]]","walls turned away carry no text");
+ const best=context.metricCityPlace(walls,5,17,9,camera,scale);
+ assert.ok(best.width<=20&&best.height<=10);
+ assert.ok(Math.abs(best.height*5-17)<1e-9,"a large wall keeps the text at its screen size");
+ assert.equal(context.metricCityPlace(walls,20,17,9,camera,scale),null,"a name too long for the wall is left to the hover");
+ const roofs=places(20,10,20,0).filter(place=>place.normal[1]),far=context.metricCityHalves(roofs,1)[0],near=context.metricCityHalves(roofs,-1)[0];
+ assert.equal(far.h,10);assert.equal(far.at[2],-5);assert.equal(near.at[2],5);
+ const border=places(40,2,40,3).filter(place=>place.normal[1])[0];
+ assert.equal(border.h,3);assert.equal(border.at[2],18.5,"the object's name lies on the platform's free border");
+});
+
+test("City moves an object's name to where no tower hides it",()=>{
+ const context=vm.createContext({packageMetrics:null});vm.runInContext(source,context);
+ const camera={x:0,y:30,z:100},scale=()=>5,places=context.metricCityPlaces(0,-2,0,60,2,40,camera,3);
+ const find=(boxes,last)=>context.metricCityClear(places,5,20,camera,scale,boxes,last);
+ const open=find([]);
+ assert.equal(open.place.at[0],0,"with nothing in front the name is in the middle");
+ const middle={x0:-12,x1:12,y0:0,y1:60,z0:30,z1:40},moved=find([middle]);
+ assert.notEqual(moved.place.at[0],0);
+ for(const part of [-.5,0,.5])assert.equal(context.metricCityHidden(camera,moved.place.at.map((value,axis)=>value+moved.place.right[axis]*moved.width*part),[middle]),false);
+ assert.equal(find([],moved.key).key,moved.key,"a clear place is kept instead of jumping back");
+ assert.ok(find([{x0:-200,x1:200,y0:-5,y1:90,z0:50,z1:60}]),"a name hidden everywhere still has a place");
+});
+
+test("City writes a long name along a tall narrow tower",()=>{
+ const context=vm.createContext({packageMetrics:null});vm.runInContext(source,context);
+ const camera={x:0,y:20,z:100},walls=(w,h)=>context.metricCityPlaces(0,0,0,w,h,w,camera,0).filter(place=>!place.normal[1]);
+ const tall=context.metricCityPlace(walls(4,40),8,14,7,camera,()=>5);
+ assert.equal(JSON.stringify(tall.place.right),"[0,1,0]");
+ assert.ok(tall.width<=40&&tall.height<=4);
+ const wide=context.metricCityPlace(walls(40,40),8,14,7,camera,()=>5);
+ assert.equal(JSON.stringify(wide.place.up),"[0,1,0]","with room for both the name is horizontal");
+});
+
+test("City full window hides the rows around it and is left with the view",()=>{
+ const classes=new Set(),told=[],button={setAttribute(){}};
+ const context=vm.createContext({packageMetrics:null,sdeFullWindow:on=>told.push(on),document:{getElementById:()=>button,
+  body:{classList:{contains:name=>classes.has(name),toggle:(name,on)=>on?classes.add(name):classes.delete(name)}}}});
+ vm.runInContext(source,context);
+ context.setMetricFull(true);context.setMetricFull(true);
+ assert.ok(classes.has("metric-full"));assert.equal(button.textContent,"⤡");
+ context.setMetricFull(false);
+ assert.ok(!classes.has("metric-full"));assert.equal(button.textContent,"⤢");
+ assert.deepEqual(told,[true,false],"the Tools window is told once per change");
+ assert.match(page,/if\(!showing\|\|metricView!=="3d"\)setMetricFull\(false\)/);
 });

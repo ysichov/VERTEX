@@ -41,7 +41,7 @@ test("package Metrics method links open their owning object beside the table", (
     method: "ZIF_CALC_MODIFIER~APPLY", beside: true, preserveFocus: true }]);
 });
 
-test("Visual double-click opens source with focus", () => {
+test("Map double-click opens source with focus", () => {
   const opened = [];
   const context = vm.createContext({ sdeOpenToolSource: args => opened.push(args), loadedObject: "SRC", loadedType: "CLAS" });
   vm.runInContext(page.slice(page.indexOf("function openMetricSource("), page.indexOf("function metricMapRisk(")), context);

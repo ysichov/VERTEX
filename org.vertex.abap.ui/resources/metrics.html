@@ -318,6 +318,8 @@ td.metric-bad{background:color-mix(in srgb,var(--vscode-errorForeground,#c72e0f)
 .metric-map-object{position:absolute;z-index:1;border:var(--map-line-width,1px) solid var(--line);border-radius:5px;overflow:hidden}.metric-map-object-head{position:absolute;z-index:2;inset:0 0 auto 0;height:24px;display:flex;justify-content:space-between;gap:5px;align-items:center;padding:var(--map-head-pad-y,2px) var(--map-head-pad-x,6px);box-sizing:border-box;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:var(--bg);color:var(--fg);border:0;border-bottom:var(--map-line-width,1px) solid var(--line);font:inherit;text-align:left;cursor:pointer}.metric-map-object-head span:first-child{overflow:hidden;text-overflow:ellipsis}.metric-map-object-head:hover,.metric-map-object-head:focus-visible{outline:var(--map-focus-width,2px) solid var(--vscode-focusBorder,#0a66c2);outline-offset:-2px}.metric-map-object .metric-map-tile{border-radius:0}
 .metric-map-object[data-type="CLAS"]::after{content:"";position:absolute;z-index:3;inset:0;box-sizing:border-box;border:var(--map-frame-width,2px) solid color-mix(in srgb,var(--fg) 48%,var(--bg));border-radius:5px;pointer-events:none}.metric-map-object[data-type="CLAS"] .metric-map-object-head{border-bottom:var(--map-head-rule,1.5px) solid color-mix(in srgb,var(--fg) 48%,var(--bg))}.metric-map-object[data-type="CLAS"] .metric-map-object-head span:first-child{color:var(--vscode-textLink-foreground,#1765b3);font-weight:700}
 .metric-map-package-head{position:absolute;z-index:2;inset:0 0 auto 0;height:30px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:var(--map-package-pad-y,4px) var(--map-package-pad-x,10px);border:var(--map-line-width,1px) solid var(--line);border-radius:5px 5px 0 0;background:var(--vscode-editorWidget-background,var(--bg));color:var(--fg);font-weight:600}.metric-map-package-head strong{font:700 1.3333em Consolas,monospace}
+body.metric-full .diagram-info,body.metric-full .bar,body.metric-full .totals{display:none}#list:has(>.metric-3d){overflow:hidden}.metric-3d{position:relative;font-size:12px}.metric-3d-host{position:relative;overflow:hidden;background:var(--bg);color:var(--fg);cursor:grab;touch-action:none;user-select:none}.metric-3d-host.dragging{cursor:grabbing}.metric-3d-host.over{cursor:pointer}.metric-3d-host canvas{display:block}
+.metric-3d-tip{position:absolute;left:0;top:0;z-index:2;pointer-events:none;padding:5px 8px;white-space:pre;border:1px solid var(--vscode-editorHoverWidget-border,var(--line));border-radius:4px;background:var(--vscode-editorHoverWidget-background,var(--bg));color:var(--vscode-editorHoverWidget-foreground,var(--fg))}.metric-3d-tip::first-line{font-weight:600}.metric-3d-tip[hidden]{display:none}
 button.metric-source{border:0;background:transparent;color:var(--vscode-textLink-foreground,var(--fg));padding:0;text-decoration:underline;cursor:pointer;font:inherit}
 g.node.code-selected rect,g.node.code-selected polygon,g.node.code-selected path{fill:color-mix(in srgb,var(--vscode-focusBorder,#0a66c2) 55%,var(--bg))!important;stroke:var(--vscode-focusBorder,#0a66c2)!important;stroke-width:3px!important;filter:drop-shadow(0 0 3px var(--vscode-focusBorder,#0a66c2))}
 .diagram-zoom{display:inline-flex;align-items:center;gap:5px;flex:none}.diagram-zoom input{appearance:none;-webkit-appearance:none;width:76px;height:4px;padding:0;border:1px solid var(--vscode-input-border,var(--line));border-radius:3px;background:var(--vscode-input-background,var(--bg));cursor:pointer}
@@ -364,7 +366,7 @@ svg.reach-active g.node.reach-target rect,svg.reach-active g.node.reach-target p
 
 <div class="missing" id="missing" hidden></div>
 <div class="totals hidden" id="totals"></div>
-<div class="metric-map-controls" id="metric-map-controls" hidden><span class="vertex-segment-toggle"><button id="metric-table" class="active" type="button">Table</button><button id="metric-map-button" type="button" title="Tile area follows the selected indicator">Visual</button></span><button id="metricshelp" type="button" title="What each metric means and how it is counted">?</button><label for="metric-map-select">Indicator</label><select id="metric-map-select" aria-label="Metric map indicator"></select><details id="metric-map-filter" class="metric-map-filter" hidden><summary id="metric-map-filter-summary">Objects</summary><div class="metric-map-filter-panel"><div class="metric-map-filter-types"><label><input type="checkbox" data-metric-type="CLAS" checked>Classes</label><label><input type="checkbox" data-metric-type="PROG" checked>Programs</label><label><input type="checkbox" data-metric-type="INTF" checked>Interfaces</label></div><input id="metric-map-filter-search" class="metric-map-filter-search" type="search" placeholder="Find object" aria-label="Find object"><div id="metric-map-filter-objects" class="metric-map-filter-objects"></div><div class="metric-map-filter-actions"><button id="metric-map-filter-all" type="button">Show all</button></div></div></details><span id="metric-map-zoom" class="metric-map-zoom" hidden><button id="metric-map-zoom-out" type="button" title="Zoom out">−</button><input id="metric-map-zoom-input" type="range" min="2" max="300" step="1" value="100" aria-label="Visual scale"><button id="metric-map-zoom-in" type="button" title="Zoom in">+</button><button id="metric-map-fit" type="button" title="Fit the Visual map into the pane">Fit</button><output id="metric-map-zoom-value">100%</output></span><span id="metric-map-legend" class="metric-map-legend" title="Colour shows the risk grade or relative rank; zero and negative values retain a minimum visible area" hidden></span></div>
+<div class="metric-map-controls" id="metric-map-controls" hidden><span class="vertex-segment-toggle"><button id="metric-table" class="active" type="button">Table</button><button id="metric-map-button" type="button" title="Tile area follows the selected indicator">Map</button><button id="metric-3d-button" type="button" title="Base follows LOC, height and colour follow the selected indicator. Drag to rotate, Shift+drag or right-drag to move, wheel to zoom">City</button></span><button id="metricshelp" type="button" title="What each metric means and how it is counted">?</button><label for="metric-map-select">Indicator</label><select id="metric-map-select" aria-label="Metric map indicator"></select><details id="metric-map-filter" class="metric-map-filter" hidden><summary id="metric-map-filter-summary">Objects</summary><div class="metric-map-filter-panel"><div class="metric-map-filter-types"><label><input type="checkbox" data-metric-type="CLAS" checked>Classes</label><label><input type="checkbox" data-metric-type="PROG" checked>Programs</label><label><input type="checkbox" data-metric-type="INTF" checked>Interfaces</label></div><input id="metric-map-filter-search" class="metric-map-filter-search" type="search" placeholder="Find object" aria-label="Find object"><div id="metric-map-filter-objects" class="metric-map-filter-objects"></div><div class="metric-map-filter-actions"><button id="metric-map-filter-all" type="button">Show all</button></div></div></details><span id="metric-map-zoom" class="metric-map-zoom" hidden><button id="metric-map-zoom-out" type="button" title="Zoom out">−</button><input id="metric-map-zoom-input" type="range" min="2" max="300" step="1" value="100" aria-label="Scale"><button id="metric-map-zoom-in" type="button" title="Zoom in">+</button><button id="metric-map-fit" type="button" title="Fit the whole picture into the pane">Fit</button><output id="metric-map-zoom-value">100%</output></span><button id="metric-3d-full" type="button" title="Full window (Esc to leave)" aria-label="Full window" aria-pressed="false" hidden>⤢</button><span id="metric-map-legend" class="metric-map-legend" title="Colour shows the risk grade or relative rank; zero and negative values retain a minimum visible area" hidden></span></div>
 
 <dialog id="metricsdialog" aria-labelledby="metricstitle">
   <h3 id="metricstitle">Metrics</h3>
@@ -944,7 +946,7 @@ function updateMetricMapFilter(){
  var search=document.getElementById("metric-map-filter-search").value.trim().toUpperCase(),list=document.getElementById("metric-map-filter-objects");list.replaceChildren();
  objects.filter(function(object){return String(object.object||"").toUpperCase().includes(search);}).forEach(function(object){
   var name=String(object.object||""),label=document.createElement("label"),title=document.createElement("span");
-  var input=packageObjectCheckbox(name,function(){updateMetricMapFilter();if(metricView==="map")renderMetricMap();});
+  var input=packageObjectCheckbox(name,function(){updateMetricMapFilter();renderMetricVisual();});
   title.textContent=name+" · "+String(object.object_type||"").toUpperCase();
   label.append(input,title);list.appendChild(label);
  });
@@ -952,6 +954,7 @@ function updateMetricMapFilter(){
 function setMetricMapZoom(value){
  metricMapZoom=Math.max(.02,Math.min(3,Number(value)||1));
  var root=document.getElementById("root");if(root.className==="metric-map")applyMetricMapScale(root);
+ if(metricCity)metricCity.draw();
  document.getElementById("metric-map-zoom-input").value=String(Math.round(metricMapZoom*100));
  document.getElementById("metric-map-zoom-value").textContent=Math.round(metricMapZoom*100)+"%";
 }
@@ -967,6 +970,7 @@ function smoothMetricMapZoom(value){
  metricMapZoomFrame=requestAnimationFrame(step);
 }
 function fitMetricMap(){
+ if(metricCity){metricCityCamera=metricCityStart();metricCity.draw();smoothMetricMapZoom(1);return;}
  var root=document.getElementById("root"),list=document.getElementById("list");
  var width=parseFloat(root.style.width),height=parseFloat(root.style.height);
  if(root.className!=="metric-map"||!width||!height||!list.clientWidth||!list.clientHeight)return;
@@ -979,10 +983,11 @@ function requestThree(){
 }
 function startThree(source){
  threeRequested=false;
- if(String(source).indexOf("ERROR:")===0){status(String(source).substring(6));return;}
+ function failed(text){status(text);if(mode==="metrics"&&metricView==="3d")document.getElementById("root").textContent=text;}
+ if(String(source).indexOf("ERROR:")===0){failed(String(source).substring(6));return;}
  var script=document.createElement("script");script.textContent=source;document.head.appendChild(script);
- if(!window.THREE){status("Three.js could not be loaded.");return;}
- if(mode==="metrics"&&metricView==="map")renderMetricMap();
+ if(!window.THREE){failed("Three.js could not be loaded.");return;}
+ if(mode==="metrics")renderMetricVisual();
 }
 function openMetricSource(row,sourceContext,focusSource){
  if(typeof sdeOpenToolSource!=="function")return;
@@ -1041,8 +1046,19 @@ function openPackageMethods(name){
  var blocks=document.querySelectorAll("#root details[data-object]");
  for(var block of blocks)if(block.dataset.object===name){block.open=true;block.scrollIntoView({block:"center"});break;}
 }
-function renderMetricMap(){
+function disposeMetricThree(){
+ if(metricCity){metricCity.dispose();metricCity=null;}
  if(threeRenderer){threeRenderer.dispose();threeRenderer.forceContextLoss();threeRenderer=null;}
+}
+function metricThemeColor(css){var root=document.getElementById("root"),probe=document.createElement("span");probe.style.color=css;root.appendChild(probe);var color=getComputedStyle(probe).color;probe.remove();return new THREE.Color(color);}
+function drawMetricLegend(packageMode,note){
+ var legend=document.getElementById("metric-map-legend");legend.replaceChildren();
+ var graded=!packageMode&&(metricMapKey==="cyclomatic"||metricMapKey==="mi");
+ var low=document.createElement("span");low.textContent=graded?"OK":"Low (relative)";var ramp=document.createElement("span");ramp.className="metric-map-ramp";var high=document.createElement("span");high.textContent=graded?"Needs attention":"High (relative)";if(note){var text=document.createElement("span");text.textContent=note;text.style.marginRight="10px";legend.appendChild(text);}legend.append(low,ramp,high);
+ legend.title=metricMapKey==="cyclomatic"&&!packageMode?"CC per unit: OK ≤ 10; warning 11–20; high 21–50; critical > 50":metricMapKey==="mi"&&!packageMode?"MI: OK ≥ 85; warning 65–84; poor < 65; zero is ungraded":"Relative rank within the loaded "+(packageMode?"package":"object")+"; this indicator has no absolute risk threshold";
+}
+function renderMetricMap(){
+ disposeMetricThree();
  if(packageMetrics)renderTotals(visiblePackageMetricTotals());
  var root=document.getElementById("root");root.className="metric-map";root.replaceChildren();
  var packageMode=!!packageMetrics,rows=(packageMode?visiblePackageMetricRows():units).filter(function(unit){return Number.isFinite(Number(unit[metricMapKey]));});
@@ -1059,14 +1075,10 @@ function renderMetricMap(){
  }
  var values=rows.map(function(unit){return Number(unit[metricMapKey]);});
  var packageUnitValues=packageMode?rows.flatMap(function(object){return (object.unit_rows||[]).map(function(row){return Number(row[metricMapKey]);}).filter(Number.isFinite);}):[];
- var legend=document.getElementById("metric-map-legend");legend.replaceChildren();
- var graded=!packageMode&&(metricMapKey==="cyclomatic"||metricMapKey==="mi");
- var low=document.createElement("span");low.textContent=graded?"OK":"Low (relative)";var ramp=document.createElement("span");ramp.className="metric-map-ramp";var high=document.createElement("span");high.textContent=graded?"Needs attention":"High (relative)";legend.append(low,ramp,high);
- legend.title=metricMapKey==="cyclomatic"&&!packageMode?"CC per unit: OK ≤ 10; warning 11–20; high 21–50; critical > 50":metricMapKey==="mi"&&!packageMode?"MI: OK ≥ 85; warning 65–84; poor < 65; zero is ungraded":"Relative rank within the loaded "+(packageMode?"package":"object")+"; this indicator has no absolute risk threshold";
+ drawMetricLegend(packageMode,"");
  var scene=window.THREE?new THREE.Scene():null,geometry=scene?new THREE.PlaneGeometry(1,1):null,base=scene?new THREE.Color(ground()):null;
- function themeColor(css){var probe=document.createElement("span");probe.style.color=css;root.appendChild(probe);var color=getComputedStyle(probe).color;probe.remove();return new THREE.Color(color);}
- var riskColors=scene?[0,1,2,3].map(function(risk){return themeColor(metricMapColor(risk));}):null;
- function paint(x,y,w,h,risk){if(!scene)return;var shade=base.clone().lerp(risk===null?themeColor(metricMapColor(null)):riskColors[risk],.32);var mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:shade}));mesh.scale.set(w,h,1);mesh.position.set(x+w/2,height-y-h/2,0);scene.add(mesh);}
+ var riskColors=scene?[0,1,2,3].map(function(risk){return metricThemeColor(metricMapColor(risk));}):null;
+ function paint(x,y,w,h,risk){if(!scene)return;var shade=base.clone().lerp(risk===null?metricThemeColor(metricMapColor(null)):riskColors[risk],.32);var mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:shade}));mesh.scale.set(w,h,1);mesh.position.set(x+w/2,height-y-h/2,0);scene.add(mesh);}
  function addTile(row,key,value,risk,x,y,w,h,area,parent,sourceContext){
   var tile=document.createElement("button");tile.type="button";tile.className="metric-map-tile"+(chosenKey===partKeyOf(row.unit_name)?" sel":"")+(w*metricMapZoom<110||h*metricMapZoom<52?" compact":"")+(w*metricMapZoom<36||h*metricMapZoom<22?" micro":"");tile.dataset.key=partKeyOf(row.unit_name);tile.dataset.area=String(area);tile.dataset.baseWidth=String(w);tile.dataset.baseHeight=String(h);tile.dataset.risk=String(risk);tile.dataset.fallbackFill="color-mix(in srgb,"+metricMapColor(risk)+" 28%,var(--bg))";tile.style.cssText="left:"+x+"px;top:"+y+"px;width:"+w+"px;height:"+h+"px;background:"+(scene?"transparent":tile.dataset.fallbackFill);
   tile.title=String(row.unit_name)+" · "+key+" "+rounded(value)+" · Double-click to open source";
@@ -1092,6 +1104,301 @@ function renderMetricMap(){
  if(root.animate&&!document.body.classList.contains("vertex-motion-off")&&(document.body.classList.contains("vertex-motion-on")||!(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches)))root.animate([{opacity:.65},{opacity:1}],{duration:180,easing:"ease-out"});
  publishContext();
 }
+/* The City view, in 3D: a plot per object, a tower per unit. The base is always LOC, so the picture keeps its layout while the
+   indicator changes the height and the colour. */
+var metricCity=null,metricCityCamera=metricCityStart(),metricCityObject="",metricCityRow=null,metricZooms={map:1,"3d":1},metricZoomView="map";
+function metricCityStart(){return {yaw:-.6,pitch:.65,x:0,z:0};}
+/* Heights from 0 to 1. A high MI is good code, so MI counts down from the best unit; zero MI is ungraded and stays flat.
+   Volume, Effort and Time differ by orders of magnitude: one huge unit would flatten the rest without a logarithm, which
+   counts from the smallest unit above zero - from one, every tower would look almost equally tall. */
+function metricCityHeights(key,values){
+ if(key==="mi"){
+  var graded=values.filter(function(value){return value!==0;}),best=Math.max.apply(null,graded.concat(0)),spread=best-Math.min.apply(null,graded.concat(0));
+  return values.map(function(value){return value===0||!spread?0:(best-value)/spread;});
+ }
+ var positive=values.filter(function(value){return value>0;}),top=Math.max.apply(null,positive.concat(0)),low=Math.min.apply(null,positive);
+ var range=metricCityLog(key)?Math.log(top/low):0;
+ return values.map(function(value){return value<=0?0:range?Math.log(value/low)/range:value/top;});
+}
+function metricCityLog(key){return key==="volume"||key==="effort"||key==="time_t";}
+function metricCityNote(key,label){return "Base: LOC · Height: "+label+(key==="mi"?" (taller is worse)":metricCityLog(key)?" (logarithmic)":"");}
+function metricCityLayout(rows,key,packageMode,width,depth){
+ var plots=[],towers=[],skipped=0;
+ function usable(list){return list.filter(function(row){if(!Number.isFinite(Number(row[key])))return false;if(Number.isFinite(Number(row.loc)))return true;skipped++;return false;});}
+ function place(list,object,x,z,w,d){
+  var boxes=metricTreemap(list,"loc",w,d);
+  list.forEach(function(row){var box=boxes.get(row),gap=Math.min(box.w,box.h)*.12;towers.push({row:row,object:object,value:Number(row[key]),x:x+box.x+gap,z:z+box.y+gap,w:box.w-2*gap,d:box.h-2*gap});});
+ }
+ if(packageMode){
+  var objects=usable(rows),areas=metricTreemap(objects,"loc",width,depth);
+  objects.forEach(function(object){
+   var box=areas.get(object),gap=Math.min(.6,Math.min(box.w,box.h)*.1),plot={object:object,x:box.x+gap,z:box.y+gap,w:box.w-2*gap,d:box.h-2*gap};
+   plots.push(plot);var children=usable(object.unit_rows||[]),edge=plot.edge=Math.min(4,Math.min(plot.w,plot.d)*.17);
+   if(children.length)place(children,object,plot.x+edge,plot.z+edge,plot.w-2*edge,plot.d-2*edge);
+  });
+ }else{
+  plots.push({object:null,x:0,z:0,w:width,d:depth,edge:5});
+  var list=usable(rows);if(list.length)place(list,null,5,5,width-10,depth-10);
+ }
+ var values=towers.map(function(tower){return tower.value;}),heights=metricCityHeights(key,values);
+ towers.forEach(function(tower,index){tower.h=.4+heights[index]*38;tower.risk=(packageMode?metricUnitRisk:metricMapRisk)(key,tower.value,values);});
+ return {plots:plots,towers:towers,skipped:skipped};
+}
+function metricCityTip(tower,key){
+ var columns=COLUMNS.concat(OBJECT_COLUMNS),lines=[String(tower.row.unit_name)];
+ if(tower.object)lines.push(String(tower.object.object));
+ [key,"cyclomatic","mi","loc"].forEach(function(name,index,all){
+  if(all.indexOf(name)!==index||!Number.isFinite(Number(tower.row[name])))return;
+  lines.push(columns.find(function(column){return column.key===name;}).text+" "+rounded(tower.row[name]));
+ });
+ return lines.join("\n");
+}
+/* The size a text of the given aspect gets on a place, and how well it reads there from the camera. A place is a
+   rectangle of w by h with its centre, normal and weight; SCALE gives pixels per unit at a point. Null when too small. */
+function metricCityFit(place,aspect,most,least,camera,scale){
+ var to=[camera.x-place.at[0],camera.y-place.at[1],camera.z-place.at[2]],far=Math.hypot(to[0],to[1],to[2]);
+ var facing=(to[0]*place.normal[0]+to[1]*place.normal[1]+to[2]*place.normal[2])/far,unit=scale(place.at);if(facing<=0||unit<=0)return null;
+ var height=Math.min(place.h*.8,place.w*.92/aspect,most/unit),seen=height*unit*facing;
+ return height*unit<least||seen<least*.6?null:{place:place,height:height,width:height*aspect,score:seen*place.weight};
+}
+function metricCityPlace(places,aspect,most,least,camera,scale){
+ return places.reduce(function(best,place){var next=metricCityFit(place,aspect,most,least,camera,scale);return next&&(!best||next.score>best.score)?next:best;},null);
+}
+/* Does one of the boxes {x0,x1,y0,y1,z0,z1} stand between the camera and the point? */
+function metricCityHidden(camera,point,boxes){
+ var from=[camera.x,camera.y,camera.z];
+ return boxes.some(function(box){
+  var start=0,end=.999,low=[box.x0,box.y0,box.z0],high=[box.x1,box.y1,box.z1];
+  for(var axis=0;axis<3;axis++){
+   var step=point[axis]-from[axis];
+   if(Math.abs(step)<1e-9){if(from[axis]<low[axis]||from[axis]>high[axis])return false;continue;}
+   var a=(low[axis]-from[axis])/step,b=(high[axis]-from[axis])/step;start=Math.max(start,Math.min(a,b));end=Math.min(end,Math.max(a,b));
+   if(start>end)return false;
+  }
+  return true;
+ });
+}
+/* The place for a platform's name: the best-reading one nothing stands in front of, trying every border and several
+   positions along it within the window; with none clear, the one that shows most of the name. LAST is the previous choice: it is kept
+   while it stays clear and reads nearly as well, or the name would jump about as the view turns. */
+function metricCityClear(places,aspect,most,camera,scale,boxes,last,inView){
+ var options=[],best=null;
+ places.forEach(function(place,index){
+  var fit=metricCityFit(place,aspect,most,0,camera,scale);if(!fit)return;
+  var room=(place.w-fit.width)/2*.94;
+  [0,-.5,.5,-1,1].forEach(function(part){
+   var key=index+"/"+place.normal+"/"+place.right+"/"+part,at=place.at.map(function(value,axis){return value+place.right[axis]*room*part;});
+   options.push({place:Object.assign({},place,{at:at}),height:fit.height,width:fit.width,key:key,score:fit.score*(1-.05*Math.abs(part))*(key===last?1.4:1)});
+  });
+ });
+ options.sort(function(a,b){return b.score-a.score;});
+ for(var option of options){
+  var seen=[-.5,-.25,0,.25,.5].filter(function(part){var point=option.place.at.map(function(value,axis){return value+option.place.right[axis]*option.width*part;});return (!inView||inView(point))&&!metricCityHidden(camera,point,boxes);}).length/5;
+  if(seen===1)return option;
+  if(!best||option.score*seen*seen>best.score*best.seen*best.seen){option.seen=seen;best=option;}
+ }
+ return best;
+}
+/* The rectangles of a box that can carry text: its walls, and its top turned to each wall. With EDGE, only the border
+   of the top is free - the platform's, around its towers. */
+function metricCityPlaces(x,y,z,w,h,d,camera,edge){
+ var places=[];
+ [[0,1],[1,0],[0,-1],[-1,0]].forEach(function(side){
+  var nx=side[0],nz=side[1],long=nx?d:w,deep=nx?w:d,cx=x+nx*w/2,cz=z+nz*d/2,tx=camera.x-x,tz=camera.z-z,turn=(tx*nx+tz*nz)/(Math.hypot(tx,tz)||1);
+  if(turn<=.2)return;
+  places.push({at:[cx,y+h/2,cz],normal:[nx,0,nz],right:[nz,0,-nx],up:[0,1,0],w:long,h:h,weight:1});
+  /* A tall narrow tower takes its name along the wall, read from the bottom up. */
+  if(!edge)places.push({at:[cx,y+h/2,cz],normal:[nx,0,nz],right:[0,1,0],up:[-nz,0,nx],w:h,h:long,weight:.8});
+  places.push({at:edge?[cx-nx*edge/2,y+h,cz-nz*edge/2]:[x,y+h,z],normal:[0,1,0],right:[nz,0,-nx],up:[-nx,0,-nz],w:long,h:edge||deep,weight:1.5*turn});
+  if(edge)places.push({at:[cx-nx*(deep-edge/2),y+h,cz-nz*(deep-edge/2)],normal:[0,1,0],right:[nz,0,-nx],up:[-nx,0,-nz],w:long,h:edge,weight:1.2*turn});
+ });
+ return places;
+}
+/* The far (1) or the near (-1) half of every roof. */
+function metricCityHalves(roofs,part){
+ return roofs.map(function(roof){return Object.assign({},roof,{h:roof.h/2,at:roof.at.map(function(value,axis){return value+part*roof.up[axis]*roof.h/4;})});});
+}
+/* The City view over the whole window. The Tools window around this page hides its own rows too. */
+var metricFull=false;
+function setMetricFull(on){
+ if(metricFull===on)return;
+ metricFull=on;
+ document.body.classList.toggle("metric-full",on);
+ var button=document.getElementById("metric-3d-full");button.textContent=on?"⤡":"⤢";button.title=on?"Leave full window (Esc)":"Full window (Esc to leave)";button.setAttribute("aria-pressed",String(on));
+ if(typeof sdeFullWindow==="function")sdeFullWindow(on);
+}
+function renderMetricVisual(){
+ if(metricView==="map")renderMetricMap();else if(metricView==="3d")renderMetricCity();
+}
+function renderMetricCity(){
+ disposeMetricThree();
+ var packageMode=!!packageMetrics,key=metricMapKey,root=document.getElementById("root"),list=document.getElementById("list");
+ if(packageMode)renderTotals(visiblePackageMetricTotals());
+ root.className="metric-3d";root.style.width="";root.style.height="";root.style.zoom="";root.style.fontSize="";root.replaceChildren();
+ var column=(packageMode?OBJECT_COLUMNS:COLUMNS).find(function(item){return item.key===key;});
+ drawMetricLegend(packageMode,metricCityNote(key,column.text));
+ var rows=(packageMode?visiblePackageMetricRows():units).filter(function(row){return Number.isFinite(Number(row[key]));});
+ if(!rows.length){root.textContent=packageMode?"No objects selected.":"No values for this indicator.";return;}
+ if(!window.THREE){root.textContent="Loading Three.js...";return;}
+ if(metricCityObject!==loadedObject){metricCityObject=loadedObject;metricCityCamera=metricCityStart();}
+ var WIDTH=140,DEPTH=100,layout=metricCityLayout(rows,key,packageMode,WIDTH,DEPTH),towers=layout.towers,plots=layout.plots;
+ if(layout.skipped)status(layout.skipped+" units or objects have no LOC value and are not drawn in City.");
+ try{threeRenderer=new THREE.WebGLRenderer({alpha:true,antialias:true});}
+ catch(error){root.textContent="City needs WebGL, which is not available here: "+error.message;return;}
+ var host=document.createElement("div"),tip=document.createElement("div");host.className="metric-3d-host";tip.className="metric-3d-tip";tip.hidden=true;
+ host.append(threeRenderer.domElement);root.appendChild(host);
+ var scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(35,1,1,1000),box=new THREE.BoxGeometry(1,1,1),material=new THREE.MeshBasicMaterial({vertexColors:true});
+ /* Faces are shaded in the geometry rather than by lights: a tower's top keeps the exact theme colour of its grade. */
+ var shade=[];[.38,.38,1,1,.62,.62].forEach(function(level){for(var i=0;i<12;i++)shade.push(level);});
+ box.setAttribute("color",new THREE.Float32BufferAttribute(shade,3));
+ var base=new THREE.Color(ground()),text=new THREE.Color(ink()),focus=metricThemeColor("var(--vscode-focusBorder,#0a66c2)");
+ var colors=[0,1,2,3].map(function(risk){return metricThemeColor(metricMapColor(risk));}),ungraded=metricThemeColor(metricMapColor(null));
+ function boxes(items,bottom,height){
+  var mesh=new THREE.InstancedMesh(box,material,Math.max(1,items.length)),matrix=new THREE.Matrix4();mesh.count=items.length;mesh.frustumCulled=false;
+  items.forEach(function(item,index){var h=height(item);matrix.makeScale(item.w,h,item.d);matrix.setPosition(item.x+item.w/2-WIDTH/2,bottom+h/2,item.z+item.d/2-DEPTH/2);mesh.setMatrixAt(index,matrix);});
+  scene.add(mesh);return mesh;
+ }
+ var plotMesh=boxes(plots,-2,function(){return 2;}),towerMesh=boxes(towers,0,function(tower){return tower.h;}),plotColor=base.clone().lerp(text,darkPage()?.05:.16);
+ plots.forEach(function(plot,index){plotMesh.setColorAt(index,plotColor);});
+ var live=true,hovered=-1,frame=0,width=0,height=0,fitDistance=1,drag=null,moved=false;
+ /* Programs of one package may have FORMs of the same name: there the chosen row itself decides, not its name. */
+ function selected(tower){if(packageMode)return tower.row===metricCityRow;return !!chosenKey&&partKeyOf(tower.row.unit_name)===chosenKey;}
+ function towerColor(tower,index){var color=(selected(tower)?focus:tower.risk===null?ungraded:colors[tower.risk]).clone();if(index===hovered)color.lerp(text,.35);return color;}
+ function paint(){
+  towers.forEach(function(tower,index){towerMesh.setColorAt(index,towerColor(tower,index));});
+  if(towerMesh.instanceColor)towerMesh.instanceColor.needsUpdate=true;
+  draw();
+ }
+/* Names are written in the scene, so towers in front cover them like anything else: the object's on its platform, a
+    unit's on a wall of its tower and the indicator's value on the roof, where they fit at a readable size. A name that
+    fits no wall shares the roof with the value. The text keeps its screen size, so zooming in reveals more. */
+ var pen=document.createElement("canvas").getContext("2d"),font="600 24px "+getComputedStyle(root).fontFamily,plane=new THREE.PlaneGeometry(1,1);
+ pen.font=font;
+ function sign(text,x,y,z,w,h,d,edge,color){return {text:text,aspect:(pen.measureText(text).width+8)/32,x:x-WIDTH/2,y:y,z:z-DEPTH/2,w:w,h:h,d:d,edge:edge,color:color,mesh:null,name:null,roof:false};}
+ var signs=plots.map(function(plot){return sign(String(plot.object?plot.object.object:loadedObject),plot.x+plot.w/2,-2,plot.z+plot.d/2,plot.w,2,plot.d,plot.edge,function(){return plotColor;});})
+  .concat(towers.map(function(tower,index){return sign(cellValue(tower.row,"unit_name",tower.object?String(tower.object.object_type).toUpperCase()==="CLAS":classMetrics()),tower.x+tower.w/2,0,tower.z+tower.d/2,tower.w,tower.h,tower.d,0,function(){return towerColor(tower,index);});}));
+ signs.slice(plots.length).forEach(function(name,index){
+  var value=sign(String(rounded(towers[index].value)),name.x+WIDTH/2,0,name.z+DEPTH/2,name.w,name.h,name.d,0,name.color);value.name=name;signs.push(value);
+ });
+ var blockers=signs.slice(0,plots.length+towers.length).map(function(sign){return {sign:sign,x:sign.x,z:sign.z,reach:Math.hypot(sign.w,sign.d)/2,x0:sign.x-sign.w/2,x1:sign.x+sign.w/2,y0:sign.y,y1:sign.y+sign.h,z0:sign.z-sign.d/2,z1:sign.z+sign.d/2};});
+ /* On a dark page the plain text colour is lost among the towers: the names of objects take a bright theme colour that is
+    neither a risk grade nor the selection. */
+ var nameColor=darkPage()?metricThemeColor("var(--vscode-terminal-ansiBrightCyan,#29b8db)").lerp(new THREE.Color("#ffffff"),.3):null;
+ function signMesh(sign){
+  var canvas=document.createElement("canvas"),drawing=canvas.getContext("2d");canvas.width=Math.ceil(sign.aspect*32);canvas.height=32;
+  drawing.font=font;drawing.fillStyle="#fff";drawing.textBaseline="middle";drawing.fillText(sign.text,4,17);
+  var texture=new THREE.CanvasTexture(canvas);texture.anisotropy=threeRenderer.capabilities.getMaxAnisotropy();
+  var mesh=new THREE.Mesh(plane,new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false}));mesh.matrixAutoUpdate=false;mesh.frustumCulled=false;scene.add(mesh);return mesh;
+ }
+ function dropSign(sign){if(!sign.mesh)return;scene.remove(sign.mesh);sign.mesh.material.map.dispose();sign.mesh.material.dispose();sign.mesh=null;}
+ function bright(color,level){return (.2126*color.r+.7152*color.g+.0722*color.b)*level;}
+ function writeSigns(){
+  var eye=camera.position,ahead=camera.getWorldDirection(new THREE.Vector3()),focal=height/(2*Math.tan(camera.fov*Math.PI/360)),drawn=0;
+  function scale(at){var depth=(at[0]-eye.x)*ahead.x+(at[1]-eye.y)*ahead.y+(at[2]-eye.z)*ahead.z;return depth>camera.near?focal/depth:0;}
+  function inView(at){var point=new THREE.Vector3().fromArray(at).project(camera);return Math.abs(point.z)<1&&Math.abs(point.x)<.98&&Math.abs(point.y)<.98;}
+  signs.forEach(function(sign){
+   /* A tower too small on screen for any text needs no search for a place. */
+   if(!sign.edge&&scale([sign.x,sign.y+sign.h,sign.z])*Math.max(sign.w,sign.h,sign.d)<7){sign.roof=false;if(sign.mesh)sign.mesh.visible=false;return;}
+   var places=metricCityPlaces(sign.x,sign.y,sign.z,sign.w,sign.h,sign.d,eye,sign.edge),best;
+   function fit(list,most,least){return metricCityPlace(list,sign.aspect,most,least,eye,scale);}
+   if(sign.edge){
+    /* Only what stands near the line from the camera to this platform can hide its name. */
+    var reach=Math.hypot(sign.w,sign.d)/2,ax=sign.x-eye.x,az=sign.z-eye.z,long=ax*ax+az*az||1;
+    best=metricCityClear(places,sign.aspect,24,eye,scale,blockers.filter(function(box){
+     if(box.sign===sign)return false;var t=Math.max(0,Math.min(1,((box.x-eye.x)*ax+(box.z-eye.z)*az)/long));
+     return Math.hypot(eye.x+ax*t-box.x,eye.z+az*t-box.z)<=reach+box.reach;
+    }),sign.spot,inView);
+    sign.spot=best?best.key:null;
+   }
+   else{
+    var roofs=places.filter(function(place){return place.normal[1];});
+    if(sign.name)best=fit(sign.name.roof?metricCityHalves(roofs,-1):roofs,22,9);
+    else{best=fit(places.filter(function(place){return !place.normal[1];}),14,7);sign.roof=false;if(!best){best=fit(metricCityHalves(roofs,1),14,7);sign.roof=!!best;}}
+   }
+   if(!best){if(sign.mesh)sign.mesh.visible=false;return;}
+   if(!sign.mesh)sign.mesh=signMesh(sign);
+   drawn++;
+   var place=best.place,level=place.normal[1]?1:place.normal[0]?.38:.62,back=bright(sign.color(),level)+.05,light=bright(base,1)+.05,dark=bright(text,1)+.05;
+   /* The editor's own two colours: whichever stands out more on this face. */
+   sign.mesh.material.color.copy(sign.edge&&nameColor?nameColor:Math.max(light/back,back/light)>Math.max(dark/back,back/dark)?base:text);
+   var right=new THREE.Vector3().fromArray(place.right),up=new THREE.Vector3().fromArray(place.up),normal=new THREE.Vector3().fromArray(place.normal);
+   sign.mesh.matrix.makeBasis(right.multiplyScalar(best.width),up.multiplyScalar(best.height),normal.clone());
+   /* Near the top of a wall, where the towers in front hide it least. */
+   var centre=place.normal[1]||sign.edge?place.at[1]:Math.max(place.at[1],sign.y+sign.h-(place.up[1]?best.height:best.width)/2-best.height*.4);
+   sign.mesh.matrix.setPosition(place.at[0]+normal.x*.06,centre+normal.y*.06,place.at[2]+normal.z*.06);sign.mesh.visible=true;
+  });
+  /* Textures of names that no longer fit are kept for the next turn of the view, up to a limit. */
+  if(signs.filter(function(sign){return sign.mesh;}).length>drawn+500)signs.forEach(function(sign){if(sign.mesh&&!sign.mesh.visible)dropSign(sign);});
+ }
+ host.appendChild(tip);
+ function aim(view,distance){
+  var flat=Math.cos(view.pitch)*distance;
+  camera.position.set(view.x+Math.sin(view.yaw)*flat,Math.sin(view.pitch)*distance,view.z+Math.cos(view.yaw)*flat);
+  camera.near=Math.max(.1,distance/100);camera.far=distance+1000;camera.lookAt(view.x,0,view.z);camera.updateProjectionMatrix();camera.updateMatrixWorld();
+ }
+ function fits(distance){
+  aim(metricCityStart(),distance);
+  return [-1,1].every(function(x){return [-1,1].every(function(z){return [-2,38].every(function(y){var point=new THREE.Vector3(x*WIDTH/2,y,z*DEPTH/2).project(camera);return Math.abs(point.x)<.97&&Math.abs(point.y)<.97;});});});
+ }
+ function resize(){
+  width=Math.max(180,root.clientWidth);height=Math.max(240,list.clientHeight);host.style.height=height+"px";
+  threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));threeRenderer.setSize(width,height);camera.aspect=width/height;
+  fitDistance=130;while(fitDistance<5000&&!fits(fitDistance))fitDistance*=1.04;
+  draw();
+ }
+ function distance(){return fitDistance/metricMapZoom;}
+ function draw(){if(live&&!frame)frame=requestAnimationFrame(function(){
+  frame=0;aim(metricCityCamera,distance());writeSigns();threeRenderer.render(scene,camera);
+ });}
+ var ray=new THREE.Raycaster();
+ function at(event){
+  if(!live)return null;
+  var rect=host.getBoundingClientRect();
+  if(event.target!==threeRenderer.domElement&&event.target!==host)return null;
+  aim(metricCityCamera,distance());
+  ray.setFromCamera(new THREE.Vector2((event.clientX-rect.left)/rect.width*2-1,1-(event.clientY-rect.top)/rect.height*2),camera);
+  var hit=ray.intersectObjects([towerMesh,plotMesh])[0];return hit?{tower:hit.object===towerMesh?hit.instanceId:-1,plot:hit.object===plotMesh?plots[hit.instanceId].object:null}:null;
+ }
+ function hover(hit,event){
+  if(!live)return;
+  var index=hit?hit.tower:-1,plot=hit?hit.plot:null;
+  if(index!==hovered){hovered=index;paint();}
+  host.classList.toggle("over",index>=0||!!plot);tip.hidden=index<0&&!plot;if(tip.hidden)return;
+  tip.textContent=index>=0?metricCityTip(towers[index],key):plot.object+"\n"+column.text+" "+rounded(plot[key])+(key==="loc"?"":"\nLOC "+rounded(plot.loc))+"\nDouble-click for the unit table";
+  var rect=host.getBoundingClientRect(),x=event.clientX-rect.left+14,y=event.clientY-rect.top+14;
+  if(x+tip.offsetWidth>width)x-=tip.offsetWidth+28;if(y+tip.offsetHeight>height)y-=tip.offsetHeight+28;
+  tip.style.transform="translate("+Math.max(0,x)+"px,"+Math.max(0,y)+"px)";
+ }
+ host.addEventListener("pointerdown",function(event){moved=false;if(event.button===0||event.button===2)drag={x:event.clientX,y:event.clientY,pan:event.button===2||event.shiftKey};});
+ host.addEventListener("pointermove",function(event){
+  if(!drag){hover(at(event),event);return;}
+  var dx=event.clientX-drag.x,dy=event.clientY-drag.y,view=metricCityCamera;
+  if(!moved){if(Math.hypot(dx,dy)<4)return;moved=true;host.setPointerCapture(event.pointerId);host.classList.add("dragging");hover(null,event);}
+  drag.x=event.clientX;drag.y=event.clientY;
+  if(drag.pan){
+   var unit=2*distance()*Math.tan(camera.fov*Math.PI/360)/height,right=-dx*unit,forward=dy*unit/Math.sin(view.pitch);
+   view.x=Math.max(-WIDTH,Math.min(WIDTH,view.x+Math.cos(view.yaw)*right-Math.sin(view.yaw)*forward));
+   view.z=Math.max(-DEPTH,Math.min(DEPTH,view.z-Math.sin(view.yaw)*right-Math.cos(view.yaw)*forward));
+  }else{view.yaw-=dx*.008;view.pitch=Math.max(.15,Math.min(1.55,view.pitch+dy*.006));}
+  draw();
+ });
+ function release(){drag=null;host.classList.remove("dragging");}
+ host.addEventListener("pointerup",release);host.addEventListener("pointercancel",release);
+ host.addEventListener("pointerleave",function(event){if(!drag)hover(null,event);});
+ host.addEventListener("contextmenu",function(event){event.preventDefault();});
+ host.addEventListener("wheel",function(event){event.preventDefault();event.stopPropagation();if(metricMapZoomFrame)cancelAnimationFrame(metricMapZoomFrame);metricMapZoomFrame=0;setMetricMapZoom(metricMapZoom*zoomFactorForWheel(event.deltaY));},{passive:false});
+ host.addEventListener("click",function(event){
+  if(moved)return;var hit=at(event),index=hit?hit.tower:-1;if(index<0)return;
+  metricCityRow=towers[index].row;chosenKey=partKeyOf(metricCityRow.unit_name);paint();
+  if(!packageMode&&typeof sdePartShown==="function")sdePartShown(chosenKey);
+ });
+ host.addEventListener("dblclick",function(event){
+  var hit=at(event);if(!hit)return;if(hit.plot){openPackageMethods(hit.plot.object);return;}if(hit.tower<0)return;var tower=towers[hit.tower];
+  openMetricSource(tower.row,tower.object?{name:tower.object.object,type:tower.object.object_type}:null,true);
+ });
+ metricCity={draw:draw,paint:paint,resize:resize,dispose:function(){live=false;if(frame)cancelAnimationFrame(frame);signs.forEach(dropSign);plane.dispose();plotMesh.dispose();towerMesh.dispose();box.dispose();material.dispose();}};
+ resize();paint();publishContext();
+}
 function refreshMetricMapChoices(){
  var select=document.getElementById("metric-map-select"),columns=(packageMetrics?OBJECT_COLUMNS:COLUMNS).filter(function(column){return column.num;});
  if(!columns.some(function(column){return column.key===metricMapKey;}))metricMapKey="cyclomatic";
@@ -1100,17 +1407,20 @@ function refreshMetricMapChoices(){
 function updateMetricView(){
  var showing=mode==="metrics"&&(units.length>0||!!packageMetrics);
  if(packageMetrics&&metricView==="table")renderTotals(visiblePackageMetricTotals(false));
- if((!showing||metricView!=="map")&&threeRenderer){threeRenderer.dispose();threeRenderer.forceContextLoss();threeRenderer=null;}
+ if(!showing||metricView==="table")disposeMetricThree();
+ if(metricView!=="table"&&metricView!==metricZoomView){metricZooms[metricZoomView]=metricMapZoom;metricZoomView=metricView;if(metricMapZoomFrame)cancelAnimationFrame(metricMapZoomFrame);metricMapZoomFrame=0;disposeMetricThree();setMetricMapZoom(metricZooms[metricView]);}
  document.getElementById("metric-map-controls").hidden=!showing;
+ document.getElementById("metric-3d-full").hidden=metricView!=="3d";if(!showing||metricView!=="3d")setMetricFull(false);
  document.getElementById("metric-table").classList.toggle("active",metricView==="table");
  document.getElementById("metric-map-button").classList.toggle("active",metricView==="map");
- document.getElementById("metric-map-select").hidden=metricView!=="map";
- document.querySelector('label[for="metric-map-select"]').hidden=metricView!=="map";
- document.getElementById("metric-map-filter").hidden=metricView!=="map"||!packageMetrics;
- document.getElementById("metric-map-zoom").hidden=metricView!=="map";
- if(metricView!=="map"&&metricMapZoomFrame){cancelAnimationFrame(metricMapZoomFrame);metricMapZoomFrame=0;}
- document.getElementById("metric-map-legend").hidden=metricView!=="map";
- if(showing){if(metricView==="map"){renderMetricMap();requestThree();}else if(packageMetrics)renderPackageTable(packageMetrics);else renderMetricSections();}
+ document.getElementById("metric-3d-button").classList.toggle("active",metricView==="3d");
+ document.getElementById("metric-map-select").hidden=metricView==="table";
+ document.querySelector('label[for="metric-map-select"]').hidden=metricView==="table";
+ document.getElementById("metric-map-filter").hidden=metricView==="table"||!packageMetrics;
+ document.getElementById("metric-map-zoom").hidden=metricView==="table";
+ if(metricView==="table"&&metricMapZoomFrame){cancelAnimationFrame(metricMapZoomFrame);metricMapZoomFrame=0;}
+ document.getElementById("metric-map-legend").hidden=metricView==="table";
+ if(showing){if(metricView!=="table"){renderMetricVisual();requestThree();}else if(packageMetrics)renderPackageTable(packageMetrics);else renderMetricSections();}
 }
 function makeTable(columns, rows, total, isClass, ordering, sourceContext) {
   var table = document.createElement("table"), thead = document.createElement("thead"), tr = document.createElement("tr");
@@ -1413,7 +1723,7 @@ function shown(unit) {
 
 function setMode(next) {
   mode = next;
-  if(next!=="metrics"){var mapRoot=document.getElementById("root");mapRoot.style.height="";mapRoot.style.width="";mapRoot.style.zoom="";}
+  if(next!=="metrics"){disposeMetricThree();setMetricFull(false);var mapRoot=document.getElementById("root");mapRoot.style.height="";mapRoot.style.width="";mapRoot.style.zoom="";}
   document.getElementById("logic-only").hidden=next!=="scheme";
   // One Depth field, two meanings: how far Calls follows calls, how deep Logic draws nested blocks.
   document.body.classList.toggle("logic", next === "scheme");
@@ -1517,6 +1827,7 @@ function sdeSelectPart(chosen) {
 }
 
 function markMetricRow() {
+  if (metricCity) { metricCity.paint(); }
   Array.prototype.forEach.call(document.querySelectorAll("#root [data-key]"), function (tr) {
     tr.classList.toggle("sel", tr.getAttribute("data-key") === chosenKey);
   });
@@ -2598,7 +2909,7 @@ function themeChanged() {
     var now = ground() + "|" + ink() + "|" + (darkPage() ? "dark" : "light");
     if (now === themeSeen) { return; }
     themeSeen = now;
-    if(mode==="metrics"&&metricView==="map")renderMetricMap();
+    if(mode==="metrics")renderMetricVisual();
     var pane = document.getElementById("diagram");
     if (pane.hidden) { return; }
     /* Only a theme that really changed redraws. The page writes its own body classes too - endAnalysis removes one
@@ -2641,8 +2952,8 @@ if (typeof ResizeObserver === "function") {
   var metricMapResizeTimer=null;
   /* The map is laid out by the list's width alone. Eclipse resizes or hides and shows the view when an editor is
      activated from it; redrawing then at the same width only made the map flash. */
-  var metricMapWidth=0;
-  var metricMapResizeWatch=new ResizeObserver(function(){if(mode!=="metrics"||metricView!=="map")return;var width=document.getElementById("list").clientWidth;if(!width||width===metricMapWidth)return;metricMapWidth=width;clearTimeout(metricMapResizeTimer);metricMapResizeTimer=setTimeout(renderMetricMap,120);});
+  var metricMapWidth=0,metricCityResizeTimer=null;
+  var metricMapResizeWatch=new ResizeObserver(function(){if(metricCity){clearTimeout(metricCityResizeTimer);metricCityResizeTimer=setTimeout(function(){if(metricCity&&document.getElementById("list").clientWidth)metricCity.resize();},120);return;}if(mode!=="metrics"||metricView!=="map")return;var width=document.getElementById("list").clientWidth;if(!width||width===metricMapWidth)return;metricMapWidth=width;clearTimeout(metricMapResizeTimer);metricMapResizeTimer=setTimeout(renderMetricMap,120);});
   metricMapResizeWatch.observe(document.getElementById("list"));
 }
 
@@ -2656,16 +2967,19 @@ document.getElementById("diagram").addEventListener("wheel", function (e) {
 
 var metricSelect=document.getElementById("metric-map-select");
 refreshMetricMapChoices();
-metricSelect.addEventListener("change",function(){metricMapKey=this.value;if(metricView==="map")renderMetricMap();});
+metricSelect.addEventListener("change",function(){metricMapKey=this.value;renderMetricVisual();});
 document.getElementById("metric-table").addEventListener("click",function(){metricView="table";updateMetricView();});
 document.getElementById("metric-map-button").addEventListener("click",function(){metricView="map";updateMetricView();});
-document.querySelectorAll("#metric-map-filter [data-metric-type]").forEach(function(input){input.addEventListener("change",function(){metricMapTypes[input.dataset.metricType]=input.checked;updateMetricMapFilter();if(metricView==="map")renderMetricMap();});});
+document.getElementById("metric-3d-button").addEventListener("click",function(){metricView="3d";updateMetricView();});
+document.querySelectorAll("#metric-map-filter [data-metric-type]").forEach(function(input){input.addEventListener("change",function(){metricMapTypes[input.dataset.metricType]=input.checked;updateMetricMapFilter();renderMetricVisual();});});
 document.getElementById("metric-map-filter-search").addEventListener("input",updateMetricMapFilter);
-document.getElementById("metric-map-filter-all").addEventListener("click",function(){metricMapTypes={CLAS:true,PROG:true,INTF:true};metricMapExcluded.clear();document.getElementById("metric-map-filter-search").value="";updateMetricMapFilter();if(metricView==="map")renderMetricMap();});
+document.getElementById("metric-map-filter-all").addEventListener("click",function(){metricMapTypes={CLAS:true,PROG:true,INTF:true};metricMapExcluded.clear();document.getElementById("metric-map-filter-search").value="";updateMetricMapFilter();renderMetricVisual();});
 document.getElementById("metric-map-zoom-input").addEventListener("input",function(){if(metricMapZoomFrame)cancelAnimationFrame(metricMapZoomFrame);metricMapZoomFrame=0;setMetricMapZoom(Number(this.value)/100);});
 document.getElementById("metric-map-zoom-out").addEventListener("click",function(){smoothMetricMapZoom(metricMapZoom/1.25);});
 document.getElementById("metric-map-zoom-in").addEventListener("click",function(){smoothMetricMapZoom(metricMapZoom*1.25);});
 document.getElementById("metric-map-fit").addEventListener("click",fitMetricMap);
+document.getElementById("metric-3d-full").addEventListener("click",function(){setMetricFull(!metricFull);});
+document.addEventListener("keydown",function(event){if(event.key==="Escape"&&!document.querySelector("dialog[open]"))setMetricFull(false);});
 document.getElementById("list").addEventListener("wheel",function(event){if(mode!=="metrics"||metricView!=="map"||!event.ctrlKey)return;event.preventDefault();if(metricMapZoomFrame)cancelAnimationFrame(metricMapZoomFrame);metricMapZoomFrame=0;setMetricMapZoom(metricMapZoom*zoomFactorForWheel(event.deltaY));},{passive:false});
 var INITIAL = /*INIT*/null/*INIT*/;
 fillTypes(INITIAL ? INITIAL.type : null);

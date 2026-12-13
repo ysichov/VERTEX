@@ -5,6 +5,8 @@
 body{margin:0;height:100vh;display:flex;background:var(--vscode-editor-background,Canvas);color:var(--vscode-editor-foreground,CanvasText);font:13px "Segoe UI",sans-serif}
 #chat{width:30%;min-width:260px;flex:none;overflow:hidden;display:none;flex-direction:column}
 #chat.open{display:flex}
+/* A result page over the whole window: its own button, or Esc, brings these back. */
+body.full header,body.full #tparts,body.full #tsplit,body.full #chat,body.full #chat-split{display:none!important}
 #chat .chat-bar{display:flex;align-items:center;padding:4px 4px 4px 10px;border-bottom:1px solid #8886;font-weight:600}
 #chat .chat-bar span{margin-right:auto}
 #chat-close{border:0;background:transparent;padding:2px 7px;cursor:pointer;font-size:15px;line-height:1}
@@ -532,6 +534,8 @@ function mount(service,state,afterLoad){
 function showFrame(frame){
   result=frame;
   resultFrames.forEach(value=>value.classList.toggle("active",value===frame));
+  // Another result must not stay without the window's own rows; a page returned to keeps the size it had.
+  document.body.classList.toggle("full",!!frame.contentDocument?.body?.classList.contains("metric-full"));
 }
 function mountChat(){
   const frame=document.getElementById("conversation"),generation=++sequence;
@@ -605,6 +609,7 @@ function connect(child,service,generation){
   child.sdeDeliver=value=>{if(live()){pending=value;child.sdeReady();}};
   const reply=value=>{if(live()){pending=value;child.sdeReady();}};
   child.sdeTitle=()=>{};
+  child.sdeFullWindow=on=>{if(live()&&owner===result)document.body.classList.toggle("full",on);};
   child.sdePartShown=key=>{if(live()&&owner===result)partShown(key);};
   child.sdePartsFound=raw=>{if(live())pagePartsFound(raw);};
   // `chat.html` is shared with Eclipse.  Only VS Code supplies this host

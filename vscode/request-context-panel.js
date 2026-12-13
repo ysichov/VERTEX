@@ -104,7 +104,7 @@ function open(vscode, panel, rows, checks, settings, changed, disposed) {
   return panel;
 }
 
-// Same area layout as the Metrics Visual view.
+// Same area layout as the Metrics Map view.
  function metricTreemap(rows,key,width,height){
  var positive=rows.map(function(row){return Number(row[key]);}).filter(function(value){return value>0;});
  var floor=positive.length?Math.min.apply(null,positive)*.03:1;

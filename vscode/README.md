@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.137**
+**Version: 0.9.138**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -516,8 +516,10 @@ to pick a folder directly. The selected folder stays visible beside a **Browse..
 switch between UML diagram and Metrics in the function list.
 Both views show analysis progress, the object count and elapsed time. Switching views reuses parsed local source until a file changes.
 In package Metrics, **Expand all / Collapse all** above Objects opens or closes every object's unit table.
-In **Metrics → Table** for a local folder or SAP package, objects are listed by name. Clear an object's checkbox to exclude it from the totals and the Visual map. Check it again to restore it. All objects start checked.
-Package Metrics includes classes, interfaces and programs. **Visual** sizes each object by the selected metric and subdivides it into methods, forms and events. Double-click a unit or press Enter to open its source; click the object header to open its unit table. A program's forms and events, including those in its INCLUDEs, count toward its program. Indicators without fixed risk thresholds use one relative colour scale for all visible units in the package. The Visual Objects filter can hide classes, programs, interfaces or individual objects without rerunning analysis. The map heading shows the sum of the selected indicator for visible objects, such as total LOC.
+In **Metrics → Table** for a local folder or SAP package, objects are listed by name. Clear an object's checkbox to exclude it from the totals and the Map. Check it again to restore it. All objects start checked.
+Package Metrics includes classes, interfaces and programs. **Map** sizes each object by the selected metric and subdivides it into methods, forms and events. Double-click a unit or press Enter to open its source; click the object header to open its unit table. A program's forms and events, including those in its INCLUDEs, count toward its program. Indicators without fixed risk thresholds use one relative colour scale for all visible units in the package. The Objects filter of Map and City can hide classes, programs, interfaces or individual objects without rerunning analysis. The map heading shows the sum of the selected indicator for visible objects, such as total LOC.
+
+**Metrics → City** shows the same units as towers in 3D: the base follows LOC, the height and colour follow the selected indicator, so a short but tangled method stands out as a narrow tall tower. Drag to rotate, Shift+drag or right-drag to move, turn the wheel to zoom; **Fit** restores the starting view. **⤢** gives the view the whole VERTEX window; **⤡** or Esc returns. An object's name is written on its platform, a unit's name on its tower and the indicator's value on the roof; a name that does not fit appears when you zoom in or hover over the tower. Double-click a tower to open its source, or a platform in a package to open its unit table. For MI a taller tower is worse; Volume, Effort and Time use a logarithmic height.
 Click a method in UML to open its source, whether the object is in SAP or a local ABAP folder.
 The source opens beside UML while focus stays on the diagram.
 Metrics method links also open source beside the table and keep focus on Metrics.
