@@ -1154,12 +1154,14 @@ function metricCityTip(tower,key){
  return lines.join("\n");
 }
 /* The size a text of the given aspect gets on a place, and how well it reads there from the camera. A place is a
-   rectangle of w by h with its centre, normal and weight; SCALE gives pixels per unit at a point. Null when too small. */
+   rectangle of w by h with its centre, normal and weight; SCALE gives pixels per unit at a point. Null when too small.
+   The text is in proportion to its face, so a near tower has large letters; where that would be under MOST pixels, it
+   grows up to MOST or the face's limits, to stay readable from afar. */
 function metricCityFit(place,aspect,most,least,camera,scale){
  var to=[camera.x-place.at[0],camera.y-place.at[1],camera.z-place.at[2]],far=Math.hypot(to[0],to[1],to[2]);
  var facing=(to[0]*place.normal[0]+to[1]*place.normal[1]+to[2]*place.normal[2])/far,unit=scale(place.at);if(facing<=0||unit<=0)return null;
- var height=Math.min(place.h*.8,place.w*.92/aspect,most/unit),seen=height*unit*facing;
- return height*unit<least||seen<least*.6?null:{place:place,height:height,width:height*aspect,score:seen*place.weight};
+ var share=Math.min(place.h*place.share,place.w*.7/aspect),height=Math.min(place.h*.8,place.w*.92/aspect,Math.max(share,most/unit)),seen=height*unit*facing;
+ return height*unit<least||seen<least*.6?null:{place:place,height:height,width:height*aspect,pixels:height*unit,score:Math.min(seen,most)*place.weight};
 }
 function metricCityPlace(places,aspect,most,least,camera,scale){
  return places.reduce(function(best,place){var next=metricCityFit(place,aspect,most,least,camera,scale);return next&&(!best||next.score>best.score)?next:best;},null);
@@ -1188,7 +1190,7 @@ function metricCityClear(places,aspect,most,camera,scale,boxes,last,inView){
   var room=(place.w-fit.width)/2*.94;
   [0,-.5,.5,-1,1].forEach(function(part){
    var key=index+"/"+place.normal+"/"+place.right+"/"+part,at=place.at.map(function(value,axis){return value+place.right[axis]*room*part;});
-   options.push({place:Object.assign({},place,{at:at}),height:fit.height,width:fit.width,key:key,score:fit.score*(1-.05*Math.abs(part))*(key===last?1.4:1)});
+   options.push({place:Object.assign({},place,{at:at}),height:fit.height,width:fit.width,pixels:fit.pixels,key:key,score:fit.score*(1-.05*Math.abs(part))*(key===last?1.4:1)});
   });
  });
  options.sort(function(a,b){return b.score-a.score;});
@@ -1212,6 +1214,7 @@ function metricCityPlaces(x,y,z,w,h,d,camera,edge){
   places.push({at:edge?[cx-nx*edge/2,y+h,cz-nz*edge/2]:[x,y+h,z],normal:[0,1,0],right:[nz,0,-nx],up:[-nx,0,-nz],w:long,h:edge||deep,weight:1.5*turn});
   if(edge)places.push({at:[cx-nx*(deep-edge/2),y+h,cz-nz*(deep-edge/2)],normal:[0,1,0],right:[nz,0,-nx],up:[-nx,0,-nz],w:long,h:edge,weight:1.2*turn});
  });
+ places.forEach(function(place){place.share=edge?.8:.35;});
  return places;
 }
 /* The far (1) or the near (-1) half of every roof. */
@@ -1271,7 +1274,7 @@ function renderMetricCity(){
  }
 /* Names are written in the scene, so towers in front cover them like anything else: the object's on its platform, a
     unit's on a wall of its tower and the indicator's value on the roof, where they fit at a readable size. A name that
-    fits no wall shares the roof with the value. The text keeps its screen size, so zooming in reveals more. */
+    fits no wall shares the roof with the value. Zooming in reveals more of them. */
  var pen=document.createElement("canvas").getContext("2d"),font="600 24px "+getComputedStyle(root).fontFamily,plane=new THREE.PlaneGeometry(1,1);
  pen.font=font;
  function sign(text,x,y,z,w,h,d,edge,color){return {text:text,aspect:(pen.measureText(text).width+8)/32,x:x-WIDTH/2,y:y,z:z-DEPTH/2,w:w,h:h,d:d,edge:edge,color:color,mesh:null,name:null,roof:false};}
@@ -1284,9 +1287,9 @@ function renderMetricCity(){
  /* On a dark page the plain text colour is lost among the towers: the names of objects take a bright theme colour that is
     neither a risk grade nor the selection. */
  var nameColor=darkPage()?metricThemeColor("var(--vscode-terminal-ansiBrightCyan,#29b8db)").lerp(new THREE.Color("#ffffff"),.3):null;
- function signMesh(sign){
-  var canvas=document.createElement("canvas"),drawing=canvas.getContext("2d");canvas.width=Math.ceil(sign.aspect*32);canvas.height=32;
-  drawing.font=font;drawing.fillStyle="#fff";drawing.textBaseline="middle";drawing.fillText(sign.text,4,17);
+ function signMesh(sign,size){
+  var canvas=document.createElement("canvas"),drawing=canvas.getContext("2d");canvas.width=Math.ceil(sign.aspect*size);canvas.height=size;drawing.scale(size/32,size/32);
+  sign.size=size;drawing.font=font;drawing.fillStyle="#fff";drawing.textBaseline="middle";drawing.fillText(sign.text,4,17);
   var texture=new THREE.CanvasTexture(canvas);texture.anisotropy=threeRenderer.capabilities.getMaxAnisotropy();
   var mesh=new THREE.Mesh(plane,new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false}));mesh.matrixAutoUpdate=false;mesh.frustumCulled=false;scene.add(mesh);return mesh;
  }
@@ -1316,7 +1319,10 @@ function renderMetricCity(){
     else{best=fit(places.filter(function(place){return !place.normal[1];}),14,7);sign.roof=false;if(!best){best=fit(metricCityHalves(roofs,1),14,7);sign.roof=!!best;}}
    }
    if(!best){if(sign.mesh)sign.mesh.visible=false;return;}
-   if(!sign.mesh)sign.mesh=signMesh(sign);
+   /* Letters are drawn as finely as they are large on screen. */
+   var need=best.pixels*Math.min(window.devicePixelRatio||1,2),size=need>160&&sign.aspect<=16?256:need>80?128:need>40?64:32;
+   if(sign.mesh&&sign.size<size)dropSign(sign);
+   if(!sign.mesh)sign.mesh=signMesh(sign,size);
    drawn++;
    var place=best.place,level=place.normal[1]?1:place.normal[0]?.38:.62,back=bright(sign.color(),level)+.05,light=bright(base,1)+.05,dark=bright(text,1)+.05;
    /* The editor's own two colours: whichever stands out more on this face. */

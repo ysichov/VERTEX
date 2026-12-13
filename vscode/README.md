@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.138**
+**Version: 0.9.139**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.

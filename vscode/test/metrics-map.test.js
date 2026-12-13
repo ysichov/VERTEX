@@ -249,7 +249,10 @@ test("City writes a name on the wall that faces the camera and only where it sta
  assert.equal(JSON.stringify(walls.map(place=>place.normal)),"[[0,0,1],[0,0,1]]","walls turned away carry no text");
  const best=context.metricCityPlace(walls,5,17,9,camera,scale);
  assert.ok(best.width<=20&&best.height<=10);
- assert.ok(Math.abs(best.height*5-17)<1e-9,"a large wall keeps the text at its screen size");
+ assert.ok(Math.abs(best.height*5-17)<1e-9,"from afar the text grows to a readable size");
+ const close=unit=>context.metricCityPlace(walls,5,17,9,camera,()=>unit);
+ assert.ok(Math.abs(close(50).height-2.8)<1e-9,"up close the text is in proportion to its wall");
+ assert.equal(close(100).height,close(50).height,"and grows on screen together with it");
  assert.equal(context.metricCityPlace(walls,20,17,9,camera,scale),null,"a name too long for the wall is left to the hover");
  const roofs=places(20,10,20,0).filter(place=>place.normal[1]),far=context.metricCityHalves(roofs,1)[0],near=context.metricCityHalves(roofs,-1)[0];
  assert.equal(far.h,10);assert.equal(far.at[2],-5);assert.equal(near.at[2],5);

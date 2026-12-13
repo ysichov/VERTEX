@@ -1,3 +1,7 @@
+## VSIX 0.9.139
+
+The VS Code extension version is 0.9.139. The VSIX is built after the version changes are approved.
+
 ## Metrics: Map and City
 
 The Visual view of Metrics is now called **Map**. A third view, **City**, draws each method, form or event as a tower in 3D, grouped by object in a package. The base follows LOC, the height and colour follow the selected indicator. The object's name is written on its platform, where no tower hides it if there is such a place, the unit's name on the tower where it fits and the value on the roof. Long names run along tall towers. **⤢** gives the view the whole VERTEX window. It can be rotated, moved and zoomed; a double-click opens the source.
