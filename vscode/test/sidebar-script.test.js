@@ -568,7 +568,7 @@ test("Void unchecks context sources and restores the previous selection", () => 
   const requestContextChecks=[{checked:false},{checked:true}];
   const folder={dataset:{context:"folder"},checked:true};
   const reference={dataset:{referenceContext:"true"},checked:true};
-  const context={contextMode:"folder",previousContextMode:"folder",savedRequestContextChecks:[],requestContextChecks,drawContextLevel(){},
+  const context={contextMode:"folder",previousContextMode:"folder",savedRequestContextChecks:[],requestContextChecks,drawContextLevel(){},drawMcp(){},
     document:{getElementById:()=>({}),querySelectorAll:selector=>selector==="[data-context]"?[folder]:[reference]}};
   vm.createContext(context);
   vm.runInContext(apply+sync+'applyContextMode("zero");applyContextMode("zero");',context);

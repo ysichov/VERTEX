@@ -313,7 +313,7 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
           labels: systems().map(item => item.name),
           ai,
           // Where the chat's SAP tools come from: VERTEX itself or an MCP server of vertex.chat.mcpServers.
-          mcp: chatMcp ? { servers: chatMcp.choices(), selected: chatMcp.selected() } : null,
+          mcp: chatMcp ? { servers: chatMcp.choices(), selected: chatMcp.selected(), withoutSap: chatMcp.withoutSap() } : null,
           planner: ask.plannerState(),
           effort: String(vscode.workspace.getConfiguration("vertex.ai").get("effort", "") || "")
         });

@@ -47,6 +47,11 @@ test("only the SAP GUI server and the orchestrator have a view for a request wit
   const tools = manager.wrap({ schemas: [{ name: "read_sap_object" }], instructions: "OWN", execute() {} });
   const having = manager.choices().filter(name => { settings.mcpServer = name; return tools.guiView({ explicit: true }); });
   assert.deepEqual(having, ["GUI<->ABAP Script", "VERTEX Orchestrator"]);
+  // The panel lists the same two with SAP off, and shows none as picked when the picked server needs SAP.
+  settings.mcpServer = "ARC-1";
+  assert.deepEqual(manager.withoutSap(), { servers: having, selected: "" });
+  settings.mcpServer = "VERTEX Orchestrator";
+  assert.deepEqual(manager.withoutSap(), { servers: having, selected: "VERTEX Orchestrator" });
 });
 
 test('LLM query rows default to 100, preserve fetched totals and follow configured limits',async()=>{

@@ -364,6 +364,12 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     return saved === ORCHESTRATOR ? saved : SAP_GUI;
   };
   // What the VERTEX panel offers, in its order: VERTEX first, the orchestrator last.
+  /* What works with the SAP context off: the SAP GUI server and the orchestrator. selected is empty when the picked
+     server needs SAP, so the panel does not show a server the request will not use. */
+  const withoutSap = () => {
+    const offered = [...guiChoices(), ORCHESTRATOR], saved = String(config().get("mcpServer", VERTEX) || VERTEX);
+    return { servers: offered, selected: offered.includes(saved) ? saved : "" };
+  };
   const choices = () => guiOnly() ? [...guiChoices(), ORCHESTRATOR] : [VERTEX, ...servers().map(s => s.name).filter(serverOn), ORCHESTRATOR];
 
   /* Versions the user updated to (vertex.chat.mcpVersions, package -> version) replace the ones a server's
@@ -956,7 +962,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     await config().update(setting, value, vscode.ConfigurationTarget.Global);
   }
 
-  return { VERTEX, ORCHESTRATOR, choices, needsInstall, startInfo, checkUpdates, update, refresh, overview, servers, selected, prepare, runTool, readVersion, wrap, stop, toolsets, settingsQuery, saveSwitches, writeOptions, setWriteOption, accessRemembered, isRunning,
+  return { VERTEX, ORCHESTRATOR, choices, withoutSap, needsInstall, startInfo, checkUpdates, update, refresh, overview, servers, selected, prepare, runTool, readVersion, wrap, stop, toolsets, settingsQuery, saveSwitches, writeOptions, setWriteOption, accessRemembered, isRunning,
     select: name => config().update("mcpServer", name, vscode.ConfigurationTarget.Global) };
 }
 

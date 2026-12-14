@@ -187,6 +187,8 @@ body[data-provider="codemie"] #provider-select option { color: var(--vscode-drop
 #sap-context-controls select{min-width:0;text-overflow:ellipsis}
 #sap-context-controls #mcp-select{width:108px;flex:0 1 108px}
 #sap-context-controls[hidden]{display:none}
+#sap-context-controls.no-sap #system-select,#sap-context-controls.no-sap #client-select{display:none}
+#sap-context-controls.no-sap #mcp-select{width:auto;flex:0 1 auto}
 .window-launchers{margin-inline-start:auto;flex:none}
 #jev-mode{padding:2px 8px;white-space:nowrap}
 #jev-mode.context-tooltip::after{top:auto;bottom:100%}

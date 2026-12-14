@@ -8,7 +8,7 @@ VERTEX Orchestrator no longer shows an action plan with **Continue** and **Stop*
 
 ## SAP GUI and the orchestrator in every chat context
 
-GUI<->ABAP Script and VERTEX Orchestrator work with any combination of the **SAP** and **Folder** checkboxes, including both off. VERTEX, ARC-1 and the other ADT servers still need **SAP**: with it off, the orchestrator does not see them and uses only GUI<->ABAP Script and the folder's tools. Both are also offered when no SAP system is configured.
+GUI<->ABAP Script and VERTEX Orchestrator work with any combination of the **SAP** and **Folder** checkboxes, including both off. VERTEX, ARC-1 and the other ADT servers still need **SAP**: with it off, the orchestrator does not see them and uses only GUI<->ABAP Script and the folder's tools. Both are also offered when no SAP system is configured. The MCP list stays visible with **SAP** off and then offers only these two.
 
 ## VSIX 0.9.143
 
