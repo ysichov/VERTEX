@@ -47,7 +47,7 @@ body.vertex-motion-off .empty.loading:before{display:none}
 main{flex:1;display:flex;min-height:0}
 #left{flex:1;display:flex;flex-direction:column;min-width:200px}
 #codehead{flex:none;padding:3px 8px;border-bottom:1px solid var(--vscode-panel-border,GrayText);display:flex;gap:8px;align-items:center;color:var(--vscode-descriptionForeground,GrayText)}
-#codehead b{color:var(--vscode-editor-foreground,CanvasText);font-family:var(--vscode-editor-font-family,monospace);font-weight:600}
+#codehead b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--vscode-editor-foreground,CanvasText);font-family:var(--vscode-editor-font-family,monospace);font-weight:600}
 #code{flex:1;overflow:auto;margin:0;font:13px var(--vscode-editor-font-family,monospace);tab-size:2}
 .line{display:flex;white-space:pre;min-height:1.3em;line-height:1.3em}
 .gut{flex:none;width:14px;margin-right:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;user-select:none}
@@ -185,8 +185,21 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 /* Out of #right, the tabs need their own: a button's style would show a hidden one again. */
 #panes [hidden]{display:none!important}
 /* One section at a time, over the whole height. */
+#spaceViewport{flex:1 1 auto;min-height:0;overflow:auto;border:1px solid var(--vscode-panel-border);background:var(--vscode-editor-background);cursor:grab}
+#spaceDiagram{display:inline-block;padding:12px;user-select:none}
+#spaceDiagram svg g.node{cursor:pointer}
+#spaceDiagram svg g.node rect{fill:transparent!important;stroke:var(--vscode-panel-border,var(--vscode-descriptionForeground))!important}
+#spaceDiagram svg g.node text,#spaceDiagram svg g.node tspan{fill:var(--vscode-editor-foreground)!important}
+#spaceDiagram svg .flowchart-link{stroke:var(--vscode-descriptionForeground)!important}
+#spaceDiagram svg marker path{fill:var(--vscode-descriptionForeground)!important;stroke:var(--vscode-descriptionForeground)!important}
+#spaceDiagram svg g.node.vx-call-standard rect{stroke:var(--vscode-charts-orange,var(--vscode-descriptionForeground))!important}
+#spaceDiagram svg g.node.vx-call-active rect,#spaceDiagram svg .flowchart-link.vx-call-active{stroke:var(--vscode-focusBorder)!important;stroke-width:2.5px!important}
+#spaceDiagram svg g.node.vx-call-current rect{fill:var(--vscode-editor-selectionBackground)!important}
 #spacepane.full:not([hidden]){position:fixed;inset:0;z-index:100;background:var(--vscode-editor-background,Canvas)}
 #right>section,#right>#flowpane{flex:1 1 0}
+#standardVariables{display:none}
+body.hide-standard-variables #vars{display:none}
+body.hide-standard-variables #standardVariables{display:block}
 /* The value followed, when there is one: the line is there for it alone. */
 #varsec h3{display:none;flex-wrap:wrap}
 #varsec h3:has(#chosenvalue:not([hidden])),#varsec h3:has(#partial:not(:empty)){display:flex}
@@ -232,7 +245,11 @@ header .dropbox{margin-left:auto}
 #fdepthbox{display:inline-flex;align-items:center;gap:8px;margin-left:4px}
 #fdepthbox[hidden]{display:none}
 .fdepth{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-#fdepth,#spaceDepth{width:90px;vertical-align:middle;accent-color:var(--vscode-focusBorder)}
+#fdepth,#spaceZoom{width:90px;vertical-align:middle;accent-color:var(--vscode-focusBorder)}
+#spaceControls{flex-wrap:wrap}
+#spaceDepth{width:4.5em}
+#spaceLens svg{width:16px;height:16px;vertical-align:middle}
+#spaceZoomValue{min-width:4ch;text-align:right}
 #recbar{display:flex;flex:1 1 180px;align-items:center;gap:6px}
 #bpscope[hidden]{display:none}
 #vmenu button[hidden]{display:none}
@@ -342,6 +359,8 @@ table.grid.log td:nth-child(3),table.grid.log td:nth-child(4){max-width:320px;ov
    Keeping another rendered copy here is noisy and can drift from that editor. */
 body.vertex-docked-debug #left,body.vertex-docked-debug .split{display:none}
 body.vertex-docked-debug #right{width:100%}
+body.vertex-docked-debug #sourceToggle,body.source-hidden #left,body.source-hidden #split{display:none}
+body.source-hidden #right{flex:1;min-width:0}
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-button{display:none}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-thumb{border-radius:4px;background:var(--vscode-scrollbarSlider-background,rgba(128,128,128,.4))}
@@ -352,7 +371,7 @@ body.vertex-docked-debug #right{width:100%}
 <header id="runsec"><span class="grp"><button id="run" title="Start the program in SAP (WebGUI) - the breakpoints catch it there"><svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="#fff" stroke="#3a3a3a" stroke-width="1.2"/><path d="M8 3.8V8l2.6 1.6" fill="none" stroke="#3a3a3a" stroke-width="1.3" stroke-linecap="round"/><path d="M9.2 12.2l1.8 1.8 3.6-4" fill="none" stroke="#2e9e3e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Run in SAP</button><button id="sapTranspile" hidden title="Read this program, the class of the method the cursor is in or this function module's group, and what it uses from SAP, and run it with the ABAP transpiler">Run with ABAP Transpiler</button><input id="program" placeholder="Program, or empty for a test" title="A class or a function module is not run by itself: name the program that calls it, started in WebGUI" spellcheck="false"></span>
   <span class="grp"><button id="into" aria-label="Single Step" title="Single Step (F5)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M2 2v8h5" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 8l2 2-2 2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">F5</span></button><button id="over" aria-label="Execute" title="Execute (F6)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M2 2v11h5" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 11l2 2-2 2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">F6</span></button><button id="out" aria-label="Return" title="Return (F7)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M3 14V4h4" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 2l2 2-2 2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">F7</span></button><button id="cont" aria-label="Continue" title="Continue to the next breakpoint (F8)" disabled><svg class="dbg" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h6M9 6h6M9 9h6M9 12h6" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M4 1.5v12" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 11.5l2 2 2-2" fill="none" stroke="#d93025" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">F8</span></button></span>
   <!-- The record belongs to the whole window, not to the diagram: the player moves the stack, the variables and the source as well. -->
-  <span id="recbar" class="grp" hidden><button id="fprev" title="One stop back in the recorded run">&#9664;</button><input type="range" id="fslide" min="1" max="1" value="1" title="Any recorded stop"><span id="fpos" class="dim"></span><button id="fnext" title="Play recording" aria-label="Play recording">&#9654;</button></span>
+  <span id="recbar" class="grp" hidden><button id="fprev" title="Previous recorded step" aria-label="Previous recorded step">&#9664;</button><input type="range" id="fslide" min="1" max="1" value="1" title="Any recorded stop"><span id="fpos" class="dim"></span><button id="fforward" title="Next recorded step" aria-label="Next recorded step">&#9654;|</button><button id="fnext" title="Play recording" aria-label="Play recording">&#9654;</button></span>
   <span class="dropbox"><button id="more" aria-label="More" title="More: end or clear the run, how it is recorded and replayed, help" aria-expanded="false">&#8943;</button><div class="drop" id="moremenu" hidden>
     <div class="actions"><button id="recompile" hidden>Recompile</button><button id="terminate" title="End the program here, as the debugger's Exit does; the breakpoints stay for the next run" disabled>Exit program</button><button id="stop" title="Let the program go and stop listening; the breakpoints stay here for the next run" disabled>Detach</button><button id="clearpanel" title="Start this panel again: the record, the analysed path, the values followed and the output are dropped; the breakpoints and a SAP debug session stay">Clear</button></div>
     <div><button id="visual" title="Draw where the program is at every step of a run (F8 with recording); off, the window is drawn when the run stops">Visual</button><button id="zonly" class="on" title="In a run of F5 steps, a step that lands outside Z/Y code returns at once (F7): SAP's own code is passed in one go">Z only</button><span class="vertex-segment-toggle" id="recmode" role="group" aria-label="Record" title="Continue (F8) as a run of F5 steps, keeping every stop for the player. Values are the expensive half of a stop - with Steps &amp; values the parameters and locals are read at every stop, so Formula and Expression can say which statement changed a value"><button data-rec="off">No record</button><button class="active" data-rec="steps">Rec steps</button><button data-rec="values">Steps &amp; values</button></span></div>
@@ -364,7 +383,9 @@ body.vertex-docked-debug #right{width:100%}
 <div id="place"><span id="title">VERTEX Smart Debugger</span><span id="path"></span><span id="state">Click beside a line number to set a breakpoint; right-click for a condition.</span><button id="stackopen" hidden title="Show or hide the whole stack" aria-expanded="false">Stack</button></div>
 <section id="stacksec" hidden><h3><span>Stack</span><span id="depth" class="dim"></span><span class="grow"></span><button id="callers" hidden></button></h3><div class="list" id="stack"></div></section>
 <!-- One section at a time; Dump, Output and Log have a tab while there is something in them. -->
-<div id="panes"><span class="vertex-segment-toggle" role="group" aria-label="Section"><button data-pane="varsec" class="active">Variables</button><button data-pane="flowpane" title="Code Flow Analysis: how a value comes about">Flow</button><button data-pane="spacepane" title="Recorded call network">3D</button><button data-pane="bpsec">Breakpoints</button><button data-pane="dumpsec" hidden>Dump</button><button data-pane="outsec" hidden title="What the program wrote (WRITE), up to where it stands">Output</button><button data-pane="logsec" hidden>Log</button></span><span class="grow"></span>
+<div id="panes"><span class="vertex-segment-toggle" role="group" aria-label="Section"><button data-pane="varsec" class="active">Variables</button><button data-pane="flowpane" title="Code Flow Analysis: how a value comes about">Flow</button><button data-pane="spacepane" title="Recorded call network">Calls</button><button data-pane="bpsec">Breakpoints</button><button data-pane="dumpsec" hidden>Dump</button><button data-pane="outsec" hidden title="What the program wrote (WRITE), up to where it stands">Output</button><button data-pane="logsec" hidden>Log</button></span><span class="grow"></span>
+  <button id="sapStandard" class="vertex-toggle" aria-pressed="false" title="Show SAP standard code in the debugger">SAP standard</button>
+  <button id="sourceToggle" class="vertex-toggle on" aria-pressed="true" aria-controls="left" title="Show or hide the source pane">Source</button>
   <span id="vartools"><input id="filter" placeholder="Filter" spellcheck="false"><span class="dropbox"><button id="varshow" title="Which variables are read and shown" aria-expanded="false">Show &#9662;</button><div class="drop" id="varmenu" hidden>
       <button id="globals" class="on" title="Read the global variables">Globals</button>
       <button id="locals" class="on" title="Read the local variables">Locals</button>
@@ -388,7 +409,7 @@ body.vertex-docked-debug #right{width:100%}
       <div class="list" id="varlist">
         <div id="watchsec"><div id="watchhead"><span>Watch<span id="watchcount"></span></span><button id="watchadd" title="Watch a variable: enter its name here, or double-click it in the list">+ add</button><span class="grow"></span><button id="watchsearch" hidden title="Find the recorded stops where a watched variable changed and its condition is true; at a stop, also set the watches that are not set yet">Search</button><button id="watchclear" hidden title="Remove every watched variable and its watchpoint">Clear</button></div>
           <div id="watchbar" hidden><input id="watchname" placeholder="Watch variable" title="Variable whose change should stop the run; Enter adds it" spellcheck="false"><input id="watchwhen" placeholder="When (e.g. >= 10)" title="Optional condition on the new value: = 10, >= 10 or = 'DONE'" spellcheck="false"></div><div id="watchpoints"></div><div id="watchhits"></div></div>
-        <div id="vars"></div></div></section>
+        <div id="standardVariables" class="empty">Variables at this stop are in SAP standard code. Turn on SAP standard to show them.</div><div id="vars"></div></div></section>
     <section id="dumpsec" hidden><h3><span>Dump</span><span id="dumpwhen" class="dim"></span><span class="grow"></span>
       <button id="dumpcheck" title="Ask ST22 now whether this user has a new short dump since the run started">Check ST22</button>
       <button id="dumpfull" hidden title="Show the whole dump as SAP wrote it">Whole dump</button>
@@ -397,8 +418,17 @@ body.vertex-docked-debug #right{width:100%}
     <section id="runscreen" hidden><h3><span id="runscreentitle">Selection screen</span><span class="grow"></span><button id="runexecute" class="primary">Execute (F8)</button></h3><div id="runscreenbody"></div></section>
     <section id="outsec" hidden><h3><span>Output</span><span class="grow"></span><button id="runback" hidden title="Back to the selection screen, to run again (F3)">Back (F3)</button></h3><pre id="outbox" class="list"></pre></section>
     <section id="spacepane" hidden>
-      <h3><span id="spaceStatus" class="grow">Record a run to see calls</span><label class="fdepth" title="Maximum recorded stack level to show">Stack depth <input type="range" id="spaceDepth" min="1" max="1" value="1" step="1" disabled><output id="spaceDepthValue" for="spaceDepth" class="dim">all</output></label><button id="spaceStandard" class="vertex-toggle on" aria-pressed="true" title="Show SAP standard code in the 3D call network">SAP standard</button><button id="spaceFit">Fit</button><button id="spaceFull" title="The whole window (Esc to leave)">&#10530;</button></h3>
-      <div style="position:relative;flex:1;min-height:0"><canvas id="spaceCanvas" style="position:absolute;width:100%;height:100%;touch-action:none" aria-label="Recorded calls. Drag to rotate, Shift-drag to pan, scroll to zoom. Click a block to replay."></canvas></div>
+      <h3 id="spaceControls" role="toolbar" aria-label="Call diagram layout and zoom">
+        <span class="vertex-segment-toggle" role="group" aria-label="Direction"><button data-space-direction="TD" aria-pressed="false" title="Caller above callee">↓ Top-down</button><button class="active" data-space-direction="LR" aria-pressed="true" title="Caller left of callee">→ Left-right</button></span>
+        <button id="spaceLens" class="vertex-toggle" aria-pressed="false" aria-label="Magnifier"></button>
+        <label class="fdepth"><input id="spaceZoom" type="range" min="1" max="300" value="100" aria-label="Diagram zoom"><output id="spaceZoomValue" for="spaceZoom">100%</output></label>
+        <button id="spaceAutoFit" class="vertex-toggle on" aria-pressed="true" title="Fit automatically as the call diagram or pane changes size">Auto fit</button>
+        <button id="spaceFit" title="Fit the diagram to the window">Fit</button>
+        <label class="fdepth" title="Maximum recorded stack level to show">Depth: calls <input type="number" id="spaceDepth" min="1" max="1" value="1" step="1" disabled aria-label="Call depth"><output id="spaceDepthValue" for="spaceDepth" class="dim">all</output></label>
+        <span class="grow"></span><button id="spaceFull" title="The whole window (Esc to leave)">&#10530;</button>
+      </h3>
+      <h3 id="spaceStatus">Record a run to see calls</h3>
+      <div id="spaceViewport" aria-label="Recorded calls. Drag to pan, Ctrl-scroll to zoom."><div id="spaceDiagram"></div></div>
       <small>Drag to rotate · Shift + drag to pan · Scroll to zoom · Click for next visit</small>
     </section>
     <div id="flowpane" hidden><div id="flowbar"><button id="fvalues" class="vertex-toggle on" hidden title="Show the value a recorded run holds for each name of Formula and Expression, in brackets after it. The values come from a run recorded with Steps &amp; values (a transpiler run always has them); before a run there are none to show">With values</button><span id="fexpressionmodes" class="vertex-segment-toggle" role="group" aria-label="Flow source" hidden><button id="fanalysis" class="active" title="Show the statically analysed path">Static</button><button id="frecorded" title="Show the path and formulas from the recorded run">History</button></span><button id="foptimized" class="vertex-toggle" hidden title="Optimized Expression, for Analyze and for Recorded: each value by its name, opened under where - for a recorded run its last step, where, and the same as one rule of the first value and the rates. Off: the derivation written out as one line">Optimized</button><span id="fstepnav" class="vertex-segment-toggle" role="group" aria-label="Formula steps" hidden><button id="fprevstep" title="The previous step of the run at which a value of this formula was made">&#9664;</button><button id="fnextstep" title="The next step of the run at which a value of this formula was made">&#9654;</button></span><button id="fclasses" class="active">Classes</button><button id="fmethods">Methods</button><button id="flogic" title="Branches, loops, calls and control transfers">Logic</button><button id="fsteps" hidden title="The recorded run as statements: one node per statement, however many times it ran">Statements</button><span id="fdepthbox" hidden><span class="vertex-segment-toggle" id="fexpand" role="group" aria-label="Branches"><button class="active" data-open="collapse">Collapse all</button><button data-open="expand">Expand all</button></span><label class="fdepth" title="How deep the statements are shown - the program is 0, a class 1, a routine 2">Depth <input type="range" id="fdepth" min="1" max="1" value="1" step="1" aria-label="Depth"><output id="fdepthvalue" class="dim">all</output></label></span><span class="grow"></span><button id="ffull" title="The whole window (Esc to leave)">&#10530;</button></div><div id="bse-workspace" class="bse-workspace"></div></div>
@@ -642,9 +672,10 @@ function markSource(){
 function scrollTo(line){var r=$("l"+line);if(r)r.scrollIntoView({block:"center"});}
 /* Show the source at a URL - the object's, or where the program stands. */
 function show(url,name,line){
+  if(!name||/^vertex-source:\/mcp\//i.test(name))name=recordedName(url);
   // The same source - a class's methods share one: only the name above it changes.
   if(norm(url)===norm(shown.url)){if(name){shown.name=name;$("shownname").textContent=name;}markSource();if(line)scrollTo(line);return Promise.resolve();}
-  if(norm(url)===norm(object.url)){shown={url:object.url,lines:object.lines,name:object.name};drawSource();if(line)scrollTo(line);return Promise.resolve();}
+  if(norm(url)===norm(object.url)){shown={url:object.url,lines:object.lines,name:name||object.name};drawSource();if(line)scrollTo(line);return Promise.resolve();}
   // A source read before is not read again.
   var known=texts[norm(url)];
   if(known){shown={url:url,lines:known,name:name||url};drawSource();if(line)scrollTo(line);return Promise.resolve();}
@@ -655,6 +686,11 @@ function show(url,name,line){
   return debug("source",{url:url}).then(function(d){shown={url:url,lines:String(d.source||"").split(/\r?\n/),name:name||url};texts[norm(url)]=shown.lines;drawSource();if(line)scrollTo(line);});
 }
 $("home").onclick=function(){show(object.url,object.name).catch(failed);};
+$("sourceToggle").onclick=function(){
+  var visible=this.classList.toggle("on");
+  this.setAttribute("aria-pressed",String(visible));
+  document.body.classList.toggle("source-hidden",!visible);
+};
 
 /* ---------- hover: the value of a name in the source, while stopped ---------- */
 var hoverTimer=0,hoverName="";
@@ -804,7 +840,8 @@ function shownBreakpoints(){
 }
 function drawBreakpoints(){
   var box=$("bps");box.textContent="";
-  var points=shownBreakpoints(),hidden=picture.breakpoints.length-points.length;
+  var scoped=shownBreakpoints(),hidden=picture.breakpoints.length-scoped.length;
+  var points=showSapStandard?scoped:scoped.filter(function(b){return !isSapStandard(b.program||b.name);});
   $("bpall").textContent=points.some(function(b){return b.active!==false;})?"Deactivate all":"Activate all";
   $("bpall").disabled=$("bpclear").disabled=!picture.breakpoints.length;
   var others=function(){if(!hidden)return;var n=document.createElement("div");n.className="empty";
@@ -968,16 +1005,17 @@ function drawPath(frames){
 }
 function drawStack(recorded){
   var box=$("stack");box.textContent="";
-  drawPath(recorded||picture.stopped&&picture.stopped.frames);
+  var s=picture.stopped,frames=recorded||s&&s.frames||[];
+  var cur=recorded?frames[0]:currentFrame(),visible=showSapStandard?frames:frames.filter(function(f){return !isSapStandard(f.program);});
+  document.body.classList.toggle("hide-standard-variables",!showSapStandard&&isSapStandard(cur?.program));
+  drawPath(visible);
   // A recorded stop from the player: its stack as it was, not clickable -
   // the debugger is not there.
-  if(recorded){$("depth").textContent=" · depth "+shownDepth(recorded)+" · recorded";drawCallers(recorded);box.appendChild(stackTable(recorded,0,null));return;}
-  var s=picture.stopped;
-  $("depth").textContent=s?" · depth "+shownDepth(s.frames):"";
-  drawCallers(s&&s.frames);
+  if(recorded){$("depth").textContent=" · depth "+shownDepth(visible)+" · recorded";drawCallers(visible);box.appendChild(stackTable(visible,visible.indexOf(cur),null));return;}
+  $("depth").textContent=s?" · depth "+shownDepth(visible):"";
+  drawCallers(visible);
   if(!s){box.innerHTML='<div class="empty">'+(picture.listening?"Listening - start the program and it stops at a breakpoint.":"Not running.")+'</div>';return;}
-  var cur=currentFrame();
-  box.appendChild(stackTable(s.frames,s.frames.indexOf(cur),function(f){notice("");debug("frame",{n:f.n}).catch(failed);}));
+  box.appendChild(stackTable(visible,visible.indexOf(cur),function(f){notice("");debug("frame",{n:f.n}).catch(failed);}));
 }
 function drawButtons(){
   var stopped=!!picture.stopped;
@@ -1073,6 +1111,10 @@ function backToOurs(frames){
   return debug("step",{kind:"out",quick:true});
 }
 /* Customer code: a program, class pool or function group of the Z/Y namespace. */
+var showSapStandard=false;
+function isSapStandard(program){
+  return typeof INITIAL!=="undefined"&&!INITIAL.local&&!!program&&!customer(program);
+}
 function customer(program){return /^(?:SAPL|SAPM|SAPD)?[ZY]/i.test(String(program||""));}
 
 /* ---------- the statement map: stepping without asking for the stack ---------- */
@@ -1879,15 +1921,50 @@ var controlsReady=null;
 var spaceView;
 function drawSpace(){
   if(!paneOn("spacepane"))return;
-  loadFlowGraph().then(function(){
+  Promise.all([loadFlowGraph(),loadMermaid(),loadDiagramLens()]).then(function(){
     if(!paneOn("spacepane"))return;
-    if(!spaceView)spaceView=window.vertexFlowGraph.space($("spaceCanvas"),$("spaceStatus"),poolName,replay,
-      function(frame){return !INITIAL.local&&!!frame.program&&!customer(frame.program);}, $("spaceDepth"), $("spaceDepthValue"));
-    spaceView.update(flow&&flow.timeline||[],replayAt,$("spaceStandard").classList.contains("on"));
+    if(!spaceView){
+      window.vertexLens.button($("spaceLens"));
+      spaceView=window.vertexFlowGraph.space($("spaceViewport"),$("spaceDiagram"),$("spaceStatus"),poolName,replay,
+        function(frame){return isSapStandard(frame.program);}, $("spaceDepth"), $("spaceDepthValue"), renderRecordedCalls, failed,
+        {zoom:$("spaceZoom"),zoomValue:$("spaceZoomValue"),autoFit:$("spaceAutoFit"),installLens:function(svg){if(paneOn("spacepane"))window.vertexLens.install(svg,true);}});
+    }
+    spaceView.update(flow&&flow.timeline||[],replayAt,showSapStandard);
   }).catch(failed);
 }
+function initializeFlowMermaid(){
+  mermaid.initialize({startOnLoad:false,securityLevel:"strict",theme:darkPane()?"dark":"default",flowchart:{htmlLabels:false,useMaxWidth:false},maxEdges:100000,maxTextSize:5000000});
+}
+function renderRecordedCalls(id,text){
+  initializeFlowMermaid();
+  return mermaid.render(id,text);
+}
+var spaceDirections=document.querySelectorAll("[data-space-direction]");
+spaceDirections.forEach(function(button){
+  button.onclick=function(){
+    if(!spaceView)return;
+    spaceDirections.forEach(function(choice){
+      choice.classList.toggle("active",choice===button);
+      choice.setAttribute("aria-pressed",String(choice===button));
+    });
+    spaceView.setDirection(button.dataset.spaceDirection);
+  };
+});
+$("spaceLens").addEventListener("click",function(){
+  var svg=$("spaceDiagram").querySelector("svg");
+  if(svg&&window.vertexLens)window.vertexLens.install(svg,true);
+});
 $("spaceFit").onclick=function(){if(spaceView)spaceView.fit();};
-$("spaceStandard").onclick=function(){this.setAttribute("aria-pressed",String(this.classList.toggle("on")));drawSpace();};
+$("sapStandard").onclick=function(){
+  showSapStandard=this.classList.toggle("on");
+  this.setAttribute("aria-pressed",String(showSapStandard));
+  drawStack(recordedStack());
+  drawVars();
+  drawBreakpoints();
+  if(paneOn("logsec"))drawLog();
+  drawSpace();
+  showFlow();
+};
 $("spaceFull").onclick=function(){$("spacepane").classList.toggle("full");};
 document.addEventListener("keydown",function(e){if(e.key==="Escape")$("spacepane").classList.remove("full");});
 var flowGraphReady=null;
@@ -1902,13 +1979,20 @@ function loadFlowGraph(){
   return flowGraphReady;
 }
 var flowViewReady=null;
+var diagramLensReady=null;
+function loadDiagramLens(){
+  if(window.vertexLens)return Promise.resolve();
+  if(!diagramLensReady){
+    diagramLensReady=ask(function(){sdeAsset("lens");},true).then(function(text){
+      var tag=document.createElement("script");tag.textContent=String(text);document.head.appendChild(tag);
+    });
+    diagramLensReady.catch(function(){diagramLensReady=null;});
+  }
+  return diagramLensReady;
+}
 function loadFlowView(){
   if(flowViewReady)return flowViewReady;
-  // The flow view uses the magnifier every diagram has, so it comes first.
-  flowViewReady=ask(function(){sdeAsset("lens");},true).then(function(text){
-    var tag=document.createElement("script");tag.textContent=String(text);document.head.appendChild(tag);
-    return loadFlowGraph();
-  }).then(function(){
+  flowViewReady=loadDiagramLens().then(loadFlowGraph).then(function(){
     return ask(function(){sdeAsset("flow");},true);
   }).then(function(text){
     var tag=document.createElement("script");tag.textContent=String(text);document.head.appendChild(tag);
@@ -2075,7 +2159,7 @@ function callGraph(byOwner){
       var owner=poolName(f.program||(current&&t.cur?t.cur.owner:""));
       var unit=current&&t.cur?t.cur.name:String(f.unit||f.program||"");
       var key=byOwner?owner:recordedUnitKey(owner,unit),label=byOwner?owner:recordedUnitKey(owner,unit).slice(2);
-      if(!nodes[key]){nodes[key]={key:key,text:label,
+      if(!nodes[key]){nodes[key]={key:key,text:label,owner:owner,
         url:current&&t.at?t.at.url:f.url,line:current&&t.at?t.at.line:f.line,
         depth:index,count:0};order.push(key);}
       nodes[key].count++;
@@ -2291,7 +2375,7 @@ function logStep(p){
   var m=lastMove;lastMove=null;if(!m){lastExplain="";return;}
   var s=(p||picture).stopped,top=s&&s.frames[0];
   steplog.rows.push({n:steplog.rows.length?steplog.rows[steplog.rows.length-1].n+1:1,action:m.action,from:m.from,
-    to:s?String(top&&top.label||s.at):"program ended",ms:m.ms||0,sap:m.sap||0,detail:[m.detail||"",lastExplain].filter(Boolean).join(" · "),depth:s?s.frames.length:0});
+    to:s?String(top&&top.label||s.at):"program ended",program:top?.program,ms:m.ms||0,sap:m.sap||0,detail:[m.detail||"",lastExplain].filter(Boolean).join(" · "),depth:s?s.frames.length:0});
   lastExplain="";
   if(steplog.rows.length>5000)steplog.rows.shift();
   
@@ -2308,7 +2392,7 @@ function allLogRows(){
       to:owner+":"+line,ms:"—",sap:"—",detail:statement.trim(),depth:(t.stack||[]).length};
   });
 }
-function shownRows(){var f=logFilter.toUpperCase();return allLogRows().filter(function(r){return !f||(r.action+" "+r.from+" "+r.to+" "+r.detail).toUpperCase().indexOf(f)>=0;});}
+function shownRows(){var f=logFilter.toUpperCase();return allLogRows().filter(function(r){return (showSapStandard||!isSapStandard(r.program))&&(!f||(r.action+" "+r.from+" "+r.to+" "+r.detail).toUpperCase().indexOf(f)>=0);});}
 function drawLog(){
   var box=$("logbox"),rows=shownRows(),all=allLogRows();
   // What a step costs belongs with the steps, not in the toolbar: an average
@@ -2372,14 +2456,15 @@ function renderFlow(){
   // Every reading is drawn by the shared flow view: it brings the tree, the
   // diagram and the controls over both. The window supplies the graph.
   $("fdepthbox").hidden=true;
-  if((flow.timeline||[]).length&&(flow.timeline||[]).some(function(t){return t.at&&t.at.url&&!texts[norm(t.at.url)];})){
-    return stepSources().then(function(){flowAgain=true;});}
-  return loadMermaid().then(function(){
-    mermaid.initialize({startOnLoad:false,securityLevel:"strict",theme:darkPane()?"dark":"default",flowchart:{htmlLabels:false,useMaxWidth:false},maxEdges:100000,maxTextSize:5000000});
+  // Some replay frames have no readable source. Continue after one pass.
+  return stepSources().then(loadMermaid).then(function(){
+    if(!paneOn("flowpane"))return;
+    initializeFlowMermaid();
     // The shown reading of the one record (or of the analysis) is built now; the shared view asks for another one
     // through vertexFlowReading when it is switched to, and keeps it until the record is drawn anew.
     var labels={classes:"Classes",methods:"Methods",logic:"Logic",steps:"Statements"};
     var source=syncFlowSource(),data=buildReading(flowMode,false,source);
+    data.sourcesRead=true;
     return withRecordFormula(data,source).then(function(data){
     data.flowReadings={active:flowMode,baseStack:0,items:["classes","methods","logic","steps"].map(function(m){return m===flowMode?{mode:m,label:labels[m],bseFlow:data.bseFlow,maxStack:data.maxStack}:{mode:m,label:labels[m]};})};
     // Built once, redrawn with a new graph afterwards: the view attaches its
@@ -2616,7 +2701,15 @@ document.addEventListener("keydown",function(e){if(e.key==="Escape"&&$("flowpane
    that mark the current step belong to. */
 var builtMode="";
 // Classes, Methods, Logic and Statements all read from the selected source.
-function buildReading(mode,quiet,source=flowSource()){var g=source==="analysis"?staticFlowGraph(mode,quiet):sharedFlowGraph(mode);builtMode=mode;return g;}
+function buildReading(mode,quiet,source=flowSource()){
+  var g=source==="analysis"?staticFlowGraph(mode,quiet):sharedFlowGraph(mode);
+  if(!showSapStandard){
+    g.bseFlow=window.vertexFlowGraph.filterCalls(g.bseFlow,function(node){return !isSapStandard(node.owner);});
+    sharedNodes=g.bseFlow.nodes;
+    g.maxStack=g.bseFlow.nodes.reduce(function(max,node){return Math.max(max,node.stack||0);},0);
+  }
+  builtMode=mode;return g;
+}
 window.vertexFlowReading=function(mode){var g=buildReading(mode,true);return {bseFlow:g.bseFlow,maxStack:g.maxStack};};
 document.addEventListener("bse:reading",function(e){flowMode=e.detail;if(flowMode==="classes"||flowMode==="methods")flowGrouping=flowMode;if(builtMode!==flowMode){try{buildReading(flowMode,true);}catch(error){failed(error);return;}}markNow();});
 $("fclasses").onclick=function(){flowGrouping="classes";flowMode=flowDiagram==="logic"?"logic":flowGrouping;showFlow();};
@@ -2690,7 +2783,10 @@ $("fmethods").onclick=function(){flowGrouping="methods";flowMode=flowDiagram==="
 var replayAt=null,playing=null;
 function stops(){return flow.timeline?flow.timeline.length:0;}
 var playSpeed=0;
-function drawPos(){if(typeof drawSpace==="function"&&paneOn("spacepane"))drawSpace();var any=stops();$("recbar").hidden=$("recmore").hidden=!any;$("saveRecord").hidden=!!INITIAL.savedRecord||!!INITIAL.local||!any;if(playing&&playing.frames)playSpeed=Math.round(playing.ms/playing.frames);var n=stops(),sl=$("fslide");sl.max=Math.max(1,n);sl.value=replayAt==null?n:replayAt+1;sl.disabled=!n||!!playing;$("fpos").textContent=n?(replayAt==null?n:replayAt+1)+"/"+n+(playSpeed?" · "+playSpeed+" ms/frame":""):"";
+function drawPos(){if(typeof drawSpace==="function"&&paneOn("spacepane"))drawSpace();var any=stops();$("recbar").hidden=$("recmore").hidden=!any;$("saveRecord").hidden=!!INITIAL.recordingsReplay||!!INITIAL.savedRecord||!!INITIAL.local||!any;if(playing&&playing.frames)playSpeed=Math.round(playing.ms/playing.frames);var n=stops(),sl=$("fslide");sl.max=Math.max(1,n);sl.value=replayAt==null?n:replayAt+1;sl.disabled=!n||!!playing;$("fpos").textContent=n?(replayAt==null?n:replayAt+1)+"/"+n+(playSpeed?" · "+playSpeed+" ms/frame":""):"";
+  var current=replayAt==null?n-1:replayAt;
+  $("fprev").disabled=!!playing||current<=0;
+  $("fforward").disabled=!!playing||current>=n-1;
   $("fplay").innerHTML=playing?"&#9208;":"&#9205;";$("fnext").innerHTML=playing?"&#9632;":"&#9654;";$("fnext").title=playing?"Stop playback":"Play recording";$("fnext").setAttribute("aria-label",$("fnext").title);}
 /* One recorded stop on screen: its source line and its block. Only the
    stop at the end is the program's own; the others are the record. */
@@ -2726,9 +2822,18 @@ function revealInEditor(t){
    the class in the first 30 characters and its part after them. A method reads CLASS=>METHOD. */
 function recordedName(url,unit){
   var m=/^vertex-source:\/mcp\/(.+)$/i.exec(String(url||""));if(!m)return null;
-  var include=decodeURIComponent(m[1]);if(include.length<=30)return include;
+  var include=m[1];try{include=decodeURIComponent(include);}catch{}
+  if(include.length<=30)return include;
   var name=include.slice(0,30).replace(/=+$/,""),part=include.slice(30);
-  return unit&&/^CM\w{3}$/i.test(part)?name+"=>"+unit:name+" "+part;
+  if(/^CM\w{3}$/i.test(part)){
+    if(!unit){
+      var key=norm(url);
+      var step=(flow.timeline||[]).find(function(t){return norm(t.at?.url)===key&&t.stack?.[0]?.unit;});
+      unit=step?.stack[0].unit;
+    }
+    if(unit)return name+"=>"+unit;
+  }
+  return name+" "+part;
 }
 function showStop(i){
   var t=flow.timeline[i];markNow(t.cur,t.upto);if(t.stack)drawStack(t.stack);syncVarSwitches();drawRecordedVars(i);
@@ -2757,6 +2862,7 @@ function replay(i){var n=stops();if(!n)return;if(typeof annotateSoon==="function
 var formulaAtStop=null;
 window.sdeReplayStep=function(step){if(Number.isInteger(step)&&step>=1&&step<=stops())replay(step-1);};
 $("fprev").onclick=function(){if(playing)return;replay((replayAt==null?stops()-1:replayAt)-1);};
+$("fforward").onclick=function(){if(!playing&&replayAt!=null&&replayAt<stops()-1)replay(replayAt+1);};
 $("fnext").onclick=function(){$("fplay").click();};
 $("ffirst").onclick=function(){if(!playing)replay(0);};
 $("flast").onclick=function(){if(!playing)replay(stops()-1);};
@@ -2775,7 +2881,8 @@ $("fplay").onclick=function(){
       // The chosen pace, kept on animation frames: timers in the Tools
       // window's frame are slowed down, animation frames are not.
       var per=+$("fspeed").value,due=t0+(per?1000/per:0);
-      (function wait(){if(playing&&!playing.stop&&Date.now()<due){requestAnimationFrame(wait);return;}frame();})();},
+      function wait(){if(playing&&!playing.stop&&Date.now()<due){requestAnimationFrame(wait);return;}frame();}
+      requestAnimationFrame(wait);},
       function(e){playing=null;drawPos();failed(e);});
   }
   frame();
@@ -4208,6 +4315,20 @@ $("split").addEventListener("mousedown",function(e){if(e.button!==0)return;e.pre
 (function(){
   if(!INITIAL||!INITIAL.name)return;
   $("program").value=String(INITIAL.program||"");
+  if(INITIAL.recordingsReplay){
+    ["run","recompile","sapTranspile","into","over","out","cont","terminate","stop","recmode","program","zonly","clearpanel"].forEach(function(id){$(id).hidden=true;});
+  }
+  if(INITIAL.transpilerReplay){
+    var kept=INITIAL.transpilerReplay;
+    object.name=INITIAL.name;object.type=INITIAL.type;object.url=kept.url;
+    $("title").textContent=object.name+" · Saved Transpiler Run";
+    var source=kept.url?debug("source",{url:kept.url}).then(function(d){
+      object.lines=texts[norm(kept.url)]=String(d.source||"").split(/\r?\n/);
+      shown={url:kept.url,lines:object.lines,name:object.name};drawSource();
+    }).catch(function(e){notice(e.message);}):Promise.resolve();
+    source.then(function(){localResult(kept);}).catch(failed);
+    return;
+  }
   if(INITIAL.savedRecord){
     var saved=INITIAL.savedRecord, timeline=saved.timeline||[],first=timeline[0]&&timeline[0].at&&timeline[0].at.url;
     document.body.classList.remove("vertex-docked-debug");

@@ -1,4 +1,12 @@
+## VSIX 0.9.141
+
+The VS Code extension version is 0.9.141. The VSIX is built after the version changes are approved.
+
 ## SAP GUI in VERTEX Orchestrator
+
+The orchestrator can inspect fields and control IDs on an already open SAP GUI screen, including SA38, in both direct and staged execution.
+
+The orchestrator selects tools once per request. Every stage can use that same set, including all enabled MCP GUI tools for debugging.
 
 Long SAP GUI recordings use compact replay checkpoints to reduce the work of saving each block. Existing recordings still open normally.
 
@@ -22,9 +30,19 @@ For Enter-driven debugging, the navigation MCP can dispatch Enter in the backgro
 
 Fixed: requests through Claude Code and EPAM CodeMie could fail with `error_max_structured_output_retries`, including before a SAP GUI debugger plan was shown.
 
-## Smart Debugger 3D call network
+## Smart Debugger call diagram
 
-The 3D tab beside Flow shows recorded calls as blocks. The **Stack depth** slider limits which recorded call levels are visible. The Smart Debugger MCP tool `flow` records calls and returns in blocks of up to 10,000 executed steps. Scrub the replay to highlight the current stack or click a routine to jump to its next recorded entry.
+**Calls** fits the diagram automatically as it grows. Manual zoom turns off **Auto fit**. Replay at **max** shows a step per browser animation frame when rendering keeps up.
+
+**Calls** has Mermaid controls for layout direction, magnification, zoom, fitting and call depth.
+
+**SAP standard** is off by default and applies across the debugger views. Open a recording in **SAP & Transpiler Logs** to replay it in the same tab. The back arrow returns to the filtered list.
+
+The **Source** toggle hides or restores the code pane. Opening a recorded method from Flow shows its SAP class and method in the source heading.
+
+Flow opens recorded sessions even when some stack frames have no readable source.
+
+The **Calls** tab beside **Flow** uses Mermaid to draw call blocks and links as replay reaches them. The **Stack depth** slider limits which recorded call levels are visible. Use **Next recorded step** to advance one position, or click a routine to jump to its next recorded entry.
 
 ## Metrics table selection and sorting
 

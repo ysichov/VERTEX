@@ -132,7 +132,7 @@ function stackLevel(frame, index, stack) {
 }
 
 function callSpace(timeline, poolName, isStandard = () => false, showStandard = true, maxDepth = Infinity) {
-  const byName = new Map(), links = new Map(), levels = [], paths = [];
+  const byName = new Map(), links = new Map(), paths = [];
   let previous = [];
   timeline.forEach((step, index) => {
     const path = [], edges = [];
@@ -145,9 +145,7 @@ function callSpace(timeline, poolName, isStandard = () => false, showStandard = 
       const unit = String(frame.unit || owner).replace(/^(METHOD|FORM|FUNCTION|EVENT|MODULE)\s+/i, "");
       const key = JSON.stringify([owner, unit]);
       if (!byName.has(key)) {
-        const row = levels[depth] || (levels[depth] = []);
         const node = {owner, unit, visits: [], depth, standard};
-        row.push(node);
         byName.set(key, node);
       }
       const node = byName.get(key);
@@ -165,155 +163,238 @@ function callSpace(timeline, poolName, isStandard = () => false, showStandard = 
     paths.push({path, edges});
     previous = path;
   });
-  let y = 0;
-  for (const row of levels) {
-    const cols = Math.min(4, row.length);
-    row.forEach((node, i) => {
-      const count = Math.min(cols, row.length - Math.floor(i / cols) * cols);
-      node.x = (i % cols - (count - 1) / 2) * 190;
-      node.y = y + Math.floor(i / cols) * 94;
-      node.z = Math.abs(node.x) * .27;
-    });
-    y += 94 * Math.ceil(row.length / cols) + 52;
-  }
-  for (const node of byName.values()) node.y -= (y - 146) / 2;
   return {nodes:Array.from(byName.values()), edges:Array.from(links.values()).flatMap(m => Array.from(m.values())), paths};
 }
 
-function space(canvas, status, poolName, replay, isStandard, depthInput, depthOutput) {
-  const ctx = canvas.getContext("2d");
-  let model, source, showStandard, maxDepth, at, yaw, pitch, zoom, dx, dy, drag, hits = [];
+function callDiagram(model, at, direction = "LR") {
+  const nodes = model.nodes.filter(node => node.visits[0] <= at);
+  const ids = new Map(nodes.map((node, index) => [node, index]));
+  const edges = model.edges.filter(edge => edge.first <= at);
+  const label = value => String(value).replace(/[^\p{L}\p{N} _./:-]/gu, char => "#" + char.codePointAt(0) + ";");
+  const lines = [direction === "TD" ? "flowchart TD" : "flowchart LR"];
+  for (const [index, node] of nodes.entries()) {
+    lines.push(`call${index}["${label(node.owner)} · ${label(node.unit)}"]:::call${index}`);
+  }
+  const edgeIds = edges.map(edge => [ids.get(edge.from), ids.get(edge.to)]);
+  for (const [from, to] of edgeIds) {
+    lines.push(`call${from} --> call${to}`);
+  }
+  return {nodes, edges, edgeIds, text:lines.join("\n")};
+}
+
+function space(viewport, host, status, poolName, replay, isStandard, depthInput, depthOutput, render, onError, controls = {}) {
+  let model, source, showStandard, maxDepth, at, zoom = 1, drag;
+  let direction = "LR";
+  let autoFit = !!controls.autoFit;
+  let diagram, drawn, rendering = false, sequence = 0;
+  function setZoom(value) {
+    zoom = value;
+    const percent = Math.round(zoom * 100);
+    if (controls.zoom) controls.zoom.value = percent;
+    if (controls.zoomValue) controls.zoomValue.value = percent ? percent + "%" : "<1%";
+    const svg = host.querySelector("svg");
+    if (!svg) return;
+    const box = svg.viewBox.baseVal;
+    if (!box.width || !box.height) return;
+    svg.style.width = box.width * zoom + "px";
+    svg.style.height = box.height * zoom + "px";
+  }
   function fit() {
-    yaw = -.13; pitch = .52; zoom = 1; dx = dy = 0;
-    paint();
+    const svg = host.querySelector("svg");
+    if (!svg || !viewport.clientWidth || !viewport.clientHeight) return;
+    const box = svg.viewBox.baseVal;
+    if (!box.width || !box.height) return;
+    setZoom(Math.min(1, Math.max(1, viewport.clientWidth - 24) / box.width,
+      Math.max(1, viewport.clientHeight - 24) / box.height));
+    viewport.scrollLeft = viewport.scrollTop = 0;
   }
-  function paint() {
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    if (!model || !w || !h) return;
-    const ratio = window.devicePixelRatio || 1;
-    canvas.width = w * ratio; canvas.height = h * ratio;
-    hits = [];
+  function setAutoFit(enabled) {
+    autoFit = enabled;
+    controls.autoFit?.classList.toggle("on", enabled);
+    controls.autoFit?.setAttribute("aria-pressed", String(enabled));
+    if (enabled) fit();
+  }
+  if (controls.autoFit) {
+    controls.autoFit.onclick = () => setAutoFit(!autoFit);
+    new ResizeObserver(() => { if (autoFit) fit(); }).observe(viewport);
+  }
+  function highlight() {
+    if (!drawn) return;
     const current = model.paths[at] || {path:[], edges:[]};
-    const leaf = current.path[current.path.length - 1];
-    status.textContent = leaf ? leaf.owner + " · " + leaf.unit : "No recorded stack at this step";
-    if (!model.nodes.length) return;
-    const css = getComputedStyle(canvas);
-    const accent = css.getPropertyValue("--vscode-focusBorder").trim() || "Highlight";
-    const standardInk = css.getPropertyValue("--vscode-charts-orange").trim()
-      || css.getPropertyValue("--vscode-descriptionForeground").trim() || "GrayText";
-    const fg = css.color, bg = css.getPropertyValue("--vscode-editor-background").trim() || "Canvas";
-    function project(x,y,z) {
-      const u = x*Math.cos(yaw)-y*Math.sin(yaw), v = y*Math.cos(yaw)+x*Math.sin(yaw);
-      return [u,v*Math.cos(pitch)+z*Math.sin(pitch),v*Math.sin(pitch)-z*Math.cos(pitch)];
+    const leaf = current.path.at(-1);
+    drawn.nodes.forEach((node, index) => {
+      const element = drawn.nodeElements[index];
+      element?.classList.toggle("vx-call-active", current.path.includes(node));
+      element?.classList.toggle("vx-call-current", node === leaf);
+    });
+    drawn.edges.forEach((edge, index) => {
+      drawn.edgeElements[index]?.classList.toggle("vx-call-active", current.edges.includes(edge));
+    });
+  }
+  async function draw() {
+    if (rendering || diagram.text === drawn?.text) return;
+    const next = diagram, renderingModel = model, renderingAt = at, renderingDirection = direction;
+    if (!next.nodes.length) {
+      host.replaceChildren();
+      drawn = null;
+      return;
     }
-    let width = 0, height = 0;
-    for (const n of model.nodes) {
-      n.p = project(n.x,n.y,n.z);
-      width = Math.max(width, Math.abs(n.p[0])+100);
-      height = Math.max(height, Math.abs(n.p[1])+65);
-    }
-    const scale = zoom*Math.min(1.6,w/(2*width),h/(2*height));
-    ctx.scale(ratio,ratio); ctx.translate(w/2+dx,h/2+dy); ctx.scale(scale,scale);
-    function line(points,color,size,fill) {
-      ctx.beginPath();
-      for (const p of points) ctx.lineTo(p[0],p[1]);
-      if (fill) {ctx.closePath();ctx.fillStyle=fill;ctx.fill();}
-      ctx.strokeStyle=color;ctx.lineWidth=size;ctx.stroke();
-    }
-    for (const edge of model.edges) {
-      const a=edge.from.p,b=edge.to.p, live=current.edges.includes(edge);
-      ctx.globalAlpha=live?1:edge.first<=at?.5:.15;
-      const ink=edge.to.standard?standardInk:live?accent:fg;
-      line([a,b],ink,live?4:1.5);
-      ctx.save();ctx.translate((a[0]+b[0])/2,(a[1]+b[1])/2);
-      ctx.rotate(Math.atan2(b[1]-a[1],b[0]-a[0]));
-      line([[7,0],[-6,-5],[-6,5]],ink,1,ink);ctx.restore();
-    }
-    for (const n of model.nodes.slice().sort((a,b)=>a.p[2]-b.p[2])) {
-      const active=current.path.includes(n), ink=n.standard?standardInk:active?accent:fg;
-      const visits=n.visits.filter(i=>i<=at).length;
-      const top=-Math.min(36,8+visits*5);
-      const face=z=>[[-81,-26],[81,-26],[81,26],[-81,26]].map(([x,y])=>project(n.x+x,n.y+y,n.z+z));
-      const base=face(13), lid=face(top);
-      ctx.globalAlpha=visits?1:.4;
-      for (const j of [0,1,3,2]) {
-        const k=(j+1)%4;
-        line([base[j],base[k],lid[k],lid[j]],ink,1,bg);
-        ctx.save();ctx.globalAlpha*=j===2?.28:.13;
-        line([base[j],base[k],lid[k],lid[j]],ink,1,ink);ctx.restore();
-      }
-      line(lid,ink,n===leaf?4:1.5,bg);
-      if(active){ctx.globalAlpha=n===leaf?.34:.12;line(lid,ink,1,ink);ctx.globalAlpha=1;}
-      const [x,y]=project(n.x,n.y,n.z+top);
-      ctx.fillStyle=n.standard?standardInk:fg;ctx.textAlign="center";ctx.font="bold 13px monospace";
-      ctx.fillText(n.owner,x,y-3,150);ctx.font="12px monospace";
-      ctx.fillText(n.unit+" ×"+visits,x,y+13,150);
-      hits.push({n,x:w/2+dx+x*scale,y:h/2+dy+y*scale,scale});
+    rendering = true;
+    try {
+      const {svg} = await render("vertex-recorded-calls-" + ++sequence, next.text);
+      if (renderingModel !== model || renderingAt > at || renderingDirection !== direction) return;
+      host.innerHTML = svg;
+      const root = host.querySelector("svg");
+      root.style.maxWidth = "none";
+      if (autoFit) fit();
+      else setZoom(zoom);
+      drawn = {...next,
+        nodeElements:next.nodes.map((_, index) => root.querySelector("g.node.call" + index)),
+        edgeElements:next.edgeIds.map(([from, to]) => root.querySelector(
+          `.flowchart-link.LS-call${from}.LE-call${to}, [data-id="L_call${from}_call${to}_0"], #L_call${from}_call${to}_0`))
+      };
+      drawn.nodeElements.forEach((element, index) => {
+        if (!element) return;
+        for (const label of element.querySelectorAll("text, tspan")) {
+          if (label.childElementCount) continue;
+          label.textContent = label.textContent.replace(/&#(\d+);/g,
+            (_, codePoint) => String.fromCodePoint(Number(codePoint)));
+        }
+        element.classList.toggle("vx-call-standard", drawn.nodes[index].standard);
+        element.setAttribute("role", "button");
+        element.setAttribute("tabindex", "0");
+        const jump = () => {
+          const visits = drawn.nodes[index].visits;
+          replay(visits.find(position => position > at) ?? visits[0]);
+        };
+        element.onclick = jump;
+        element.onkeydown = event => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          jump();
+        };
+      });
+      highlight();
+      controls.installLens?.(root);
+    } catch (error) {
+      if (next.text === diagram.text) onError(error);
+    } finally {
+      rendering = false;
+      if (next.text !== diagram.text || renderingModel !== model || renderingAt > at) void draw();
     }
   }
-  function hit(e) {
-    return hits.slice().reverse().find(t=>Math.abs(e.offsetX-t.x)<82*t.scale&&Math.abs(e.offsetY-t.y)<26*t.scale);
-  }
-  canvas.onpointerdown=e=>{
-    canvas.setPointerCapture(e.pointerId);
-    drag={x:e.clientX,y:e.clientY,yaw,pitch,dx,dy,pan:e.shiftKey};
-  };
-  canvas.onpointermove=e=>{
-    if(!drag){
-      const t=hit(e);
-      canvas.title=t?t.n.owner+" · "+t.n.unit:"Drag to rotate · Shift + drag to pan";
-      canvas.style.cursor=t?"pointer":"grab";return;
-    }
-    const x=e.clientX-drag.x,y=e.clientY-drag.y;
-    if(drag.pan){dx=drag.dx+x;dy=drag.dy+y;}
-    else{yaw=drag.yaw+x*.005;pitch=Math.min(1,Math.max(.15,drag.pitch+y*.005));}
-    paint();
-  };
-  canvas.onpointercancel=()=>{drag=null;};
-  canvas.onpointerup=e=>{
-    const click=drag&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<4;
-    drag=null;
-    const t=click&&hit(e);
-    if(t){const v=t.n.visits;replay(v.find(i=>i>at)??v[0]);}
-  };
-  canvas.onwheel=e=>{e.preventDefault();zoom=Math.min(20,Math.max(.4,zoom*Math.exp(-e.deltaY*.001)));paint();};
-  new ResizeObserver(paint).observe(canvas);
-  fit();
+  viewport.addEventListener("wheel", event => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    setAutoFit(false);
+    setZoom(Math.max(.1, Math.min(3, zoom * Math.exp(-event.deltaY * .001))));
+  }, {passive:false});
+  viewport.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || event.target.closest("g.node")) return;
+    drag = {x:event.clientX, y:event.clientY, left:viewport.scrollLeft, top:viewport.scrollTop};
+    viewport.setPointerCapture(event.pointerId);
+  });
+  viewport.addEventListener("pointermove", event => {
+    if (!drag) return;
+    viewport.scrollLeft = drag.left + drag.x - event.clientX;
+    viewport.scrollTop = drag.top + drag.y - event.clientY;
+  });
+  viewport.addEventListener("lostpointercapture", () => { drag = null; });
   function update(timeline, index, includeStandard = true) {
     const recordingChanged = source !== timeline || model.paths.length !== timeline.length;
-    if (recordingChanged && depthInput) {
+    if (recordingChanged) {
       const showAll = depthInput.value === depthInput.max;
-      let deepest = 0;
+      let deepest = 1;
       for (const step of timeline) {
         (step.stack || []).forEach((frame, i, stack) => {
           deepest = Math.max(deepest, stackLevel(frame, i, stack));
         });
       }
-      depthInput.max = Math.max(1, deepest);
+      depthInput.max = deepest;
       depthInput.disabled = deepest <= 1;
-      if (showAll) depthInput.value = depthInput.max;
+      if (showAll || Number(depthInput.value) > deepest) depthInput.value = depthInput.max;
     }
-    const limit = depthInput && depthInput.value !== depthInput.max ? Number(depthInput.value) : Infinity;
-    if (depthOutput) depthOutput.value = Number.isFinite(limit) ? String(limit) : "all";
-    if (recordingChanged || showStandard !== includeStandard || maxDepth !== limit) {
+    const depth = Math.max(1, Math.floor(Number(depthInput.value)));
+    const limit = !depthInput.value || depth >= Number(depthInput.max) ? Infinity : depth;
+    depthOutput.value = Number.isFinite(limit) ? String(limit) : "all";
+    const changed = recordingChanged || showStandard !== includeStandard || maxDepth !== limit;
+    if (changed) {
       model = callSpace(timeline, poolName, isStandard, includeStandard, limit);
       source = timeline;
       showStandard = includeStandard;
       maxDepth = limit;
     }
-    at = index == null ? timeline.length - 1 : index;
-    paint();
+    const position = index ?? timeline.length - 1;
+    if (!changed && position === at) return;
+    const rewound = position < at;
+    at = position;
+    const leaf = model.paths[at]?.path.at(-1);
+    status.textContent = leaf ? leaf.owner + " · " + leaf.unit : "No recorded calls at this step";
+    diagram = callDiagram(model, at, direction);
+    if (changed || (rewound && diagram.text !== drawn?.text)) {
+      host.replaceChildren();
+      drawn = null;
+    }
+    if (diagram.text === drawn?.text) highlight();
+    else {
+      void draw();
+    }
   }
-  if (depthInput) {
-    let pending;
-    depthInput.oninput = () => {
-      cancelAnimationFrame(pending);
-      pending = requestAnimationFrame(() => update(source, at, showStandard));
-    };
+  depthInput.oninput = () => update(source, at, showStandard);
+  depthInput.onchange = () => {
+    depthInput.value = Number.isFinite(maxDepth) ? maxDepth : depthInput.max;
+  };
+  if (controls.zoom) controls.zoom.oninput = () => {
+    setAutoFit(false);
+    setZoom(Number(controls.zoom.value) / 100);
+  };
+  function setDirection(value) {
+    if (direction === value || !model) return;
+    direction = value;
+    diagram = callDiagram(model, at, direction);
+    void draw();
   }
-  return {fit, update};
+  return {fit, update, setDirection};
 }
 
-var api={space:space,callSpace:callSpace,build:build,palette:palette,routineColor:routineColor};
+function filterCalls(graph, isVisible) {
+  const nodes = graph.nodes.filter(isVisible);
+  if (nodes.length === graph.nodes.length) return graph;
+  const visible = new Set(nodes.map(node => node.id));
+  const root = graph.nodes.find(node => node.id === "bseroot");
+  if (root && nodes.length && !visible.has(root.id)) {
+    nodes.unshift({id:root.id, text:"Customer code", type:"program", stack:0, bse:true});
+    visible.add(root.id);
+  }
+  function reconnect(edges) {
+    const outgoing = new Map();
+    for (const edge of edges) {
+      if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
+      outgoing.get(edge.from).push(edge);
+    }
+    const result = [];
+    for (const {id} of nodes) {
+      const seen = new Set([id]);
+      const direct = outgoing.get(id) || [];
+      const queue = direct.filter(edge => !visible.has(edge.to));
+      for (const edge of direct) {
+        if (!visible.has(edge.to)) continue;
+        result.push(edge);
+        seen.add(edge.to);
+      }
+      for (const edge of queue) {
+        if (seen.has(edge.to)) continue;
+        seen.add(edge.to);
+        if (visible.has(edge.to)) result.push({...edge, from:id});
+        else queue.push(...(outgoing.get(edge.to) || []));
+      }
+    }
+    return result;
+  }
+  return {...graph, nodes, edges:reconnect(graph.edges),
+    ...(graph.diagramEdges && {diagramEdges:reconnect(graph.diagramEdges)})};
+}
+
+var api={space:space,callSpace:callSpace,callDiagram:callDiagram,filterCalls:filterCalls,build:build,palette:palette,routineColor:routineColor};
 if(typeof module!=="undefined"&&module.exports){module.exports=api;}else{root.vertexFlowGraph=api;}
 })(typeof window!=="undefined"?window:this);

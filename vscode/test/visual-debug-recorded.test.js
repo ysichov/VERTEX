@@ -105,7 +105,7 @@ test("Static and History switch FLOW, Formula and Expression together", async ()
   ]));
   const context = {
     $: id => controls[id], document: { body: { classList: { toggle(name, on) { on ? classes.add(name) : classes.delete(name); } } } },
-    staticFlow: {}, flow: { timeline: [{}] }, chosenValue: { name: "X" }, INITIAL: { local: false },
+    staticFlow: {}, flow: { timeline: [{}] }, chosenValue: { name: "X" }, INITIAL: { local: false }, showSapStandard: true,
     texts: {}, norm: value => value, replayAt: null, sdeOrigin() {},
     recordSteps: () => [{ url: "", values: { X: 1 } }],
     staticFlowGraph: mode => ({ mode, bseFlow: "static calls", formula: { nodes: [{ id: "static" }] }, panes: { formula: "static formula", expression: "static expression" } }),
@@ -217,7 +217,7 @@ test("local recorded steps populate the step log", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "latin1");
   const start = html.indexOf("var steplog={rows:[],ended:null,closed:false}");
   const end = html.indexOf("function drawLog(){", start);
-  const context = { INITIAL: { local: true }, flow: { timeline: [
+  const context = { INITIAL: { local: true }, showSapStandard:false, isSapStandard:()=>false, flow: { timeline: [
     { cur: { owner: "ZREPORT" }, at: { url: "report.abap", line: 10 }, stack: [{}] },
     { cur: { owner: "ZCL_CALC" }, at: { url: "calc.abap", line: 3 }, stack: [{}, {}] }
   ] }, texts: { "report.abap": Array(9).fill("").concat("DATA(lv_x) = 1."),
@@ -261,7 +261,7 @@ test("a completed value slice redraws BSE and formula after an earlier render", 
   const context = { flow: { timeline: [{ at: { url: "report.abap" } }] }, staticFlow: null,
     texts: { "report.abap": ["REPORT zreport."] }, norm: value => value, paneOn: () => true,
     $: element, flowGrouping: "classes", flowMode: "logic", loadMermaid: () => Promise.resolve(),
-    mermaid: { initialize() {} }, syncFlowSource: () => "recorded", darkPane: () => false, buildReading: () => ({ version, bseFlow: {}, maxStack: 1 }),
+    initializeFlowMermaid() {}, syncFlowSource: () => "recorded", buildReading: () => ({ version, bseFlow: {}, maxStack: 1 }),
     withRecordFormula: data => { active++; maxActive = Math.max(maxActive, active);
       return (data.version === 1 ? new Promise(resolve => { releaseFirst = resolve; }) : Promise.resolve(data))
         .then(answer => { active--; return answer; }); },
@@ -270,7 +270,7 @@ test("a completed value slice redraws BSE and formula after an earlier render", 
     openRecordFlow() {}, markNow() {}, failed: error => { throw error; } };
   vm.runInNewContext(html.slice(start, end), context);
   const first = context.showFlow();
-  for (let i = 0; i < 10 && !releaseFirst; i++) await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   assert.ok(releaseFirst);
   version = 2;
   context.showFlow();

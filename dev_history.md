@@ -1,4 +1,12 @@
+## Prepare VSIX 0.9.141
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## SAP GUI routing in VERTEX Orchestrator
+
+Session listing and screen inspection are baseline tools for each selected SAP GUI server that exposes them. This keeps the active screen readable in direct and staged execution even when the planner selects no navigation action.
+
+Managed plans reuse the task-wide selection and permissions across stages. Stage transitions reset their action budgets and pass dependency evidence without pruning schemas or requesting a new tool selection from Jev.
 
 The orchestrator adds debugger tools from MCP GUI and navigation tools from `vertex_sap_gui` to Jev's candidate catalog. Calls route to their originating server and share a queue within the chat. GUI reads bypass the orchestrator cache because the screen can change between calls. The MCP integration fixture verifies that debugger discovery and ordinary input reach different servers in one request.
 
@@ -22,9 +30,19 @@ The navigation MCP exposes an optional background Enter and a status tool that d
 
 `error_max_structured_output_retries` on Claude Code has one cause in the chat, Git drafts and the debugger plan, and the earlier note that the model never called `StructuredOutput` was wrong. Replaying the logged requests on Sonnet 5 (CLI 2.1.346) showed calls arriving with `answer` only: its text ended in `</answer><parameter name="navigation">null`, so the required fields after it were swallowed and the CLI rejected the call five times. The logged commit request failed in 5 of 10 replays; with `answer` as the last property, 15 of 15 were accepted at the first call. `RESULT_SCHEMA` in both hosts and `stageSchema` now end with `answer`, and `readClaude` removes closing call markup left at the end of the text. The task plan has no such safe order (its nested stages broke in about half of the runs under every wording tried), so Claude Code and CodeMie return it as JSON text, validated by `parsePlan`; `decode` removes a Markdown fence around the whole answer. A plan that fails validation is returned to the model once with the defect named, in place of the CLI's own retries. A direct run's steps are a checklist, so `DIRECT_PLAN_SCHEMA` leaves out `operation`, the field Sonnet most often dropped. The raw plan text is kept out of the chat: streamed as an answer, it pushed the Continue and Stop buttons above the visible area. Git drafts and the guard-stop summary stay plain text: they have one field.
 
-## Smart Debugger 3D call network
+## Smart Debugger call diagram
 
-The shared flow graph asset projects recorded stack frames onto a canvas in VS Code and Eclipse. Entry counts use changes in the root-first stack prefix. Calls between samples cannot be inferred. Tested with synthetic stacks and the browser host fixture in both themes.
+Calls and Flow load the same magnifier. The Calls toolbar controls SVG layout direction, zoom and stack depth. Zoom and magnification reuse the rendered diagram.
+
+The debugger uses one SAP standard visibility switch. Flow reconnects visible customer routines across filtered calls. Replay indices and the original recording are preserved.
+
+The VS Code execution log panel hosts saved SAP and transpiler replays without replacing the live debugger. A generation guards replay messages, and webview state restores the list filter, selection and scroll position.
+
+The VS Code and Eclipse debugger pages share a Source toggle that expands the active pane when the source is hidden. Source navigation through Flow uses the recorded include and stack metadata to name SAP GUI snapshots.
+
+Flow completes its source lookup before building the diagram. Missing MCP source snapshots and failed source reads previously kept the rendering loop active indefinitely. The recorded formula shares the source lookup for that redraw.
+
+Both debugger hosts render the recorded call graph with the same Mermaid asset as Flow. The graph includes the routines and links reached through the replay position. Current-stack highlighting updates without relayout when the topology stays the same. The single-step forward button works alongside playback.
 
 ## Metrics table selection and Map rendering
 

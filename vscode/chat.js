@@ -1429,15 +1429,13 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         };
         let stageController=null;
         const identity=()=>{const cfg=vscode.workspace.getConfiguration("vertex"),systems=cfg.get("systems",[])||[],name=cfg.get("active","")||systems[0]?.name;const sys=systems.find(s=>s.name===name);return sys?{system:sys.name,client:sys.client,user:sys.user}:null;};
-        const makeSession=(initial=null,fixedPermissions=null)=>routing.createSession({vscode,task:prompt,context:{context:requestOptions.prompt},tools:available,schemas:toolSchemas,
-          choose:(...args)=>{if(initial){const selected=initial;initial=null;return selected;}return routing.select(...args);},
-          options:{permissions:fixedPermissions,requiredTools:fixedTools,managed:true,signal:turn.controller.signal,connection:jevConnection,cacheScope:()=>JSON.stringify(identity()),onEvent:event=>log?.orchestration(event),onLimit:()=>stageController?.abort(),
-            onWait:({ms,limit,reason})=>reportProgress({status:reason==="budget"?"Decision budget "+limit+" input tokens/min reached. Waiting "+Math.ceil(ms/1000)+" s…":"Decision model rate-limited. Waiting "+Math.ceil(ms/1000)+" s…"})},
+        const makeSession=selection=>routing.createSession({vscode,task:prompt,context:{context:requestOptions.prompt},tools:available,schemas:toolSchemas,
+          options:{selection,permissions:selection.permissions,managed:true,signal:turn.controller.signal,cacheScope:()=>JSON.stringify(identity()),onEvent:event=>log?.orchestration(event),onLimit:()=>stageController?.abort()},
           onSelection:selection=>{
             if(!plannerInfo)plannerInfo={model:selection.model,provider:selection.provider,usage:{},waitedMs:0};
             for(const [key,value] of Object.entries(selection.usage||{}))if(typeof value==="number")plannerInfo.usage[key]=(plannerInfo.usage[key]||0)+value;
             plannerInfo.waitedMs+=selection.waitedMs||0;
-            reportProgress({status:"Jev stage "+selection.stage+": "+selection.tools.length+" tools selected. Executing with "+model+"…"});
+            reportProgress({status:"Jev selected "+selection.tools.length+" tools. Executing with "+model+"…"});
           }});
         const executorContext=requestOptions.prompt.replace(/\n\nVERTEX navigation instructions:[\s\S]*?(?=\n\n|$)/,"")
           + (unavailableServers.length ? "\nSelected MCP servers failed to start: "+unavailableServers.join(", ")+". Their tools are unavailable." : "");
@@ -1493,7 +1491,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
             }
           }
           if(decision.executionMode==="direct") {
-            orchestration=makeSession(decision,decision.permissions);
+            orchestration=makeSession(decision);
             await orchestration.start(prompt,{id:1,direct:true});
             reportProgress({status:"Jev selected direct execution: "+toolSchemas.length+" functions."});
             stageController=new AbortController();const cancel=()=>stageController?.abort();turn.controller.signal.addEventListener("abort",cancel,{once:true});
@@ -1525,10 +1523,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
                 prompt:JSON.stringify({task:contextProtection.text(prompt),reason:orchestration.guard().reason,evidence:orchestration.snapshot()})},[]);
             }finally{turn.controller.signal.removeEventListener("abort",cancel);stageController=null;}
           }
-          if(!plannerInfo)plannerInfo={model:decision.model,provider:decision.provider,usage:{},waitedMs:0};
-          for(const [key,value] of Object.entries(decision.usage||{}))if(typeof value==="number")plannerInfo.usage[key]=(plannerInfo.usage[key]||0)+value;
-          plannerInfo.waitedMs+=decision.waitedMs||0;
-          orchestration=makeSession(null,decision.permissions);
+          orchestration=makeSession(decision);
 
           const outcome=await routing.runPlanned({plan,session:orchestration,verify:verifyStage,signal:turn.controller.signal,
             onEvent:event=>{log?.orchestration(event);if(event.kind==="stage_start")reportProgress({status:"Stage "+event.stage+"/"+event.total+": "+event.task});},

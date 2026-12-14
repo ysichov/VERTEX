@@ -6,6 +6,71 @@ const part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to));
 // A one-line helper function of the page, by name.
 const line = name => { const at = page.indexOf("function " + name + "("); return page.slice(at, page.indexOf("\n", at) + 1); };
 
+test("Max speed yields a browser frame between recorded stops", async () => {
+  const shown = [], frames = [], controls = {fplay:{},fspeed:{value:"0"}};
+  const context = vm.createContext({$: id=>controls[id], playing:null, replayAt:0, stops:()=>3,
+    showStop:async index=>shown.push(index), requestAnimationFrame:callback=>frames.push(callback),
+    drawPos() {}, replay() {}, failed:assert.fail});
+  vm.runInContext(part('$("fplay").onclick=function(){', "/* A standard block"),context);
+  controls.fplay.onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(shown,[0]);
+  assert.equal(frames.length,1);
+  frames.shift()();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(shown,[0,1]);
+});
+
+test("The Source toggle hides and restores the code pane", () => {
+  const classes = new Set();
+  const button = {classList: {toggle: () => classes.has("source-hidden")}, setAttribute(name, value) {this[name] = value;}};
+  const body = {classList: {toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name)}};
+  const context = vm.createContext({$: () => button, document: {body}});
+  vm.runInContext(part('$("sourceToggle").onclick', "/* ---------- hover"), context);
+  button.onclick();
+  assert.ok(classes.has("source-hidden"));
+  assert.equal(button["aria-pressed"], "false");
+  button.onclick();
+  assert.ok(!classes.has("source-hidden"));
+  assert.equal(button["aria-pressed"], "true");
+});
+
+test("Opening a recorded method from Flow labels the source without using its URI", async () => {
+  const include = "ZCL_SDE_DDIC".padEnd(30, "=") + "CM001";
+  const url = "vertex-source:/mcp/" + encodeURIComponent(include);
+  const source = {textContent: ""};
+  const context = vm.createContext({
+    $: () => source, norm: value => String(value || "").toLowerCase(),
+    object: {url: "program", name: "ZSDE2"}, shown: {url: "program", name: "ZSDE2"},
+    flow: {timeline: [{at: {url}, stack: [{unit: "GET_TEXT_TABLE"}]}]},
+    texts: {[url.toLowerCase()]: ["METHOD get_text_table."]},
+    drawSource() {}, markSource() {}, scrollTo() {}
+  });
+  vm.runInContext(part("function recordedName(", "function showStop("), context);
+  vm.runInContext(part("function show(url,name,line)", '$("home").onclick'), context);
+  await context.show(url, "", 1);
+  assert.equal(context.shown.name, "ZCL_SDE_DDIC=>GET_TEXT_TABLE");
+  await context.show(url, url, 1);
+  assert.equal(source.textContent, "ZCL_SDE_DDIC=>GET_TEXT_TABLE");
+});
+
+test("The next replay button advances one stop without starting playback", () => {
+  const positions = [];
+  const buttons = {fprev: {}, fforward: {}, fnext: {}, fplay: {click: () => assert.fail("Playback started")}};
+  const context = vm.createContext({$: id => buttons[id], replay: index => positions.push(index),
+    replayAt: 0, playing: null, stops: () => 3});
+  vm.runInContext(part('$("fprev").onclick', '$("ffirst").onclick'), context);
+  buttons.fforward.onclick();
+  context.replayAt = 1;
+  buttons.fforward.onclick();
+  context.replayAt = 2;
+  buttons.fforward.onclick();
+  context.replayAt = 0;
+  context.playing = {};
+  buttons.fforward.onclick();
+  assert.deepEqual(positions, [1, 2]);
+});
+
 test("Watch Follow adds the calculation's renamed variable names, before a run as well", async () => {
   const asked = [], nodes = { watchwhen: { value: ">= 10" } };
   const context = vm.createContext({ setTimeout() {}, watchOpen: () => true, INITIAL: {}, picture: {}, replayAt: null, series: null,
@@ -154,7 +219,8 @@ test("a value is followed from the row's menu, not by a click on it", () => {
 });
 
 test("a row in Variables follows no value on a click", () => {
-  const rows = part("    n.title=path+", "    var type=shownType(");
+  const end = page.indexOf("    var type=shownType(");
+  const rows = page.slice(page.lastIndexOf("    n.title=path+", end), end);
   assert.match(rows, /oncontextmenu/);
   assert.doesNotMatch(rows, /n\.onclick/);
 });
@@ -739,6 +805,32 @@ test("the flow is drawn while its tab is shown; behind another tab it waits for 
   shown = true;
   vm.runInContext("showFlow()", context);
   assert.deepEqual([drawn, vm.runInContext("flowStale", context)], [1, false]);
+});
+
+test("recorded Flow renders once when MCP source is absent and another source cannot be read", async () => {
+  const urls = ["vertex-source:/mcp/SAPLSTD", "adt:/missing"];
+  const timeline = urls.map(url => ({at: {url}}));
+  let scans = 0, draws = 0;
+  const reads = [], notices = [], errors = [];
+  timeline.some = function (...args) {
+    assert.equal(++scans, 1, "Flow must not retry indefinitely");
+    return Array.prototype.some.apply(this, args);
+  };
+  const context = vm.createContext({
+    $: () => ({classList: {toggle() {}}}), flow: {timeline}, staticFlow: null, texts: {}, norm: url => url,
+    paneOn: () => true, flowMode: "classes", flowGrouping: "classes",
+    debug: async (_, {url}) => { reads.push(url); throw Error("Source unavailable"); },
+    notice: text => notices.push(text), failed: error => errors.push(error),
+    loadMermaid: async () => {}, initializeFlowMermaid() {}, syncFlowSource: () => "record",
+    buildReading: () => ({}), withRecordFormula: async data => { assert.equal(data.sourcesRead, true); return data; },
+    window: {vertexFlow: {redraw() { draws++; }}}, openRecordFlow() {}, markNow() {}
+  });
+  vm.runInContext(part("var flowBusy=false", "function recordSteps(){"), context);
+  await vm.runInContext("showFlow()", context);
+  assert.deepEqual(reads, [urls[1]]);
+  assert.equal(notices.length, 1);
+  assert.equal(draws, 1);
+  assert.deepEqual(errors, []);
 });
 
 test("the tab follows the program: the breakpoints before anything has run, the variables at a stop, and the reader's own choice in between", () => {

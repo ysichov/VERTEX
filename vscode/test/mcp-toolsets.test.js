@@ -380,7 +380,7 @@ test("MCP GUI runs reports, reads their code through ADT when the GUI's system i
   const tools = manager.wrap({ schemas: ["read_sap_method", "modify_sap_object"].map(schema), instructions: "", execute: async (name, args) => { read.push([name, args]); return "source"; } });
   try {
     await manager.prepare();
-    assert.deepEqual(tools.schemas.map(tool => tool.name), ["sap_run_report", "smd_history", "smd_step", "sap_grid", "read_sap_method"], "only listed tools and reads of VERTEX's own");
+    assert.deepEqual(tools.schemas.map(tool => tool.name), ["sap_run_report", "smd_history", "smd_step", "sap_grid", "something_else", "read_sap_method"], "all enabled MCP GUI tools and VERTEX's own source readers");
     assert.deepEqual(Object.keys(tools.schemas[0].inputSchema.properties), ["program"], "the model does not choose where the code comes from");
     const run = async args => JSON.parse(await tools.execute("sap_run_report", args));
     assert.equal((await run({ program: "ZREP", screen_only: true })).status, "selection_screen");

@@ -133,7 +133,7 @@ test('Only selected function guidance is exposed; hidden names are removed from 
  const selected={name:'SAPRead',description:'Read source. For dependencies use SAPContext.',inputSchema:{type:'object',properties:{name:{type:'string',description:'Discover with SAPSearch first.'}}}};
  const result=router.expose([selected],[selected,{name:'SAPContext'},{name:'SAPSearch'}]);
  assert.doesNotMatch(JSON.stringify(result),/SAPContext|SAPSearch/);assert.equal(result[0].name,'SAPRead');
- assert.match(selected.description,/SAPContext/);assert.match(result[0].description,/request a new stage/);
+ assert.match(selected.description,/SAPContext/);assert.match(result[0].description,/another capability/);
 });
 
 function samplePlan(){return {goal:'Inspect changes',stages:[{id:1,task:'Find transports',operation:'discover',depends_on:[],completion_checks:['Dates verified']},{id:2,task:'Read source',operation:'read',depends_on:[1],completion_checks:['Object read']},{id:3,task:'Inspect independent system metadata',operation:'inspect',depends_on:[],completion_checks:['Metadata returned']}]};}
@@ -295,17 +295,47 @@ test('Task-wide selection honours explicit exclusion even at low confidence; may
  assert.deepEqual(router.apply(tools,answers,{keepUncertain:false}).map(t=>t.name),['read_1','read_3']);
 });
 
-test("GUI navigation includes screen inspection even when Jev excludes it", async t => {
- const tools = ["sap_open_transaction", "sap_set_text", "sap_get_screen", "flow"].map(name => ({name}));
+test("An already open SAP screen can be inspected in direct and staged execution", async t => {
+ const readers = ["sap_list_sessions", "sap_get_screen", "sap_sessions", "sap_screen"];
+ const tools = [...readers, "sap_open_transaction", "flow"].map(name => ({name}));
  t.mock.method(require("../ai-accounting"), "begin", () => ({callbacks:{},decision(){},selection(){},finish(){},fail(){}}));
- t.mock.method(require("../jev"), "evaluate", async () => ({model:"jev-latest",usage:{},answers:{
-  execution_mode:{type:"choice",choice:"direct"},
-  tool_0:{type:"choice",choice:"include"},tool_1:{type:"choice",choice:"include"},
-  tool_2:{type:"choice",choice:"exclude"},tool_3:{type:"choice",choice:"include"}
- }}));
- const options = {decideMode:true,connection:{provider:"typesafe-api",model:"jev-latest",key:"test"}};
- const result = await router.select({}, "Prepare a screen and record", {}, tools, options);
- assert.deepEqual(result.tools.map(tool => tool.name), ["sap_open_transaction","sap_set_text","flow","sap_get_screen"]);
- const readOnly = await router.select({}, "Inspect", {}, tools, {...options,permissions:{execute:false,write:false}});
- assert.deepEqual(readOnly.tools, []);
+ t.mock.method(require("../jev"), "evaluate", async (_provider, _key, _model, state, questions) => {
+  assert.deepEqual(state.baseline_tools, readers);
+  assert.ok(readers.every((_, index) => !questions["tool_"+index]));
+  return {model:"jev-latest",usage:{},answers:{
+   execution_mode:{type:"choice",choice:"direct"},
+   tool_4:{type:"choice",choice:"exclude",confidence:1},tool_5:{type:"choice",choice:"include"}
+  }};
+ });
+ const options = {connection:{provider:"typesafe-api",model:"jev-latest",key:"test"}};
+ const result = await router.select({}, "Record from the current screen", {}, tools, {...options,decideMode:true});
+ assert.deepEqual(result.tools.map(tool => tool.name), [...readers, "flow"]);
+ const schemas = [];
+ const session = router.createSession({vscode:{},task:"Inspect the current screen",context:{},tools,schemas,
+  options:{...options,managed:true,permissions:{execute:false,write:false}}});
+ await session.start("Read the open screen", {id:1,operation:"inspect"});
+ assert.deepEqual(schemas.map(tool => tool.name), readers);
+});
+
+test("A managed plan uses the same selected schemas and permissions at every stage", async () => {
+ const tools = [
+  {name:"sap_screen",annotations:{readOnlyHint:true}},
+  {name:"smd_step",annotations:{readOnlyHint:false}},
+  {name:"SAPTransport",inputSchema:{type:"object",properties:{action:{enum:["list","get"]}}}}
+ ];
+ const schemas = [];
+ let notifications = 0;
+ const session = router.createSession({vscode:{},task:"Record",context:{},tools,schemas,
+  options:{managed:true,selection:{tools,permissions:{execute:true,write:true}}},
+  choose:async()=>assert.fail("A stage must not select tools again"),
+  onSelection:()=>notifications++});
+ await session.start("Inspect", {id:1,operation:"inspect"});
+ assert.deepEqual(schemas.map(tool=>tool.name), tools.map(tool=>tool.name));
+ const initialSchemas = [...schemas];
+ await session.advance("Record", "Debugger found", {id:2,operation:"execute"});
+ assert.deepEqual(schemas, initialSchemas);
+ assert.equal(notifications, 1);
+ assert.equal(session.recover, undefined);
+ assert.equal(await session.run("smd_step", {}, async()=> "recorded"), "recorded");
+ await assert.rejects(session.run("unselected", {}, async()=>assert.fail("Must not execute")), /unavailable/);
 });

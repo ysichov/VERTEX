@@ -5,7 +5,7 @@
 **[VS Code — the Marketplace](https://marketplace.visualstudio.com/items?itemName=YuriiSychov.vertex-abap)**
 · **[Eclipse ADT — the update site](https://ysichov.github.io/VERTEX/)**
 
-Current VS Code extension: **0.9.140**.
+Current VS Code extension: **0.9.141**.
 
 For VS Code, the recommended companion is
 [ABAP Syntax Highlighting by Lars Hvam](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap)
@@ -432,7 +432,7 @@ window that opens on picking one asks for its write access, kept in `vertex.chat
 `vertex.chat.mcpServers`. Details: [vscode/README.md](vscode/README.md#choose-the-chats-sap-tools).
 
 
-Choose the shared Jev decision model with the gear beside the MCP list or **VERTEX: Configure Orchestrator Jev Model**. Session Logs shows a separate **Orchestrator tool selection** type with each stage, per-tool decisions, probabilities and the selected set. Missing configuration or failed selection stops execution.
+Choose the shared Jev decision model with the gear beside the MCP list or **VERTEX: Configure Orchestrator Jev Model**. Session Logs records the tool selection once per request, with per-tool decisions and probabilities. Missing configuration or failed selection stops execution.
 
 ### Other assistants over MCP
 

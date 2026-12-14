@@ -50,6 +50,8 @@ function debugHtml(initial, generation) {
     document.addEventListener("DOMContentLoaded",()=>{
       const program=document.getElementById("program");
       if(program)program.addEventListener("input",()=>host.postMessage({call:"debugProgram",program:program.value}));
+      const back=document.getElementById("recordings-back");
+      if(back)back.onclick=()=>host.postMessage({call:"backToRecordings"});
     });
     window.sdeOrigin=request=>host.postMessage({call:"origin",args:[JSON.stringify(request||{})]});
     window.sdeDebugContext=payload=>host.postMessage({call:"debugContext",args:[String(payload||"null")]});
@@ -79,7 +81,9 @@ function debugHtml(initial, generation) {
     .replace("/*SELECTION-SCREEN-UI*/", () => fs.readFileSync(path.join(__dirname, "pages", "selection-screen-ui.js"), "utf8"))
     // The extension's own icon, turning beside the progress of an analysis as it turns in the chat.
     .replace("/*VERTEX_LOGO*/", () => logo.dataUrl())
-    .replace("<body>", "<body class=\"vertex-docked-debug\">")
+    .replace("<body>", initial?.recordingsReplay ? '<body class="vertex-recordings-replay">' : '<body class="vertex-docked-debug">')
+    .replace('<header id="runsec">', () => '<header id="runsec">' + (initial?.recordingsReplay
+      ? '<button id="recordings-back" title="Back to SAP &amp; Transpiler Logs" aria-label="Back to SAP &amp; Transpiler Logs">←</button>' : ''))
     .replace(/^[\s\S]*$/, page => motion.apply(page))
     .replace("<script>", bridge + "<script>");
 }

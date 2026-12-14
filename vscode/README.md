@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.140**
+**Version: 0.9.141**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -845,7 +845,7 @@ When the request uses the SAP GUI debugger, VERTEX shows its action plan before 
 SQL SELECT and code reading remain the read-only baseline. Raw server-wide guides and excluded
 function references are hidden from the executor.
 
-After each staged MCP execution attempt, Jev assesses its stage completion checks against recorded tool results. Executor claims alone do not prove success. Failed or unverified checks block advancement; a missing decision is reported as unverified. The existing single recovery attempt may obtain missing evidence within the same permissions and action budget. This stage routing remains separate from the pre-review code-change check; no whole-task completion assessment is added after synthesis.
+After each staged MCP execution attempt, Jev assesses its stage completion checks against recorded tool results. Failed or unverified checks block advancement. A missing decision is reported as unverified. The pre-review code-change check still applies.
 
 **Direct is the default.** The executor receives the whole task and all selected function schemas,
 without a planning-model call or an arbitrary two/three-function cap. A task needing five functions
@@ -854,10 +854,9 @@ respected; `maybe` retains a plausible fallback. An uncertain staged decision de
 
 Jev chooses **staged** only when separate contexts or dependent discovery materially justify it.
 Only then does the chat model create a validated JSON plan of 1–6 stages. The host runs stages in
-order, passing relevant dependency reports instead of full prior conversations. Each stage keeps
-the SQL/code baseline plus at most one specialized function and must return a matching JSON report.
-Invalid or unresolved blocked stages do not advance; one missing-capability retry stays within
-the same authorization and remaining stage budget.
+order and passes relevant dependency reports. Every stage uses the same tools selected for the
+request, including all enabled MCP GUI tools when the debugger server is selected. Each stage
+returns a matching JSON report.
 
 Direct tasks have a 32-action budget; staged execution has six actions per stage. Both stop after
 three consecutive tool failures. Repeated successful reads reuse actual results in the same system
@@ -869,9 +868,9 @@ The gear beside the MCP list, or **VERTEX: Configure Orchestrator Jev Model**, s
 Jev decision model used by Auto (Jev) and review assessments. Enable that model and its key in
 **LLM Providers** first. Jev decides which configured MCP servers the task needs before any are started.
 Requests covered by VERTEX's built-in tools can run without an external MCP. A missing decision model
-or invalid decision stops before execution. A failed staged selection does not advance the plan.
+or invalid decision stops before execution.
 
-In **Session Logs**, tool selection and Jev stage verification appear inside their parent conversation. The log shows the selected execution mode, function set and verification result. JSON plans and stage reports appear only for staged runs. Each Jev stage records its subtask, decisions and probabilities, selected and deferred tools, authorization exclusions, time and usage. Detailed inputs require question logging; stage result bodies respect answer logging.
+In **Session Logs**, the conversation shows the execution mode, the single function selection with decisions and probabilities, and any stage verification results. Detailed inputs require question logging. Stage result bodies respect answer logging.
 
 Local commands and post-review builds return output up to 8 KB in full. Larger output is saved permanently under `<VERTEX log folder>/command-output/<ID>/output.log`; the conversation log retains a clickable file reference, exit status and a compact preview. With no configured log folder, VERTEX uses its application log storage, or `~/.vertex/ai-logs` when that is unavailable. These files are not automatically deleted. The agent can read saved output in pages using `Read`; the entire file is not automatically sent to the model. **Output → VERTEX Build** also shows live command output. A file-save error is reported explicitly. Active local commands finish before the chat request closes; a premature CLI answer is revisited with the actual results.
 
@@ -1094,6 +1093,10 @@ What changed in each version: [history.md](https://github.com/ysichov/VERTEX/blo
 
 MIT. See [the project](https://github.com/ysichov/VERTEX).
 
-## Smart Debugger 3D call network
+## Smart Debugger call diagram
 
-For a call graph from SAP GUI, use the Smart Debugger MCP tool `flow`. It saves stack changes in blocks of up to 10,000 executed steps. Open the saved recording and select **3D** beside **Flow**. Use **Stack depth** to hide calls deeper than the selected recorded level. Each block represents a routine. Its height reflects recorded entries and the highlighted path shows the current stack. Click a block to replay its next entry. Drag to rotate, Shift-drag to pan, scroll to zoom and use **Fit** to reset.
+Use **Source** beside the debugger tabs to hide the code pane and give the active view the full width. Click **Source** again to restore the code.
+
+Use **SAP standard** beside **Source** to include standard SAP code throughout the debugger. It starts off. In **SAP & Transpiler Logs**, open a recording to replay it in the same tab. Use **←** to return to the list.
+
+For a call graph from SAP GUI, use the Smart Debugger MCP tool `flow`. It saves stack changes in blocks of up to 10,000 executed steps. Open the saved recording and select **Calls** beside **Flow**. The Mermaid diagram grows as replay reaches each call and highlights the current stack. Use **Next recorded step** to advance by one position, or click a routine to jump to its next recorded entry. Choose **Top-down** or **Left-right** to orient the graph. Use the magnifier, zoom slider or **Fit** to inspect it. **Depth: calls** hides calls deeper than the selected recorded level.

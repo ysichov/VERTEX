@@ -1917,25 +1917,78 @@ function activate(context) {
           vscode.ViewColumn.Beside, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
         const panel = sapDebugRunsPanel;
         const nonce = require("crypto").randomBytes(18).toString("base64");
-        panel.webview.html = fs.readFileSync(path.join(__dirname, "pages", "sap-debug-runs.html"), "utf8")
+        const listHtml = fs.readFileSync(path.join(__dirname, "pages", "sap-debug-runs.html"), "utf8")
           .replace("<head>", "<head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'nonce-" + nonce
             + "'; script-src 'nonce-" + nonce + "';\">")
           .replace("<style>", "<style nonce=\"" + nonce + "\">")
           .replace("<script>", "<script nonce=\"" + nonce + "\">");
+        let generation = 0, activeReplay = null;
+        panel.webview.html = listHtml;
         panel.webview.onDidReceiveMessage(async message => {
           try {
+            if (activeReplay) {
+              if (message.generation !== generation) return;
+              if (message.call === "backToRecordings") {
+                activeReplay = null;
+                panel.webview.html = listHtml;
+                return;
+              }
+              const reply = (type, payload) => panel.webview.postMessage({type, payload});
+              if (message.call === "asset") {
+                let payload;
+                try { payload = asset(message.args?.[0]); }
+                catch (error) { payload = "ERROR:" + error.message; }
+                await reply("result", payload);
+              }
+              if (message.call === "origin") {
+                const request = JSON.parse(message.args?.[0] || "{}");
+                let response;
+                try {
+                  if (!request.recordFormula) throw new Error("This recording supports recorded formula analysis.");
+                  response = {id:request.id, answer:require("./record-formula").build(request.recordFormula)};
+                } catch (error) { response = {id:request.id, error:error.message}; }
+                await reply("origin", JSON.stringify(response));
+              }
+              if (message.call === "debug") {
+                try {
+                  const [command, raw] = message.args || [];
+                  const args = JSON.parse(raw || "{}");
+                  let answer;
+                  if (command === "copy") {
+                    await vscode.env.clipboard.writeText(String(args.text || ""));
+                    answer = {};
+                  } else if (command === "source") {
+                    const file = activeReplay.files.get(String(args.url || "").toLowerCase());
+                    if (!file) throw new Error("Source is unavailable in this recording.");
+                    answer = {url:args.url, source:await fs.promises.readFile(file, "utf8")};
+                  } else throw new Error("This is a saved recording.");
+                  if (message.generation === generation && activeReplay) await reply("result", JSON.stringify(answer));
+                } catch (error) {
+                  if (message.generation === generation && activeReplay) await reply("result", "ERROR:" + error.message);
+                }
+              }
+              return;
+            }
             if (message.action === "ready" || message.action === "refresh") {
               await panel.webview.postMessage({ type: "runs", runs: recordings() });
             } else if (message.action === "open") {
               const item = recordings().find(run => run.key === message.key);
               if (!item) throw new Error("The selected execution recording is no longer available.");
+              const initial = {recordingsReplay:true, secretFields:vscode.workspace.getConfiguration("vertex.ai").get("context.secretFields", [])};
+              const files = new Map();
               if (item.kind === "transpiler") {
-                await vscode.commands.executeCommand("vertex.openTranspilerRun", { run_id: item.run_id });
+                const run = transpilerHistory.get(item.run_id);
+                for (const file of [run.main, ...run.records.map(record => record.file)].filter(Boolean))
+                  files.set(file.toLowerCase(), file);
+                Object.assign(initial, {name:run.meta.object_name || item.name, type:run.meta.object_type || "PROG",
+                  local:true, transpilerReplay:{url:run.main, trace:run.records, output:run.output, ended:true}});
               } else {
                 const record = history.load(item.file);
-                await openVisualDebug(false, { object_name: record.meta.name, object_type: record.meta.type,
-                  storedDebugRecord: record, autoRun: false });
+                Object.assign(initial, {name:record.meta.name, type:record.meta.type, savedRecord:record});
               }
+              const replayHtml = require("./tools-window").debugHtml(initial, ++generation);
+              activeReplay = {files};
+              panel.webview.html = replayHtml;
             } else if (message.action === "rename") {
               const item = recordings().find(run => run.key === message.key && run.kind === "sap");
               if (!item) throw new Error("The selected SAP debug recording is no longer available.");
