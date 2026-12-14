@@ -364,10 +364,12 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     return saved === ORCHESTRATOR ? saved : SAP_GUI;
   };
   // What the VERTEX panel offers, in its order: VERTEX first, the orchestrator last.
-  /* What works with the SAP context off: the SAP GUI server and the orchestrator. selected is empty when the picked
+  /* Further SAP GUI servers: entries marked sapGui. They start with the active system, so none without one. */
+  const otherGui = () => guiOnly() ? [] : servers().filter(s => s.sapGui === true && !guiMode(s.name) && serverOn(s.name));
+  /* What works with the SAP context off: the SAP GUI servers and the orchestrator. selected is empty when the picked
      server needs SAP, so the panel does not show a server the request will not use. */
   const withoutSap = () => {
-    const offered = [...guiChoices(), ORCHESTRATOR], saved = String(config().get("mcpServer", VERTEX) || VERTEX);
+    const offered = [...guiChoices(), ...otherGui().map(s => s.name), ORCHESTRATOR], saved = String(config().get("mcpServer", VERTEX) || VERTEX);
     return { servers: offered, selected: offered.includes(saved) ? saved : "" };
   };
   const choices = () => guiOnly() ? [...guiChoices(), ORCHESTRATOR] : [VERTEX, ...servers().map(s => s.name).filter(serverOn), ORCHESTRATOR];
@@ -747,8 +749,11 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       { name: "ARC-1", choice: "use_arc1_mcp", description: "Additional SAP ADT functions for transports, ATC, ABAP Unit, Git, service bindings and repository operations beyond VERTEX built-ins. Do not select for ordinary ABAP source reads, SQL SELECT or SAP GUI debugger recording." },
       { name: SAP_GUI, choice: "use_sap_debugger_mcp", description: "SAP GUI: discover windows, open transactions, inspect screens, grids and trees, fill fields, press keys and buttons, run and record ABAP reports, control a paused debugger and read recorded history." }
     ];
+    const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
     const configuredScopes = () => serverScopes.filter(scope =>
-      servers().some(server => server.name === scope.name) && serverOn(scope.name));
+      servers().some(server => server.name === scope.name) && serverOn(scope.name))
+      .concat(otherGui().map(server => ({ name: server.name, choice: "use_" + slug(server.name) + "_mcp", otherGui: true,
+        description: "Another SAP GUI server. " + (server.description || "") })));
     Object.defineProperty(wrapped, "orchestratorServers", {value: () => configuredScopes().map(scope => ({
       name: scope.choice, description: scope.description,
       inputSchema: { type: "object", properties: {} }
@@ -756,13 +761,13 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     defineOrchestratorTools();
     function defineOrchestratorTools() {
       Object.defineProperty(wrapped, "orchestratorDebuggerTools", { value: () =>
-        [...orchestratorRuns].filter(([, run]) => guiMode(run.name)).map(([name]) => name) });
+        [...orchestratorRuns].filter(([, route]) => guiMode(route.run.name)).map(([name]) => name) });
       Object.defineProperty(wrapped, "orchestratorTools", {value:async (options = {}) => {
         orchestratorRuns.clear();
         const selectedServers = new Set(options.selectedServers || []);
         // Without the repository only the code a recorded run needs is read through ADT, as with the SAP GUI server itself.
         const sapGuiOnly = options.sapGuiOnly === true;
-        const scopes = configuredScopes().filter(scope => selectedServers.has(scope.choice) && (!sapGuiOnly || guiMode(scope.name)));
+        const scopes = configuredScopes().filter(scope => selectedServers.has(scope.choice) && (!sapGuiOnly || guiMode(scope.name) || scope.otherGui));
         const ownTools = !sapGuiOnly ? own.schemas
           : scopes.some(scope => guiMode(scope.name)) && adtSystems().length ? own.schemas.filter(tool => ADT_READS.includes(tool.name)) : [];
         const names = new Set(ownTools.map(tool=>tool.name));
@@ -776,10 +781,13 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
           catch (error) { options.onUnavailable?.({ name: server.name, error: error.message }); continue; }
           if (cold) options.onReady?.({ name: server.name, tools: run.tools.length });
           for (const tool of run.tools) {
-            if (names.has(tool.name)) throw new Error("Conflicting orchestrator tool name: " + tool.name);
-            names.add(tool.name);
-            orchestratorRuns.set(tool.name, run);
-            catalog.push(run.name === "ARC-1" ? tool : { ...tool, description:
+            // Two SAP GUI servers may name a tool alike; the further one's then carries its server's name.
+            const name = server.otherGui && names.has(tool.name) ? slug(server.name) + "_" + tool.name : tool.name;
+            if (names.has(name)) throw new Error("Conflicting orchestrator tool name: " + name);
+            names.add(name);
+            orchestratorRuns.set(name, { run, tool: tool.name });
+            catalog.push(run.name === "ARC-1" ? tool : server.otherGui ? { ...tool, name, description:
+              "SAP GUI server " + server.name + ", with its own sessions and ids. " + (tool.description || "") } : { ...tool, description:
               "SAP GUI navigation, debugger and recording. Use sap_sessions to match connection/session to the intended window. " + (tool.description || "") });
           }
         }
@@ -830,15 +838,19 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
        or the orchestrator limited to it. Null when the picked server is neither. With explicit, the GUI server
        selected only because no SAP system is configured, or switched off, does not count. */
     define("guiView", ({ explicit = false } = {}) => {
-      const name = selected();
-      if (name !== ORCHESTRATOR && !guiMode(name) || explicit && (config().get("mcpServer", VERTEX) !== name || !serverOn(name))) return null;
+      const name = selected(), other = otherGui().some(server => server.name === name);
+      if (name !== ORCHESTRATOR && !guiMode(name) && !other || explicit && (config().get("mcpServer", VERTEX) !== name || !serverOn(name))) return null;
       const view = Object.create(wrapped);
       const put = (key, value) => Object.defineProperty(view, key, { value, enumerable: true });
       if (name === ORCHESTRATOR) {
         Object.defineProperty(view, "schemas", { get: () => [], enumerable: true });
         put("orchestratorServers", () => wrapped.orchestratorServers().filter(choice =>
-          serverScopes.some(scope => scope.choice === choice.name && guiMode(scope.name))));
+          configuredScopes().some(scope => scope.choice === choice.name && (guiMode(scope.name) || scope.otherGui))));
         put("orchestratorTools", options => wrapped.orchestratorTools({ ...options, sapGuiOnly: true }));
+      } else if (other) {
+        Object.defineProperty(view, "schemas", { get: () => (current()?.tools || []).map(asSchema), enumerable: true });
+        Object.defineProperty(view, "instructions", { get: () => [current()?.note, current()?.instructions].filter(Boolean).join("\n\n"), enumerable: true });
+        put("mcpNote", () => "SAP tools come from the MCP server " + name + ", which works in SAP GUI windows.\n");
       }
       return view;
     });
@@ -846,7 +858,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     define("setConversation", value => { conversation = value; });
     define("orchestrator", () => selected() === ORCHESTRATOR);
     const fromToolset = name => enabledTools().find(e => e.tool.name === name);
-    define("external", name => { if(selected() === ORCHESTRATOR) return !!orchestratorRoute(name)?.tools.some(t=>t.name===name); const ext = current(); return !!ext?.tools.some(t => t.name === name) || (!guiMode(selected()) && !!fromToolset(name)); });
+    define("external", name => { if(selected() === ORCHESTRATOR) { const route = orchestratorRoute(name); return !!route?.run.tools.some(t=>t.name===route.tool); } const ext = current(); return !!ext?.tools.some(t => t.name === name) || (!guiMode(selected()) && !!fromToolset(name)); });
     define("mcpNote", () => { if (guiMode(selected())) return ""; const ext = current(); return (ext ? "SAP tools come from the MCP server " + ext.name
       + "; the VERTEX tool names mentioned elsewhere (read_sap_object, read_sap_method, ...) are not available - use " + ext.name + "'s tools instead.\n" : "")
       + (selected() === ORCHESTRATOR ? "Use " + SAP_GUI + " for SAP GUI screens and transactions, and for debugger discovery, recording and history. Verify the system, client and session before acting. Switch debugging on with the System menu entry that debugs ABAP: read its id with sap_screen and menus=true, and choose it with sap_press. Then send the Enter that opens ABAP Debugger once with sap_press, key 0. That call reports after 30 seconds that it did not finish when the program has stopped in the debugger: this is expected, do not repeat Enter. Use smd_discover next, then the returned debugger session for smd_start and smd_step. Use flow for a call graph or a stack-change recording. It returns up to 10,000 scanned steps per block, with only call stack changes saved. Use F8_STEPS for a line-by-line trace without values. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
@@ -855,12 +867,12 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
       if (selected() === ORCHESTRATOR) {
         if (name === "enable_toolset") throw new Error("Toolset enabling is unavailable in Jev orchestration.");
         if (own.schemas.some(tool=>tool.name===name)) return llmQueryResult(await own.execute(name,queryArgs(own.schemas.find(tool=>tool.name===name),args)),rowLimit());
-        const run = orchestratorRoute(name);
-        if (!run?.client.alive() || !run.tools.some(tool=>tool.name===name)) throw new Error("Tool is unavailable in VERTEX Orchestrator: " + name);
-        if (!guiMode(run.name)) return callExternal(run, name, args);
+        const { run, tool: toolName } = orchestratorRoute(name) || {};
+        if (!run?.client.alive() || !run.tools.some(tool=>tool.name===toolName)) throw new Error("Tool is unavailable in VERTEX Orchestrator: " + name);
+        if (!guiMode(run.name) && !servers().some(server => server.name === run.name && server.sapGui === true)) return callExternal(run, toolName, args);
         // SAP GUI calls run one after another: the server works through its requests in order.
         const previous = guiQueues.get(run.name) || Promise.resolve();
-        const result = previous.then(() => callExternal(run, name, args));
+        const result = previous.then(() => callExternal(run, toolName, args));
         guiQueues.set(run.name, result.catch(() => {}));
         return result;
       }

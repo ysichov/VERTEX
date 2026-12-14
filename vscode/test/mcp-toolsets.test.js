@@ -54,6 +54,39 @@ test("only the SAP GUI server and the orchestrator have a view for a request wit
   assert.deepEqual(manager.withoutSap(), { servers: having, selected: "VERTEX Orchestrator" });
 });
 
+test("an entry marked sapGui works without SAP and beside the SAP GUI server in the orchestrator", async () => {
+  const schema = name => ({ name, inputSchema: { type: "object", properties: {} } });
+  const ours = await fakeServer(["sap_sessions", "sap_transaction"].map(schema), null, undefined, false);
+  const other = await fakeServer(["sap_transaction", "sap_screenshot"].map(schema), null, undefined, false);
+  const entry = (name, server, extra) => ({ name, url: "http://127.0.0.1:" + server.port + "/mcp", headers: { Authorization: "Bearer t0k" }, ...extra });
+  const settings = { mcpServer: "VERTEX Orchestrator", mcpServers: [entry("GUI<->ABAP Script", ours), entry("SAP GUI (Other)", other, { sapGui: true }), { name: "ARC-1", command: "x" }] };
+  const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
+  let chosen = { system: { name: "A4H" } };
+  const mcp = require("../mcp-external").create({ vscode, active: () => chosen, password: async () => "", storage: null });
+  try {
+    const tools = mcp.wrap({ schemas: [{ name: "read_sap_object" }], instructions: "OWN", execute: async () => "own" });
+    assert.deepEqual(mcp.withoutSap().servers, ["GUI<->ABAP Script", "SAP GUI (Other)", "VERTEX Orchestrator"]);
+    const view = tools.guiView({ explicit: true });
+    const choices = view.orchestratorServers().map(choice => choice.name);
+    assert.deepEqual(choices, ["use_sap_debugger_mcp", "use_sap_gui_other_mcp"]);
+    assert.deepEqual((await view.orchestratorTools({ selectedServers: choices })).map(tool => tool.name),
+      ["sap_sessions", "sap_transaction", "sap_gui_other_sap_transaction", "sap_screenshot"]);
+    for (const name of ["sap_transaction", "sap_gui_other_sap_transaction", "sap_screenshot"]) {
+      assert.equal(tools.external(name), true);
+      await view.execute(name, {});
+    }
+    assert.deepEqual(ours.calls.map(call => call.name), ["sap_transaction"]);
+    assert.deepEqual(other.calls.map(call => call.name), ["sap_transaction", "sap_screenshot"]);
+    settings.mcpServer = "SAP GUI (Other)";
+    const alone = tools.guiView({ explicit: true });
+    await alone.prepare();
+    assert.deepEqual(alone.schemas.map(tool => tool.name), ["sap_transaction", "sap_screenshot"]);
+    assert.doesNotMatch(alone.instructions, /OWN/);
+    chosen = { error: "No SAP systems configured" };
+    assert.deepEqual(mcp.withoutSap().servers, ["GUI<->ABAP Script", "VERTEX Orchestrator"]);
+  } finally { mcp.stop(); ours.server.close(); other.server.close(); }
+});
+
 test('LLM query rows default to 100, preserve fetched totals and follow configured limits',async()=>{
  const settings={},vscode={workspace:{getConfiguration:()=>({get:(key,fallback)=>settings[key]??fallback})}};
  const manager=require('../mcp-external').create({vscode,active:()=>({error:'unused'}),password:async()=>'',storage:null});

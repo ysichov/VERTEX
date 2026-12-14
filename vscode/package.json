@@ -25,7 +25,7 @@
     "codex",
     "reviewer"
   ],
-  "version": "0.9.143",
+  "version": "0.9.144",
   "publisher": "YuriiSychov",
   "engines": {
     "vscode": "^1.85.0"
@@ -414,6 +414,10 @@
                 "additionalProperties": {
                   "type": "string"
                 }
+              },
+              "sapGui": {
+                "type": "boolean",
+                "description": "The server works in SAP GUI windows: it is offered with the SAP checkbox of the chat off, and VERTEX Orchestrator can use it beside GUI<->ABAP Script."
               },
               "notRunning": {
                 "type": "string",

@@ -1,8 +1,16 @@
+## Prepare VSIX 0.9.144
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## One SAP GUI server: GUI<->ABAP Script
 
 MCP GUI was renamed and the `vertex_sap_gui` prototype removed from `mcp-external.js`, the orchestrator prompts and the tool selection. The name is a constant in `mcp-external.js` and the default entry in `package.json`. No migration from the old name was added.
 
 The prototype did two things in the Enter-driven debugging flow. It typed `/h`, which `sap_fill` cannot do because it fills only the fields of the screen area; the guidance now uses the System menu entry through `sap_screen` with `menus` and `sap_press`. It also sent Enter without waiting. `sap_press` waits 30 seconds and then reports that the program is still running or has stopped in a debugger, while its background call stays pending, so `smd_discover` can follow in the same server. This was read from the SAP-GUI-MCP source and not checked against a live SAP GUI.
+
+## Further SAP GUI servers by a flag
+
+The `sapGui` flag of a server entry, not its name, makes it a SAP GUI server. `otherGui` lists the flagged entries; without an active system there are none, because their start needs its logon data. The orchestrator gets one server choice per entry. Tool names can collide (both servers have `sap_transaction`), so the route keeps the server's own tool name, and the further server's colliding tool is exposed with the server's name in front. Each server has its own call queue. Permission filtering named the prototype's and our own acting tools one by one; a SAP GUI tool now needs execute permission unless it is a known reader or declares `readOnlyHint`.
 
 ## SAP GUI action plan behind a setting
 
