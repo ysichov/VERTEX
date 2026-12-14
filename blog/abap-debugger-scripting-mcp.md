@@ -90,7 +90,7 @@ You need SAP GUI for Windows, scripting enabled on the server and client, an aut
 }
 ```
 
-In [VERTEX](https://github.com/ysichov/VERTEX), choose **MCP GUI** in the chat panel. If a matching system is configured, VERTEX can read source through ADT. Otherwise it asks Smart Debugger to capture the source with the run.
+In [VERTEX](https://github.com/ysichov/VERTEX), choose **GUI<->ABAP Script** in the chat panel. If a matching system is configured, VERTEX can read source through ADT. Otherwise it asks Smart Debugger to capture the source with the run.
 
 Start with a read-only report that has a selection screen. Reports that start immediately from SE38 cannot be recorded through this workflow. The report executes for real, including any database updates. Recordings under `%LOCALAPPDATA%\SAP-GUI-MCP\runs` may contain source code and business data. Consider what your agent will send to its model before choosing a test case.
 

@@ -91,7 +91,7 @@ Open Welcome with **VERTEX: Get Started** in the Command Palette.
 
 ## Code Agent and Git
 
-Use **SAP** and **Folder** at the top of the chat to enable those sources. Click the **context bar** beside the model selector to choose the primary folder. Right-click **Folder** or press Shift+F10 while it has focus to add reference folders for reading. **Disable all** clears active system sources and **Restore selection** restores them. Use the **Request context** checkboxes to turn blocks on or off. Click a block name to preview and edit it. **Save** uses the edited text for requests from this panel, and **Reset** restores the generated text. The context bar shows the estimated size of enabled blocks in KB against 1,024 KB, including at the start of a new conversation. Click it to open the context diagram in a separate editor tab. Use the checkboxes to select blocks and click tiles to inspect messages and available tool results. Check **SAP** as well to enable both sources together: local project files and Git reviews stay available alongside the selected SAP system, editor and MCP tools. Check only one to use that source alone. Follow-up requests retain source-code tool history from selected previous exchanges; non-source tool details, including Bash output and logs, are omitted. Ask the agent to read them again when needed. Source is identified by supported file extensions and SAP source-read tools, so other formats may also be omitted. Jev assigns a topic to chat requests whenever the selected decision model is enabled and available, regardless of context mode or history setting. With **Auto (Jev)**, topic selection and a relevance check can exclude exchanges from the next request. The relevance check compares earlier prompts and answers with the current request; source tool results and image attachments are not assessed by that check, so their exchanges are retained at that stage. Topic selection can still exclude them. With **Full history**, Jev still tags the request and the chat sends all earlier exchanges unless a specific conversation topic or Git review is selected. Source can become stale and large histories can exceed provider limits. Tool history is kept in the active conversation, not reconstructed from Session Logs. **Void** sends your message and attached images without project or SAP context or tools. It uses the selected topic’s history when a topic is chosen and otherwise sends the complete chat history. Explicit web searches use the separate Web search path described below.
+Use **SAP** and **Folder** at the top of the chat to enable those sources. Click the **context bar** beside the model selector to choose the primary folder. Right-click **Folder** or press Shift+F10 while it has focus to add reference folders for reading. **Disable all** clears active system sources and **Restore selection** restores them. Use the **Request context** checkboxes to turn blocks on or off. Click a block name to preview and edit it. **Save** uses the edited text for requests from this panel, and **Reset** restores the generated text. The context bar shows the estimated size of enabled blocks in KB against 1,024 KB, including at the start of a new conversation. Click it to open the context diagram in a separate editor tab. Use the checkboxes to select blocks and click tiles to inspect messages and available tool results. Check **SAP** as well to enable both sources together: local project files and Git reviews stay available alongside the selected SAP system, editor and MCP tools. Check only one to use that source alone. Follow-up requests retain source-code tool history from selected previous exchanges; non-source tool details, including Bash output and logs, are omitted. Ask the agent to read them again when needed. Source is identified by supported file extensions and SAP source-read tools, so other formats may also be omitted. Jev assigns a topic to chat requests whenever the selected decision model is enabled and available, regardless of context mode or history setting. With **Auto (Jev)**, topic selection and a relevance check can exclude exchanges from the next request. The relevance check compares earlier prompts and answers with the current request; source tool results and image attachments are not assessed by that check, so their exchanges are retained at that stage. Topic selection can still exclude them. With **Full history**, Jev still tags the request and the chat sends all earlier exchanges unless a specific conversation topic or Git review is selected. Source can become stale and large histories can exceed provider limits. Tool history is kept in the active conversation, not reconstructed from Session Logs. **GUI<->ABAP Script** and **VERTEX Orchestrator** work with any combination of **SAP** and **Folder**, including neither; the other MCP servers need **SAP**. **Void** sends your message and attached images without project or SAP context; its only tools are those of **GUI<->ABAP Script** or the orchestrator, when chosen. It uses the selected topic’s history when a topic is chosen and otherwise sends the complete chat history. Explicit web searches use the separate Web search path described below.
 
 **Builds on Windows.** In **Folder** mode, click the folder name at the top of the chat to choose a project without changing the VS Code workspace. The picker lists workspace folders and folders recently chosen in VERTEX; **Browse** adds another, and **Follow active file / workspace** restores automatic selection. Ask the agent to build the selected project. Local file and command tools stay available even when the SAP toolset is VERTEX Orchestrator. Commands use Windows PowerShell 5.1 and require command approval; builds default to the real project folder and exclude unapplied working-copy edits. For VERTEX itself, run `node vscode/package.js` from the repository root with Node.js and npm on PATH.
 
@@ -724,7 +724,7 @@ who connects them: the extension, for one request, or you, once.
 
 ## Choose the chat's SAP tools
 
-On Windows, choose **MCP GUI** in the SAP tools dropdown in VERTEX chat to work in open SAP GUI sessions. It operates any screen or transaction, runs and records reports and controls the ABAP debugger. Setup: [Quick start: an AI agent in SAP GUI](#quick-start-an-ai-agent-in-sap-gui).
+On Windows, choose **GUI<->ABAP Script** in the SAP tools dropdown in VERTEX chat to work in open SAP GUI sessions. It operates any screen or transaction, runs and records reports and controls the ABAP debugger. Setup: [Quick start: an AI agent in SAP GUI](#quick-start-an-ai-agent-in-sap-gui).
 
 The **MCP** list in the VERTEX panel, beside the SAP system and client, picks
 where the VERTEX chat's SAP tools come from:
@@ -745,7 +745,7 @@ The **⚙** beside the list opens **VERTEX: MCP Servers** at the picked server. 
   the filter shows. A tool switched off is neither offered to the chat nor run. A server that was never started
   lists its tools after **Read tools**;
 - press **⚙** on a server's row for its settings: its write access (ARC-1, mcp-abap-adt, vibing-steampunk and its
-  path), the path of MCP GUI, or SAP's `adt.mcpServer` settings for SAP ADT.
+  path), the path of GUI<->ABAP Script, or SAP's `adt.mcpServer` settings for SAP ADT.
 
 **Save** applies the ticks at once, also to a running server; Claude Code and Codex see the change from the next
 question. With VERTEX picked, the **⚙** beside the list opens the chat's settings, and with VERTEX Orchestrator its Jev model.
@@ -835,13 +835,11 @@ Open **Steps (chronological)** in a logged prompt to see events in recorded orde
 
 Choose **VERTEX Orchestrator** in the MCP list. A single Jev request selects the functions
 needed for the task and chooses `direct` or `staged`. Its catalog contains short descriptions,
-actions and schema sizes rather than full parameter schemas. VERTEX and ARC-1 provide the SAP repository tools.
-On Windows, configure **MCP GUI** for Smart Debugger and add the general GUI server to
-`vertex.chat.mcpServers` with the name `vertex_sap_gui`, its Python command and the path to its
-`server.py` in `args`. Set `VERTEX_SAP_ENABLE_ACTIONS` to `"1"` in that entry's `env` to allow
-navigation and input. In **VERTEX Orchestrator**, a single request can use both servers. They can
-take turns on the same SAP GUI session. Report recording through `sap_run_report` opens its own window.
-When the request uses the SAP GUI debugger, VERTEX shows its action plan before it runs any debugger tools. Choose **Continue** or **Stop** under the plan. It stays visible above the result.
+actions and schema sizes rather than full parameter schemas. VERTEX and ARC-1 provide the SAP repository tools;
+with **SAP** unticked the orchestrator uses only **GUI<->ABAP Script** and the tools of the selected folder.
+On Windows, **GUI<->ABAP Script** gives it SAP GUI navigation, input, report recording and the debugger.
+Report recording through `sap_run_report` opens its own window.
+To approve SAP GUI requests before they run, turn on `vertex.chat.sapGuiPlan` (off by default). VERTEX then shows the action plan first. Choose **Continue** or **Stop** under the plan. It stays visible above the result.
 SQL SELECT and code reading remain the read-only baseline. Raw server-wide guides and excluded
 function references are hidden from the executor.
 
@@ -855,7 +853,7 @@ respected; `maybe` retains a plausible fallback. An uncertain staged decision de
 Jev chooses **staged** only when separate contexts or dependent discovery materially justify it.
 Only then does the chat model create a validated JSON plan of 1–6 stages. The host runs stages in
 order and passes relevant dependency reports. Every stage uses the same tools selected for the
-request, including all enabled MCP GUI tools when the debugger server is selected. Each stage
+request, including all enabled GUI<->ABAP Script tools when the debugger server is selected. Each stage
 returns a matching JSON report.
 
 Direct tasks have a 32-action budget; staged execution has six actions per stage. Both stop after
@@ -949,13 +947,13 @@ On Windows, with SAP GUI installed. Once:
 1. Download [`sap-gui-mcp.exe`](https://github.com/ysichov/SAP-GUI-MCP/raw/main/sap-gui-mcp.exe) from [SAP-GUI-MCP](https://github.com/ysichov/SAP-GUI-MCP) (64-bit Windows, .NET Framework 4.8).
 2. To record reports or control the debugger, [save the script `Z_SMART_DEBUGGER_MCP`](https://github.com/ysichov/Smart-Debugger#set-up) in the SAP system. If it is saved there under another name, set that name in `vertex.chat.sapGuiMcpScript`.
 3. Allow SAP GUI Scripting on both sides: the profile parameter `sapgui/user_scripting` = `TRUE` in the SAP system, and **Enable scripting** in the SAP GUI options. Log on in SAP GUI.
-4. Choose a provider and model in **LLM Providers**, then choose **MCP GUI** in the SAP tools dropdown. The gear next to it opens `vertex.chat.sapGuiMcpPath`: set it to the full path of `sap-gui-mcp.exe`.
+4. Choose a provider and model in **LLM Providers**, then choose **GUI<->ABAP Script** in the SAP tools dropdown. The gear next to it opens `vertex.chat.sapGuiMcpPath`: set it to the full path of `sap-gui-mcp.exe`.
 
 Then ask for what you need, for example: "Open SU01 and show the parameters of user DEMO", or have a report checked as described below. With several systems open, name the system and client.
 
 ### Check a report in SAP GUI
 
-1. Choose **MCP GUI** and leave at least one SAP GUI window of the system free.
+1. Choose **GUI<->ABAP Script** and leave at least one SAP GUI window of the system free.
 2. Ask for the report and what to check, for example: "Run all scenarios of ZMY_REPORT and find out why the totals differ".
 3. The chat opens the report from SE38 in its own window, reads the selection screen, fills it and runs the report once for each case. Ask for breakpoints by line if recording should start later than the first statement.
 4. The answer cites the recorded steps. Click a citation, or open the run in **SAP & Transpiler Logs**, to replay it in VERTEX Smart Debugger.

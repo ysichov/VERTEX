@@ -296,15 +296,15 @@ test('Task-wide selection honours explicit exclusion even at low confidence; may
 });
 
 test("An already open SAP screen can be inspected in direct and staged execution", async t => {
- const readers = ["sap_list_sessions", "sap_get_screen", "sap_sessions", "sap_screen"];
- const tools = [...readers, "sap_open_transaction", "flow"].map(name => ({name}));
+ const readers = ["sap_sessions", "sap_screen"];
+ const tools = [...readers, "sap_transaction", "flow"].map(name => ({name}));
  t.mock.method(require("../ai-accounting"), "begin", () => ({callbacks:{},decision(){},selection(){},finish(){},fail(){}}));
  t.mock.method(require("../jev"), "evaluate", async (_provider, _key, _model, state, questions) => {
   assert.deepEqual(state.baseline_tools, readers);
   assert.ok(readers.every((_, index) => !questions["tool_"+index]));
   return {model:"jev-latest",usage:{},answers:{
    execution_mode:{type:"choice",choice:"direct"},
-   tool_4:{type:"choice",choice:"exclude",confidence:1},tool_5:{type:"choice",choice:"include"}
+   tool_2:{type:"choice",choice:"exclude",confidence:1},tool_3:{type:"choice",choice:"include"}
   }};
  });
  const options = {connection:{provider:"typesafe-api",model:"jev-latest",key:"test"}};

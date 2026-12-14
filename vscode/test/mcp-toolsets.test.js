@@ -3,23 +3,50 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 
-test("without an ADT system the picker offers only MCP GUI and restores the saved choice when ADT returns", async () => {
-  const entries = [{ name: "ARC-1", command: "arc1" }, { name: "MCP GUI", command: "sap-gui-mcp.exe" }, { name: "SAP ADT", url: "http://localhost/mcp" }];
+test("without an ADT system the picker offers GUI<->ABAP Script and the orchestrator and restores the saved choice when ADT returns", async () => {
+  const entries = [{ name: "ARC-1", command: "arc1" }, { name: "GUI<->ABAP Script", command: "sap-gui-mcp.exe" }, { name: "SAP ADT", url: "http://localhost/mcp" }];
   const settings = { mcpServers: entries, mcpServer: "ARC-1" };
   let chosen = { error: "No SAP systems configured" };
   const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
   const manager = require("../mcp-external").create({ vscode, active: () => chosen, password: async () => "", storage: null });
   try {
-    assert.deepEqual(manager.choices(), ["MCP GUI"]);
-    assert.equal(manager.selected(), "MCP GUI");
+    assert.deepEqual(manager.choices(), ["GUI<->ABAP Script", "VERTEX Orchestrator"]);
+    assert.equal(manager.selected(), "GUI<->ABAP Script");
     assert.equal(manager.wrap({ schemas: [], execute() {} }).localGui(), true);
     assert.equal(settings.mcpServer, "ARC-1");
     chosen = { system: { name: "ALC", client: "100" } };
-    assert.deepEqual(manager.choices(), ["VERTEX", "ARC-1", "MCP GUI", "SAP ADT", "VERTEX Orchestrator"]);
+    assert.deepEqual(manager.choices(), ["VERTEX", "ARC-1", "GUI<->ABAP Script", "SAP ADT", "VERTEX Orchestrator"]);
     assert.equal(manager.selected(), "ARC-1");
     chosen = { error: "No SAP systems configured" };
-    assert.deepEqual(manager.choices(), ["MCP GUI"]);
+    assert.deepEqual(manager.choices(), ["GUI<->ABAP Script", "VERTEX Orchestrator"]);
   } finally { manager.stop(); }
+});
+
+test("without an ADT system the SAP GUI server and the orchestrator are what can be picked, whatever was saved or switched off", () => {
+  const settings = { mcpServers: ["ARC-1", "GUI<->ABAP Script"].map(name => ({ name, command: "x" })) };
+  const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
+  const manager = require("../mcp-external").create({ vscode, active: () => ({ error: "No SAP systems configured" }), password: async () => "", storage: null });
+  const tools = manager.wrap({ schemas: [], execute() {} });
+  for (const saved of ["VERTEX", "ARC-1", "VERTEX Orchestrator", "GUI<->ABAP Script"]) for (const on of [true, false]) {
+    settings.mcpServer = saved;
+    settings.mcpConfig = on ? {} : { "GUI<->ABAP Script": { off: true } };
+    const label = saved + " saved, on: " + on, orchestrated = saved === "VERTEX Orchestrator";
+    assert.deepEqual(manager.choices(), on ? ["GUI<->ABAP Script", "VERTEX Orchestrator"] : ["VERTEX Orchestrator"], label);
+    assert.equal(manager.selected(), orchestrated ? saved : "GUI<->ABAP Script", label);
+    assert.equal(tools.localGui(), !orchestrated, label);
+    assert.equal(!!tools.guiView(), true, label);
+    // Outside the SAP context the SAP GUI server counts only when the user picked it.
+    assert.equal(!!tools.guiView({ explicit: true }), orchestrated || on && saved === "GUI<->ABAP Script", label);
+  }
+});
+
+test("only the SAP GUI server and the orchestrator have a view for a request without the SAP context", () => {
+  const settings = { mcpServers: ["ARC-1", "mcp-abap-adt", "vibing-steampunk", "SAP ADT", "GUI<->ABAP Script"].map(name => ({ name, command: "x" })) };
+  const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
+  const manager = require("../mcp-external").create({ vscode, active: () => ({ system: { name: "A4H" } }), password: async () => "", storage: null });
+  const tools = manager.wrap({ schemas: [{ name: "read_sap_object" }], instructions: "OWN", execute() {} });
+  const having = manager.choices().filter(name => { settings.mcpServer = name; return tools.guiView({ explicit: true }); });
+  assert.deepEqual(having, ["GUI<->ABAP Script", "VERTEX Orchestrator"]);
 });
 
 test('LLM query rows default to 100, preserve fetched totals and follow configured limits',async()=>{
@@ -78,7 +105,7 @@ test("MCP debugging appends manual stops and limit blocks to one replay without 
       REVISION:(args.revision||0)+1,STATUS:"stopped",REASON:args.action==="F8_STEPS"?"limit":"step",
       STACK:[trace.at(-1)||frame(110)],MCP_TRACE:trace}});
   });
-  const settings={mcpServer:"MCP GUI",mcpServers:[{name:"MCP GUI",url:"http://127.0.0.1:"+fake.port+"/mcp",
+  const settings={mcpServer:"GUI<->ABAP Script",mcpServers:[{name:"GUI<->ABAP Script",url:"http://127.0.0.1:"+fake.port+"/mcp",
     headers:{Authorization:"Bearer t0k"}}]};
   const vscode={workspace:{getConfiguration:()=>({get:(key,fallback)=>settings[key]??fallback})}};
   const manager=require("../mcp-external").create({vscode,active:()=>({error:"unused"}),password:async()=>"",storage:null,
@@ -150,60 +177,47 @@ test("a toolset is offered by enable_toolset and its tools join only when enable
   } finally { fake.server.close(); }
 });
 
-test("the orchestrator catalogs both GUI servers by role alongside VERTEX and ARC-1", async () => {
+test("the orchestrator catalogs the SAP GUI server alongside VERTEX and ARC-1", async () => {
  const fake=await fakeServer();
  const schema = name => ({ name, inputSchema: {type:"object",properties:{}} });
- const debug=await fakeServer(["sap_sessions","smd_discover","sap_tree","flow","sap_list_sessions"].map(schema), null, undefined, false);
- let releasePress;
- const pressBlocked=new Promise(resolve=>{releasePress=resolve;});
- let pressStarted;
- const enterSent=new Promise(resolve=>{pressStarted=resolve;});
- const gui=await fakeServer(["sap_list_sessions","sap_press","smd_discover"].map(schema),null,async ({name})=>{
-   if(name==="sap_press"){pressStarted();await pressBlocked;}
- });
+ const debug=await fakeServer(["sap_sessions","smd_discover","sap_press","flow"].map(schema), null, undefined, false);
  try {
   const settings={"vertex.chat.mcpServer":"VERTEX Orchestrator","vertex.chat.mcpServers":[{name:"ARC-1",url:"http://127.0.0.1:${adtMcpPort}/mcp",headers:{Authorization:"Bearer ${adtMcpToken}"}},{name:"Other",command:"must-not-start"}],"vertex.chat.toolsets":[{name:"Other",server:"Other",tools:["*"]}],"adt.mcpServer.port":fake.port,"adt.mcpServer.token":"t0k"};
   const vscode={workspace:{getConfiguration:section=>({get:(key,fallback)=>settings[section+"."+key]??fallback})}};
   settings["vertex.chat.mcpServers"].push(
-    {name:"MCP GUI",url:"http://127.0.0.1:"+debug.port+"/mcp",headers:{Authorization:"Bearer t0k"}},
-    {name:"vertex_sap_gui",url:"http://127.0.0.1:"+gui.port+"/mcp",headers:{Authorization:"Bearer t0k"}});
+    {name:"GUI<->ABAP Script",url:"http://127.0.0.1:"+debug.port+"/mcp",headers:{Authorization:"Bearer t0k"}});
   const mcp=require('../mcp-external').create({vscode,active:()=>({system:{name:'ALC'}}),password:async()=>'',storage:null});
   const own={schemas:[{name:'read_sap_object'}],instructions:'own',execute:async()=> 'own'};
   const tools=mcp.wrap(own);
   assert.deepEqual(tools.schemas,own.schemas);
   const choices=tools.orchestratorServers().map(tool=>tool.name);
-  assert.deepEqual(choices,["use_arc1_mcp","use_sap_debugger_mcp","use_sap_navigation_mcp"]);
+  assert.deepEqual(choices,["use_arc1_mcp","use_sap_debugger_mcp"]);
   assert.deepEqual(await tools.orchestratorTools(),own.schemas);
-  for (const name of ["ARC-1","MCP GUI","vertex_sap_gui"]) assert.equal(mcp.isRunning(name),false);
-  const guiCatalog=await tools.orchestratorTools({selectedServers:choices.slice(1)});
-  assert.equal(guiCatalog.length,7);
-  assert.ok(guiCatalog.some(tool=>tool.name==="flow"));
-  assert.deepEqual(tools.orchestratorDebuggerTools(), ["sap_sessions","smd_discover","sap_tree","flow","sap_list_sessions"]);
-  assert.equal(guiCatalog.filter(tool=>tool.name==="sap_list_sessions").length,1);
-  assert.equal(await tools.execute("sap_list_sessions",{}),"ran sap_list_sessions");
+  for (const name of ["ARC-1","GUI<->ABAP Script"]) assert.equal(mcp.isRunning(name),false);
+  const view=tools.guiView({explicit:true});
+  assert.deepEqual(view.schemas,[]);
+  assert.deepEqual(view.orchestratorServers().map(tool=>tool.name),choices.slice(1));
+  const withoutSap=(await view.orchestratorTools({selectedServers:choices})).map(tool=>tool.name);
+  assert.ok(withoutSap.includes("flow") && withoutSap.includes("sap_press"));
+  assert.ok(!withoutSap.includes("read_sap_object") && !withoutSap.includes("abap_object_read_file"));
   assert.equal(mcp.isRunning("ARC-1"),false);
-  assert.equal(mcp.isRunning("MCP GUI"),true);
-  assert.equal(mcp.isRunning("vertex_sap_gui"),true);
+  const guiCatalog=await tools.orchestratorTools({selectedServers:choices.slice(1)});
+  assert.equal(guiCatalog.length,5);
+  assert.ok(guiCatalog.some(tool=>tool.name==="flow"));
+  assert.deepEqual(tools.orchestratorDebuggerTools(), ["sap_sessions","smd_discover","sap_press","flow"]);
+  assert.equal(mcp.isRunning("ARC-1"),false);
+  assert.equal(mcp.isRunning("GUI<->ABAP Script"),true);
   const catalog=await tools.orchestratorTools({selectedServers:choices});
-  assert.equal(catalog.length,10);assert.ok(!catalog.some(t=>t.name==='enable_toolset'));
-  assert.match(tools.mcpNote(),/use smd_discover while the Enter call is pending/i);
+  assert.equal(catalog.length,8);assert.ok(!catalog.some(t=>t.name==='enable_toolset'));
+  assert.match(tools.mcpNote(),/do not repeat Enter\. Use smd_discover next/i);
   assert.equal(tools.external('abap_object_read_file'),true);
   assert.equal(await tools.execute('abap_object_read_file',{}),'ran abap_object_read_file');
-  const press=tools.execute('sap_press',{session_id:'/app/con[0]/ses[1]'});
-  await enterSent;
-  let deadline;
-  try {
-   const timeout=new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Debugger discovery waited for Enter')),2000);});
-   assert.equal(await Promise.race([tools.execute('smd_discover',{}),timeout]),'ran smd_discover');
-  } finally {clearTimeout(deadline);releasePress();}
-  assert.equal(await press,'ran sap_press');
-  assert.equal(await tools.execute('flow',{}),'ran flow');
-  assert.deepEqual(debug.calls.map(t=>t.name),['sap_list_sessions','smd_discover','flow']);
-  assert.deepEqual(gui.calls.map(t=>t.name),['sap_press']);
+  for (const name of ['sap_press','smd_discover','flow']) assert.equal(await tools.execute(name,{}),'ran '+name);
+  assert.deepEqual(debug.calls.map(t=>t.name),['sap_press','smd_discover','flow']);
   await assert.rejects(tools.execute('enable_toolset',{toolset:'Other'}),/unavailable/);
   await assert.rejects(tools.execute('other_tool',{}),/unavailable/);
   assert.deepEqual(fake.calls.map(t=>t.name),['abap_object_read_file']);mcp.stop();
- } finally {releasePress();fake.server.close();debug.server.close();gui.server.close();}
+ } finally {fake.server.close();debug.server.close();}
 });
 
 test("SAPManage tells the model not to create a Z package in component LOCAL", async () => {
@@ -255,13 +269,13 @@ test("a server needs installing only while npx has not got its package at that v
   const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), "vx-npx-"));
   const settings = { "vertex.chat.mcpServers": [{ name: "ARC-1", command: "npx", args: ["-y", "arc-1@1.10.1"] },
-    { name: "SAP ADT", url: "http://localhost:1/mcp" }, { name: "MCP GUI", command: "${sapGuiMcpPath}" }] };
+    { name: "SAP ADT", url: "http://localhost:1/mcp" }, { name: "GUI<->ABAP Script", command: "${sapGuiMcpPath}" }] };
   const vscode = { workspace: { getConfiguration: section => ({ get: (key, fallback) => settings[section + "." + key] ?? fallback }) } };
   const before = process.env.npm_config_cache;
   process.env.npm_config_cache = cache;
   try {
     const mcp = require("../mcp-external").create({ vscode, active: () => ({}), password: async () => "", storage: null });
-    assert.deepEqual(mcp.startInfo("MCP GUI"), { name:"MCP GUI", installing:false, animate:false });
+    assert.deepEqual(mcp.startInfo("GUI<->ABAP Script"), { name:"GUI<->ABAP Script", installing:false, animate:false });
     assert.equal(mcp.startInfo("ARC-1").animate, true);
     assert.equal(mcp.needsInstall("ARC-1"), true, "no npx cache at all");
     const dir = path.join(cache, "_npx", "abc", "node_modules", "arc-1");
@@ -333,7 +347,7 @@ test("calls to an external SAP server are corrected or refused before they are m
   await check("SAPWrite", { action: "create", package: "$TMP" }, { conversation: { user: "создай в тмп", answer: "" } });
 });
 
-test("MCP GUI starts its server with the configured debugger script name and restarts it after a change", { skip: process.platform !== "win32" }, async () => {
+test("GUI<->ABAP Script starts its server with the configured debugger script name and restarts it after a change", { skip: process.platform !== "win32" }, async () => {
   const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-gui-script-")), script = path.join(folder, "server.js");
   fs.writeFileSync(script, `
@@ -343,7 +357,7 @@ test("MCP GUI starts its server with the configured debugger script name and res
         : { tools: [{ name: "smd_start", description: process.env.SMD_MCP_SCRIPT, inputSchema: { type: "object", properties: {} } }] };
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
     });`);
-  const settings = { mcpServer: "MCP GUI", mcpServers: [{ name: "MCP GUI", command: process.execPath, args: [script] }] };
+  const settings = { mcpServer: "GUI<->ABAP Script", mcpServers: [{ name: "GUI<->ABAP Script", command: process.execPath, args: [script] }] };
   const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
   const manager = require("../mcp-external").create({ vscode, active: () => ({ error: "unused" }), password: async () => "", storage: null, adtSystems: () => [] });
   const tools = manager.wrap({ schemas: [], instructions: "", execute: async () => "" });
@@ -355,7 +369,7 @@ test("MCP GUI starts its server with the configured debugger script name and res
   } finally { manager.stop(); fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
-test("MCP GUI runs reports, reads their code through ADT when the GUI's system is configured, and otherwise takes the sources along", { skip: process.platform !== "win32" }, async () => {
+test("GUI<->ABAP Script runs reports, reads their code through ADT when the GUI's system is configured, and otherwise takes the sources along", { skip: process.platform !== "win32" }, async () => {
   const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-gui-mcp-")), script = path.join(folder, "server.js");
   fs.writeFileSync(script, `
@@ -370,7 +384,7 @@ test("MCP GUI runs reports, reads their code through ADT when the GUI's system i
         : a.screen_only ? text({ status: "selection_screen", fields: [] }) : text({ run_id: "r", status: "finished", file: "run.json", asked: a });
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
     });`);
-  const settings = { mcpServer: "MCP GUI", mcpServers: [{ name: "MCP GUI", command: process.execPath, args: [script] }] };
+  const settings = { mcpServer: "GUI<->ABAP Script", mcpServers: [{ name: "GUI<->ABAP Script", command: process.execPath, args: [script] }] };
   const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
   const imported = [], read = [];
   let systems = ["a4h"];
@@ -380,7 +394,7 @@ test("MCP GUI runs reports, reads their code through ADT when the GUI's system i
   const tools = manager.wrap({ schemas: ["read_sap_method", "modify_sap_object"].map(schema), instructions: "", execute: async (name, args) => { read.push([name, args]); return "source"; } });
   try {
     await manager.prepare();
-    assert.deepEqual(tools.schemas.map(tool => tool.name), ["sap_run_report", "smd_history", "smd_step", "sap_grid", "something_else", "read_sap_method"], "all enabled MCP GUI tools and VERTEX's own source readers");
+    assert.deepEqual(tools.schemas.map(tool => tool.name), ["sap_run_report", "smd_history", "smd_step", "sap_grid", "something_else", "read_sap_method"], "all enabled GUI<->ABAP Script tools and VERTEX's own source readers");
     assert.deepEqual(Object.keys(tools.schemas[0].inputSchema.properties), ["program"], "the model does not choose where the code comes from");
     const run = async args => JSON.parse(await tools.execute("sap_run_report", args));
     assert.equal((await run({ program: "ZREP", screen_only: true })).status, "selection_screen");

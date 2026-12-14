@@ -26,7 +26,7 @@ If the boundary is a return from the report into SAP standard code, use `stop_on
 
 VERTEX automatically appends each observed debugger movement to the same session replay when the tool returns, from a single F5/F6/F7 step to a block stopped by a limit. SAP & Transpiler Logs refreshes after the replay is updated. A native continue or run-to can add its observed landing position only.
 
-For an Enter-driven SAP GUI report, turn on debugging with `/h` first. Then submit the Enter that triggers the debugger with `sap_send_vkey`, `key: 0`, and `wait_for_completion: false`. Use the debugger MCP to find the new debugger window. The application window can stay busy until the debugger resumes.
+For an Enter-driven SAP GUI report, the assistant first switches debugging on with the System menu entry that debugs ABAP. It then sends the Enter that triggers the debugger once, with `sap_press` and `key: 0`. When the program stops in the debugger, that call reports after 30 seconds that it did not finish; this is expected. `smd_discover` then finds the new debugger window. The application window can stay busy until the debugger resumes.
 
 In a paused SAP GUI debugger, `smd_step` with `action: "SET_BREAKPOINT"` sets a source breakpoint and keeps the program paused. Supply the exact `program`, `include`, and executable `line`. With `RUN_TO`, the debugger resumes execution toward the requested line.
 Without a condition, the same control stops SAP or a live transpiler run on any change;

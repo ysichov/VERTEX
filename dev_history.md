@@ -1,3 +1,19 @@
+## One SAP GUI server: GUI<->ABAP Script
+
+MCP GUI was renamed and the `vertex_sap_gui` prototype removed from `mcp-external.js`, the orchestrator prompts and the tool selection. The name is a constant in `mcp-external.js` and the default entry in `package.json`. No migration from the old name was added.
+
+The prototype did two things in the Enter-driven debugging flow. It typed `/h`, which `sap_fill` cannot do because it fills only the fields of the screen area; the guidance now uses the System menu entry through `sap_screen` with `menus` and `sap_press`. It also sent Enter without waiting. `sap_press` waits 30 seconds and then reports that the program is still running or has stopped in a debugger, while its background call stays pending, so `smd_discover` can follow in the same server. This was read from the SAP-GUI-MCP source and not checked against a live SAP GUI.
+
+## SAP GUI action plan behind a setting
+
+With one SAP GUI server, every SAP GUI request of the orchestrator counted as a debugger request and stopped for plan approval, plain navigation included. `vertex.chat.sapGuiPlan`, off by default, now controls it. Off, a direct request skips the planning model call; a staged request still plans internally, because its stages come from the plan, but the plan is not shown and nothing waits.
+
+## SAP GUI tools outside the SAP context
+
+0.9.143 derived the GUI-only choices from the enabled servers, but `chat.js` took all SAP access from the context mode, so Folder and Void dropped the SAP GUI server and the orchestrator. `sapAccess` now separates the repository (SAP context and a configured system) from the SAP GUI part. `mcp-external.js` supplies that part as `guiView`: the SAP GUI server's tools, or the orchestrator limited to that server. ARC-1 and VERTEX's own tools are left out of its server choices and its catalog; only the ADT reads already used for recorded runs stay, and only when the SAP GUI server is selected.
+
+Void keeps its plain-text path unless the SAP GUI server or the orchestrator is picked. With one, the request takes the normal path with no workspace, editor, debugger, log or tab context, and the host and agent instructions are sent although their blocks are unticked. Outside the SAP context the SAP GUI server counts only when the user picked it and it is on: the fallback for a missing SAP system must not start it for an ordinary folder question. A Git review keeps its direct path. Tests cover the four contexts with the SAP GUI server and with the orchestrator; it was not checked in a running VS Code.
+
 ## Prepare VSIX 0.9.143
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.

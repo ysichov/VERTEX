@@ -1547,11 +1547,12 @@ test('SAP GUI debugging publishes a tool-free plan before direct tool execution'
      events.push('plan');options.onProgress({answer:'{"goal":"raw"}'});assert.deepEqual(options.tools,[]);assert.match(options.instructions,/F8_STEPS/);
      return {plan:jsonPlan('Record the first block'),model:'weak'};
    }
-   events.push('execute');assert.match(options.prompt,/published_plan/);
+   events.push('execute');assert.equal(/published_plan/.test(options.prompt),settings.sapGuiPlan===true);
    await options.callTool('smd_step',{action:'F8_STEPS'});
    return {plan:{answer:'Saved',navigation:null,build_command:''},model:'weak'};
  });
- const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),tools,null,{});
+ const settings={provider:'openrouter-api',model:'weak',sapGuiPlan:true};
+ const ask=chat.create(fakeVscode(settings),tools,null,{});
  try {
    let approve, shown;
    const visible=new Promise(resolve=>{shown=resolve;});
@@ -1574,6 +1575,11 @@ test('SAP GUI debugging publishes a tool-free plan before direct tool execution'
    const stopped=await ask('Capture another trace',{contextMode:'sap',confirmPlan:async()=>false});
    assert.equal(stopped.stopped,true);
    assert.deepEqual(events,['plan']);
+   events.length=0;delete settings.sapGuiPlan;
+   const direct=await ask('Capture without a plan',{contextMode:'sap',confirmPlan:()=>assert.fail('No approval by default'),
+     onProgress:update=>assert.ok(!update.plan,'no plan is shown by default')});
+   assert.equal(direct.answer,'Saved');
+   assert.deepEqual(events,['execute','tool']);
  } finally {await ask.dispose();}
 });
 test('a rejected Claude debugger plan is returned to the model once with the defect named',async t=>{
@@ -1591,7 +1597,7 @@ test('a rejected Claude debugger plan is returned to the model once with the def
    if(prompts.length===1 || !good)delete plan.stages[0].completion_checks;
    return {plan:{answer:'```json\n'+JSON.stringify(plan)+'\n```'},model:'claude-sonnet-5',usage:{output_tokens:5}};
  });
- const ask=chat.create(fakeVscode({provider:'claude-subscription',model:'claude-sonnet-5'}),{...routingTools(),orchestratorTools:async()=>[step]},{start:async()=>({url:'http://127.0.0.1/mcp'}),token:'x'},{});
+ const ask=chat.create(fakeVscode({provider:'claude-subscription',model:'claude-sonnet-5',sapGuiPlan:true}),{...routingTools(),orchestratorTools:async()=>[step]},{start:async()=>({url:'http://127.0.0.1/mcp'}),token:'x'},{});
  try {
    let shown='';
    const result=await ask('Capture a report trace',{contextMode:'sap',confirmPlan:async()=>false,onProgress:update=>{if(update.plan)shown=update.plan;}});
@@ -1824,9 +1830,36 @@ test('untyped SAP links resolve exact objects and disambiguate types before open
  await assert.rejects(ask.openObject({object_name:'not a name'}),/exact SAP object/);
 });
 
-test('objects open through VERTEX itself while MCP GUI is picked',async t=>{
+for(const contextMode of ['sap','folder','both','zero'])test('a picked SAP GUI server and the orchestrator work with the context '+contextMode,async t=>{
+ const gui={name:'sap_press',description:'Press',inputSchema:{type:'object',properties:{}}},adt={name:'read_sap_object',description:'Read',inputSchema:{type:'object',properties:{}}};
+ const sap=contextMode==='sap'||contextMode==='both';let orchestrated=false,request,offered;
+ t.mock.method(require('../orchestrator-plan'),'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
+ t.mock.method(require('../orchestrator-plan'),'select',async(_v,_q,_c,tools,options)=>{if(!options.serverSelection)offered=tools.map(tool=>tool.name);
+  return {tools,executionMode:'direct',model:'jev-latest',provider:'typesafe-api',permissions:{write:true,execute:true},usage:{}};});
+ t.mock.method(compatible,'ask',async options=>{assert.ok(!options.structuredResult,'no plan by default');request=options;if(options.tools.some(tool=>tool.name==='sap_press'))await options.callTool('sap_press',{});return {plan:{answer:'Done'},model:'fixture'};});
+ const calls=[],choice={name:'use_sap_debugger_mcp',description:'GUI',inputSchema:{type:'object',properties:{}}};
+ const tools={schemas:[gui,adt],instructions:'GUI_GUIDE',editorContext:()=>null,execute:async name=>{calls.push(name);return 'pressed';},
+  orchestrator:()=>orchestrated,orchestratorServers:()=>[choice],orchestratorTools:async()=>[gui,adt]};
+ tools.guiView=()=>Object.create(tools,{schemas:{value:orchestrated?[]:[gui]},orchestratorTools:{value:async()=>[gui]}});
+ const ask=chat.create(fakeVscode({provider:'openai-api',model:'fixture',contextMode}),tools,null,{get:async()=>null});
+ const off=Object.fromEntries(['host','code','build','agent','history','workspace','rules','logs','tabs'].map(key=>[key,false]));
+ const options={contextMode,web:false,state:{workspace:'PRIVATE_WORKSPACE'},...(contextMode==='zero'?{requestContext:off}:{})};
+ try{
+  await ask('Press Enter in the window',options);
+  assert.deepEqual(calls,['sap_press']);
+  assert.match(request.instructions,/GUI_GUIDE/);
+  assert.equal(request.tools.some(tool=>tool.name==='read_sap_object'),sap);
+  if(contextMode==='zero')assert.doesNotMatch(request.prompt,/PRIVATE_WORKSPACE/);
+  orchestrated=true;
+  await ask('Press Enter in the window',options);
+  assert.deepEqual(calls,['sap_press','sap_press']);
+  assert.equal(offered.includes('read_sap_object'),sap);
+ }finally{await ask.dispose();}
+});
+
+test('objects open through VERTEX itself while GUI<->ABAP Script is picked',async t=>{
  t.mock.method(assistant,'ask',async()=>{assert.fail('No LLM for navigation');});
- const settings={mcpServer:'MCP GUI',mcpServers:[{name:'MCP GUI',command:'not-started'}]};
+ const settings={mcpServer:'GUI<->ABAP Script',mcpServers:[{name:'GUI<->ABAP Script',command:'not-started'}]};
  const manager=require('../mcp-external').create({vscode:{workspace:{getConfiguration:()=>({get:(key,fallback)=>settings[key]??fallback})}},active:()=>({error:'unused'}),password:async()=>'',storage:null});
  const opened=[];
  const tools=manager.wrap({schemas:[],instructions:'',editorContext:()=>null,execute:async(name,args)=>{if(name==='search_sap_objects')return {objects:[{object_type:'PROG',object_name:'ZDEMO_LAB'}]};opened.push([name,args.object_name]);return {opened:true};}});
@@ -1835,7 +1868,7 @@ test('objects open through VERTEX itself while MCP GUI is picked',async t=>{
  await ask.openObject({object_name:'ZDEMO_LAB'});
  assert.equal((await ask('Z*LAB',{contextMode:'sap'})).direct,true);
  assert.deepEqual(opened,Array(3).fill(['open_sap_object','ZDEMO_LAB']));
- await assert.rejects(tools.execute('open_sap_object',{}),/unavailable in MCP GUI/,'the model still gets only what the server offers');
+ await assert.rejects(tools.execute('open_sap_object',{}),/unavailable in GUI<->ABAP Script/,'the model still gets only what the server offers');
 });
 
 test('CLI planning has no endpoint or action tools; execution receives only the selected function',async t=>{

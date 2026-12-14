@@ -1,3 +1,15 @@
+## GUI<->ABAP Script replaces MCP GUI
+
+The MCP server **MCP GUI** is now called **GUI<->ABAP Script**. It covers SAP GUI navigation, input, report recording and the debugger, and the orchestrator uses it alone. The early prototype `vertex_sap_gui` is no longer supported as a SAP GUI server; remove its entry from `vertex.chat.mcpServers`. A saved choice, switched-off tools or a `vertex.chat.mcpServers` entry under the name MCP GUI must be set again under the new name.
+
+## SAP GUI action plan is optional
+
+VERTEX Orchestrator no longer shows an action plan with **Continue** and **Stop** before a SAP GUI request. Turn on `vertex.chat.sapGuiPlan` to get it back.
+
+## SAP GUI and the orchestrator in every chat context
+
+GUI<->ABAP Script and VERTEX Orchestrator work with any combination of the **SAP** and **Folder** checkboxes, including both off. VERTEX, ARC-1 and the other ADT servers still need **SAP**: with it off, the orchestrator does not see them and uses only GUI<->ABAP Script and the folder's tools. Both are also offered when no SAP system is configured.
+
 ## VSIX 0.9.143
 
 The VS Code extension version is 0.9.143. The VSIX is built after the version changes are approved.

@@ -490,7 +490,7 @@
               "download": "https://github.com/oisee/vibing-steampunk/releases"
             },
             {
-              "name": "MCP GUI",
+              "name": "GUI<->ABAP Script",
               "description": "Operate SAP GUI for Windows: screens, transactions and reports, recorded with Smart Debugger.",
               "command": "${sapGuiMcpPath}"
             },
@@ -792,12 +792,17 @@
         "vertex.chat.sapGuiMcpPath": {
           "type": "string",
           "default": "sap-gui-mcp.exe",
-          "description": "Path to sap-gui-mcp.exe, the SAP GUI server of MCP GUI."
+          "description": "Path to sap-gui-mcp.exe, the server of GUI<->ABAP Script."
         },
         "vertex.chat.sapGuiMcpScript": {
           "type": "string",
           "default": "Z_SMART_DEBUGGER_MCP",
-          "description": "Name of the Smart Debugger script that MCP GUI loads in the ABAP debugger. Change it if the script is saved under another name in the SAP database."
+          "description": "Name of the Smart Debugger script that GUI<->ABAP Script loads in the ABAP debugger. Change it if the script is saved under another name in the SAP database."
+        },
+        "vertex.chat.sapGuiPlan": {
+          "type": "boolean",
+          "default": false,
+          "description": "VERTEX Orchestrator: show the action plan of a SAP GUI request and wait for Continue or Stop before running it. Off: the request runs without showing a plan."
         },
         "vertex.chat.vspPath": {
           "type": "string",
