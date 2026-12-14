@@ -1,3 +1,7 @@
+## Prepare VSIX 0.9.142
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Prepare VSIX 0.9.141
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
@@ -31,6 +35,8 @@ The navigation MCP exposes an optional background Enter and a status tool that d
 `error_max_structured_output_retries` on Claude Code has one cause in the chat, Git drafts and the debugger plan, and the earlier note that the model never called `StructuredOutput` was wrong. Replaying the logged requests on Sonnet 5 (CLI 2.1.346) showed calls arriving with `answer` only: its text ended in `</answer><parameter name="navigation">null`, so the required fields after it were swallowed and the CLI rejected the call five times. The logged commit request failed in 5 of 10 replays; with `answer` as the last property, 15 of 15 were accepted at the first call. `RESULT_SCHEMA` in both hosts and `stageSchema` now end with `answer`, and `readClaude` removes closing call markup left at the end of the text. The task plan has no such safe order (its nested stages broke in about half of the runs under every wording tried), so Claude Code and CodeMie return it as JSON text, validated by `parsePlan`; `decode` removes a Markdown fence around the whole answer. A plan that fails validation is returned to the model once with the defect named, in place of the CLI's own retries. A direct run's steps are a checklist, so `DIRECT_PLAN_SCHEMA` leaves out `operation`, the field Sonnet most often dropped. The raw plan text is kept out of the chat: streamed as an answer, it pushed the Continue and Stop buttons above the visible area. Git drafts and the guard-stop summary stay plain text: they have one field.
 
 ## Smart Debugger call diagram
+
+Calls renders the filtered recording as a single SVG. Replay applies visibility and active-stack styles using first-appearance positions. Auto fit sets the SVG view box from cached bounds of the currently visible nodes and links.
 
 Calls and Flow load the same magnifier. The Calls toolbar controls SVG layout direction, zoom and stack depth. Zoom and magnification reuse the rendered diagram.
 

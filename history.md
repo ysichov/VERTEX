@@ -1,3 +1,7 @@
+## VSIX 0.9.142
+
+The VS Code extension version is 0.9.142. The VSIX is built after the version changes are approved.
+
 ## VSIX 0.9.141
 
 The VS Code extension version is 0.9.141. The VSIX is built after the version changes are approved.
@@ -32,7 +36,7 @@ Fixed: requests through Claude Code and EPAM CodeMie could fail with `error_max_
 
 ## Smart Debugger call diagram
 
-**Calls** fits the diagram automatically as it grows. Manual zoom turns off **Auto fit**. Replay at **max** shows a step per browser animation frame when rendering keeps up.
+**Calls** reuses one Mermaid layout during replay. **Auto fit** follows the visible calls and links at the selected step. Manual zoom turns off **Auto fit**. Replay at **max** shows a step per browser animation frame when rendering keeps up.
 
 **Calls** has Mermaid controls for layout direction, magnification, zoom, fitting and call depth.
 

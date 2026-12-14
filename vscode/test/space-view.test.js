@@ -6,22 +6,42 @@ test("Calls auto fits after layout and resize until the user changes zoom", asyn
   let resize;
   globalThis.ResizeObserver = class { constructor(callback) { resize = callback; } observe() {} };
   t.after(() => { delete globalThis.ResizeObserver; });
-  const svg = {viewBox:{baseVal:{width:1000,height:500}},style:{},querySelector:()=>null};
+  const box = {width:1600,height:500};
+  const matrix = {a:1,b:0,c:0,d:1,e:0,f:0,multiply:()=>matrix,inverse:()=>matrix};
+  const element = (x, width) => ({style:{},classList:{toggle() {}},setAttribute() {},querySelectorAll:()=>[],
+    getBBox:()=>({x,y:0,width,height:100}),getCTM:()=>matrix});
+  const first = element(0,984), later = element(1400,100), edge = element(984,416);
+  const svg = {viewBox:{baseVal:box},style:{},getCTM:()=>matrix,
+    setAttribute(_, value) {const [x,y,width,height]=value.split(" ").map(Number);Object.assign(box,{x,y,width,height});},
+    querySelector: selector => selector==="g.node.call0"?first:selector==="g.node.call1"?later:edge};
   const viewport = {clientWidth:524,clientHeight:524,addEventListener() {}};
   const host = {querySelector:()=>svg,replaceChildren() {}};
   const autoFit = {classList:{toggle() {}},setAttribute() {}}, zoom = {}, zoomValue = {};
+  let layouts=0;
   const graph = space(viewport,host,{},value=>value,()=>{},()=>false,{value:"1",max:"1"},{},
-    async()=>({svg:"<svg/>"}),assert.fail,{autoFit,zoom,zoomValue});
-  graph.update([{stack:[{program:"ZREPORT",unit:"RUN"}]}],0);
+    async()=>{layouts++;return {svg:"<svg/>"};},assert.fail,{autoFit,zoom,zoomValue});
+  const report={program:"ZREPORT",unit:"RUN"}, callee={program:"ZCALL",unit:"RUN"};
+  const timeline=[{stack:[report]},{stack:[callee,report]}];
+  graph.update(timeline,0);
   await Promise.resolve();
   assert.equal(zoomValue.value,"50%");
+  assert.equal(later.style.visibility,"hidden");
+  assert.equal(edge.style.visibility,"hidden");
+  graph.update(timeline,1);
+  assert.equal(later.style.visibility,"");
+  assert.equal(edge.style.visibility,"");
+  assert.equal(box.width,1516);
+  graph.update(timeline,0);
+  assert.equal(later.style.visibility,"hidden");
+  assert.equal(edge.style.visibility,"hidden");
+  assert.equal(layouts,1);
   viewport.clientWidth=274;
   resize();
   assert.equal(svg.style.width,"250px");
   zoom.value=75;
   zoom.oninput();
   resize();
-  assert.equal(svg.style.width,"750px");
+  assert.equal(svg.style.width,"1200px");
   autoFit.onclick();
   assert.equal(svg.style.width,"250px");
 });

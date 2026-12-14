@@ -202,6 +202,7 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
   function fit() {
     const svg = host.querySelector("svg");
     if (!svg || !viewport.clientWidth || !viewport.clientHeight) return;
+    if (drawn) svg.setAttribute("viewBox", (autoFit && drawn.visibleBox || drawn.fullBox).join(" "));
     const box = svg.viewBox.baseVal;
     if (!box.width || !box.height) return;
     setZoom(Math.min(1, Math.max(1, viewport.clientWidth - 24) / box.width,
@@ -213,6 +214,10 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
     controls.autoFit?.classList.toggle("on", enabled);
     controls.autoFit?.setAttribute("aria-pressed", String(enabled));
     if (enabled) fit();
+    else if (drawn) {
+      host.querySelector("svg").setAttribute("viewBox", drawn.fullBox.join(" "));
+      setZoom(zoom);
+    }
   }
   if (controls.autoFit) {
     controls.autoFit.onclick = () => setAutoFit(!autoFit);
@@ -222,18 +227,45 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
     if (!drawn) return;
     const current = model.paths[at] || {path:[], edges:[]};
     const leaf = current.path.at(-1);
+    const activeNodes = new Set(current.path), activeEdges = new Set(current.edges);
+    let visibilityChanged = drawn.position === undefined;
+    function show(element, first) {
+      if (element && (drawn.position === undefined || (first <= at) !== (first <= drawn.position))) {
+        element.style.visibility = first <= at ? "" : "hidden";
+        visibilityChanged = true;
+      }
+    }
     drawn.nodes.forEach((node, index) => {
       const element = drawn.nodeElements[index];
-      element?.classList.toggle("vx-call-active", current.path.includes(node));
+      show(element, node.visits[0]);
+      element?.classList.toggle("vx-call-active", activeNodes.has(node));
       element?.classList.toggle("vx-call-current", node === leaf);
     });
     drawn.edges.forEach((edge, index) => {
-      drawn.edgeElements[index]?.classList.toggle("vx-call-active", current.edges.includes(edge));
+      const element = drawn.edgeElements[index];
+      show(element, edge.first);
+      element?.classList.toggle("vx-call-active", activeEdges.has(edge));
     });
+    drawn.position = at;
+    if (visibilityChanged) {
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (const {first, points} of drawn.bounds) {
+        if (first > at) continue;
+        for (const {x, y} of points) {
+          left = Math.min(left, x); top = Math.min(top, y);
+          right = Math.max(right, x); bottom = Math.max(bottom, y);
+        }
+      }
+      const padding = 8;
+      drawn.visibleBox = Number.isFinite(left)
+        ? [left - padding, top - padding, right - left + 2 * padding, bottom - top + 2 * padding]
+        : null;
+      if (autoFit) fit();
+    }
   }
   async function draw() {
     if (rendering || diagram.text === drawn?.text) return;
-    const next = diagram, renderingModel = model, renderingAt = at, renderingDirection = direction;
+    const next = diagram, renderingModel = model, renderingDirection = direction;
     if (!next.nodes.length) {
       host.replaceChildren();
       drawn = null;
@@ -242,13 +274,13 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
     rendering = true;
     try {
       const {svg} = await render("vertex-recorded-calls-" + ++sequence, next.text);
-      if (renderingModel !== model || renderingAt > at || renderingDirection !== direction) return;
+      if (renderingModel !== model || renderingDirection !== direction) return;
       host.innerHTML = svg;
       const root = host.querySelector("svg");
       root.style.maxWidth = "none";
-      if (autoFit) fit();
-      else setZoom(zoom);
+      const {x, y, width, height} = root.viewBox.baseVal;
       drawn = {...next,
+        fullBox:[x || 0, y || 0, width, height],
         nodeElements:next.nodes.map((_, index) => root.querySelector("g.node.call" + index)),
         edgeElements:next.edgeIds.map(([from, to]) => root.querySelector(
           `.flowchart-link.LS-call${from}.LE-call${to}, [data-id="L_call${from}_call${to}_0"], #L_call${from}_call${to}_0`))
@@ -274,13 +306,27 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
           jump();
         };
       });
+      const inverse = root.getCTM?.()?.inverse();
+      const boundsOf = (element, first) => {
+        if (!element || !inverse) return null;
+        const matrix = inverse.multiply(element.getCTM());
+        const {x, y, width, height} = element.getBBox();
+        const points = [[x,y], [x+width,y], [x,y+height], [x+width,y+height]]
+          .map(([px,py]) => ({x:matrix.a*px+matrix.c*py+matrix.e, y:matrix.b*px+matrix.d*py+matrix.f}));
+        return {first, points};
+      };
+      drawn.bounds = [
+        ...drawn.nodeElements.map((element, index) => boundsOf(element, next.nodes[index].visits[0])),
+        ...drawn.edgeElements.map((element, index) => boundsOf(element, next.edges[index].first))
+      ].filter(Boolean);
+      if (!autoFit) setZoom(zoom);
       highlight();
       controls.installLens?.(root);
     } catch (error) {
       if (next.text === diagram.text) onError(error);
     } finally {
       rendering = false;
-      if (next.text !== diagram.text || renderingModel !== model || renderingAt > at) void draw();
+      if (next.text !== diagram.text || renderingModel !== model || renderingDirection !== direction) void draw();
     }
   }
   viewport.addEventListener("wheel", event => {
@@ -326,12 +372,11 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
     }
     const position = index ?? timeline.length - 1;
     if (!changed && position === at) return;
-    const rewound = position < at;
     at = position;
     const leaf = model.paths[at]?.path.at(-1);
     status.textContent = leaf ? leaf.owner + " · " + leaf.unit : "No recorded calls at this step";
-    diagram = callDiagram(model, at, direction);
-    if (changed || (rewound && diagram.text !== drawn?.text)) {
+    if (changed) {
+      diagram = callDiagram(model, Infinity, direction);
       host.replaceChildren();
       drawn = null;
     }
@@ -345,13 +390,14 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
     depthInput.value = Number.isFinite(maxDepth) ? maxDepth : depthInput.max;
   };
   if (controls.zoom) controls.zoom.oninput = () => {
+    const selectedZoom = Number(controls.zoom.value) / 100;
     setAutoFit(false);
-    setZoom(Number(controls.zoom.value) / 100);
+    setZoom(selectedZoom);
   };
   function setDirection(value) {
     if (direction === value || !model) return;
     direction = value;
-    diagram = callDiagram(model, at, direction);
+    diagram = callDiagram(model, Infinity, direction);
     void draw();
   }
   return {fit, update, setDirection};
