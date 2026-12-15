@@ -691,11 +691,19 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
           block.program = recording.program;
           if (state.STATUS === "ended") sessions.delete(key);
         }
+        const flowArgs = state?.PROTOCOL === "smd-mcp/1" && state.STATUS === "stopped"
+          && state.FLOW_SUPPORTED && Number.isInteger(state.REVISION) && state.REVISION >= 1
+          ? { connection: args.connection, session: args.session, revision: state.REVISION }
+          : undefined;
+        if (name === "smd_start" && selected() === ORCHESTRATOR && flowArgs) {
+          return JSON.stringify({ ...JSON.parse(text), flow_args: flowArgs });
+        }
         if (recordingStep && state?.PROTOCOL === "smd-mcp/1") {
           if (stackFlow) {
             block.stack_flow = true;
             const summary = {
               status: state.STATUS, reason: state.REASON, revision: state.REVISION,
+              flow_args: selected() === ORCHESTRATOR ? flowArgs : undefined,
               stepsScanned: state.FLOW_STEPS, stackChanges: state.FLOW_CHANGES?.length || 0,
               location: state.STACK?.[0], recording: block.recording, recordingId: block.recording_id
             };
@@ -861,7 +869,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     define("external", name => { if(selected() === ORCHESTRATOR) { const route = orchestratorRoute(name); return !!route?.run.tools.some(t=>t.name===route.tool); } const ext = current(); return !!ext?.tools.some(t => t.name === name) || (!guiMode(selected()) && !!fromToolset(name)); });
     define("mcpNote", () => { if (guiMode(selected())) return ""; const ext = current(); return (ext ? "SAP tools come from the MCP server " + ext.name
       + "; the VERTEX tool names mentioned elsewhere (read_sap_object, read_sap_method, ...) are not available - use " + ext.name + "'s tools instead.\n" : "")
-      + (selected() === ORCHESTRATOR ? "Use " + SAP_GUI + " for SAP GUI screens and transactions, and for debugger discovery, recording and history. Verify the system, client and session before acting. Switch debugging on with the System menu entry that debugs ABAP: read its id with sap_screen and menus=true, and choose it with sap_press. Then send the Enter that opens ABAP Debugger once with sap_press, key 0. That call reports after 30 seconds that it did not finish when the program has stopped in the debugger: this is expected, do not repeat Enter. Use smd_discover next, then the returned debugger session for smd_start and smd_step. Use flow for a call graph or a stack-change recording. It returns up to 10,000 scanned steps per block, with only call stack changes saved. Use F8_STEPS for a line-by-line trace without values. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
+      + (selected() === ORCHESTRATOR ? "Use " + SAP_GUI + " for SAP GUI screens and transactions, and for debugger discovery, recording and history. Verify the system, client and session before acting. Switch debugging on with the System menu entry that debugs ABAP: read its id with sap_screen and menus=true, and choose it with sap_press. Then send the Enter that opens ABAP Debugger once with sap_press, key 0. That call reports after 30 seconds that it did not finish when the program has stopped in the debugger: this is expected, do not repeat Enter. Use smd_discover next, then the returned debugger session for smd_start and smd_step. Use flow for a call graph or a stack-change recording. Pass the flow_args object returned by smd_start as the arguments to flow. For each subsequent block pass flow_args from the preceding flow summary. The session argument is the numeric session index. It returns up to 10,000 scanned steps per block, with only call stack changes saved. Use F8_STEPS for a line-by-line trace without values. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
         : offered().length ? "More SAP tools can be added with enable_toolset when the task needs them: " + offered().map(t => t.name + " - " + (t.description || t.tools.join(", ")) + (t.note ? " " + t.note : "")).join("; ") + ".\n" : ""); });
     define("execute", async (name, args) => {
       if (selected() === ORCHESTRATOR) {

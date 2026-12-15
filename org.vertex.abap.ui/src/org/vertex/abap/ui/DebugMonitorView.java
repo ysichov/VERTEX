@@ -154,6 +154,7 @@ public class DebugMonitorView extends ToolsView implements org.eclipse.ui.ISavea
         case "mermaid" -> "resources/mermaid.min.js";
         case "controls" -> "resources/vertex-controls.css";
         case "abapControl" -> "resources/vertex-abap-control.js";
+        case "impulse" -> "resources/vertex-impulse.js";
         case "flowGraph" -> "resources/vertex-flow-graph.js";
         case "flow" -> "resources/vertex-flow.js";
         case "lens" -> "resources/vertex-lens.js";

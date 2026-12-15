@@ -39,6 +39,7 @@ function debugHtml(initial, generation) {
     const host={postMessage:message=>vscodeHost.postMessage({...message,generation})};
     window.sdeTake=()=>{const value=pending;pending=null;return value;};
     window.sdeDebug=(command,args)=>host.postMessage({call:"debug",args:[command,JSON.stringify(args||{})]});
+    window.sdeFolderClasses=names=>host.postMessage({call:"folderClasses",args:[names]});
     window.sdeSource=(name,type)=>host.postMessage({call:"source",args:[name,type]});
     window.sdeAsset=name=>host.postMessage({call:"asset",args:[name]});
     window.sdeReveal=frame=>host.postMessage({call:"reveal",args:[JSON.stringify(frame||{})]});
@@ -417,4 +418,38 @@ function open(vscode, context, deps, initial) {
   }), undefined, context.subscriptions);
   return panel;
 }
-module.exports={open,html,debugHtml,allowed,debugCommand};
+function recordedClasses(record) {
+  const classes = new Set();
+  const add = frame => {
+    if (frame?.program) classes.add(frame.program.replace(/=+CP$/i, "").toUpperCase());
+  };
+  for (const frame of record?.stackFrames || []) add(frame);
+  for (const step of record?.timeline || []) for (const frame of step.stack || []) add(frame);
+  return classes;
+}
+
+// Only read requested ABAP class files inside the trusted working folder.
+async function folderClasses(vscode, names) {
+  if (!vscode.workspace.isTrusted || !Array.isArray(names) || !names.length) return {};
+  const roots = new Set([require("./chat").workingFolder(vscode)]);
+  for (const folder of vscode.workspace.workspaceFolders || [])
+    if (folder.uri.scheme === "file") roots.add(folder.uri.fsPath);
+  const wanted = new Set(names.map(name => String(name).toUpperCase()));
+  const result = {};
+  for (const root of roots) {
+    if (!root || !wanted.size) continue;
+    const files = await vscode.workspace.findFiles(new vscode.RelativePattern(root, "**/*.clas.abap"), "**/node_modules/**");
+    for (const uri of files) {
+      const name = path.basename(uri.fsPath).replace(/\.clas\.abap$/i,"").replace(/#/g,"/").toUpperCase();
+      if (!wanted.has(name)) continue;
+      try {
+        const rel = path.relative(await fs.promises.realpath(root), await fs.promises.realpath(uri.fsPath));
+        if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+        result[name] = await fs.promises.readFile(uri.fsPath,"utf8");
+        wanted.delete(name);
+      } catch { /* Fall back to the connected system. */ }
+    }
+  }
+  return result;
+}
+module.exports={recordedClasses,folderClasses,open,html,debugHtml,allowed,debugCommand};

@@ -26,6 +26,7 @@ const options = answer => ({ connection: { provider: "typesafe-api", key: "test"
     assert.equal(state.currentRequest, "пересобери");
     assert.equal(Object.hasOwn(state, "history"), false);
     assert.equal(JSON.stringify(state).includes("Verified VSIX:"), false);
+    if (state.matchedSkill) return { answers: { vsix_version: { choice: "current" } }, usage: {} };
     return { answers: { match_0: { type: "noul", noul: answer } }, usage: { input_tokens: 30 } };
   } });
 
@@ -43,15 +44,22 @@ test("high-confidence match selects skill without old prompts", async () => {
   assert.equal(result.skill.name, "build-vertex-vsix");
 });
 
-test("Jev returns the VSIX version branch with the skill match", async () => {
-  const result = await skill.match(null, "VSIX +1", root, { connection: { provider: "typesafe-api", key: "test", model: "jev-latest" }, begin: () => audit,
+test("a VSIX build decides its version independently of an earlier increment", async () => {
+  const options = {
+    connection: { provider: "typesafe-api", key: "test", model: "jev-latest" }, begin: () => audit,
+    topic: { label: "VSIX +1" },
     evaluate: async (_provider, _key, _model, state, questions) => {
-      assert.equal(state.currentRequest, "VSIX +1");
+      if (questions.match_0) return { answers: { match_0: { noul: 0.95 } }, usage: {} };
       assert.deepEqual(Object.keys(questions.vsix_version.criteria), ["current", "increment"]);
-      return { answers: { match_0: { noul: 0.95 }, vsix_version: { choice: "increment" } }, usage: {} };
-    } });
-  assert.equal(result.matched, true);
-  assert.equal(result.versionChoice, "increment");
+      assert.equal(Object.hasOwn(state, "activeTopic"), false);
+      assert.equal(Object.hasOwn(state, "history"), false);
+      assert.match(questions.vsix_version.instructions, /bare 'vsix'/);
+      const choice = state.currentRequest === "VSIX +1" ? "increment" : "current";
+      return { answers: { vsix_version: { choice } }, usage: {} };
+    }
+  };
+  assert.equal((await skill.match(null, "VSIX +1", root, options)).versionChoice, "increment");
+  assert.equal((await skill.match(null, "vsix", root, options)).versionChoice, "current");
 });
 
 test("uncertain decision keeps normal conversation routing", async () => {
@@ -66,6 +74,10 @@ test("a repeat request gives skill matching the routed topic", async () => {
     topic: { id: "topic_0001", label: "Build VSIX" },
     evaluate: async (_provider, _key, _model, state) => {
       assert.equal(state.currentRequest, "еще раз");
+      if (state.matchedSkill) {
+        assert.equal(Object.hasOwn(state, "activeTopic"), false);
+        return { answers: { vsix_version: { choice: "current" } }, usage: {} };
+      }
       assert.equal(state.activeTopic, "Build VSIX");
       assert.equal(Object.hasOwn(state, "history"), false);
       return { answers: { match_0: { type: "noul", noul: 0.9 } }, usage: {} };

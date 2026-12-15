@@ -60,16 +60,15 @@ function decision(question, skills, topic) {
   };
 }
 
-function versionDecision(question, skill, topic) {
+function versionDecision(question, skill) {
   return {
     state: {
-      policy: "The user has explicitly asked to execute this VSIX build workflow. Choose whether to keep the current version or increment the patch. Do not reinterpret the request or cancel the build.",
+      policy: "The user has explicitly asked to execute this VSIX build workflow. Decide the version for this invocation using only currentRequest. A version change is authorized only by the current request. Plain VSIX builds and repeat requests without a new version instruction build the current version.",
       currentRequest: String(question || "").slice(0, 4000),
-      matchedSkill: skill.name,
-      ...(topic?.label ? { activeTopic: String(topic.label).slice(0, 200) } : {})
+      matchedSkill: skill.name
     },
     questions: { vsix_version: { type: "choice",
-      instructions: "Should the explicitly requested VSIX build increment the current patch version? Choose increment only when the request calls for a new release/version, +1, or raising the version. An explicit version number is parsed by code separately. For a plain build/rebuild choose current.",
+      instructions: "Should the explicitly requested VSIX build increment the current patch version? Choose increment only when the request calls for a new release/version, +1, or raising the version. An explicit version number is parsed by code separately. For a bare 'vsix', a plain build/rebuild, or a repeat with no explicit version change in currentRequest, choose current.",
       criteria: { current: "Build the current version", increment: "Increment the patch version then build" } } }
   };
 }
@@ -107,7 +106,7 @@ async function match(vscode, question, root, options = {}) {
     }
     let versionChoice = null, usage = result.usage;
     if (winner.skill.name === "build-vertex-vsix") {
-      const versionInput = versionDecision(currentRequest, winner.skill, options.topic);
+      const versionInput = versionDecision(currentRequest, winner.skill);
       audit.decision({ provider: connection.provider || "typesafe-api", model: connection.model, ...versionInput });
       const versionResult = await evaluate(connection.provider || "typesafe-api", connection.key, connection.model,
         versionInput.state, versionInput.questions, { ...audit.callbacks, signal: options.signal });

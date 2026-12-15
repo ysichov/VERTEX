@@ -84,22 +84,24 @@ test("3D groups repeated calls and preserves the caller at each replay step", ()
   assert.deepEqual(graph.paths[6].path.map(n=>n.owner),["A","C","L"]);
 });
 
-test("3D can hide SAP standard frames without renumbering the replay or losing a custom callback", () => {
+test("Calls keeps the entry of each standard branch and preserves custom callbacks", () => {
   const frame = program => ({program,unit:"RUN"});
   const steps = [
+    {stack:[frame("ZREPORT"),frame("SAPLBOOT_INNER"),frame("SAPLBOOT")]},
     {stack:[frame("ZREPORT")]},
     {stack:[frame("SAPLSTD"),frame("ZREPORT")]},
-    {stack:[frame("ZCALLBACK"),frame("SAPLSTD"),frame("ZREPORT")]}
+    {stack:[frame("ZCALLBACK"),frame("SAPLSTD_INNER"),frame("SAPLSTD"),frame("ZREPORT")]}
   ];
-  const isStandard = item => item.program === "SAPLSTD";
+  const isStandard = item => item.program.startsWith("SAPL");
   const full = callSpace(steps, name => name, isStandard);
   assert.equal(full.nodes.find(node=>node.owner==="SAPLSTD").standard,true);
   const custom = callSpace(steps, name => name, isStandard, false);
-  assert.deepEqual(custom.nodes.map(node=>node.owner),["ZREPORT","ZCALLBACK"]);
-  assert.deepEqual(custom.paths[2].path.map(node=>node.owner),["ZREPORT","ZCALLBACK"]);
-  assert.deepEqual(custom.nodes[1].visits,[2]);
+  assert.deepEqual(custom.nodes.map(node=>node.owner),["SAPLBOOT","ZREPORT","SAPLSTD","ZCALLBACK"]);
+  assert.deepEqual(custom.paths[0].path.map(node=>node.owner),["SAPLBOOT","ZREPORT"]);
+  assert.deepEqual(custom.paths[3].path.map(node=>node.owner),["ZREPORT","SAPLSTD","ZCALLBACK"]);
+  assert.deepEqual(custom.nodes.find(node=>node.owner==="ZCALLBACK").visits,[3]);
   assert.equal(custom.paths.length,steps.length);
-  assert.equal(steps[2].stack.length,3);
+  assert.equal(steps[3].stack.length,4);
 });
 
 test("3D depth limits use recorded levels before hiding standard frames", () => {
@@ -109,10 +111,10 @@ test("3D depth limits use recorded levels before hiding standard frames", () => 
   const steps = [{stack:[root]}, {stack:[callback,sap,root]}];
   const isStandard = frame => frame === sap;
   const limited = callSpace(steps, name => name, isStandard, false, 3);
-  assert.deepEqual(limited.paths.map(step => step.path.map(node => node.owner)), [["ZREPORT"],["ZREPORT"]]);
+  assert.deepEqual(limited.paths.map(step => step.path.map(node => node.owner)), [["ZREPORT"],["ZREPORT","SAPLSTD"]]);
   const expanded = callSpace(steps, name => name, isStandard, false, 4);
-  assert.deepEqual(expanded.paths[1].path.map(node => node.owner), ["ZREPORT","ZCALLBACK"]);
-  assert.deepEqual(expanded.nodes[1].visits, [1]);
+  assert.deepEqual(expanded.paths[1].path.map(node => node.owner), ["ZREPORT","SAPLSTD","ZCALLBACK"]);
+  assert.deepEqual(expanded.nodes[2].visits, [1]);
   const legacy = [{stack:[{program:"B"},{program:"A"}]}];
   assert.deepEqual(callSpace(legacy, name => name, undefined, true, 1).nodes.map(node => node.owner), ["A"]);
 });

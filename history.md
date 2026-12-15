@@ -1,3 +1,34 @@
+## Smart Debugger Impulse
+
+Impulse now identifies a call’s recorded step and its corresponding slider position when SAP steps are filtered.
+
+
+Source starts hidden. Flow loads its graph before filtering. Visibility lookup uses the working folder and then SAP, including unpacked replay stacks.
+
+Filtering keeps playback running. Board shows visibility dots and longer internal pulses. Live SAP runs can resolve missing class declarations.
+
+Spheres places public and private methods on opposite sides of a translucent membrane.
+
+Light Board shows custom classes in blue, SAP standard in green and classes with BSE matches in red. A red stripe marks each matching method. Filtering dims the glass while keeping method labels readable.
+
+Spheres and Board follow the editor theme, including labels, links, pulses and legend colours.
+
+Timeline playback animates each recorded call through intermediate debugger steps. Board draws the cached chips and method pins beneath the pulses.
+
+Spheres starts playback on opening. The projection, trails, arrival rings and paused preview follow the ACE Impulse pilot.
+
+Impulse reports frame rate and peak frame interval during playback and rotation. Playback updates a single text node and leaves toolbar controls untouched.
+
+Impulse shows recorded calls in a rotating 3D view or on a circuit board. Switch views without losing the selected call or filters. Follow calls between methods, isolate a class or a group and jump to the selected call in replay.
+
+## Smart Debugger Flame Graph
+
+Open Flame next to Calls to compare recorded stack paths by step count, zoom into a branch and replay its first visit. The active replay path is underlined.
+
+## VSIX 0.9.145
+
+The VS Code extension version is 0.9.145. The VSIX is built after the version changes are approved.
+
 ## VSIX 0.9.144
 
 The VS Code extension version is 0.9.144. The VSIX is built after the version changes are approved.

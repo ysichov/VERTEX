@@ -1,6 +1,6 @@
 # VERTEX AI Agent + SAP MCP/TOOLS
 
-**Version: 0.9.144**
+**Version: 0.9.145**
 
 
 [**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -1093,6 +1093,14 @@ What changed in each version: [history.md](https://github.com/ysichov/VERTEX/blo
 MIT. See [the project](https://github.com/ysichov/VERTEX).
 
 ## Smart Debugger call diagram
+
+Select **Impulse** beside **Flame** in a recorded run. Spheres starts playing automatically when opened. The top Play button follows debugger steps and launches pulses as calls occur. The Play button inside Impulse uses the selected calls per second. Pause shows the current call as a static preview. Each sphere represents a class. Green public methods sit above the membrane and blue private methods below. Protected methods are amber on the equator. Grey dots have unknown visibility and use both hemispheres. Board shows the same dots beside method names. Visibility uses recorded declarations first. VS Code checks trusted workspace class files and then the connected SAP system for missing definitions. Current sources may differ from the recording. Hover for full names, drag to rotate, scroll to zoom and double-click to focus. Left to right follows first appearance, vertical position approximates minimum stack depth and the third axis separates groups of interacting classes. In Spheres, warm colours indicate custom classes and cool colours indicate SAP classes. Light Board shows custom classes in blue, SAP standard in green and classes with BSE matches in red. A red stripe marks each matching method. Enable **SAP standard** to include the latter. During playback or rotation, the counter shows frames per second and the longest frame interval in the last sample.
+
+Switch from **Spheres** to **Board** to see classes as chips with one row per method. The number on each row counts recorded entries. A pulse goes straight between chips, stays inside a chip for internal calls, and flashes in place for recursion. Drag to pan, scroll to zoom or choose **Focus** to enlarge the receiving method. Both views share the current call and filters.
+
+Use **Play** to animate direct method calls in recording order at a chosen rate. This animation skips gaps and does not measure elapsed runtime. Click a sphere or method, open **Groups** or choose **Custom ↔ SAP** to filter. Use **Go to step** to inspect the displayed call in debugger replay. **Reset** clears filters and restores the view.
+
+Open **Flame** beside **Calls** to see the entire recording grouped by stack path. Wider bars cover more recorded steps, including nested calls. Read from caller to callee down the chart. Horizontal order groups branches by size. Click a bar to zoom, **Back** to move up one level, **Reset** for the full tree, or **First step** to replay the first visit. **SAP standard** controls which frames appear. Width always counts raw steps, even when replay combines SAP stops.
 
 Use **Source** beside the debugger tabs to hide the code pane and give the active view the full width. Click **Source** again to restore the code.
 

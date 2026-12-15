@@ -1,3 +1,36 @@
+## Smart Debugger Impulse
+
+Impulse labels the original call step separately from the filtered replay slider position; calls absent from the slider are identified explicitly. Both debugger hosts use the same replay mapping.
+
+
+Source starts hidden. Flow loads its graph before filtering. Visibility lookup uses the working folder and then SAP, including unpacked replay stacks.
+
+Filtering keeps playback running. Board shows visibility dots and longer internal pulses. Live SAP runs can resolve missing class declarations.
+
+Spheres places public and private methods on opposite sides of a translucent membrane.
+
+Light Board shows custom classes in blue, SAP standard in green and classes with BSE matches in red. A red stripe marks each matching method. Filtering dims the glass while keeping method labels readable.
+
+Spheres and Board follow the editor theme, including labels, links, pulses and legend colours.
+
+Timeline playback animates each recorded call through intermediate debugger steps. Board draws the cached chips and method pins beneath the pulses.
+
+Spheres starts playback on opening. The projection, trails, arrival rings and paused preview follow the ACE Impulse pilot.
+
+Impulse reports frame rate and peak frame interval during playback and rotation. Playback updates a single text node and leaves toolbar controls untouched.
+
+Both hosts load vertex-impulse.js on demand. The viewer reconstructs entries by comparing adjacent stack prefixes and retains raw replay indices. It keeps gaps at hidden or non-method frames and distinguishes local implementations when source is available. Consecutive calls with identical sampled stacks cannot be distinguished.
+
+Custom and SAP classes share one projection. Each population is clustered separately using log-weighted direct edges and greedy modularity. Each group takes its label from the class with the most internal cross-class calls. Board uses separate chip coordinates ordered by depth and first visit. For small diagrams a weighted swap pass shortens frequent transitions. Both renderers share the call list and selection. The canvas caches sphere textures and the projected scene between camera changes.
+
+## Smart Debugger Flame Graph
+
+Both debugger pages aggregate recorded stacks in a prefix tree. A leaf reference per step lets replay highlight the active path without rebuilding the chart. The SAP standard filter rebuilds the tree with hidden frames omitted, preserving the original step count. Branches narrower than one pixel become visible when their parent is enlarged.
+
+## Prepare VSIX 0.9.145
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Prepare VSIX 0.9.144
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.

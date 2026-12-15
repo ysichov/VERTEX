@@ -131,7 +131,7 @@ function stackLevel(frame, index, stack) {
   return frame.level > 0 ? Number(frame.level) : stack.length - index;
 }
 
-function callSpace(timeline, poolName, isStandard = () => false, showStandard = true, maxDepth = Infinity) {
+function callSpace(timeline, poolName, isStandard = () => false, showStandard = true, maxDepth = Infinity, slicePoints = null) {
   const byName = new Map(), links = new Map(), paths = [];
   let previous = [];
   timeline.forEach((step, index) => {
@@ -139,7 +139,8 @@ function callSpace(timeline, poolName, isStandard = () => false, showStandard = 
     let same = true;
     const frames = (step.stack || []).filter((frame, index, stack) => stackLevel(frame, index, stack) <= maxDepth)
       .map(frame => ({ frame, standard: isStandard(frame) }))
-      .filter(entry => showStandard || !entry.standard).reverse();
+      .reverse()
+      .filter((entry, depth, callers) => showStandard || !entry.standard || !callers[depth - 1]?.standard);
     frames.forEach(({frame, standard}, depth) => {
       const owner = poolName(frame.program) || frame.include || "?";
       const unit = String(frame.unit || owner).replace(/^(METHOD|FORM|FUNCTION|EVENT|MODULE)\s+/i, "");
@@ -149,6 +150,8 @@ function callSpace(timeline, poolName, isStandard = () => false, showStandard = 
         byName.set(key, node);
       }
       const node = byName.get(key);
+      if (slicePoints && [owner, frame.program, frame.include].some(name =>
+        name && Object.hasOwn(slicePoints, String(name).toUpperCase() + ":" + frame.line))) node.bse = true;
       same = same && node === previous[depth];
       if (!same) node.visits.push(index);
       if (depth) {
@@ -183,7 +186,7 @@ function callDiagram(model, at, direction = "LR") {
 }
 
 function space(viewport, host, status, poolName, replay, isStandard, depthInput, depthOutput, render, onError, controls = {}) {
-  let model, source, showStandard, maxDepth, at, zoom = 1, drag;
+  let model, source, showStandard, maxDepth, slice, at, zoom = 1, drag;
   let direction = "LR";
   let autoFit = !!controls.autoFit;
   let diagram, drawn, rendering = false, sequence = 0;
@@ -293,6 +296,7 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
             (_, codePoint) => String.fromCodePoint(Number(codePoint)));
         }
         element.classList.toggle("vx-call-standard", drawn.nodes[index].standard);
+        element.classList.toggle("vx-call-bse", !!drawn.nodes[index].bse);
         element.setAttribute("role", "button");
         element.setAttribute("tabindex", "0");
         const jump = () => {
@@ -346,7 +350,7 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
     viewport.scrollTop = drag.top + drag.y - event.clientY;
   });
   viewport.addEventListener("lostpointercapture", () => { drag = null; });
-  function update(timeline, index, includeStandard = true) {
+  function update(timeline, index, includeStandard = true, slicePoints = slice) {
     const recordingChanged = source !== timeline || model.paths.length !== timeline.length;
     if (recordingChanged) {
       const showAll = depthInput.value === depthInput.max;
@@ -363,9 +367,10 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
     const depth = Math.max(1, Math.floor(Number(depthInput.value)));
     const limit = !depthInput.value || depth >= Number(depthInput.max) ? Infinity : depth;
     depthOutput.value = Number.isFinite(limit) ? String(limit) : "all";
-    const changed = recordingChanged || showStandard !== includeStandard || maxDepth !== limit;
+    const changed = recordingChanged || showStandard !== includeStandard || maxDepth !== limit || slice !== slicePoints;
     if (changed) {
-      model = callSpace(timeline, poolName, isStandard, includeStandard, limit);
+      model = callSpace(timeline, poolName, isStandard, includeStandard, limit, slicePoints);
+      slice = slicePoints;
       source = timeline;
       showStandard = includeStandard;
       maxDepth = limit;
@@ -374,7 +379,11 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
     if (!changed && position === at) return;
     at = position;
     const leaf = model.paths[at]?.path.at(-1);
-    status.textContent = leaf ? leaf.owner + " · " + leaf.unit : "No recorded calls at this step";
+    const stack = timeline[at]?.stack || [];
+    const recordedDepth = stack.reduce((deepest, frame, index) =>
+      Math.max(deepest, stackLevel(frame, index, stack)), 0);
+    status.textContent = (leaf ? leaf.owner + " · " + leaf.unit : "No recorded calls at this step")
+      + (recordedDepth ? " · Stack depth " + recordedDepth : "");
     if (changed) {
       diagram = callDiagram(model, Infinity, direction);
       host.replaceChildren();

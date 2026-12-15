@@ -501,6 +501,7 @@ test("matched VSIX version stages review and builds only after every file is app
   vscode.workspace.workspaceFolders = [{ uri: { scheme: "file", fsPath: root } }];
   vscode.window.showInformationMessage = () => {};
   vscode.window.showErrorMessage = () => {};
+  vscode.commands = { executeCommand: async () => {} };
   t.mock.method(require("../agent-worktree"), "repositoryOf", async () => root);
   t.mock.method(require("../review-jev"), "enabled", () => true);
   t.mock.method(require("../skill-match"), "match", async () => ({ matched: true, skill: { name: "build-vertex-vsix", content: "VSIX" }, versionChoice: "increment", usage: {} }));

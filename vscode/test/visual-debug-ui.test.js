@@ -11,6 +11,7 @@ test("Max speed yields a browser frame between recorded stops", async () => {
   const context = vm.createContext({$: id=>controls[id], playing:null, replayAt:0, stops:()=>3,
     showStop:async index=>shown.push(index), requestAnimationFrame:callback=>frames.push(callback),
     drawPos() {}, replay() {}, failed:assert.fail});
+  vm.runInContext(part("var playSpeed=0", "function drawPos("), context);
   vm.runInContext(part('$("fplay").onclick=function(){', "/* A standard block"),context);
   controls.fplay.onclick();
   await new Promise(resolve=>setImmediate(resolve));
@@ -59,6 +60,7 @@ test("The next replay button advances one stop without starting playback", () =>
   const buttons = {fprev: {}, fforward: {}, fnext: {}, fplay: {click: () => assert.fail("Playback started")}};
   const context = vm.createContext({$: id => buttons[id], replay: index => positions.push(index),
     replayAt: 0, playing: null, stops: () => 3});
+  vm.runInContext(part("var playSpeed=0", "function drawPos("), context);
   vm.runInContext(part('$("fprev").onclick', '$("ffirst").onclick'), context);
   buttons.fforward.onclick();
   context.replayAt = 1;
@@ -69,6 +71,31 @@ test("The next replay button advances one stop without starting playback", () =>
   context.playing = {};
   buttons.fforward.onclick();
   assert.deepEqual(positions, [1, 2]);
+});
+
+test("Saved SAP replay keeps the entry step of each standard-code section", () => {
+  const timeline = ["SAPLSMTR_NAVIGATION", "Z_ACE", "CL_GUI_COLUMN_TREE", "CL_GUI_CONTROL", "SAPLZTOOLS", "SAPMSSY0", "SAPLSYST"]
+    .map(program => ({ stack: [{ program }], cur: { owner: "Z_ACE" } }));
+  const positions = [], controls = { fprev: {}, fforward: {}, fnext: {}, ffirst: {}, flast: {}, fslide: { value: "4" } };
+  const context = vm.createContext({
+    INITIAL: { savedRecord: {} }, flow: { timeline }, replayAt: 1, playing: null, showSapStandard: false,
+    stops: () => timeline.length, $: id => controls[id], replay: index => positions.push(index)
+  });
+  vm.runInContext(line("customer") + part("var playSpeed=0", "function drawPos("), context);
+  vm.runInContext(part('$("fprev").onclick', '$("fplay").onclick=function(){'), context);
+  context.updateReplayStops();
+  assert.equal(context.replayCount(), 5);
+  assert.deepEqual(Array.from(context.replayStops), [0, 1, 2, 4, 5]);
+  controls.fforward.onclick();
+  controls.fslide.oninput();
+  context.replayAt = 4;
+  controls.fprev.onclick();
+  assert.deepEqual(positions, [2, 4, 2]);
+  context.showSapStandard = true;
+  context.updateReplayStops();
+  assert.equal(context.replayCount(), 7);
+  controls.fforward.onclick();
+  assert.equal(positions.at(-1), 5);
 });
 
 test("Watch Follow adds the calculation's renamed variable names, before a run as well", async () => {
@@ -821,8 +848,8 @@ test("recorded Flow renders once when MCP source is absent and another source ca
     paneOn: () => true, flowMode: "classes", flowGrouping: "classes",
     debug: async (_, {url}) => { reads.push(url); throw Error("Source unavailable"); },
     notice: text => notices.push(text), failed: error => errors.push(error),
-    loadMermaid: async () => {}, initializeFlowMermaid() {}, syncFlowSource: () => "record",
-    buildReading: () => ({}), withRecordFormula: async data => { assert.equal(data.sourcesRead, true); return data; },
+    loadFlowGraph: async () => { context.graphReady=true; }, loadMermaid: async () => {}, initializeFlowMermaid() {}, syncFlowSource: () => "record",
+    buildReading: () => {assert.equal(context.graphReady,true);return {};}, withRecordFormula: async data => { assert.equal(data.sourcesRead, true); return data; },
     window: {vertexFlow: {redraw() { draws++; }}}, openRecordFlow() {}, markNow() {}
   });
   vm.runInContext(part("var flowBusy=false", "function recordSteps(){"), context);

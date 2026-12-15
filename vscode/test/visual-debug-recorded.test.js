@@ -260,7 +260,7 @@ test("a completed value slice redraws BSE and formula after an earlier render", 
   const drawn = [], element = () => ({ classList: { toggle() {} }, hidden: false });
   const context = { flow: { timeline: [{ at: { url: "report.abap" } }] }, staticFlow: null,
     texts: { "report.abap": ["REPORT zreport."] }, norm: value => value, paneOn: () => true,
-    $: element, flowGrouping: "classes", flowMode: "logic", loadMermaid: () => Promise.resolve(),
+    $: element, flowGrouping: "classes", flowMode: "logic", loadMermaid: () => Promise.resolve(), loadFlowGraph: async () => {},
     initializeFlowMermaid() {}, syncFlowSource: () => "recorded", buildReading: () => ({ version, bseFlow: {}, maxStack: 1 }),
     withRecordFormula: data => { active++; maxActive = Math.max(maxActive, active);
       return (data.version === 1 ? new Promise(resolve => { releaseFirst = resolve; }) : Promise.resolve(data))
@@ -293,7 +293,7 @@ test("Follow opens the completed BSE only after its flow has rendered", async ()
     object: { name: "ZVERTEX_DEBUG_LAB", type: "PROG" }, notice() {},
     askOrigin: () => Promise.resolve({ points: [{ name: "ZVERTEX_DEBUG_LAB", line: 15 }] }),
     flow: { timeline: [{}] }, sliceStops: () => ({ 0: true }),
-    drawChosen() {}, publishDebugContext() {}, paneOn: () => true, staticFlow: null,
+    drawChosen() {}, publishDebugContext() {}, paneOn: id => id === "flowpane", staticFlow: null,
     showFlow: () => new Promise(resolve => { finishRender = () => { rendered = true; resolve(); }; }),
     document: { querySelector: () => bse } };
   vm.runInNewContext(html.slice(start, end), context);

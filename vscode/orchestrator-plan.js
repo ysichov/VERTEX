@@ -14,7 +14,7 @@ const SAP_GUI_DEBUG_GUIDANCE = [
   "For an Enter-triggered report, submit that input once with sap_press and key 0. When the program stops in the debugger, that call reports after 30 seconds that it did not finish: this is expected, do not send Enter again. Then use smd_discover and attach with smd_start.",
   "Set requested source breakpoints with smd_step and SET_BREAKPOINT after attaching, using verified program, include and executable line. RUN_TO resumes execution.",
   SAP_GUI_RECORDING_GUIDANCE,
-  "A flow block returns after 10,000 scanned steps, a breakpoint, or program end. Follow the requested stopping condition. For a single-block request, verify the saved replay and finish without another movement."
+  "Pass flow_args from smd_start to the first flow call and flow_args from the preceding flow summary to each continuation. A flow block returns after 10,000 scanned steps, a breakpoint, or program end. Follow the requested stopping condition. For a single-block request, verify the saved replay and finish without another movement."
 ].join(" ");
 // The working package, always offered when the candidates hold it, so no selection leaves the executor unable
 // to read, find or change: VERTEX's own SAP tools and the orchestrator MCP server's reading and writing pair.

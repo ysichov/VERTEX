@@ -397,12 +397,14 @@ async function fetch(context, requestPath, body, progress, cancelled) {
 // The shared controls stylesheet is an asset like the diagram library: a page
 // given to a webview as a string has no address to load one from, so it asks
 // for what it needs by name. Both files live beside the pages.
-const ASSETS = { mermaid: "mermaid.min.js", three: "three.min.js", controls: "vertex-controls.css", flow: "vertex-flow.js", lens: "vertex-lens.js", flowGraph: "vertex-flow-graph.js", abapControl: "vertex-abap-control.js" };
+const ASSETS = { mermaid: "mermaid.min.js", three: "three.min.js", controls: "vertex-controls.css", flow: "vertex-flow.js", lens: "vertex-lens.js", flowGraph: "vertex-flow-graph.js", impulse: "vertex-impulse.js", abapControl: "vertex-abap-control.js" };
 function asset(name) {
   if (!ASSETS[name]) {
     return "ERROR:This host ships no asset called " + name + ".";
   }
-  const file = name === "abapControl" ? require("./abap-control").file : path.join(PAGES, ASSETS[name]);
+  const file = name === "impulse" && !fs.existsSync(path.join(PAGES, ASSETS[name]))
+    ? path.join(__dirname, "..", "org.vertex.abap.ui", "resources", ASSETS[name])
+    : name === "abapControl" ? require("./abap-control").file : path.join(PAGES, ASSETS[name]);
   try {
     const text = fs.readFileSync(file, "utf8");
     return name === "controls" ? require("./vertex-logo").fill(text) : text;
@@ -1332,6 +1334,10 @@ function activate(context) {
             return;
           }
           if(message.call==="inlineLogic"){if(logicReceive)await logicReceive(message.payload);return;}
+          if (message.call === "folderClasses") {
+            await replyTo(JSON.stringify(await require("./tools-window").folderClasses(vscode,message.args?.[0])));
+            return;
+          }
           if (message.call === "source") {
             const args = message.args || [];
             const type = String(args[1] || "").toUpperCase();
@@ -1934,6 +1940,23 @@ function activate(context) {
                 return;
               }
               const reply = (type, payload) => panel.webview.postMessage({type, payload});
+              if (message.call === "folderClasses") {
+                const names = (message.args?.[0] || []).filter(name => activeReplay.classes.has(name));
+                const found = await require("./tools-window").folderClasses(vscode,names).catch(()=>({}));
+                if (message.generation === generation && activeReplay) await reply("result", JSON.stringify(found));
+                return;
+              }
+              if (message.call === "source") {
+                const [name, kind] = message.args || [];
+                let payload;
+                try {
+                  if (kind !== "CLAS" || !activeReplay.classes.has(name)) throw new Error("Class is outside this recording.");
+                  const data = await sapCode.execute("read_sap_object", {object_name:name, object_type:"CLAS"});
+                  payload = JSON.stringify({source:data.source || ""});
+                } catch (error) { payload = "ERROR:" + error.message; }
+                if (message.generation === generation && activeReplay) await reply("result", payload);
+                return;
+              }
               if (message.call === "asset") {
                 let payload;
                 try { payload = asset(message.args?.[0]); }
@@ -1987,7 +2010,7 @@ function activate(context) {
                 Object.assign(initial, {name:record.meta.name, type:record.meta.type, savedRecord:record});
               }
               const replayHtml = require("./tools-window").debugHtml(initial, ++generation);
-              activeReplay = {files};
+              activeReplay = {files, classes:require("./tools-window").recordedClasses(initial.savedRecord)};
               panel.webview.html = replayHtml;
             } else if (message.action === "rename") {
               const item = recordings().find(run => run.key === message.key && run.kind === "sap");
