@@ -9,7 +9,7 @@ table{width:100%;border-collapse:collapse}th{text-align:left;color:var(--vscode-
 .toolbar{width:auto;padding:3px 8px;border-color:var(--vscode-panel-border);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}button:disabled{opacity:.5;cursor:default}input[type=checkbox]{accent-color:var(--vscode-focusBorder)}
 #empty{padding:24px;color:var(--vscode-descriptionForeground)}.count{color:var(--vscode-descriptionForeground);white-space:nowrap}
 </style></head><body>
-<header><h1>SAP &amp; Transpiler Logs</h1><span id="count" class="count"></span><input id="filter" type="search" placeholder="Filter by program, type or date" aria-label="Filter execution recordings"><button id="refresh" class="toolbar">Refresh</button><button id="delete-selected" class="toolbar" disabled>Delete selected recordings</button></header>
+<header><h1>SAP &amp; Transpiler Logs</h1><span id="count" class="count"></span><input id="filter" type="search" placeholder="Filter by program, type or date" aria-label="Filter execution recordings"><button id="refresh" class="toolbar">Refresh</button><button id="import-file" class="toolbar" title="Import a JSON file saved by Smart Debugger in SAP GUI">Import file</button><button id="paste-json" class="toolbar" title="Import what Copy JSON of Smart Debugger in SAP GUI put on the clipboard">Paste JSON</button><button id="delete-selected" class="toolbar" disabled>Delete selected recordings</button></header>
 <table><thead><tr><th></th><th>Date &amp; time</th><th>Type</th><th>Program</th><th>Steps</th><th></th></tr></thead><tbody id="rows"></tbody></table>
 <div id="empty" hidden>No matching execution recordings. SAP debug recordings and available transpiler runs appear here.</div>
 <script>
@@ -32,6 +32,8 @@ function draw(){const wanted=document.getElementById("filter").value.trim().toLo
     row.append(choose,cell(date(run.created)),cell(run.kind==="sap"?"SAP debug":"Transpiler"+(run.saved?"":" (this session)")),cell(run.name),cell(String(run.steps)),actions);rows.append(row);});}
 document.getElementById("filter").addEventListener("input",draw);
 document.getElementById("refresh").onclick=()=>vscode.postMessage({action:"refresh"});
+document.getElementById("import-file").onclick=()=>vscode.postMessage({action:"importFile"});
+document.getElementById("paste-json").onclick=()=>vscode.postMessage({action:"importClipboard"});
 document.getElementById("delete-selected").onclick=()=>vscode.postMessage({action:"deleteSelected",keys:Array.from(selected)});
 let refreshTimer=null;
 window.addEventListener("message",event=>{if(event.data.type==="recordingsChanged"){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>vscode.postMessage({action:"refresh"}),500);}if(event.data.type==="runs"){runs=event.data.runs||[];selected=new Set([...selected].filter(key=>runs.some(run=>run.key===key)));selectionChanged();draw();

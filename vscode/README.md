@@ -2,7 +2,7 @@
 
 AI coding agent, ABAP development tools and SAP MCP integration.
 
-**Version: 0.9.146**
+**Version: 0.9.147**
 
 
 [**VERTEX DevTools**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -1106,6 +1106,6 @@ Open **Flame** beside **Calls** to see the entire recording grouped by stack pat
 
 Use **Source** beside the debugger tabs to hide the code pane and give the active view the full width. Click **Source** again to restore the code.
 
-Use **SAP standard** beside **Source** to include standard SAP code throughout the debugger. It starts off. In **SAP & Transpiler Logs**, open a recording to replay it in the same tab. Use **←** to return to the list.
+Use **SAP standard** beside **Source** to include standard SAP code throughout the debugger. It starts off. In **SAP & Transpiler Logs**, open a recording to replay it in the same tab. Use **←** to return to the list. To replay a run recorded by Smart Debugger in SAP GUI, choose **Import file** for a file made with **Save ACE JSON**, or press **Copy JSON** in SAP GUI and then **Paste JSON** here. The run joins the list; open it to use the player and **Watch**. Source code is read from the SAP system named in the JSON. Where the code cannot be read or has changed since the run, only the executed lines are shown. During replay, **SY-SUBRC**, **SY-TABIX** and **SY-INDEX** are shown above the tabs when recorded: a SUBRC of 0 is green, any other red. **Show → SYST** lists all recorded system fields. **Coverage** beside **Source** colours every statement the whole recording stopped at.
 
 For a call graph from SAP GUI, use the Smart Debugger MCP tool `flow`. It saves stack changes in blocks of up to 10,000 executed steps. Open the saved recording and select **Calls** beside **Flow**. The Mermaid diagram grows as replay reaches each call and highlights the current stack. Use **Next recorded step** to advance by one position, or click a routine to jump to its next recorded entry. Choose **Top-down** or **Left-right** to orient the graph. Use the magnifier, zoom slider or **Fit** to inspect it. **Depth: calls** hides calls deeper than the selected recorded level.

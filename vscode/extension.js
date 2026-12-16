@@ -2012,6 +2012,32 @@ function activate(context) {
               const replayHtml = require("./tools-window").debugHtml(initial, ++generation);
               activeReplay = {files, classes:require("./tools-window").recordedClasses(initial.savedRecord)};
               panel.webview.html = replayHtml;
+            } else if (message.action === "importFile" || message.action === "importClipboard") {
+              let text;
+              if (message.action === "importFile") {
+                const picked = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: "Import", title: "Import Smart Debugger JSON",
+                  filters: { "Smart Debugger JSON": ["json"], "All files": ["*"] } });
+                if (!picked?.length) return;
+                text = await fs.promises.readFile(picked[0].fsPath, "utf8");
+              } else text = await vscode.env.clipboard.readText();
+              const importer = require("./smart-debugger-json"), session = importer.parse(text);
+              const known = systems().map(system => system.name);
+              let system = known.find(name => name.toUpperCase() === String(session.SYSTEM || "").toUpperCase());
+              if (!system && known.length) {
+                const without = "Without SAP: only the executed lines";
+                const choice = await vscode.window.showQuickPick([without, ...known], { title: "Read the source code of " + session.SYSTEM + "/" + session.CLIENT + " from" });
+                if (!choice) return;
+                if (choice !== without) system = choice;
+              }
+              const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "VERTEX: importing the recording" },
+                () => importer.importSession(folder, session, system ? url => pinTo(system, () => sapCode.sourceAt(url), session.CLIENT) : null));
+              if (!activeReplay) await panel.webview.postMessage({ type: "runs", runs: recordings() });
+              const said = "VERTEX: imported " + result.name + ", " + result.steps + " steps.";
+              const partial = result.changed.concat(result.unread.map(item => item.split(": ")[0]));
+              if (partial.length) vscode.window.showWarningMessage(said + " Only the executed lines are shown for " + partial.slice(0, 5).join(", ")
+                + (partial.length > 5 ? " and " + (partial.length - 5) + " more" : "") + (result.changed.length ? "; code changed since the run: " + result.changed.slice(0, 5).join(", ") : "")
+                + (system && result.unread.length ? "; not read: " + result.unread[0] : "") + ".");
+              else vscode.window.showInformationMessage(said);
             } else if (message.action === "rename") {
               const item = recordings().find(run => run.key === message.key && run.kind === "sap");
               if (!item) throw new Error("The selected SAP debug recording is no longer available.");

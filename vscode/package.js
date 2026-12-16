@@ -71,6 +71,7 @@ const required = [
     "extension/resources/three-LICENSE.txt",
     "extension/pages/sap-debug-runs.html",
     "extension/sap-debug-history.js",
+    "extension/smart-debugger-json.js",
     "extension/assistant-debug-recording.js",
     "extension/resources/log-report.html",
     "extension/resources/metrics.html",

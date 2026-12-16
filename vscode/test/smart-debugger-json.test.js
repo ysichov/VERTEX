@@ -1,0 +1,187 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const vm = require("node:vm");
+const history = require("../sap-debug-history");
+const importer = require("../smart-debugger-json");
+
+const pool = "ZCL_PRICE".padEnd(30, "=");
+const source = ["CLASS zcl_price IMPLEMENTATION.", "  METHOD calc.", "    lt = read( ).", "    SELECT SINGLE a FROM t INTO ls-amount.", "    IF sy-subrc = 0.",
+  "    gv = ls-amount.", "  ENDMETHOD.", "  METHOD read.", "    rt = VALUE #( ( id = 1 ) ).", "  ENDMETHOD.", "ENDCLASS."].join("\n");
+const stop = (STEP, ACTIVATION, STACKLEVEL, LINE, CODE) => ({ STEP, ACTIVATION, STACKLEVEL, LINE, CODE, EVENTTYPE: "METHOD",
+  EVENTNAME: ACTIVATION === 1 ? "CALC" : "READ", PROGRAM: pool + "CP", INCLUDE: pool + (ACTIVATION === 1 ? "CM001" : "CM002") });
+const change = (STEP, NAME, SCOPE, VALUE, REMOVED = "") => ({ STEP, NAME, SCOPE, INSTANCE: "", VALUE: JSON.stringify(VALUE), REMOVED });
+const run = () => ({ SESSION: { FORMAT: "ace-session/1", SYSTEM: "A4H", CLIENT: "001",
+  STEPS: [stop(1, 1, 10, 2, "    lt = read( )."), stop(2, 2, 11, 2, "    rt = VALUE #( ( id = 1 ) )."), stop(3, 2, 11, 3, "  ENDMETHOD."),
+    stop(4, 1, 10, 3, "    SELECT SINGLE a FROM t INTO ls-amount."), stop(5, 1, 10, 4, "    IF sy-subrc = 0."), stop(6, 1, 10, 5, "    gv = ls-amount."), stop(7, 1, 10, 6, "  ENDMETHOD.")],
+  CHANGES: [change(1, "IV_DATE", "IMP", "2026-10-01"), change(1, "LS", "LOCAL", { AMOUNT: "", UNIT: "" }), change(1, "LS-AMOUNT", "LOCAL", ""), change(1, "LS-UNIT", "LOCAL", ""),
+    change(1, "LT", "LOCAL", []), change(1, "GV", "GLOBAL", "5"), change(1, "SYST-SUBRC", "SYST", 4), change(2, "RT", "EXP", []), change(2, "SYST-SUBRC", "SYST", 4),
+    change(3, "RT", "EXP", [{ ID: 1 }]), change(4, "LT", "LOCAL", [{ ID: 1 }]), change(5, "LS-AMOUNT", "LOCAL", "1100"), change(5, "SYST-SUBRC", "SYST", 0),
+    change(7, "GV", "GLOBAL", "1100"), change(7, "LT", "LOCAL", null, "X")] } });
+
+async function replayOf(data, readSource) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-smd-json-"));
+  try {
+    const result = await importer.importSession(folder, importer.parse(JSON.stringify(data)), readSource);
+    return { result, record: history.load(history.list(folder)[0].file), again: await importer.importSession(folder, importer.parse(JSON.stringify(data)), readSource), count: history.list(folder).length };
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+}
+
+function page(record) {
+  const html = fs.readFileSync(path.join(__dirname, "../pages/visual-debug.html"), "utf8");
+  const cut = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+  const context = { flow: { timeline: record.timeline }, replayAt: 0, INITIAL: {} };
+  vm.createContext(context);
+  vm.runInContext(cut("function watchText(", "/* A watched name") + cut("function watchRoutine(", "/* The first recorded stop") + cut("function watchNews(", "/* The watches of a run in SAP")
+    + cut("function recordSteps(", "function withRecordFormula("), context);
+  const plain = value => JSON.parse(JSON.stringify(value));
+  return { found: (name, when = "") => plain(context.watchNews([{ name, when }])).map(index => index + 1), steps: plain(context.recordSteps()) };
+}
+
+test("Watch finds the changes of an imported Smart Debugger run, by field, table, global and SY", async () => {
+  const { record } = await replayOf(run(), async () => source);
+  const { found, steps } = page(record);
+  assert.deepEqual(found("LS-AMOUNT"), [1, 5]);
+  assert.deepEqual(found("LS-AMOUNT", "= 1100"), [5]);
+  assert.deepEqual(found("LT"), [1, 4]);
+  assert.deepEqual(found("GV"), [1, 7], "a global seen again in the called method is no change");
+  assert.deepEqual(found("SY-SUBRC"), [1, 5]);
+  assert.deepEqual(found("RT", ""), [2, 3]);
+  assert.equal(steps[2].values.GV, "5", "a called method sees the globals");
+  assert.equal(steps[2].values.LS, undefined, "and not the caller's locals");
+  assert.deepEqual(steps[3].values.LS, { AMOUNT: "", UNIT: "" }, "the caller has its own again");
+  assert.equal(steps[5].values.SY.SUBRC, "0");
+  assert.equal("LT" in steps[6].values, false, "a removed variable is gone");
+  assert.equal(record.timeline[3].subrc, "0");
+});
+
+test("an imported run has its stack and the SAP source at the recorded lines, and is not doubled", async () => {
+  const asked = [];
+  const { record, result, again, count } = await replayOf(run(), async url => { asked.push(url); return source; });
+  assert.deepEqual(asked.slice(0, 1), ["/sap/bc/adt/oo/classes/zcl_price/source/main"]);
+  assert.deepEqual([result.name, result.steps, result.unread, result.changed], ["ZCL_PRICE", 7, [], []]);
+  assert.equal(again.session_id, result.session_id); assert.equal(count, 1);
+  assert.deepEqual(record.timeline[1].stack.map(frame => frame.unit), ["READ", "CALC"]);
+  for (const [index, step] of run().SESSION.STEPS.entries()) {
+    const at = record.timeline[index].at;
+    assert.equal(record.sources[at.url].split("\n")[at.line - 1], step.CODE);
+  }
+});
+
+test("comment lines above METHOD shift the source; changed or unreadable code leaves the executed lines", async () => {
+  const shifted = run(); shifted.SESSION.STEPS.forEach(step => { step.LINE += 2; });
+  const moved = await replayOf(shifted, async () => source);
+  assert.deepEqual(moved.result.changed, []);
+  assert.equal(moved.record.sources[moved.record.timeline[0].at.url].split("\n")[3], "    lt = read( ).");
+  const other = await replayOf(run(), async () => source.replace("gv = ls-amount", "gv = 1"));
+  assert.deepEqual(other.result.changed, [pool + "CM001"]);
+  assert.equal(other.record.sources[other.record.timeline[5].at.url].split("\n")[4], "    gv = ls-amount.");
+  const offline = await replayOf(run(), null);
+  assert.equal(offline.result.unread.length, 2);
+  assert.equal(offline.record.sources[offline.record.timeline[0].at.url].split("\n")[1], "    lt = read( ).");
+});
+
+test("a value assigned before ENDIF is there at ENDIF, though the export reads it a stop later", async () => {
+  const data = run();
+  data.SESSION.STEPS = [stop(1, 1, 10, 2, "    lv = 1."), stop(2, 1, 10, 3, "    ENDIF."), stop(3, 1, 10, 4, "  ELSE."), stop(4, 1, 10, 5, "    x( )."), stop(5, 1, 10, 6, "  ENDMETHOD.")];
+  data.SESSION.CHANGES = [change(1, "LV", "LOCAL", ""), change(3, "LV", "LOCAL", "1100"), change(5, "LV", "LOCAL", "2")];
+  const { found, steps } = page((await replayOf(data, null)).record);
+  assert.deepEqual(found("LV"), [1, 2, 5]);
+  assert.deepEqual(steps.map(step => step.values.LV), ["", "1100", "1100", "1100", "2"]);
+});
+
+test("SYST can be shown for a recording that kept SY, and only for one", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "../pages/visual-debug.html"), "utf8");
+  const from = html.indexOf("function recordedSy("), code = html.slice(from, html.indexOf("/* What the assistant is given", from));
+  const shown = timeline => {
+    const controls = { syst: { style: {} }, initials: { style: {} } };
+    vm.runInNewContext(code + ";syncVarSwitches();", { $: id => controls[id], picture: {}, INITIAL: { savedRecord: {} }, flow: { timeline }, replayAt: 0, stops: () => 1 });
+    return controls.syst.style.display;
+  };
+  assert.equal(shown((await replayOf(run(), null)).record.timeline), "");
+  assert.equal(shown([{ vars: [{ name: "Locals", children: [] }] }]), "none");
+});
+
+test("SY-SUBRC and SY-TABIX stand at the top with the stop's values, a failed one red", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../pages/visual-debug.html"), "utf8");
+  const code = html.slice(html.indexOf("function drawSy(){"), html.indexOf("function drawPos(){"));
+  const element = () => ({ childNodes: [], className: "", appendChild(child) { this.childNodes.push(child); }, set textContent(text) { this.childNodes = text ? [{ text }] : []; } });
+  const box = element(), text = node => node.text ?? node.childNodes.map(text).join("");
+  const sy = value => ({ vars: [{ name: "SY", children: [{ name: "SY", value }] }] });
+  const context = vm.createContext({ $: () => box, document: { createElement: element, createTextNode: value => ({ text: value }) }, replayAt: 1,
+    flow: { timeline: [sy({ SUBRC: "0", TABIX: "2" }), { vars: [] }, sy({ SUBRC: "4", TABIX: "2", INDEX: "3" })] } });
+  vm.runInContext(code, context);
+  const at = stop => { context.replayAt = stop; vm.runInContext("drawSy()", context); return box.childNodes.map(chip => [text(chip), chip.className.trim()]); };
+  assert.deepEqual(at(1), [["SY-SUBRC 0", "ok"], ["SY-TABIX 2", ""]]);
+  assert.deepEqual(at(2), [["SY-SUBRC 4", "bad new"], ["SY-TABIX 2", ""], ["SY-INDEX 3", ""]]);
+  at(null); assert.equal(box.hidden, true);
+});
+
+test("SY is listed field by field, the changed component is marked and an empty SAP date is initial", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "../pages/visual-debug.html"), "utf8");
+  const cut = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+  const rows = [], box = { textContent: "", appendChild() {} }, data = run();
+  data.SESSION.CHANGES.push(change(1, "LV_DATE", "LOCAL", "0000-00-00"));
+  const context = vm.createContext({ document: { createElement: () => ({ appendChild() {} }) }, INITIAL: {}, groupOn: () => true, flow: { timeline: (await replayOf(data, null)).record.timeline },
+    $: id => id === "vars" ? box : { value: "", classList: { contains: () => id === "syst" } },
+    drawRecordedTree: (table, name, value, depth, key, changed, before) => rows.push({ name, value, changed, before }) });
+  vm.runInContext(cut("function initial(v){", "/* Which switch a group") + cut("/* Whether a recorded value is initial", "/* One stop into the record, once") + "drawRecordedVars(4)", context);
+  const row = name => rows.find(item => item.name === name);
+  assert.deepEqual([row("SY-SUBRC").value, row("SY-SUBRC").changed], ["0", true]);
+  assert.equal(row("SY"), undefined); assert.equal(row("LV_DATE"), undefined);
+  assert.deepEqual([row("LS").before.AMOUNT, row("LS").value.AMOUNT, row("LS").changed], ["", "1100", true]);
+});
+
+test("Coverage colours whole executed statements and leaves the branch that did not run", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../pages/visual-debug.html"), "utf8");
+  const context = vm.createContext({ norm: url => url, flow: { timeline: [1, 2, 10].map(line => ({ at: { url: "a", line } })).concat({ at: { url: "b", line: 8 } }) } });
+  vm.runInContext(html.slice(html.indexOf("function statementRanges("), html.indexOf("function drawCoverage(")), context);
+  const lines = ["IF a = 'x.''y'.", "  b = COND #(", "* a comment. here", "    WHEN c = |1.{ d }.|", "", "    THEN `.` \" end.", "    ELSE 2 ).", "ELSE. b = 1.", "  c = 2.", "ENDIF."];
+  assert.deepEqual(Object.keys(context.coveredLines("a", lines)).map(Number), [1, 2, 4, 6, 7, 10]);
+});
+
+test("Copy JSON is read with its clipboard line breaks and in parts; other text is refused", () => {
+  const text = JSON.stringify(run());
+  assert.equal(importer.parse("﻿" + text.replace('"STEPS":', '"STEPS":\r\n')).STEPS.length, 7);
+  assert.equal(importer.parse(JSON.stringify({ join: "x", parts: text.match(/[\s\S]{1,1200}/g) })).STEPS.length, 7);
+  assert.throws(() => importer.parse("ACE A4H/001 - values"), /not a complete Smart Debugger JSON/);
+  assert.throws(() => importer.parse('{"SESSION":{"FORMAT":"other"}}'), /not a Smart Debugger JSON/);
+});
+
+test("a long packed number keeps all its digits", async () => {
+  const data = run();
+  data.SESSION.CHANGES.push({ STEP: 7, NAME: "LV_BIG", SCOPE: "LOCAL", VALUE: "12345678901234567890.12", REMOVED: "" });
+  assert.equal(page((await replayOf(data, null)).record).steps[6].values.LV_BIG, "12345678901234567890.12");
+});
+
+test("the recordings list imports from the clipboard and from a file", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-smd-list-"));
+  try {
+    const file = path.join(root, "run.json"); fs.writeFileSync(file, JSON.stringify(run()));
+    const commands = new Map(), posted = [], errors = [], said = []; let receive, clipboard = JSON.stringify(run());
+    const panel = { webview: { postMessage: message => posted.push(message), onDidReceiveMessage: fn => { receive = fn; }, html: "" }, onDidDispose() {}, reveal() {} };
+    const vscode = { ViewColumn: { Beside: 2 }, ProgressLocation: { Notification: 15 }, env: { clipboard: { readText: async () => clipboard } },
+      workspace: { getConfiguration: () => ({ get: () => path.join(root, "runs") }) }, commands: { registerCommand: (name, fn) => commands.set(name, fn) },
+      window: { createWebviewPanel: () => panel, withProgress: (_, work) => work(), showOpenDialog: async () => [{ fsPath: file }],
+        showInformationMessage: text => said.push(text), showWarningMessage: text => said.push(text), showErrorMessage: text => errors.push(text) } };
+    const code = fs.readFileSync(path.join(__dirname, "../extension.js"), "utf8");
+    const start = code.indexOf('vscode.commands.registerCommand("vertex.openSapDebugRuns"'), pinned = [];
+    vm.runInNewContext(code.slice(start, code.indexOf('vscode.commands.registerCommand("vertex.knownEvidenceSessions"', start)).trim().replace(/,$/, ""),
+      { vscode, context: { globalStorageUri: { fsPath: root } }, fs, path, __dirname: path.join(__dirname, ".."), sapDebugRunsPanel: null, transpilerHistory: { list: () => [] },
+        require: name => name.startsWith("./") ? require(path.join(__dirname, "..", name)) : require(name),
+        systems: () => [{ name: "a4h" }], pinTo: (name, work, client) => { pinned.push(name + "/" + client); return work(); }, sapCode: { sourceAt: async () => source } });
+    await commands.get("vertex.openSapDebugRuns")();
+    await receive({ action: "importClipboard" }); await receive({ action: "importFile" });
+    assert.deepEqual(errors, []); assert.deepEqual(said, Array(2).fill("VERTEX: imported ZCL_PRICE, 7 steps.")); assert.equal(pinned[0], "a4h/001");
+    assert.equal(posted.at(-1).runs.length, 1);
+    await receive({ action: "open", key: posted.at(-1).runs[0].key });
+    assert.match(panel.webview.html, /"savedRecord":/);
+    await receive({ call: "backToRecordings", generation: 1 });
+    clipboard = "nothing"; await receive({ action: "importClipboard" });
+    assert.match(errors[0], /not a complete Smart Debugger JSON/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

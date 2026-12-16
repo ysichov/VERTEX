@@ -319,4 +319,4 @@ async function hydrateMcpSources(folder, file, block, readSource) {
   }
 }
 
-module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun, hydrateMcpSources };
+module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun, hydrateMcpSources, replayFrame, readAdtSource };

@@ -1,3 +1,13 @@
+## Import a Smart Debugger recording
+
+`smart-debugger-json.js` converts `ace-session/1` into the format 1 replay. Values are kept per activation, per program for globals and once for SY; entering or returning to a call writes a full set with unchanged values marked `same`, other stops are deltas. Fields exported as `LS-FIELD` are folded into `LS`, where Watch and the recorded formula look for them, and `SYST` becomes `SY`. Values first read after an added ELSE, ENDIF or ENDCASE line move to that line, as these change nothing. Such a replay opens with SYST shown. `drawSy` reads the header fields back from the record; `drawRecordedTree` gets the value before the stop to mark components; `nameColumns` sets the widths, which the spanning heading row had made equal. Coverage takes the recorded lines of the shown source and extends each to its statement with a small scanner (`statementRanges`); it covers stops only, so code run without stepping is not coloured. Numbers stay text. The session ID is a hash of the content.
+
+Sources are read through the existing ADT path and compared with the line text in the export. Comment lines above METHOD are compensated; on any other mismatch the executed lines are shown instead. Covered by `test/smart-debugger-json.test.js` with invented data. A real export was replayed in VS Code; the two later corrections (SYST, ENDIF) were not. The export has no date, so the list shows the import time, and SAP dates arrive as `YYYY-MM-DD`. Eclipse has no import.
+
+## Prepare VSIX 0.9.147
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## VSIX build: reason for a skipped sap-rfc-lite
 
 npm drops an optional package whose install failed and exits with 0, so `package.js` could only report it missing. The first `npm ci` now writes its log to a temporary folder and runs install scripts in the foreground. On failure the build prints the relevant log lines and keeps the log. There is no automatic retry.
