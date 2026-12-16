@@ -2,7 +2,7 @@
 
 AI coding agent, ABAP development tools and SAP MCP integration.
 
-**Version: 0.9.147**
+**Version: 0.9.148**
 
 
 [**VERTEX DevTools**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.

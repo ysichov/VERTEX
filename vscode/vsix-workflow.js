@@ -56,8 +56,8 @@ function prepare(root, request, jevChoice) {
     if (updated !== guide) edits.push({ file: "vscode/README.md", content: updated });
   }
   for (const [file, title, sentence] of [
-    ["history.md", `VSIX ${version}`, `The VS Code extension version is ${version}. The VSIX is built after the version changes are approved.`],
-    ["dev_history.md", `Prepare VSIX ${version}`, `The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.`]
+    ["history.md", `VSIX ${version}`, `The VS Code extension version is ${version}. The VSIX is built on a separate request.`],
+    ["dev_history.md", `Prepare VSIX ${version}`, `The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.`]
   ]) {
     const target = path.join(root, file);
     if (!fs.existsSync(target)) continue;

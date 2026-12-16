@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const zlib = require("node:zlib");
+const { createHash } = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const targets = ["universal", "win32-x64", "darwin-arm64"];
 const required = [
@@ -230,6 +231,28 @@ function skippedPackageReport(logsDir) {
     return "npm log lines about sap-rfc-lite, warnings and errors:\n" + (lines.join("\n") || "(none)") + "\nFull npm log: " + (logs.join(", ") || "not written");
 }
 
+// Two builds of one folder replace the same node_modules and break each other: the later one waits for the first.
+// The lock names the process that holds it; one left by a build that was killed is taken over.
+function lockBuild(folder, { waitMs = 15 * 60 * 1000, pollMs = 1000 } = {}) {
+    const lock = path.join(os.tmpdir(), "vertex-package-" + createHash("sha256").update(fs.realpathSync(folder)).digest("hex").slice(0, 16) + ".lock");
+    const deadline = Date.now() + waitMs;
+    for (let said = false; ; ) {
+        try {
+            fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
+            return () => fs.rmSync(lock, { force: true });
+        } catch (error) { if (error.code !== "EEXIST") throw error; }
+        let owner = 0, age = 0;
+        try { owner = Number(fs.readFileSync(lock, "utf8")); age = Date.now() - fs.statSync(lock).mtimeMs; }
+        catch (error) { if (error.code === "ENOENT") continue; throw error; }
+        let alive = !owner && age < 5000;
+        if (owner) try { process.kill(owner, 0); alive = true; } catch (error) { alive = error.code === "EPERM"; }
+        if (!alive) { fs.rmSync(lock, { force: true }); continue; }
+        if (Date.now() >= deadline) throw new Error("Another VSIX build of this folder is still running (process " + owner + ").");
+        if (!said) { console.log("Another VSIX build of this folder is running (process " + owner + "); waiting for it to end."); said = true; }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pollMs);
+    }
+}
+
 function main(args) {
     let target = "universal", keepNodeModules = false;
     for (let i = 0; i < args.length; i++) {
@@ -302,8 +325,10 @@ function main(args) {
         }
     }
 }
-module.exports = { checkArchivePolicy, readZip, crc32, skippedPackageReport };
+module.exports = { checkArchivePolicy, readZip, crc32, skippedPackageReport, lockBuild };
 if (require.main === module) {
-    try { main(process.argv.slice(2)); }
+    let unlock = () => {};
+    try { unlock = lockBuild(__dirname); main(process.argv.slice(2)); }
     catch (error) { console.error(error.message); process.exitCode = 1; }
+    finally { unlock(); }
 }

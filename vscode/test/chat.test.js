@@ -494,7 +494,7 @@ test("matched VSIX build uses Jev decision and local Bash without the selected L
   finally { await ask.dispose(); }
 });
 
-test("matched VSIX version stages review and builds only after every file is applied", async t => {
+test("matched VSIX version stages review and never builds, not even after every file is applied", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-skill-version-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const vscode = fakeVscode({ provider: "codex-subscription", model: "test-model" });
@@ -512,18 +512,18 @@ test("matched VSIX version stages review and builds only after every file is app
   t.mock.method(require("../agent-worktree"), "open", async () => copy);
   t.mock.method(require("../vsix-workflow"), "stage", () => { staged = true; });
   t.mock.method(require("../worktree-review"), "open", (_v, _copy, _changes, callback) => { onDone = callback; return { dispose() {} }; });
-  t.mock.method(require("../build-runner"), "remembered", () => "");
+  t.mock.method(require("../build-runner"), "remembered", () => "node vscode/package.js");
   t.mock.method(require("../build-runner"), "run", async () => { built++; return { code: 1, stderr: "build failed" }; });
   t.mock.method(assistant, "ask", async () => assert.fail("The selected LLM must not run"));
   const ask = chat.create(vscode, { schemas: [], editorContext: () => null }, {}, { get: async () => null });
   try {
-    assert.match((await ask("VSIX +1", { contextMode: "folder" })).answer, /Review the diff/);
+    assert.match((await ask("VSIX +1", { contextMode: "folder" })).answer, /Nothing is built/);
     assert.equal(built, 0); assert.equal(typeof onDone, "function");
     onDone({ applied: [], failed: [], reworked: [], dropped: [changes[0].file] });
     assert.equal(built, 0);
     onDone({ applied: [changes[0].file], failed: [], reworked: [], dropped: [] });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(built, 1);
+    assert.equal(built, 0, "a version request only changes the version, even with a remembered build command");
   } finally { await ask.dispose(); }
 });
 

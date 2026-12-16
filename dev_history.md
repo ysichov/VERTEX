@@ -1,3 +1,13 @@
+## VSIX build: one at a time
+
+The automatic build after Apply and a build started from the chat ran together and replaced the same `node_modules`: npm failed with ENOTEMPTY in one and dropped `sap-rfc-lite` in the other. `package.js` now takes a per-folder lock. A failed `package.js` build after Apply is reported in VERTEX Build like the older wrappers, instead of being sent to the chat as a code error.
+
+`VSIX +1` and an explicit version now only prepare the version change. Apply no longer starts a build, including one from a remembered build command.
+
+## Prepare VSIX 0.9.148
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Import a Smart Debugger recording
 
 `smart-debugger-json.js` converts `ace-session/1` into the format 1 replay. Values are kept per activation, per program for globals and once for SY; entering or returning to a call writes a full set with unchanged values marked `same`, other stops are deltas. Fields exported as `LS-FIELD` are folded into `LS`, where Watch and the recorded formula look for them, and `SYST` becomes `SY`. Values first read after an added ELSE, ENDIF or ENDCASE line move to that line, as these change nothing. Such a replay opens with SYST shown. `drawSy` reads the header fields back from the record; `drawRecordedTree` gets the value before the stop to mark components; `nameColumns` sets the widths, which the spanning heading row had made equal. Coverage takes the recorded lines of the shown source and extends each to its statement with a small scanner (`statementRanges`); it covers stops only, so code run without stepping is not coloured. Numbers stay text. The session ID is a hash of the content.

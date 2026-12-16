@@ -69,7 +69,7 @@ function versionDecision(question, skill) {
     },
     questions: { vsix_version: { type: "choice",
       instructions: "Should the explicitly requested VSIX build increment the current patch version? Choose increment only when the request calls for a new release/version, +1, or raising the version. An explicit version number is parsed by code separately. For a bare 'vsix', a plain build/rebuild, or a repeat with no explicit version change in currentRequest, choose current.",
-      criteria: { current: "Build the current version", increment: "Increment the patch version then build" } } }
+      criteria: { current: "Build the current version", increment: "Increment the patch version only, without building" } } }
   };
 }
 

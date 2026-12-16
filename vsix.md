@@ -2,7 +2,7 @@
 
 How to build and verify `vscode/vertex-abap-<version>.vsix`. Read this before any "rebuild the VSIX" task. Background and publishing: `BUILD.md`.
 
-For a VERTEX chat request, Jev chooses either a build at the current version or a version change followed by a build. VERTEX executes that workflow locally, without a second LLM call. For the latter, follow [`vsix-version.md`](vsix-version.md) first.
+For a VERTEX chat request, Jev chooses either a build at the current version or a version change without a build ([`vsix-version.md`](vsix-version.md)). VERTEX executes that workflow locally, without a second LLM call.
 
 ## Command
 
@@ -17,6 +17,8 @@ Optional arguments: `--target universal|win32-x64|darwin-arm64` (default `univer
 Never call `vsce` directly and never pass `--no-dependencies`: the extension installs but cannot load `abap-adt-api`. Do not upload a hand-built `.vsix`.
 
 ## What the wrapper does
+
+Only one build of a folder runs at a time. A second one waits up to 15 minutes for the first to finish; a lock left by a killed build is taken over.
 
 1. `npm ci` from the lockfile. If npm skipped `sap-rfc-lite`, the build stops and prints the related npm log lines and the path of the full log.
 2. Checks the `sap-rfc-lite` prebuilt bindings (`win32-x64`, `darwin-arm64` for universal) and removes the other platforms.

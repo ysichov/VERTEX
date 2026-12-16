@@ -330,7 +330,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
      Claude as the next message to fix in its copy. */
   async function runBuild(folder, command) {
     const result = await buildRunner.run(vscode, folder, command);
-    const vsixBuild = /(?:^|[\\/])package\.(?:ps1|sh)(?:\s|$)/i.test(command);
+    const vsixBuild = /(?:^|[\\/])package\.(?:js|ps1|sh)(?:\s|$)/i.test(command);
     const verified = vsixBuild ? folderTools.compactVerifiedVsix({ ...result, purpose: "build" }, folder).verified_vsix : null;
     if (vsixBuild && !verified) result.code = result.code === 0 ? -1 : result.code;
     const config = vscode.workspace.getConfiguration("vertex.ai");
@@ -347,11 +347,12 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
     return result;
   }
   // TURNID: the chat turn that produced these changes; an AI Review opened from them is logged as its step.
-  function showReview(changes, proposed, turnId = null, buildAfterApply = false, task = "") {
+  // VERSIONONLY: the changes of a VSIX version request. Its Apply never builds, not even with a remembered command.
+  function showReview(changes, proposed, turnId = null, versionOnly = false, task = "") {
     dropReview();
     const entry = { silent: false }, reviewed = copy;
     const folder = reviewed.folder;
-    const selectedBuild = buildRunner.select(buildRunner.remembered(vscode, folder), proposed);
+    const selectedBuild = versionOnly ? { automatic: false, command: "" } : buildRunner.select(buildRunner.remembered(vscode, folder), proposed);
     entry.panel = worktreeReview.open(vscode, copy, changes, outcome => {
       if (entry.silent) return;
       if (openReview === entry) openReview = null;
@@ -359,11 +360,11 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       const log = sessionLog.current(config.get("logPath", ""), reviewProvider, sessionLog.fromConfig(config));
       if (log && log.review) log.review({ ...outcome, folder: reviewed.top });
       reviewNote = worktreeReview.report(outcome);
-      if (outcome.applied.length === changes.length && !outcome.failed.length && (buildAfterApply || selectedBuild.automatic))
-        void runBuild(folder, buildAfterApply ? proposed : selectedBuild.command);
+      if (outcome.applied.length === changes.length && !outcome.failed.length && selectedBuild.automatic)
+        void runBuild(folder, selectedBuild.command);
     }, {
       // A different command for this task overrides the saved command and waits for Run after Apply.
-      build: { command: buildAfterApply || selectedBuild.automatic ? "" : selectedBuild.command }, turnId, task,
+      build: { command: selectedBuild.automatic ? "" : selectedBuild.command }, turnId, task,
       onBuild: async (command, remember) => {
         if (remember) await buildRunner.remember(vscode, folder, command);
         return runBuild(folder, command);
@@ -1181,9 +1182,9 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
           if (!changes.length) throw new Error("The VSIX version update produced no review changes.");
           for (const change of changes) log?.step?.({ kind: "result", name: "VSIX version", content: change.file + ": " + plan.current + " → " + plan.version });
           reviewProvider = id;
-          showReview(changes, plan.command, turnId, true);
+          showReview(changes, "", turnId, true);
           answer = "Prepared VSIX version " + plan.version + " (from " + plan.current
-            + "). Review the diff and Apply all version files; VERTEX will then build the VSIX in the project folder.";
+            + "). Review the diff and Apply all version files. Nothing is built: ask for `vsix` when you want the build.";
         }
         conversation.push({ role: "user", content: prompt.trim(), ...(skillReport?.topic ? { topic: skillReport.topic } : {}) },
           { role: "assistant", content: answer, ...(skillReport?.topic ? { topic: skillReport.topic } : {}) });

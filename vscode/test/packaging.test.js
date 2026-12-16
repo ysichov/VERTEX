@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { checkArchivePolicy, readZip, crc32, skippedPackageReport } = require("../package.js");
+const { checkArchivePolicy, readZip, crc32, skippedPackageReport, lockBuild } = require("../package.js");
 const notice = "extension/THIRD-PARTY-NOTICES.md";
 const binding = target => `extension/node_modules/@mcp-abap-adt/sap-rfc-lite/prebuilds/${target}/node.napi+sap-rfc-lite.node`;
 
@@ -152,4 +152,27 @@ test("A skipped sap-rfc-lite is reported with its npm log lines", () => {
         assert.doesNotMatch(report, /silly|other@/);
         assert.ok(report.endsWith(file));
     } finally { fs.rmSync(logs, { recursive: true, force: true }); }
+});
+
+test("A second build of the same folder waits for the first, and a killed build leaves no lasting lock", () => {
+    const { spawn, spawnSync } = require("node:child_process");
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-lock-test-")), other = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-lock-test-"));
+    const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    const quick = { waitMs: 60, pollMs: 10 }, log = console.log;
+    console.log = () => {};
+    try {
+        const unlock = lockBuild(folder, quick);
+        assert.throws(() => lockBuild(folder, quick), /still running/);
+        lockBuild(other, quick)();
+        unlock();
+        const lock = path.join(os.tmpdir(), "vertex-package-" + require("node:crypto").createHash("sha256").update(fs.realpathSync(folder)).digest("hex").slice(0, 16) + ".lock");
+        fs.writeFileSync(lock, String(holder.pid));
+        assert.throws(() => lockBuild(folder, quick), new RegExp("process " + holder.pid));
+        fs.writeFileSync(lock, String(spawnSync(process.execPath, ["-e", ""]).pid));
+        lockBuild(folder, quick)();
+        assert.equal(fs.existsSync(lock), false);
+    } finally {
+        console.log = log; holder.kill();
+        fs.rmSync(folder, { recursive: true, force: true }); fs.rmSync(other, { recursive: true, force: true });
+    }
 });

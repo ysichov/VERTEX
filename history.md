@@ -1,3 +1,7 @@
+## VSIX 0.9.148
+
+The VS Code extension version is 0.9.148. The VSIX is built after the version changes are approved.
+
 ## Import a Smart Debugger recording
 
 **SAP & Transpiler Logs** in VS Code imports runs recorded by Smart Debugger in SAP GUI: **Import file** reads a saved JSON file, **Paste JSON** reads the clipboard after **Copy JSON**. The imported run replays like any other recording, with its stack, values and SAP source, and **Watch** finds where a variable or a structure field changed. Importing the same run again refreshes it.
