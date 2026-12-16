@@ -18,7 +18,7 @@ Never call `vsce` directly and never pass `--no-dependencies`: the extension ins
 
 ## What the wrapper does
 
-1. `npm ci` from the lockfile.
+1. `npm ci` from the lockfile. If npm skipped `sap-rfc-lite`, the build stops and prints the related npm log lines and the path of the full log.
 2. Checks the `sap-rfc-lite` prebuilt bindings (`win32-x64`, `darwin-arm64` for universal) and removes the other platforms.
 3. `vsce package` into `vertex-abap-<version>.candidate.vsix` (`vscode:prepublish` runs `copy-pages.js`, which copies the shared pages from `org.vertex.abap.ui/resources/` into `vscode/resources/`).
 4. Verifies the candidate ZIP: structure and CRC of every entry, no SAP SDK libraries or RFC logs, the required files and dependency licences (including `sap-debug-history.js`, the skill matcher, the VSIX workflow executor, the change-checking module, ESLint and globals), the packaged `metrics.html` against `test/scheme-navigation.test.js`, and that `extension/package.json` has the version of `vscode/package.json`.

@@ -220,6 +220,15 @@ function run(command, args, options = {}) {
     if (result.status !== 0) throw new Error(command + " failed (exit " + result.status + ")");
 }
 
+// npm removes an optional package whose install failed and still exits with 0.
+// Only its log names the failed step.
+function skippedPackageReport(logsDir) {
+    const logs = fs.existsSync(logsDir) ? fs.readdirSync(logsDir).filter(name => name.endsWith(".log")).map(name => path.join(logsDir, name)) : [];
+    const lines = logs.flatMap(file => fs.readFileSync(file, "utf8").split(/\r?\n/))
+        .filter(line => /^\d+ (warn|error) /.test(line) || line.includes("sap-rfc-lite") && /^\d+ (info|verbose) /.test(line));
+    return "npm log lines about sap-rfc-lite, warnings and errors:\n" + (lines.join("\n") || "(none)") + "\nFull npm log: " + (logs.join(", ") || "not written");
+}
+
 function main(args) {
     let target = "universal", keepNodeModules = false;
     for (let i = 0; i < args.length; i++) {
@@ -234,9 +243,12 @@ function main(args) {
     const rfcRoots = ["node_modules/@mcp-abap-adt/sap-rfc-lite", "node_modules/@mcp-abap-adt/connection/node_modules/@mcp-abap-adt/sap-rfc-lite"];
     fs.rmSync(candidate, { force: true });
     try {
-        run("npm", ["ci"]);
+        // A log folder of its own: npm keeps only the last 10 logs in the shared one.
+        const npmLogs = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-npm-logs-"));
+        run("npm", ["ci", "--foreground-scripts"], { env: { ...process.env, npm_config_logs_dir: npmLogs } });
         const installed = rfcRoots.filter(relative => fs.existsSync(path.join(__dirname, relative)));
-        if (!installed.length) throw new Error("Missing optional sap-rfc-lite package.");
+        if (!installed.length) throw new Error("Missing optional sap-rfc-lite package.\n" + skippedPackageReport(npmLogs));
+        fs.rmSync(npmLogs, { recursive: true, force: true });
         for (const relative of installed) {
             const rfc = path.resolve(__dirname, relative);
             const prebuilds = path.join(rfc, "prebuilds");
@@ -289,7 +301,7 @@ function main(args) {
         }
     }
 }
-module.exports = { checkArchivePolicy, readZip, crc32 };
+module.exports = { checkArchivePolicy, readZip, crc32, skippedPackageReport };
 if (require.main === module) {
     try { main(process.argv.slice(2)); }
     catch (error) { console.error(error.message); process.exitCode = 1; }

@@ -1,3 +1,7 @@
+## VSIX 0.9.146
+
+The VS Code extension version is 0.9.146. The VSIX is built after the version changes are approved.
+
 ## VERTEX DevTools
 
 The VS Code extension, Eclipse ADT plugin and tools windows now share the name **VERTEX DevTools**. SAP MCP appears in the descriptions.

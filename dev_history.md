@@ -1,3 +1,11 @@
+## VSIX build: reason for a skipped sap-rfc-lite
+
+npm drops an optional package whose install failed and exits with 0, so `package.js` could only report it missing. The first `npm ci` now writes its log to a temporary folder and runs install scripts in the foreground. On failure the build prints the relevant log lines and keeps the log. There is no automatic retry.
+
+## Prepare VSIX 0.9.146
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
 ## Smart Debugger Impulse
 
 Spheres thinned busy routes on every frame by progress slot, where a newer pulse replaced an older one and its head jumped back by up to 0.12 of the route. `launchPulse` now decides once per pulse at launch. Board drew every pulse, so spacing close to the frame interval could look like reverse motion; it now uses the same thinning. The recording itself never produced return events. The target ring was drawn from launch and read as a pulse starting there; it now expands during the 220 ms after arrival, while the paused preview keeps it as a target mark. Both layouts take the recursion colour from `recursionColor`.

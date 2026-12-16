@@ -1,7 +1,10 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { checkArchivePolicy, readZip, crc32 } = require("../package.js");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { checkArchivePolicy, readZip, crc32, skippedPackageReport } = require("../package.js");
 const notice = "extension/THIRD-PARTY-NOTICES.md";
 const binding = target => `extension/node_modules/@mcp-abap-adt/sap-rfc-lite/prebuilds/${target}/node.napi+sap-rfc-lite.node`;
 
@@ -128,4 +131,25 @@ test('ZIP reader rejects trailing junk inside the declared DEFLATE size', () => 
         const { zip } = fixture(8, descriptor, true);
         assert.throws(() => readZip(zip).get('extension/example.txt')(), /Invalid or unsupported VSIX ZIP/);
     }
+});
+
+test("A skipped sap-rfc-lite is reported with its npm log lines", () => {
+    const logs = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-npm-logs-test-"));
+    try {
+        assert.match(skippedPackageReport(logs), /\(none\)\nFull npm log: not written$/);
+        const file = path.join(logs, "run-debug-0.log");
+        fs.writeFileSync(file, [
+            "16 silly audit   '@mcp-abap-adt/sap-rfc-lite': [ '0.2.4' ],",
+            "17 info run other@1.0.0 install { code: 0, signal: null }",
+            "18 info run @mcp-abap-adt/sap-rfc-lite@0.2.4 install { code: 3, signal: null }",
+            "19 verbose reify failed optional dependency C:\\x\\sap-rfc-lite",
+            "20 warn cleanup EPERM"
+        ].join("\r\n"));
+        const report = skippedPackageReport(logs);
+        assert.match(report, /code: 3/);
+        assert.match(report, /failed optional dependency/);
+        assert.match(report, /EPERM/);
+        assert.doesNotMatch(report, /silly|other@/);
+        assert.ok(report.endsWith(file));
+    } finally { fs.rmSync(logs, { recursive: true, force: true }); }
 });
