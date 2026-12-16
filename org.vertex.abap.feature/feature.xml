@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <feature
       id="org.vertex.abap.feature"
-      label="ABAP VERTEX Tools"
+      label="VERTEX DevTools"
       version="0.9.145.qualifier"
       provider-name="Yurii Sychov">
 
    <description url="https://github.com/ysichov/VERTEX">
       ABAP Version, Code and Data Explorer: one front end over three SAP GUI
-      tools, inside ABAP Development Tools.
+      tools, inside ABAP Development Tools. Includes SAP MCP integration.
 
       SelecTor shows a table with its selection panel, the join builder and the
       pivot cross. Metrics shows the code metrics of a class, program or

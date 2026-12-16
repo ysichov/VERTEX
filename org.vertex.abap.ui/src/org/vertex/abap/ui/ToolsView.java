@@ -36,7 +36,7 @@ public class ToolsView extends ChatView {
         AdtEditor editor = activeObject();
         return editor != null && editor.project != null ? editor.project.getName() : null;
     }
-    @Override protected String title(String object) { return "VERTEX Tools"; }
+    @Override protected String title(String object) { return "VERTEX DevTools"; }
     private AdtEditor activeObject() {
         return AdtEditor.of(getSite().getPage().getActiveEditor());
     }

@@ -1,6 +1,6 @@
 # Installing and recovering
 
-How to put VERTEX into Eclipse, and how to get out again when a p2 install goes wrong. Written after
+How to install VERTEX DevTools in Eclipse, and how to get out again when a p2 install goes wrong. Written after
 it went wrong here, on 11 September 2026, and cost an evening.
 
 The VS Code half needs none of this: it installs from the

@@ -1,5 +1,7 @@
 ## Smart Debugger Impulse
 
+Spheres thinned busy routes on every frame by progress slot, where a newer pulse replaced an older one and its head jumped back by up to 0.12 of the route. `launchPulse` now decides once per pulse at launch. Board drew every pulse, so spacing close to the frame interval could look like reverse motion; it now uses the same thinning. The recording itself never produced return events. The target ring was drawn from launch and read as a pulse starting there; it now expands during the 220 ms after arrival, while the paused preview keeps it as a target mark. Both layouts take the recursion colour from `recursionColor`.
+
 Impulse labels the original call step separately from the filtered replay slider position; calls absent from the slider are identified explicitly. Both debugger hosts use the same replay mapping.
 
 

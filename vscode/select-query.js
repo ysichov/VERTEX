@@ -421,7 +421,7 @@ function toSelector(lint, select, condition, recorded) {
 }
 
 /* Run Select for a host: the SELECT at OFFSET in TEXT, decided as both editors decide it. What SelecTor can say opens in
-   SelecTor - answered as { open: what VERTEX Tools opens on }, its conditions as selection lines; SelecTor reads tables,
+   SelecTor - answered as { open: what VERTEX DevTools opens on }, its conditions as selection lines; SelecTor reads tables,
    not views, and a grouped SELECT opens in its pivot. Anything else runs through ADT's data preview and is answered as
    { line, html }, the page of its rows. API is the host's ADT reader (query). */
 async function run(api, text, offset, values) {

@@ -22,7 +22,7 @@ public class EditorTester extends PropertyTester {
 			return false;
 		}
 		switch (property) {
-		// Any ADT object - VERTEX Tools and Activate.
+		// Any ADT object - VERTEX DevTools and Activate.
 		case "adtObject": return true;
 		case "valueOriginSource": {
 			boolean offered = ValueOriginHandler.originType(object.kind()) != null;

@@ -3,9 +3,9 @@
    <feature id="org.vertex.abap.feature">
       <category name="org.vertex.abap"/>
    </feature>
-   <category-def name="org.vertex.abap" label="ABAP VERTEX Tools">
+   <category-def name="org.vertex.abap" label="VERTEX DevTools">
       <description>
-         ABAP Version, Code and Data Explorer, inside ABAP Development Tools.
+         Explore ABAP code, versions and data in Eclipse ADT. Connect AI assistants through SAP MCP.
       </description>
    </category-def>
 </site>

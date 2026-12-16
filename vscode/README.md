@@ -1,9 +1,11 @@
-# VERTEX AI Agent + SAP MCP/TOOLS
+# VERTEX DevTools
+
+AI coding agent, ABAP development tools and SAP MCP integration.
 
 **Version: 0.9.145**
 
 
-[**VERTEX**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
+[**VERTEX DevTools**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
 
 **Standalone AI Code Agent for local Git projects — any programming language (VS Code).**
 
@@ -326,9 +328,9 @@ Expand an OData V2 data source to inspect local Gateway registration, its regist
 
 Expand **UI5 references (static scan)** under a service to find literal entity-set names in the application's JS, TS, XML and JSON. Each result opens its file at the matching line; a CDS is shown when the entity-set name matches a SADL structure. Results are static text matches, not proof of a runtime request or of which model a file uses. The scan is limited to 200 files and 500 hits and reports skipped files or truncation; dynamic paths and generated preload files are not analysed.
 
-Every command and window: [Commands and the VERTEX Tools window](https://github.com/ysichov/VERTEX/blob/main/vscode/docs/commands.md).
+Every command and window: [Commands and the VERTEX DevTools window](https://github.com/ysichov/VERTEX/blob/main/vscode/docs/commands.md).
 
-In **VERTEX Tools**, choose **Search ABAP Source** in the object-type dropdown. Enter a package or package mask and the text to find. Select a hit to open its source line or view the physical include in Tools. This mode requires the VERTEX source search resource on the SAP system.
+In **VERTEX DevTools**, choose **Search ABAP Source** in the object-type dropdown. Enter a package or package mask and the text to find. Select a hit to open its source line or view the physical include in Tools. This mode requires the VERTEX source search resource on the SAP system.
 
 ## Clickable ABAP source
 
@@ -463,7 +465,7 @@ setting. The top line holds the **SAP system** list. The question
 box, the provider and model lists and **New conversation** stay at the bottom of the panel; the
 answers scroll above them, questions and answers in different colours. Each question shows its local
 time; questions from earlier dates also show the date. Asking for a VERTEX
-function — *open table SFLIGHT*, *show the diff of ZCL_FOO* — opens a **VERTEX Tools** window on
+function — *open table SFLIGHT*, *show the diff of ZCL_FOO* — opens a **VERTEX DevTools** window on
 it. To begin with a package or program, name it in the first request, for example *open package
 Z_BILLING* or *open program Z_INVOICE*. A single match opens in Object Navigator; if a plain
 name has no exact match, VERTEX tries a prefix and then a contained-name search. An explicit
@@ -472,7 +474,7 @@ wildcard is used as written.
 With an ABAP source active - a local `.abap` file, or a source another extension opened (SAP's ADT
 extension, ABAP remote filesystem) - the chat receives its current editor text, including unsaved
 edits (up to 24,000 characters). It can explain that source without a configured SAP system;
-with no SAP system in VERTEX, UML, Metrics, Logic and Calls in the editor's **VERTEX Tools** menu analyse
+with no SAP system in VERTEX, UML, Metrics, Logic and Calls in the editor's **VERTEX DevTools** menu analyse
 another extension's source from its text, as they do a local file;
 SAP search, changes, tests and debugger actions require a system.
 Set `vertex.ai.logPath` to keep a JSONL log of each conversation; `vertex.ai.log.questions`, `.answers`, `.tools` and `.request` choose what is kept. Historical tool transcripts in logged follow-up requests can include SAP and local source; other logged source remains subject to the usual source sanitization. **Session Logs** (the scroll icon in the panel's title) shows sessions, prompts, steps and token usage by day, with filters. Each conversation is logged with the place it was held in — the local folder, or the SAP system and client. Session Logs shows every conversation and offers those places above the table, each with its number of conversations: pick one to read a single project or system, or **All folders and systems** to return to the full list. Each conversation also shows its place under its question, so a mixed list stays readable. The choice appears only when the log folder holds more than one place; conversations recorded before VERTEX kept this are listed under **Without context** and show no place. A request that failed is shown in the error colour, so a failed step is visible without opening the conversation. **Context ≈tok** shows the prepared request size before sending, estimated as characters / 4; hover for the exact character count. It includes instructions, history, prompt, tools and answer schema, but excludes provider-added wrappers, binary image data and later tool steps. Older logs without this measurement show a dash. **New in** and **Cache read** are cumulative token usage across model calls, not context sizes. **Duration** shows the time from each question to its last recorded assistant response in minutes and seconds, excluding pauses before later questions. **Continue** reopens a conversation in the chat, and selected conversations can be deleted. **Continue** also restores unanswered questions and saved screenshots after a failed or quota-limited request; missing screenshot files are reported. The chat shows the current topic by default. In **Show conversation**, choose a topic to use that topic’s history for the next requests and the context estimate. Choose **All topics** to use the full history. The Flow view of the same conversation follows the selected topic and shows the context recorded for its requests. SAP object names in answers are clickable: known destinations open directly, while other identifiers are resolved by exact SAP search; multiple object types offer a choice. Bare object-name navigation uses no LLM and retains the current topic. The left chat panel also has **Conversations · Continue a chat** below the project selector: expand it, choose a day, week, month, year, custom range or all dates with the same period selector and arrows as Session Logs, search saved conversations, and select one to restore it. The list opens on today by default. It offers only the conversations held where the chat is working now — the selected folder, or the active SAP system — so continuing a chat never reaches into another project or system; Session Logs is where every conversation is listed. Conversations recorded before VERTEX kept the place are not offered here; continuing one from Session Logs gives the whole conversation the place it is continued in. **Refresh** reloads the list from the configured log folder. Conversation details are rendered when expanded; closed entries keep the report compact. The Conversation column prioritizes prompt text; Model is compact, with the full provider and model available on hover. Drag a column’s right header edge: a guide follows the pointer and the width is applied on release; neighbouring columns retain their widths. Click a conversation row to read it across the full Logs & Cost window; **Logs | Flow** switches between request details and the conversation graph; **Back** returns to the filtered list at the same scroll position. **Refresh** reloads that conversation while keeping its Logs or Flow view. **Continue** and **Tag topics (Jev)** remain available beside Back. Long conversations show 30 questions per page; **Previous / Next** changes the page, and sorting applies to the whole conversation. Scroll horizontally to see columns outside a narrow panel. Expand a question to see its section names. Its full record is fetched only when you open an inner section such as **Model answer**, **Steps** or **Request and context**; closed steps are not rendered. In SAP mode, entering an object name alone searches SAP and opens a unique match without a model request; screenshots from earlier messages do not change this. A screenshot attached to the current message keeps it as a question for the model. In VS Code, SAP debug steps recorded by VERTEX Smart Debugger are saved automatically as they arrive, with recorded values and source snapshots. They appear in **SAP & Transpiler Logs** without requiring **Save session**; closing the debugger does not discard saved steps.
@@ -492,7 +494,7 @@ A Git review sent from the Git changes view to the main chat starts its own **Gi
 **ASK AI** in Assistant changes opens AI Review in the main chat with the selected block, file or all changes. An **AI Review** box above the chat input shows the reviewed object and its files and blocks. The selected review prompt appears in the input. Edit or replace it, then press Send; nothing is sent before that. Each question and answer appears in the chat as a step marked **[AI Review · …]**. Follow-up questions in the input stay in the same review. **Review settings** in the box has the same review types as Git review (choosing one loads its prompt), **Requirements for this review** (non-empty requirements are included automatically), **Copy prompt** and **Prompts…** for the prompt files. The settings collapse when a request starts. Expand them to make changes; entered settings are preserved. The review has its own conversation and log identity: it excludes the main chat history and has no tools, so it does not apply or edit files. **Check again** refreshes the snapshot and starts a new review. **×** closes the review, the next question goes to the chat again, and your earlier chat draft is restored. **Discuss in chat** under a review answer closes the review and attaches that result and its reviewed snapshot to the next chat question. Expand **Attached review result** to inspect it, or remove it with the attachment’s × button. The file tree of Assistant changes starts at the selected project root; ASK Jev results appear above the diff. In a Jev result, **Test in Jev chat** beside **Rerun** opens its request in the Jev panel for editing. If the result contains several requests, select the prompt first.
 
 Local ABAP programs and classes also have VERTEX navigation in the editor: Outline,
-Go to Definition for local method and class calls, and Back. The **VERTEX Tools** context
+Go to Definition for local method and class calls, and Back. The **VERTEX DevTools** context
 menu opens UML for classes, metrics, Logic and Calls diagrams from local source using the
 bundled ABAP parser. **Forward Usage Analysis** and **Backward Usage Analysis** run on local
 workspace files and include unsaved editor text. Backward usage locates callers by textual
@@ -504,14 +506,14 @@ require a configured SAP system.
 
 ABAP blocks fold in the editor by their structure, not by indentation, so unformatted code folds as well as formatted: IF, CASE, LOOP, DO, WHILE, SELECT loops, TRY, METHOD, FORM, FUNCTION, MODULE, CLASS and INTERFACE from the opening statement to the line before the closing one, and each ELSEIF, ELSE, WHEN, CATCH and CLEANUP up to the next branch. A condition written over several lines stays visible when its block is folded.
 
-For a folder of local ABAP files, choose **VERTEX Tools: Analyze Local ABAP Package**
+For a folder of local ABAP files, choose **VERTEX DevTools: Analyze Local ABAP Package**
 from its Explorer context menu. UML includes its classes and interfaces; Metrics summarizes
 all recognized `.abap` objects in that folder and subfolders. Source links open files from
 the selected tree. If the same object name appears in more than one subfolder, select the
 specific package folder. For navigation from a single file, its own folder is searched first.
-If the folder is shown in a custom Explorer view, run **VERTEX Tools: Analyze Local ABAP Package**
+If the folder is shown in a custom Explorer view, run **VERTEX DevTools: Analyze Local ABAP Package**
 from the Command Palette and select the folder in the dialog.
-In the main **VERTEX Tools** window, choose **Local Folder** from the object type list
+In the main **VERTEX DevTools** window, choose **Local Folder** from the object type list
 to pick a folder directly. The selected folder stays visible beside a **Browse...** button;
 switch between UML diagram and Metrics in the function list.
 Both views show analysis progress, the object count and elapsed time. Switching views reuses parsed local source until a file changes.
@@ -645,7 +647,7 @@ target system's tab, unsaved, and nothing is written until you save it there. A 
 no tab yet: it opens as a draft in the **Code Change** reviewer, with the target system in its
 title.
 
-A **VERTEX Tools** window keeps the system that was active when it opened, and its tab is named
+A **VERTEX DevTools** window keeps the system that was active when it opened, and its tab is named
 after it — *VERTEX E19*. Everything started from the window works against that system; choosing
 another system in the panel affects only windows opened later. The window has no chat of its own:
 the chat is the one in the VERTEX panel. **ASK AI** inside a review — on a block, an object or a
@@ -667,7 +669,7 @@ them: save or undo yours first.
 
 ## Code reviewer
 
-For a transport review, open **VERTEX Tools → Transport Request → Review**, then an object, class or **Expand all**. **Standard diff / VERTEX diff** switches line alignment without rebuilding the review or changing decisions. VERTEX diff is selected initially and keeps repeated statements in order when displaying a commented ABAP block, highlighting the added `*` markers. The same switch is available in developer and reviewer views. It uses the saved diff; source lines omitted by its original comparison cannot be recovered by this view.
+For a transport review, open **VERTEX DevTools → Transport Request → Review**, then an object, class or **Expand all**. **Standard diff / VERTEX diff** switches line alignment without rebuilding the review or changing decisions. VERTEX diff is selected initially and keeps repeated statements in order when displaying a commented ABAP block, highlighting the added `*` markers. The same switch is available in developer and reviewer views. It uses the saved diff; source lines omitted by its original comparison cannot be recovered by this view.
 
 **ASK Jev** beside ASK AI (when the selected decision model is set up) sends the linked request in `<requirements>` and the changed code in `<code>`, marking removed lines with `-` and added lines with `+`. It asks two yes/no questions: whether the code implements a requirement and whether the code has syntax errors. A whole review keeps assessing changed files separately, with those same two questions for each file. Markdown (`.md`) files are excluded from ASK Jev and Jev block sorting; they remain available in the review and to ASK AI. Jev reports its assessment; it never approves, declines or applies anything.
 
@@ -919,7 +921,7 @@ Settings:
 
 ### Run one MCP tool yourself
 
-A tool does not have to go through the chat. In the VERTEX Tools window pick
+A tool does not have to go through the chat. In the VERTEX DevTools window pick
 **MCP** as the object type: the name field lists the servers of
 `vertex.chat.mcpServers`, and the function picker lists the chosen server's
 tools, grouped by the toolsets it belongs to. The page that opens builds a form

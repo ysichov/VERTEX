@@ -6,7 +6,7 @@ const { hunks, reviewedSource, askContext } = require("./code-review");
 // in one and prepare a change for another. review_sap_changes works on the
 // open editor tab, which already knows its system.
 const SYSTEM = { type: "string", description: "SAP system name from vertex.systems. Omit for the active system. "
-  + "Use it when the user names a system, or to reach the system an open editor or VERTEX Tools window belongs to." };
+  + "Use it when the user names a system, or to reach the system an open editor or VERTEX DevTools window belongs to." };
 const withSystem = tool => tool.name === "review_sap_changes" ? tool : { ...tool,
   inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, system: SYSTEM } } };
 const openSchema = require("./schemas/sap-code-tools.json").find(t => t.name === "read_sap_object").inputSchema;
@@ -2956,7 +2956,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       const own = pinned ? pinned() : "";
       return require("fs").readFileSync(require("path").join(__dirname, "prompts/tools/sap-code.md"), "utf8")
         + "\n\nConfigured SAP systems: " + (names.join(", ") || "none") + ". "
-        + (own ? "This chat belongs to a VERTEX Tools window on " + own + " and works with that system only."
+        + (own ? "This chat belongs to a VERTEX DevTools window on " + own + " and works with that system only."
                : "Active system: " + (current.error ? "none" : current.system.name) + ".");
     },
     async execute(tool, args) {

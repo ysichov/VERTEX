@@ -11,7 +11,7 @@
    </extension>
    <extension point="org.eclipse.ui.views">
       <view id="org.vertex.abap.ui.view.debugMonitor" name="VERTEX Smart Debugger" category="org.vertex.abap.ui.category" class="org.vertex.abap.ui.DebugMonitorView" allowMultiple="true" restorable="false"/>
-      <view id="org.vertex.abap.ui.view.tools" name="VERTEX Tools" category="org.vertex.abap.ui.category" class="org.vertex.abap.ui.ToolsView" allowMultiple="true" restorable="false"/>
+      <view id="org.vertex.abap.ui.view.tools" name="VERTEX DevTools" category="org.vertex.abap.ui.category" class="org.vertex.abap.ui.ToolsView" allowMultiple="true" restorable="false"/>
       <category
             id="org.vertex.abap.ui.category"
             name="VERTEX"/>
@@ -71,7 +71,7 @@
 
    <extension point="org.eclipse.ui.commands">
       <command id="org.vertex.abap.ui.command.debugMonitor" name="VERTEX Smart Debugger" description="Open VERTEX Smart Debugger for the ADT debug session"/>
-      <command id="org.vertex.abap.ui.command.tools" name="VERTEX Tools"/>
+      <command id="org.vertex.abap.ui.command.tools" name="VERTEX DevTools"/>
 
 
 
@@ -143,7 +143,7 @@
       <menuContribution locationURI="popup:org.eclipse.ui.popup.any?after=additions">
          <menu id="org.vertex.abap.ui.menu" label="VERTEX">
             <visibleWhen checkEnabled="false"><or><with variable="selection"><count value="1"/><iterate><adapt type="com.sap.adt.tools.core.IAdtObjectReference"/></iterate></with><with variable="activePart"><test property="org.vertex.abap.ui.adtObject" forcePluginActivation="true"/></with></or></visibleWhen>
-            <command commandId="org.vertex.abap.ui.command.tools" label="VERTEX Tools" style="push"><visibleWhen checkEnabled="false"><or><with variable="selection"><count value="1"/><iterate><adapt type="com.sap.adt.tools.core.IAdtObjectReference"/></iterate></with><with variable="activePart"><test property="org.vertex.abap.ui.adtObject" forcePluginActivation="true"/></with></or></visibleWhen></command>
+            <command commandId="org.vertex.abap.ui.command.tools" label="VERTEX DevTools" style="push"><visibleWhen checkEnabled="false"><or><with variable="selection"><count value="1"/><iterate><adapt type="com.sap.adt.tools.core.IAdtObjectReference"/></iterate></with><with variable="activePart"><test property="org.vertex.abap.ui.adtObject" forcePluginActivation="true"/></with></or></visibleWhen></command>
             <command commandId="org.vertex.abap.ui.command.reachPath" label="Path to This Line" style="push"><visibleWhen checkEnabled="false"><with variable="activePart"><test property="org.vertex.abap.ui.adtObject" forcePluginActivation="true"/></with></visibleWhen></command>
             <command commandId="org.vertex.abap.ui.command.runSelect" label="Run Select" style="push"><visibleWhen checkEnabled="false"><with variable="activePart"><test property="org.vertex.abap.ui.adtObject" forcePluginActivation="true"/></with></visibleWhen></command>
             <command commandId="org.vertex.abap.ui.command.debugMonitor" label="VERTEX Smart Debugger" style="push"><visibleWhen checkEnabled="false"><with variable="activePart"><test property="org.vertex.abap.ui.adtObject" forcePluginActivation="true"/></with></visibleWhen></command>

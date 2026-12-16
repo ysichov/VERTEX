@@ -1,4 +1,6 @@
-# ABAP VERTEX Tools
+# VERTEX DevTools
+
+AI coding agent, ABAP development tools and SAP MCP integration.
 
 ## Install
 
@@ -80,7 +82,7 @@ In the VS Code sidebar, model-loading errors appear below the model selector.
 Start chat by naming the package or program to inspect; a single match opens in Object Navigator.
 For a plain name without an exact match, VERTEX tries prefix and contained-name searches; explicit
 wildcards are used as written.
-The VS Code chat can explain the ABAP source of the active editor using its current text, even without a SAP connection: a local `.abap` file, or a source another extension opened (SAP's ADT extension, ABAP remote filesystem). With no SAP system in VERTEX, UML, Metrics, Logic and Calls in the editor's **VERTEX Tools** menu analyse such a source from its text, as for a local file.
+The VS Code chat can explain the ABAP source of the active editor using its current text, even without a SAP connection: a local `.abap` file, or a source another extension opened (SAP's ADT extension, ABAP remote filesystem). With no SAP system in VERTEX, UML, Metrics, Logic and Calls in the editor's **VERTEX DevTools** menu analyse such a source from its text, as for a local file.
 In VS Code the chat is only in the VERTEX panel: **ASK AI** inside a review opens it with the selected blocks on a chip, and you write the question. The question box grows with pasted text; **⤢** expands it.
 Plain `.abap` reports without a custom transpiler configuration run through a temporary program-named copy; the editor file and trace locations keep their original names. Run from the local debugger opens the separate program window.
 
@@ -332,7 +334,7 @@ Map has a 2–300% scale control and a Fit button that fits the whole map into t
 UML includes methods implemented through interfaces as well as methods declared directly by a class.
 An abapGit folder tree may contain subpackages; VERTEX combines them for this view. Source lookup prefers the opened file's folder and reports duplicate names in a selected tree.
 The same command is available from the VS Code Command Palette and opens a folder picker.
-The main VERTEX Tools type list also has **Local Folder**, which opens the picker and shows UML or Metrics in the same window.
+The main VERTEX DevTools type list also has **Local Folder**, which opens the picker and shows UML or Metrics in the same window.
 UML and Metrics show the current analysis stage, object count and elapsed time. Switching between them for a local folder reuses parsed source until a file changes.
 UML and Metrics show the current analysis stage, object count and elapsed time. Switching between them for a local folder reuses parsed source until a file changes.
 Package Metrics has **Expand all / Collapse all** above Objects to open or close every object's unit table.
@@ -368,7 +370,7 @@ Large new files open in the standard VS Code editor when selected in the Git rev
 
 When the VERTEX chat resolves a single SAP object name, its answer links both the object and its package to their SAP tabs.
 
-- **VERTEX Tools** — pick an object type and a name; the functions offered depend on the type
+- **VERTEX DevTools** — pick an object type and a name; the functions offered depend on the type
   (Object Navigator, Data, UML, Metrics, the Calls diagram and the Diagram, Diff, Versions). Object Navigator is the SE80
   tree of a package, transport request, program, class or interface, each entry a link to its source; for a request, **Show removed objects** shows in red what a released task held but the request no longer carries. There is no View source: the source is the
   editor tab, and its parts are VS Code's Outline. VERTEX Smart Debugger is the panel beside the editor.
@@ -406,7 +408,7 @@ OpenCode Console takes a named OpenCode API key in LLM Providers.
 
 ### Eclipse ADT
 
-- **VERTEX Tools** — the same pages as in VS Code, opened from **Window → Show View → VERTEX** or
+- **VERTEX DevTools** — the same pages as in VS Code, opened from **Window → Show View → VERTEX** or
   the **VERTEX** submenu of an object's context menu (beside GitHub and Team), on that object's own ADT project.
   The editor's VERTEX commands, Path to This Line and Session Logs are in the same submenu.
 - **VERTEX Assistant** — the chat over the ABAP project's system, and the Assistant panels in

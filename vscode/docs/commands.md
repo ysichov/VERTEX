@@ -1,4 +1,4 @@
-# Commands and the VERTEX Tools window
+# Commands and the VERTEX DevTools window
 
 SelecTor's **Technical names / Text** toggle changes field labels in Selection and table headers. The choice is remembered; fields without a description keep their technical name.
 
@@ -15,8 +15,8 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
 - **VERTEX: Open Panel** — also available from the VERTEX icon in the Activity Bar.
 - **VERTEX: Open Jev** — opens the VERTEX Jev editor tab. The **Jev Decisions** button at the bottom of the chat opens the same tab.
   The panel holds the VERTEX chat, the active SAP-system selector, provider and
-  model controls, and the **VERTEX Tools** button.
-- **VERTEX Tools** — opens the unified tools window. Choose an object type,
+  model controls, and the **VERTEX DevTools** button.
+- **VERTEX DevTools** — opens the unified tools window. Choose an object type,
   enter its name (a name with `*` or `+`, such as `Z_VX*`, lists the objects of that type that
   match; pick one with the mouse or the arrow keys and Enter; a plain name that is not found
   lists the names starting with it), then choose the available function (for example Data,
@@ -24,7 +24,7 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
   apply to the chosen type are offered: a transport has Versions and its review, a class or a
   program metrics, diagrams and diff, a package its package-level views. **Object Navigator**, first and the default for a
   package, a transport request, a program, an include (its program's tree), a function module (its group's tree), a class or an interface, is SE80's Repository Browser tree: a package's subpackages and its objects
-  by category and type (in an ABAP editor, **VERTEX Tools → Object Navigator** in the context menu opens it for that
+  by category and type (in an ABAP editor, **VERTEX DevTools → Object Navigator** in the context menu opens it for that
   object; **Copy context** copies the currently loaded tree, with a note when branches are still folded or the list is truncated, for pasting into an external assistant on systems without AI. For a program in local files the tree - includes, events, local classes with their methods, subroutines - is
   read from the program and its include files, each entry opening in its own file), a request's objects, its tasks' included, by type (an object only a released task holds, taken out of the request, is hidden; **Show removed objects** shows it in red), a program's includes, fields, events, subroutines (opening at their FORM), screens, GUI statuses, tables and local classes (unfolding to their methods and attributes), a class's superclass (Inherited from), types, attributes, methods, events with their visibility and friends (Friends of); an interface's types, attributes, methods and events.
   A subpackage, class, interface or function group unfolds where it stands; a click on the name of an object or component opens

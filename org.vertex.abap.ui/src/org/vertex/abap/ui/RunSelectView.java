@@ -10,7 +10,7 @@ import com.sap.adt.communication.resources.IRestResource;
 
 /**
  * Run Select's window: the rows of a SELECT run through ADT's data preview. The decision and the page are VS Code's
- * (select-query.run), made in the page's analysis worker; a SELECT that SelecTor can say opens in VERTEX Tools instead,
+ * (select-query.run), made in the page's analysis worker; a SELECT that SelecTor can say opens in VERTEX DevTools instead,
  * and this window closes.
  */
 public class RunSelectView extends PageView {
@@ -87,7 +87,7 @@ public class RunSelectView extends PageView {
 	protected void addFunctions() {
 		// The data preview and the dictionary are read in the analysis worker over this project's ADT session.
 		addAnalysisFunctions();
-		// A SELECT that SelecTor can say: VERTEX Tools opens on its table with the plan, and this window goes.
+		// A SELECT that SelecTor can say: VERTEX DevTools opens on its table with the plan, and this window goes.
 		new BrowserFunction(this.browser, "sdeRunSelectTools") {
 			@Override
 			public Object function(Object[] arguments) {
@@ -104,7 +104,7 @@ public class RunSelectView extends PageView {
 						DetachedView.show(getSite().getPage(), ToolsView.ID, id);
 					} catch (Exception e) {
 						ToolsView.OPENS.remove(id);
-						org.eclipse.jface.dialogs.MessageDialog.openError(browser.getShell(), "VERTEX", "Cannot open VERTEX Tools: " + describe(e));
+						org.eclipse.jface.dialogs.MessageDialog.openError(browser.getShell(), "VERTEX", "Cannot open VERTEX DevTools: " + describe(e));
 						return;
 					}
 					getSite().getPage().hideView(RunSelectView.this);

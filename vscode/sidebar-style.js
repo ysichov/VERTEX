@@ -12,7 +12,7 @@ p { line-height: 1.5; color: var(--vscode-descriptionForeground); }
 #messages { flex: 1 1 auto; min-height: 80px; overflow-y: auto; white-space: pre-wrap; }
 /* Reuse the review view's offscreen containment: old answers need no layout on every resize. */
 #messages > .vertex, #messages > .you { content-visibility: auto; contain-intrinsic-size: auto 180px; }
-/* The question box and VERTEX Tools stay at the bottom; the answers scroll. */
+/* The question box and VERTEX DevTools stay at the bottom; the answers scroll. */
 .dock { flex: none; }
 /* The attached review context: a quiet tag above the input, its name cut with an ellipsis, × to drop it. */
 #review-chip { display: flex; align-items: center; gap: 6px; box-sizing: border-box; max-width: 100%; width: fit-content; margin-bottom: 6px;
@@ -161,7 +161,7 @@ button:hover { background: var(--vscode-button-hoverBackground); }
 .line button { margin: 4px 0; padding: 4px 10px; }
 .line select { padding: 3px 4px; }
 /* EPAM CodeMie, while it is the chosen provider: its indigo-violet-magenta on the provider list and on
-   VERTEX Tools, darkened for white text (4.7:1 at
+   VERTEX DevTools, darkened for white text (4.7:1 at
    least) in light and dark themes; a high-contrast theme keeps its own colours. The open list stays the theme's. */
 body.vscode-dark[data-provider="codemie"] #provider-select, body.vscode-light[data-provider="codemie"] #provider-select,
 body[data-provider="codemie"] #provider-select option { color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground)); background: var(--vscode-dropdown-background, var(--vscode-input-background)); }

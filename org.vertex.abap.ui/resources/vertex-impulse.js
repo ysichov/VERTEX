@@ -406,6 +406,14 @@
     return elapsed;
   }
 
+  // Thin a busy route once, at launch. Choosing among pulses on every frame
+  // swaps an older head for a newer one and makes the light jump backwards.
+  function launchPulse(pulses, pulse) {
+    const last = pulses.findLast((p) => p.e.r === pulse.e.r && !p.thinned);
+    pulse.thinned = !!last && last.age - pulse.age < pulse.dur / (pulse.farCall ? 9 : 5);
+    pulses.push(pulse);
+  }
+
   function mount(pane, model, full, replay, at, describeStep = (step) => "Step " + step) {
     const $ = (id) => pane.querySelector("#impulse" + id);
     const { events, methods, groups, routes } = model;
@@ -457,6 +465,7 @@
       time = 0;
     const cross = events.filter((e) => e.u.group.zcode !== e.v.group.zcode);
     const sprites = new Map();
+    const recursionColor = () => (dark ? "#d3a0ff" : "#7e26aa");
     function toggle(button, on) {
       button.classList.toggle("on", on);
       button.setAttribute("aria-pressed", String(on));
@@ -501,7 +510,7 @@
       const e = seq[index];
       if (!e) return;
       const dist = distance(e);
-      pulses.push({
+      launchPulse(pulses, {
         e,
         id: ++ticks,
         age,
@@ -928,16 +937,14 @@
         c.lineWidth = 1.5 / bk;
         c.strokeRect(p.x, p.y, chip, p.h);
       }
-      for (const p of playing ? pulses : [{ e: current, age: 0.72, dur: 1 }]) {
+      for (const p of playing ? pulses.filter((p) => !p.thinned) : [{ e: current, age: 0.72, dur: 1 }]) {
         const r = p.e.r,
           { x: pin, y, u, v, inner } = contacts(r),
           x = inner && r.u !== r.v ? pin - 54 : pin,
           t = Math.min(1, p.age / p.dur);
         const col =
           r.u === r.v
-            ? dark
-              ? "#d3a0ff"
-              : "#7e26aa"
+            ? recursionColor()
             : inner
               ? dark
                 ? "#56f7d6"
@@ -1144,21 +1151,23 @@
         t = staticView ? 0.68 : Math.min(1, age / dur),
         fade = staticView ? 1 : Math.min(1, Math.max(0, 1 - (age - dur) / 220)),
         col =
-          e.u.group.zcode !== e.v.group.zcode
-            ? dark
-              ? "#ff78b0"
-              : "#be1468"
-            : p.farCall
+          e.u === e.v
+            ? recursionColor()
+            : e.u.group.zcode !== e.v.group.zcode
               ? dark
-                ? "#ffd17b"
-                : "#b45600"
-              : flash
+                ? "#ff78b0"
+                : "#be1468"
+              : p.farCall
                 ? dark
-                  ? "#bcadff"
-                  : "#6b35c3"
-                : dark
-                  ? "#53efff"
-                  : "#007a9e";
+                  ? "#ffd17b"
+                  : "#b45600"
+                : flash
+                  ? dark
+                    ? "#bcadff"
+                    : "#6b35c3"
+                  : dark
+                    ? "#53efff"
+                    : "#007a9e";
       g.globalAlpha = fade;
       g.shadowColor = col;
       g.shadowBlur = 0;
@@ -1182,12 +1191,16 @@
         dot(x, y, 6, col);
         dot(x, y, 3.5, "white");
       }
-      let v = e.v;
-      g.strokeStyle = col;
-      g.lineWidth = 1.8;
-      g.beginPath();
-      g.arc(v.X, v.Y, 7 + t * 9, 0, 7);
-      g.stroke();
+      // The ring marks arrival. The paused preview keeps it to show the target.
+      if (staticView || t === 1) {
+        const v = e.v,
+          spread = staticView ? t : Math.min(1, (age - dur) / 220);
+        g.strokeStyle = col;
+        g.lineWidth = 1.8;
+        g.beginPath();
+        g.arc(v.X, v.Y, 7 + spread * 9, 0, 7);
+        g.stroke();
+      }
       g.shadowBlur = 0;
       g.globalAlpha = 1;
     }
@@ -1278,14 +1291,8 @@
       g.globalCompositeOperation = "source-over";
       if (seq.length && !playing) pulse(pulses.at(-1) || { e, age: 0, dur: 1, id: 1 }, true);
       else {
-        let lanes = new Map();
-        for (let p of pulses) {
-          let n = p.farCall ? 9 : 5,
-            slot = Math.min(n, Math.floor((p.age / p.dur) * n));
-          lanes.set(p.e.r.id * 10 + slot, p);
-        }
-        for (let p of lanes.values()) if (!p.farCall) pulse(p, false);
-        for (let p of lanes.values()) if (p.farCall) pulse(p, false);
+        for (let p of pulses) if (!p.thinned && !p.farCall) pulse(p, false);
+        for (let p of pulses) if (!p.thinned && p.farCall) pulse(p, false);
       }
       g.globalCompositeOperation = "source-over";
       for (let a of groups) {
@@ -1511,7 +1518,7 @@
       },
     };
   }
-  const api = { access, build, position, boardLayout, mount, advance, flightDuration };
+  const api = { access, build, position, boardLayout, mount, advance, flightDuration, launchPulse };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.vertexImpulse = api;
 })(typeof window === "undefined" ? globalThis : window);

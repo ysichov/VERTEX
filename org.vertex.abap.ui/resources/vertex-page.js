@@ -1,4 +1,4 @@
-/* What the VERTEX Tools pages share - Metrics, SelecTor, Versions and Chat - put in place of the marker in a page's
+/* What the VERTEX DevTools pages share - Metrics, SelecTor, Versions and Chat - put in place of the marker in a page's
    script by the host that reads the page (PageView.readResource in Eclipse; tools-window.js and extension.js in VS
    Code), so it is the page's own code: no global of its own, no load order. Each part uses what its page declares
    (have, backends, USES, BACKEND, message, say, recall, remember, TYPES) and nothing else; a page that has no use

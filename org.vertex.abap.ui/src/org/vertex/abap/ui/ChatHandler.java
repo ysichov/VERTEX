@@ -6,7 +6,7 @@ import org.eclipse.core.commands.ExecutionException;
 import org.eclipse.ui.handlers.HandlerUtil;
 
 /**
- * VERTEX Assistant: the chat in a window of its own, as VS Code has it beside Ask AI in VERTEX Tools. It talks to the
+ * VERTEX Assistant: the chat in a window of its own, as VS Code has it beside Ask AI in VERTEX DevTools. It talks to the
  * system of the object it was opened on - the active ADT editor's, or the one selected in Project Explorer; with
  * neither, the chat asks which ABAP project, as any VERTEX window opened without an object does.
  */

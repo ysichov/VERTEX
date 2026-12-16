@@ -1,5 +1,5 @@
 "use strict";
-// A VERTEX Tools page as a host hands it to the browser: the page with what the Tools pages share (vertex-page.js) put
+// A VERTEX DevTools page as a host hands it to the browser: the page with what the Tools pages share (vertex-page.js) put
 // where it marks it - as tools-window.js, extension.js and Eclipse's PageView do. FILE, when given, is a page read from
 // elsewhere (the packaged VSIX); the shared file beside it is used when there is one.
 const fs = require("node:fs");

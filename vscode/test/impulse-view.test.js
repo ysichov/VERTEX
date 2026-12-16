@@ -10,6 +10,7 @@ const {
   boardLayout,
   advance,
   flightDuration,
+  launchPulse,
 } = require("../../org.vertex.abap.ui/resources/vertex-impulse.js");
 const frame = (program, unit) => ({ program, unit, unitType: "METHOD" });
 const customer = (name) => /^[ZY]/.test(name);
@@ -156,9 +157,39 @@ test("Playback matches pilot launch ages and carries leftover milliseconds", () 
   assert.equal(flightDuration(1.6, 80), 1204);
   assert.equal(flightDuration(0, 10), 330);
 });
+test("Pulses on a busy route only move forward and stay visible until they arrive", () => {
+  const route = {},
+    dur = 1000;
+  for (const farCall of [true, false])
+    for (const rate of [10, 30, 80]) {
+      let pulses = [],
+        elapsed = 0,
+        before = new Map();
+      for (let now = 0; now < 4000; now += 16) {
+        for (const p of pulses) p.age += 16;
+        pulses = pulses.filter((p) => p.age < dur + 220);
+        elapsed = advance(elapsed, 16, rate, (age) => launchPulse(pulses, { e: { r: route }, age, dur, farCall }));
+        const shown = new Map(pulses.filter((p) => !p.thinned).map((p) => [p, p.age]));
+        for (const [p, age] of before) {
+          if (shown.has(p)) assert.ok(shown.get(p) > age);
+          else assert.ok(age + 16 >= dur + 220);
+        }
+        assert.ok(shown.size <= (farCall ? 9 : 5) * 1.22 + 1);
+        before = shown;
+      }
+      assert.ok(before.size > 1);
+    }
+  const pulses = [];
+  launchPulse(pulses, { e: { r: {} }, age: 0, dur, farCall: false });
+  launchPulse(pulses, { e: { r: {} }, age: 0, dur, farCall: false });
+  assert.ok(pulses.every((p) => !p.thinned));
+});
 test("Timeline steps keep pulses moving and Board composites its chip layer", () => {
   const controls = {},
     points = [],
+    rings = [],
+    ringColors = [],
+    whiteDots = [],
     copies = [],
     noop = () => {};
   let next, base;
@@ -166,6 +197,11 @@ test("Timeline steps keep pulses moving and Board composites its chip layer", ()
     {
       arc(x, y, r) {
         if (r === 3.5) points.push([x, y]);
+        if (ctx.fillStyle === "white") whiteDots.push([x, y]);
+        if (r >= 7 && r <= 16) {
+          rings.push([x, y, r]);
+          ringColors.push(ctx.strokeStyle);
+        }
       },
       drawImage(img) {
         copies.push(img);
@@ -233,7 +269,7 @@ test("Timeline steps keep pulses moving and Board composites its chip layer", ()
   const view = env.window.vertexImpulse.mount(pane, model, false, noop, 0, (step) => `Recorded ${step} · slider 1/3`);
   assert.match(controls["#impulseStatus"].child.data, /^Recorded 2 · slider 1\/3/);
   assert.match(controls["#impulseCanvas"].style.background, /#e2eefb/);
-  points.length = 0;
+  points.length = rings.length = 0;
   for (let step = 1; step <= 3; step++) {
     view.sync(step, true);
     next(100 + step * 60);
@@ -241,13 +277,43 @@ test("Timeline steps keep pulses moving and Board composites its chip layer", ()
   assert.equal(points.length, 3);
   assert.notDeepEqual(points[0], points[1]);
   assert.notDeepEqual(points[1], points[2]);
+  const ringsAtTarget = () => {
+    const { X, Y } = model.events[0].v;
+    return rings.filter(([x, y]) => x === X && y === Y).length;
+  };
+  assert.equal(ringsAtTarget(), 0, "no ring while the pulse is in flight");
+  for (let now = 360; now < 2200 && !ringsAtTarget(); now += 60) next(now);
+  assert.ok(ringsAtTarget(), "the ring appears on arrival");
+  assert.deepEqual(points.at(-1), [model.events[0].v.X, model.events[0].v.Y]);
   copies.length = 0;
   controls["#impulseBoard"].click();
-  next(360);
+  next(2300);
   assert.ok(copies.includes(base));
   view.sync(3, false);
   assert.equal(controls["#impulsePlay"].disabled, false);
   view.dispose();
+  for (const [stops, recursive] of [
+    [[row(a), row(a, a)], true],
+    [[row(a), row(b, a)], false],
+  ]) {
+    ringColors.length = 0;
+    const preview = env.window.vertexImpulse.mount(pane, build(stops, false, null, customer), false, noop, 1);
+    preview.sync(1, false);
+    next(2400);
+    assert.ok(ringColors.length);
+    assert.equal(ringColors.includes("#7e26aa"), recursive);
+    preview.dispose();
+  }
+  const busy = build(Array.from({ length: 12 }, (_, i) => (i % 2 ? row(b, a) : row(a))), false, null, customer);
+  const boardView = env.window.vertexImpulse.mount(pane, busy, false, noop, 0);
+  controls["#impulseBoard"].click();
+  boardView.sync(1, true);
+  boardView.sync(11, true);
+  whiteDots.length = 0;
+  next(2500);
+  assert.equal(busy.events.length, 6);
+  assert.equal(whiteDots.length, 1, "Board thins simultaneous pulses on one route");
+  boardView.dispose();
 });
 
 test("Board marks only methods matching a BSE source line, even inside an existing call", () => {

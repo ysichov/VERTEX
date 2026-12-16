@@ -6,7 +6,7 @@ Hi, I'm Yurii Sychov, an ABAP developer, and my hobby is building tools for ABAP
 
 For about seven years, I've been developing open-source tools for SAP GUI: code and data explorers, Smart Debugger, and an AI assistant.
 
-Now, all these tools are brought together in one place — VERTEX Tools.
+Now, all these tools are brought together in one place — VERTEX DevTools.
 
 Let me introduce most of them in a short guided demo with video. 
 
@@ -44,7 +44,7 @@ Next, an alternative to classic debugging. We take a small test program, run its
 
 ### Introduction to the test program
 
-There are two ways to find SAP objects. The VERTEX Tools button opens an object search: choose the object type, such as a class, program or package, and enter a name or a mask. Here we look for the Z_DEBUGGER_TEST package.
+There are two ways to find SAP objects. The VERTEX DevTools button opens an object search: choose the object type, such as a class, program or package, and enter a name or a mask. Here we look for the Z_DEBUGGER_TEST package.
 
 Or type a name in the VERTEX chat. It searches inside the system, without tokens, and opens what it finds.
 
@@ -146,7 +146,7 @@ Beyond one program, VERTEX helps to assess and refactor large code. Metrics show
 
 Now a real class from Version Explorer: ZCL_AVE_POPUP. I type its name in the chat, and VERTEX opens it.
 
-From VERTEX Tools I open Metrics. In seconds: ninety-one methods, about four thousand six hundred lines, and for each method its complexity and other metrics.
+From VERTEX DevTools I open Metrics. In seconds: ninety-one methods, about four thousand six hundred lines, and for each method its complexity and other metrics.
 
 If a metric is unfamiliar, the question mark explains each one: what it counts and how to read it.
 

@@ -144,8 +144,8 @@ function open(vscode, context, deps, initial) {
   // And its client, when the system lists more than one: the tab names it, and a client picked later is for new windows.
   const client = local || opened.error || !opened.system.clients ? "" : opened.system.client;
   const pin = work => local ? work() : deps.pin ? deps.pin(system, work, client) : work();
-  const named = system ? "VERTEX " + system + (client ? " " + client : "") : "VERTEX Tools";
-  const panel = deps.panel || vscode.window.createWebviewPanel("vertex.tools", initial?.boundObject ? initial.name + " · VERTEX Tools" : named, // Run Select opens SelecTor beside the code it came from.
+  const named = system ? "VERTEX " + system + (client ? " " + client : "") : "VERTEX DevTools";
+  const panel = deps.panel || vscode.window.createWebviewPanel("vertex.tools", initial?.boundObject ? initial.name + " · VERTEX DevTools" : named, // Run Select opens SelecTor beside the code it came from.
     initial?.boundObject || initial?.selectorPlan ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active,
     { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
   let ask;
@@ -270,7 +270,7 @@ function open(vscode, context, deps, initial) {
           openLabel:'Analyze ABAP folder',defaultUri});
         if(!picked?.length){await panel.webview.postMessage({type:'localFolder',payload:null});return;}
         local=await require('./local-analysis').createPackage(vscode,picked[0]);
-        panel.title=local.object.object_name+' · VERTEX Tools';
+        panel.title=local.object.object_name+' · VERTEX DevTools';
         await panel.webview.postMessage({type:'localFolder',payload:{name:local.object.object_name,type:'DEVC',action:'uml',folder:picked[0].fsPath}});
         return;
       }
@@ -357,7 +357,7 @@ function open(vscode, context, deps, initial) {
         let state=args[0];
         if(typeof state==="string"){try{state=JSON.parse(state);}catch(e){state=null;}}
         if(!state||typeof state!=="object")state={};
-        if(initial?.boundObject&&state.workspace?.name)panel.title=state.workspace.name+" · VERTEX Tools";
+        if(initial?.boundObject&&state.workspace?.name)panel.title=state.workspace.name+" · VERTEX DevTools";
         reported=true;
         deps.setContext(panel, {system,workspace:state.workspace||initial||null,vertex_view:state.vertex_view||null,
           selected_fragment:state.selected_fragment||null,review_source:state.review_source||null});

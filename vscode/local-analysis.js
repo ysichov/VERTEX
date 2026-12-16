@@ -20,7 +20,7 @@ function isAbapDocument(document) {
     (document.languageId === "abap" || /\.abap$/i.test(uri.fsPath || uri.path || "")));
 }
 
-// Whether VERTEX Tools analyses DOCUMENT from its own text, with abaplint: a local file always; another extension's
+// Whether VERTEX DevTools analyses DOCUMENT from its own text, with abaplint: a local file always; another extension's
 // source when VERTEX has no SAP system to read it from - with one, the object is read from that system as before.
 function analyzedFromText(vscode, document) {
   if (isLocalAbap(document)) return true;

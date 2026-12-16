@@ -1,4 +1,6 @@
-# Built-in Eclipse Assistant
+# VERTEX DevTools for Eclipse ADT
+
+Built-in AI assistant and SAP MCP integration.
 
 **Version: 0.9.134**
 
@@ -10,7 +12,7 @@ SelecTor offers **Technical names / Text** for selection labels and table header
 
 The plugin depends on none of the projects VERTEX grew out of - Simple Data Explorer, ACE, AVE:
 nothing from them has to be installed, and none of their code is called. Code Explorer and Value
-Origin analyse ADT source in the plugin, and SelecTor in VERTEX Tools reads through ADT's standard
+Origin analyse ADT source in the plugin, and SelecTor in VERTEX DevTools reads through ADT's standard
 data preview once the plugin is built from the current repository. Versions and the review of a
 transport read ADT too, as in VS Code: the version history from ADT's revision feed, the review built
 from it in the window. VERTEX's own ABAP, `src/`, is needed to save a review to SAP and, where ADT keeps no versions of
@@ -35,7 +37,7 @@ Both read the active source over ADT and analyse it in the window; nothing of VE
 needed. While one runs, **Cancel** beside its status stops it.
 
 All VERTEX commands of a context menu stand in one **VERTEX** submenu, beside GitHub, Team and Run
-As: VERTEX Tools, Path to This Line, Run Select,
+As: VERTEX DevTools, Path to This Line, Run Select,
 VERTEX Smart Debugger, Review & Activate, VERTEX Assistant and Session Logs. The commands below are named as they appear there.
 
 ## Path to This Line
@@ -56,7 +58,7 @@ SAP GUI numbers a method.
 ## Run Select
 
 **VERTEX: Run Select** runs the SELECT at the cursor, from the editor's text, saved or not, as VS Code
-does: a SELECT that SelecTor can say opens in VERTEX Tools on its table, view or CDS entity, its WHERE as selection lines (a join or
+does: a SELECT that SelecTor can say opens in VERTEX DevTools on its table, view or CDS entity, its WHERE as selection lines (a join or
 a grouped SELECT in SelecTor's join or pivot); any other runs through ADT's data preview and its rows are shown
 with the statement as run. What only the running program knows - INTO, FOR ALL ENTRIES, conditions on program
 values - is left out and named above the rows. SelecTor results show the SELECT fields plus fields used by WHERE, JOIN ON and ORDER BY, without duplicates. ABAP structure components on the value side of WHERE are not result columns. The selection panel starts folded; grouped queries retain their pivot shape.
@@ -67,7 +69,7 @@ With the VERTEX SQL pilot installed on the SAP system, use **Run Select** on a `
 
 **VERTEX Assistant** opens the chat beside the editor, on the system of the object selected in Project
 Explorer or shown in the active editor; with neither, it asks which ABAP project. The same chat is **Ask AI**
-in VERTEX Tools; its question box grows with what you type or paste and then scrolls. It runs Claude Code, Codex, EPAM CodeMie through the CodeMie CLI (`npm install -g @codemieai/code`, then
+in VERTEX DevTools; its question box grows with what you type or paste and then scrolls. It runs Claude Code, Codex, EPAM CodeMie through the CodeMie CLI (`npm install -g @codemieai/code`, then
 `codemie setup`) or the Anthropic API with your own key. Set them up in **Window → Preferences → VERTEX Assistant**: the Anthropic API key
 is entered there and kept in Eclipse secure storage. The same page sets the
 log folder and what is logged - questions, answers, SAP tool calls, and what is sent to the model (VERTEX's
@@ -86,7 +88,7 @@ on the one you pick. Recorded diagram and metrics context opens in the window. *
 conversations** deletes their log files after asking. Recorded transpiler runs and SAP debug sessions
 open in VS Code only. The **Duration** column shows the elapsed time from each prompt to its last recorded assistant response in minutes and seconds.
 The FLOW and Value Origin diagrams can render large graphs with more than 500 edges.
-Opened from the VERTEX submenu of an ADT editor, VERTEX Tools selects that object and follows the cursor; opened from Project Explorer or **Window → Show View → VERTEX → VERTEX Tools**, it shows object type and name fields (a mask such as `ZV*LAB` works) and the Parts list. A method in UML opens its class at that method; Ctrl+click opens it in a tab of its own. VERTEX windows open docked to the right of the editors. Conversation details are rendered when expanded. Offscreen session layout is deferred by the browser. The Conversation column prioritizes prompt text; Model is compact, with the full provider and model available on hover. Table columns retain stable sizing in narrow panels; scroll horizontally to see additional columns.
+Opened from the VERTEX submenu of an ADT editor, VERTEX DevTools selects that object and follows the cursor; opened from Project Explorer or **Window → Show View → VERTEX → VERTEX DevTools**, it shows object type and name fields (a mask such as `ZV*LAB` works) and the Parts list. A method in UML opens its class at that method; Ctrl+click opens it in a tab of its own. VERTEX windows open docked to the right of the editors. Conversation details are rendered when expanded. Offscreen session layout is deferred by the browser. The Conversation column prioritizes prompt text; Model is compact, with the full provider and model available on hover. Table columns retain stable sizing in narrow panels; scroll horizontally to see additional columns.
 
 To see streamed Claude Code/CodeMie reasoning and reply parts, set the log folder and enable answer logging in **Window → Preferences → VERTEX Assistant**. In **Session Logs**, expand a conversation and request, then **Steps (chronological)**. **Thinking** and **Assistant text** parts appear between tool steps, including received partial output from stopped or failed runs. Only reasoning supplied by the provider is available; reload the report to read newly saved parts.
 
@@ -94,9 +96,9 @@ Tool calls are numbered; tabular results appear as tables. Click a SELECT in the
 
 ## Versions and code review
 
-Choose **Search ABAP Source** in the VERTEX Tools object-type dropdown to search active ABAP source by package or package mask. Select a hit to open its line in ADT or see the surrounding physical include in Tools. The SAP system needs the VERTEX source search resource.
+Choose **Search ABAP Source** in the VERTEX DevTools object-type dropdown to search active ABAP source by package or package mask. Select a hit to open its line in ADT or see the surrounding physical include in Tools. The SAP system needs the VERTEX source search resource.
 
-**Versions** in VERTEX Tools lists an object's parts and their versions from ADT's revision feed and
+**Versions** in VERTEX DevTools lists an object's parts and their versions from ADT's revision feed and
 shows the change a version made; a part opens on its newest change, the latest version against the one
 before it. The diff is Eclipse's own Text Compare (`RangeDifferencer` of
 `org.eclipse.compare.core`, the comparison ADT's *Compare With* shows): whole lines, a shortest edit
@@ -104,7 +106,7 @@ script, nothing on top. The VS Code extension computes the same kind of diff wit
 implementation, because Eclipse's comparer is under the EPL and cannot be carried into VERTEX's MIT
 code.
 
-In **VERTEX Tools → Transport Request → Review**, open an object, class or **Expand all** and use **Standard diff / VERTEX diff** to switch line alignment. VERTEX diff starts selected and aligns repeated statements in order, including blocks commented with `*`. Developer and reviewer views offer the same switch. It changes only presentation, not saved blocks or decisions; lines omitted by the original comparison cannot be recovered from the saved diff.
+In **VERTEX DevTools → Transport Request → Review**, open an object, class or **Expand all** and use **Standard diff / VERTEX diff** to switch line alignment. VERTEX diff starts selected and aligns repeated statements in order, including blocks commented with `*`. Developer and reviewer views offer the same switch. It changes only presentation, not saved blocks or decisions; lines omitted by the original comparison cannot be recovered from the saved diff.
 
 **The review of a transport** is built from ADT with **Build review** when none is saved - opening only reads a saved one - every part the request carries - on its own object list or in a task not yet released; an object taken out of the request after its task was released is left out - except code SAP generated (SAP*'s versions, `*_MPC`, `*_MPC_EXT`, `*_DPC`, `SAPL*`, comment-only new objects, empty class sections, includes the table maintenance generator (SE54) writes for SM30, and generator stamp lines) unless **Ignore SAP generated** is cleared,
 the pair of versions chosen by AVE's rule, diffed and cut into blocks by AVE's walk - each part appears as soon as
@@ -142,7 +144,7 @@ refused. While a review is built, the review waiting strip runs under the toolba
 
 The VS Code-only right-hand VERTEX Smart Debugger panel and its F5-F8 shortcuts in the source editor are not
 available in Eclipse; in Eclipse the keys work in the VERTEX Smart Debugger window itself.
-The VERTEX Tools window no longer has a View source function in Eclipse either: the source is the
+The VERTEX DevTools window no longer has a View source function in Eclipse either: the source is the
 ADT editor.
 
 ![VERTEX architecture: VS Code and Eclipse ADT, the VERTEX MCP server between them and the AI assistants (Claude Code, Codex, GitHub Copilot), the six VERTEX Web UI tools, and the ADT hub on SAP at /sap/bc/adt/vertex/*](../docs/architecture2.png)

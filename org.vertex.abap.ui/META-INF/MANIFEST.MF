@@ -1,6 +1,6 @@
 Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
-Bundle-Name: ABAP VERTEX Tools
+Bundle-Name: VERTEX DevTools
 Bundle-SymbolicName: org.vertex.abap.ui;singleton:=true
 Bundle-Version: 0.9.145.qualifier
 Bundle-Vendor: Yurii Sychov

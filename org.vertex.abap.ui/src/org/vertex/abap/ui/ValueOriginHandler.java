@@ -82,7 +82,7 @@ public class ValueOriginHandler extends AbstractHandler {
 		ValueOriginView.TARGETS.put(id, new ValueOriginView.Target(editor, object, type, path, document.get(), offset, line + 1, column,
 				breakpoints(text, document), direction, variable));
 		try {
-			// Beside the editor, as VERTEX Tools and Path to This Line open.
+			// Beside the editor, as VERTEX DevTools and Path to This Line open.
 			DetachedView.show(page, ValueOriginView.ID, id);
 		} catch (Exception e) {
 			ValueOriginView.TARGETS.remove(id);

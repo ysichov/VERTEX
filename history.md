@@ -1,4 +1,10 @@
+## VERTEX DevTools
+
+The VS Code extension, Eclipse ADT plugin and tools windows now share the name **VERTEX DevTools**. SAP MCP appears in the descriptions.
+
 ## Smart Debugger Impulse
+
+Pulses on frequently repeated calls no longer appear to move backwards in Spheres or on Board; every pulse runs from the caller to the called method. The ring around the called method appears when the pulse arrives. Recursive calls are purple in Spheres, as on Board.
 
 Impulse now identifies a call’s recorded step and its corresponding slider position when SAP steps are filtered.
 

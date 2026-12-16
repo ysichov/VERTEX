@@ -22,7 +22,7 @@ function register(vscode,context,sapCode,showTools){
    if(directory.scheme!=='file')throw new Error('Select a local folder containing ABAP sources.');
    const local=await localAnalysis.createPackage(vscode,directory);
    return showTools({...require('./resources/object-tools').normalize({name:local.object.object_name,type:'DEVC',action:'uml'}),boundObject:true,localSession:local});
-  }catch(error){vscode.window.showErrorMessage('VERTEX Tools: '+error.message);}
+  }catch(error){vscode.window.showErrorMessage('VERTEX DevTools: '+error.message);}
  }));
  for(const [action] of actions)context.subscriptions.push(vscode.commands.registerCommand('vertex.tools.'+action,async selected=>{
   try{
@@ -64,7 +64,7 @@ function register(vscode,context,sapCode,showTools){
     ...(document?.uri?{sourceUri:document.uri.toString()}:{}),
     ...(local?{localSession:local}:{}),
     ...(document&&editor?.document===document&&editor.selection?{cursorLine:editor.selection.active.line+1}:{})});
-  }catch(error){vscode.window.showErrorMessage('VERTEX Tools: '+error.message);}
+  }catch(error){vscode.window.showErrorMessage('VERTEX DevTools: '+error.message);}
  }));
 }
 module.exports={register,actions};

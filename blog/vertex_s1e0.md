@@ -22,9 +22,9 @@ This episode is a map: one or two sentences and a screenshot per feature. The fu
 
 ## 2. SAP at your fingertips
 
-- **Find anything.** The **VERTEX Tools** window searches classes, programs, packages, transports and other objects. You can also just type a name in the chat: VERTEX searches the system without spending tokens and opens what it finds.
+- **Find anything.** The **VERTEX DevTools** window searches classes, programs, packages, transports and other objects. You can also just type a name in the chat: VERTEX searches the system without spending tokens and opens what it finds.
 
-  ![VERTEX Tools: object search, and the same object found from the chat](img/s1e0/03-find.png)
+  ![VERTEX DevTools: object search, and the same object found from the chat](img/s1e0/03-find.png)
 
 - **Data without SAP GUI.** **SelecTor** shows tables, views and CDS with select-options, joins built from foreign keys, and pivots. **Run Select** runs a SELECT right from the source and shows the result next to the code. You can also set SelecTor up with a sentence: *show the flights of LH in SFLIGHT*.
 
@@ -111,7 +111,7 @@ This episode is a map: one or two sentences and a screenshot per feature. The fu
 
 - **Run any MCP tool by hand.** Fill in a form and get a readable result.
 
-  ![An MCP tool as a form in VERTEX Tools, with its result](img/s1e0/22-mcp-tool.png)
+  ![An MCP tool as a form in VERTEX DevTools, with its result](img/s1e0/22-mcp-tool.png)
 
 - **VERTEX Orchestrator.** Pick it in the MCP list and the chat chooses the tools for the task itself.
 

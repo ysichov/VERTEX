@@ -181,7 +181,7 @@ function systems() {
  * vertex.active means the first one: with a single system configured, naming it
  * again would be ceremony.
  */
-/* A VERTEX Tools window keeps the system it was opened on. Whatever it sets
+/* A VERTEX DevTools window keeps the system it was opened on. Whatever it sets
    off - a read, the chat, an assistant's MCP calls - runs inside pinTo, and
    active() answers with that system instead of vertex.active. */
 const pinnedSystem = new (require("async_hooks").AsyncLocalStorage)();

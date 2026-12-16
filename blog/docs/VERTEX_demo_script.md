@@ -4,7 +4,7 @@ Slide numbers follow the Session 1 deck (v3). For each slide: intro, then the cl
 
 ## Slide 21. VERTEX: AI-Powered ABAP Plugins for VS Code & Eclipse
 
-**Intro:** Hi, I'm Yurii Sychov, ABAP developer, and I love building tools for ABAP. For about seven years I built them as open-source tools for SAP GUI: a data explorer, a code explorer, a version explorer, Smart Debugger and an AI assistant. Now all of them are collected in one place — VERTEX Tools.
+**Intro:** Hi, I'm Yurii Sychov, ABAP developer, and I love building tools for ABAP. For about seven years I built them as open-source tools for SAP GUI: a data explorer, a code explorer, a version explorer, Smart Debugger and an AI assistant. Now all of them are collected in one place — VERTEX DevTools.
 
 **Transition:** Let me introduce most of them in a short guided demo with video. Here is what we'll see.
 
@@ -46,7 +46,7 @@ Slide numbers follow the Session 1 deck (v3). For each slide: intro, then the cl
 ### Introduction to the test program
 | Time | Topic | Text |
 |---|---|---|
-| 0:00–0:28 | Find objects with VERTEX Tools | There are two ways to find SAP objects. The VERTEX Tools button opens an object search: choose the object type, such as a class, program or package, and enter a name or a mask. Here we look for the Z_DEBUGGER_TEST package. |
+| 0:00–0:28 | Find objects with VERTEX DevTools | There are two ways to find SAP objects. The VERTEX DevTools button opens an object search: choose the object type, such as a class, program or package, and enter a name or a mask. Here we look for the Z_DEBUGGER_TEST package. |
 | 0:28–0:40 | Or ask in the chat | Or type a name, or part of one, in the VERTEX chat. It searches the system directly, without tokens, and opens what it finds. |
 | 0:40–1:09 | Open the test program | Let’s look inside the package: we have twelve classes and other objects. We’ll test this program, ZVERTEX_DEBUG_LAB, so I open it. |
 | 1:09–1:23 | The entry program | Here is ZVERTEX_DEBUG_LAB. Its code is short: it offers five test scenarios, passes the selected one to a calculation class, and writes the returned amount and currency. |
@@ -122,7 +122,7 @@ Slide numbers follow the Session 1 deck (v3). For each slide: intro, then the cl
 | Time | Topic | Text |
 |---|---|---|
 | 0:00–0:15 | Open a big class | Now a real class from Version Explorer: ZCL_AVE_POPUP. I type its name in the chat, and VERTEX opens it. |
-| 0:15–0:30 | Metrics | From VERTEX Tools I open Metrics. In seconds: ninety-one methods, about four thousand six hundred lines, and for each method its complexity and other metrics. |
+| 0:15–0:30 | Metrics | From VERTEX DevTools I open Metrics. In seconds: ninety-one methods, about four thousand six hundred lines, and for each method its complexity and other metrics. |
 | 0:30–0:45 | What the numbers mean | If a metric is unfamiliar, the question mark explains each one: what it counts and how to read it. |
 | 0:45–1:00 | Find the hot spot | I sort by complexity and switch to the visual view: the bigger and redder the tile, the more complex the method. One stands out: ON_TOOLBAR_CLICK — two hundred sixty-four lines, complexity fifty-three. |
 | 1:00–1:30 | Logic view | Let's look inside. From the context menu I open the Logic view. It keeps only the control flow — CASE, IF, LOOP, RETURN — and hides the rest. Depth opens it level by level. |

@@ -1,7 +1,7 @@
 {
   "name": "vertex-abap",
-  "displayName": "VERTEX AI Agent + SAP MCP/TOOLS",
-  "description": "Standalone AI Code Agent for local Git projects in any language, plus SAP ABAP tools: file review and builds, serverless ABAP execution, visual debugger, code and data explorers, and MCP for AI assistants",
+  "displayName": "VERTEX DevTools",
+  "description": "Standalone AI Code Agent for local Git projects in any language, plus SAP ABAP tools: file review and builds, serverless ABAP execution, visual debugger, code and data explorers, and SAP MCP for AI assistants",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -80,7 +80,7 @@
       "activitybar": [
         {
           "id": "vertex",
-          "title": "VERTEX",
+          "title": "VERTEX DevTools",
           "icon": "images/activity.svg"
         }
       ],
@@ -96,7 +96,7 @@
       "vertex": [
         {
           "id": "vertex.launcher",
-          "name": "AI Agent + SAP MCP/TOOLS",
+          "name": "VERTEX DevTools",
           "type": "webview"
         }
       ],
@@ -197,7 +197,7 @@
       },
       {
         "command": "vertex.tools",
-        "title": "VERTEX Tools"
+        "title": "VERTEX DevTools"
       },
       {
         "command": "vertex.review.chooseFolder",
@@ -1686,7 +1686,7 @@
     ],
     "submenus": [
       {
-        "label": "VERTEX Tools",
+        "label": "VERTEX DevTools",
         "id": "vertex.tools.context"
       }
     ],

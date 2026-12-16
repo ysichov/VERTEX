@@ -1,5 +1,5 @@
 "use strict";
-// What the VERTEX Tools pages share (org.vertex.abap.ui/resources/vertex-page.js) reaches every page on every path a
+// What the VERTEX DevTools pages share (org.vertex.abap.ui/resources/vertex-page.js) reaches every page on every path a
 // host reads it by: VS Code's Tools window, VS Code's single-page window, and Eclipse's PageView.
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");

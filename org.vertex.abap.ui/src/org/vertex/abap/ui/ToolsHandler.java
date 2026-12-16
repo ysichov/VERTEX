@@ -25,7 +25,7 @@ public class ToolsHandler extends AbstractHandler {
             IWorkbenchPage page = HandlerUtil.getActiveWorkbenchWindowChecked(event).getActivePage();
             String id = name == null || name.isBlank() ? null : MetricsView.encode(name, type == null ? "" : type, project == null ? "" : project, ++counter);
             DetachedView.show(page, viewId(), id);
-        } catch (Exception e) { throw new ExecutionException("Cannot open VERTEX Tools", e); }
+        } catch (Exception e) { throw new ExecutionException("Cannot open VERTEX DevTools", e); }
         return null;
     }
 }
