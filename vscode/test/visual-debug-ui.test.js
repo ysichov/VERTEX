@@ -55,6 +55,30 @@ test("Opening a recorded method from Flow labels the source without using its UR
   assert.equal(source.textContent, "ZCL_SDE_DDIC=>GET_TEXT_TABLE");
 });
 
+test("Source names a function module instead of its generated include", async () => {
+  const address = include => "vertex-source:/mcp/" + include;
+  const fn = {unit: "ZHR_VALID", unitType: "FUNCTION", include: "LZHR_FGU01"};
+  const form = {unit: "SAVE", unitType: "FORM", include: "LZHR_FGF01"};
+  const context = vm.createContext({
+    $: () => ({}), norm: value => String(value || "").toLowerCase(),
+    object: {}, shown: {}, texts: {}, flow: {timeline: [{stack: [form, fn]}]},
+    drawSource() {}, markSource() {}, scrollTo() {}
+  });
+  vm.runInContext(part("function recordedName(", "function showStop("), context);
+  vm.runInContext(part("function show(url,name,line)", '$("home").onclick'), context);
+  for (const [include, name] of [["LZHR_FGU01", "ZHR_VALID"], ["LZHR_FGF01", "LZHR_FGF01"], ["LZHR_FGU02", "LZHR_FGU02"]]) {
+    context.texts[address(include).toLowerCase()] = [""];
+    await context.show(address(include), "", 1);
+    assert.equal(context.shown.name, name);
+  }
+  // A live stop has no timeline yet: the name comes from the frames it stands in.
+  context.flow = {};
+  context.picture = {stopped: {frames: [fn]}};
+  context.texts["/sap/fm"] = [""];
+  await context.show("/sap/fm", "LZHR_FGU01", 1);
+  assert.equal(context.shown.name, "ZHR_VALID");
+});
+
 test("The next replay button advances one stop without starting playback", () => {
   const positions = [];
   const buttons = {fprev: {}, fforward: {}, fnext: {}, fplay: {click: () => assert.fail("Playback started")}};
@@ -1063,7 +1087,7 @@ test("a breakpoint set while the player stands at a recorded stop leaves that st
   const drawn = [], timeline = [{ stack: ["past"] }, { stack: ["last"] }], none = () => {};
   const context = vm.createContext({ flow: { timeline }, replayAt: 0, series: null, picture: { ended: 0, stopped: { at: "ZREP:5", frames: [] } }, INITIAL: {}, variablesStarted: true, lastEnded: 0, stopKey: "ZREP:5|", current: {}, previous: {}, lastStep: null, scopes: null,
     recording: () => false, currentFrame: () => null, drawStack: stack => drawn.push(stack ? stack[0] : "live"), syncRunOnly: none, autoPanes: none, publishDebugContext: none, drawBreakpoints: none, drawWatchpoints: none, drawButtons: none, markSource: none,
-    drawVars: none, show: () => Promise.resolve(), loadScopes: none, refreshGrids: none, armWatches: none, readWatched: none, endedNotice: none, failed: none });
+    drawVars: none, functionOf: none, show: () => Promise.resolve(), loadScopes: none, refreshGrids: none, armWatches: none, readWatched: none, endedNotice: none, failed: none });
   vm.runInContext(line("recordedStack") + line("samePlace") + part("function apply(p){", "/* ---------- reading again only what a statement named"), context);
   const apply = p => vm.runInContext("apply(" + JSON.stringify(p) + ")", context);
   const at = (place, ended = 0) => ({ ended, stopped: place ? { at: place, frames: [] } : null, breakpoints: [] });

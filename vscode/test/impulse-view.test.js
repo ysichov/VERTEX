@@ -47,9 +47,9 @@ test("Impulse counts entries by stack prefix and replays original steps", () => 
   assert.notEqual(model.groups[0].col, model.groups[2].col);
   assert.ok(model.groups.every((v) => Number.isFinite(v.x + v.y + v.z)));
 });
-test("Impulse leaves gaps at hidden SAP frames and non-method calls", () => {
+test("Impulse leaves gaps at hidden SAP frames and unsupported screen frames", () => {
   const model = build(
-    [row(b, c, a), row(b, { program: "ZDEMO", unit: "FORM", unitType: "FORM" }, a)],
+    [row(b, c, a), row(b, { program: "ZDEMO", unit: "100", unitType: "PAI SCREEN" }, a)],
     false,
     null,
     customer,
@@ -58,6 +58,22 @@ test("Impulse leaves gaps at hidden SAP frames and non-method calls", () => {
   assert.equal(model.groups.length, 2);
   assert.equal(model.groups[1].d, 3);
   assert.equal(model.groups[1].ms[0].n, 2);
+});
+test("Impulse links methods, functions, forms and screen modules at their recorded steps", () => {
+  const fn = { program: "SAPLZPAY", unitType: "FUNCTION", unit: "Z_PAY" };
+  const form = { program: "SAPLZPAY", unitType: "FORM", unit: "SAVE" };
+  const pai = { program: "SAPLZPAY", unitType: "MODULE (PAI)", unit: "SAVE" };
+  const pbo = { ...pai, unitType: "MODULE (PBO)" };
+  const model = build([row(a), row(fn,a), row(form,fn,a), row(pai,form,fn,a),
+    row({ ...pai, line: 12 },form,fn,a), row(pbo,form,fn,a), row(b,pbo,form,fn,a)],
+    false, null, name => /^(SAPL)?Z/.test(name));
+  assert.deepEqual(model.groups.map(g => g.c), ["ZCL_DEMO","FG ZPAY","PROG SAPLZPAY","ZCL_DEMO_PARSE"]);
+  assert.deepEqual(model.events.map(e => [e.s,e.u.m,e.v.m]), [
+    [2,"RUN","FUNCTION Z_PAY"], [3,"FUNCTION Z_PAY","FORM SAVE"],
+    [4,"FORM SAVE","PAI SAVE"], [6,"FORM SAVE","PBO SAVE"], [7,"PBO SAVE","PARSE"]]);
+  access(model, []);
+  assert.equal(model.groups[1].ms[0].access, undefined);
+  assert.equal(boardLayout(model).rows.size, 6);
 });
 test("Impulse separates local classes with identically named methods", () => {
   const local = (line) => ({

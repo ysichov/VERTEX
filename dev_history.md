@@ -1,3 +1,15 @@
+## Function module names in Smart Debugger
+
+`functionOf` maps a generated `L…Uxx` include to the FUNCTION frame recorded or stopped in it, in both hosts. The include keeps its name when no such frame is known, and FORM includes are unchanged. Frames, coverage and breakpoints still use the technical include.
+
+## Prepare VSIX 0.9.149
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
+## Impulse across ABAP routines
+
+Both hosts share the Impulse stack model. Function groups and programs have separate identities. Module phase distinguishes PAI from PBO. Hidden frames still interrupt edges. The mixed-stack test covers step numbers, repeated lines and Board rows.
+
 ## VSIX build: one at a time
 
 The automatic build after Apply and a build started from the chat ran together and replaced the same `node_modules`: npm failed with ENOTEMPTY in one and dropped `sap-rfc-lite` in the other. `package.js` now takes a per-folder lock. A failed `package.js` build after Apply is reported in VERTEX Build like the older wrappers, instead of being sent to the chat as a code error.

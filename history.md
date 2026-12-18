@@ -1,3 +1,15 @@
+## Function module names in Smart Debugger
+
+The Source header in Smart Debugger now shows the function module name instead of its generated include, such as `LZGROUPU01`.
+
+## VSIX 0.9.149
+
+The VS Code extension version is 0.9.149. The VSIX is built after the version changes are approved.
+
+## Impulse across ABAP routines
+
+Impulse now connects methods, functions, forms and screen modules in Board and Spheres. Select a call and use **Go to step** to inspect the recorded transition.
+
 ## VSIX 0.9.148
 
 The VS Code extension version is 0.9.148. The VSIX is built after the version changes are approved.

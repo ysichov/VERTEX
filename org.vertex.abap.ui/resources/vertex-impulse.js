@@ -1,8 +1,8 @@
-/* Recorded class calls for the VS Code and ADT Smart Debugger pages. */
+/* Recorded ABAP calls for the VS Code and ADT Smart Debugger pages. */
 (function (root) {
   "use strict";
 
-  // A direct edge exists only when two adjacent, visible frames are methods.
+  // A direct edge exists only when two adjacent, visible frames are callable units.
   // Keep hidden frames in the prefix comparison so filtering never invents calls.
   function build(timeline, full, source, customer, slicePoints = null) {
     const classes = new Map(),
@@ -17,18 +17,20 @@
         include = String(f.include || "");
       const pool = program.length === 32 && /CP$/i.test(program);
       let owner = pool ? program.slice(0, -2).replace(/=+$/, "") : program;
-      const unit = String(f.unit || f.label || "").replace(/^METHOD\s+/i, "");
+      const raw = String(f.unit || f.label || "").trim();
+      const type = String(f.unitType || "").trim().toUpperCase() ||
+        (raw.match(/^(METHOD|FUNCTION(?: MODULE)?|FORM|MODULE(?: *\((?:PAI|PBO)\))?)\s+/i)?.[1] || "").toUpperCase();
+      const kind = /^(FUNCTION(?: MODULE)?|FUNC)$/.test(type) ? "FUNCTION"
+        : type === "FORM" ? "FORM"
+        : /^MODULE(?: *\((?:PAI|PBO)\)| (?:PAI|PBO))?$/.test(type) ? "MODULE"
+        : type === "METHOD" || pool || (!type && /^(?:ZCL_|YCL_|CL_|LCL_)/i.test(program)) ? "METHOD" : "";
+      const unit = raw.replace(/^(?:METHOD|FUNCTION(?: MODULE)?|FORM|MODULE(?: *\((?:PAI|PBO)\))?)\s+/i, "");
       const custom = customer(program);
       let method = null;
-      if (
-        owner &&
-        unit &&
-        (full || custom) &&
-        (pool ||
-          /^METHOD$/i.test(f.unitType || "") ||
-          (/^(?:ZCL_|YCL_|CL_|LCL_)/i.test(program) && !f.unitType))
-      ) {
-        if ((/CCIMP$/i.test(include) || !pool) && source) {
+      if (owner && unit && kind && (full || custom)) {
+        if (kind !== "METHOD") {
+          owner = kind === "FUNCTION" ? "FG " + program.replace(/^SAPL/i, "") : "PROG " + program;
+        } else if ((/CCIMP$/i.test(include) || !pool) && source) {
           const url = f.url || include;
           if (!implementsAt.has(url)) {
             const blocks = [];
@@ -41,13 +43,15 @@
           const local = implementsAt.get(url).find((b) => b.line <= f.line);
           if (local && local.name !== owner) owner += "/" + local.name;
         }
-        const m = unit.startsWith(owner + "=>") ? unit.slice(owner.length + 2) : unit;
+        const phase = kind === "MODULE" && type.match(/PAI|PBO/);
+        const m = kind === "METHOD" ? (unit.startsWith(owner + "=>") ? unit.slice(owner.length + 2) : unit)
+          : (phase ? phase[0] : kind) + " " + unit;
         const k = owner + " → " + m;
         if (!classes.has(owner))
           classes.set(owner, { c: owner, zcode: custom, ms: [], d: Infinity, first: Infinity });
         const group = classes.get(owner);
         if (!methods.has(k)) {
-          method = { k, m, group, n: 0 };
+          method = { k, m, kind, group, n: 0 };
           methods.set(k, method);
           group.ms.push(method);
         } else method = methods.get(k);
@@ -60,7 +64,7 @@
           method.bse = group.bse = true;
         }
       }
-      const entry = { method, key: method ? method.k : program + "|" + unit };
+      const entry = { method, key: method ? method.k : program + "|" + type + "|" + unit };
       frames.set(f, entry);
       return entry;
     }
@@ -210,6 +214,7 @@
     for (const a of model.groups) {
       const owner = a.c.includes("/LCL_") ? a.c.split("/").at(-1) : a.c;
       for (const m of a.ms) {
+        if (m.kind !== "METHOD") continue;
         const key = (owner + "=>" + m.m).toUpperCase();
         m.access =
           declared.get(key) ||
@@ -499,8 +504,8 @@
       statusLine.data = e
         ? describeStep(e.s) + " · " + e.u.k + " → " + e.v.k + " · " + (index + 1) + " / " + seq.length
         : groups.length
-          ? "No direct method calls in this selection"
-          : "No visible method calls. Record a run or enable SAP standard.";
+          ? "No direct calls in this selection"
+          : "No visible calls. Record a run or enable SAP standard.";
       if (!playing) status.title = statusLine.data;
       else if (status.title) status.removeAttribute("title");
       if (playing) return;
@@ -644,7 +649,7 @@
     const swatches = new Map();
     const count = $("Count");
     count.textContent =
-      groups.length + " classes · " + methods.size + " methods · " + events.length + " calls";
+      groups.length + " groups · " + methods.size + " routines · " + events.length + " calls";
     count.append(meter);
     $("Bridge").hidden = !full || !cross.length;
     $("Bridge").textContent = "Custom ↔ SAP · " + cross.length;
@@ -661,7 +666,7 @@
         swatches.set(button, first);
         button.textContent = (first.zone ? first.label : "Ungrouped") + " · " + members.length;
         button.title =
-          (first.zone ? "Most internal inter-class calls: " + first.c + "\n" : "") +
+          (first.zone ? "Most internal calls between groups: " + first.c + "\n" : "") +
           members.map((a) => a.c).join("\n");
         toggle(button, false);
         button.onclick = () => choose(highlight === button.impulseSet ? null : button.impulseSet);
@@ -769,11 +774,11 @@
       $("Rotate").hidden = $("Flash").hidden = active;
       $("Focus").hidden = !active;
       $("Help").textContent = active
-        ? "Drag to pan · Scroll to zoom · Click a chip or method to filter · Double-click to focus"
-        : "Drag to rotate · Scroll to zoom · Click a class or method to filter · Double-click to focus";
+        ? "Drag to pan · Scroll to zoom · Click a chip or routine to filter · Double-click to focus"
+        : "Drag to rotate · Scroll to zoom · Click a group or routine to filter · Double-click to focus";
       cv.setAttribute(
         "aria-label",
-        active ? "Class chips and direct method calls" : "Class spheres and method calls",
+        active ? "Group chips and direct calls" : "Group spheres and calls",
       );
       spinning = false;
       toggle($("Rotate"), false);
@@ -1065,6 +1070,9 @@
       }
     }
     function methodColor(v) {
+      if (v.kind === "FUNCTION") return dark ? "#40e5ef" : "#006d82";
+      if (v.kind === "FORM") return dark ? "#d59aff" : "#7827a8";
+      if (v.kind === "MODULE") return dark ? "#ff88ad" : "#b41451";
       return v.access === "PUBLIC"
         ? dark
           ? "#46ff92"
@@ -1391,7 +1399,7 @@
         tip.hidden = !hover;
         if (hover) {
           tip.textContent = hover.k
-            ? hover.k + " · " + (hover.access || "UNKNOWN") + " · " + hover.n + " entries"
+            ? hover.k + " · " + (hover.access || hover.kind) + " · " + hover.n + " entries"
             : hover.c +
               " · first step " +
               hover.first +
@@ -1399,9 +1407,10 @@
               hover.d +
               " · " +
               hover.ms.length +
-              " methods · " +
+              " routines" +
+              (hover.ms[0].kind === "METHOD" ? " · " +
               hover.ms.filter((m) => m.access && m.access !== "UNKNOWN").length +
-              " with known visibility";
+              " with known visibility" : "");
           tip.style.left = Math.max(0, Math.min(W - tip.offsetWidth, e.offsetX + 14)) + "px";
           tip.style.top = Math.max(0, e.offsetY - tip.offsetHeight - 10) + "px";
         }

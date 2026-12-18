@@ -727,6 +727,7 @@ function scrollTo(line){var r=$("l"+line);if(r)r.scrollIntoView({block:"center"}
 /* Show the source at a URL - the object's, or where the program stands. */
 function show(url,name,line){
   if(!name||/^vertex-source:\/mcp\//i.test(name))name=recordedName(url);
+  name=functionOf(name)||name;
   // The same source - a class's methods share one: only the name above it changes.
   if(norm(url)===norm(shown.url)){if(name){shown.name=name;$("shownname").textContent=name;}markSource();if(line)scrollTo(line);return Promise.resolve();}
   if(norm(url)===norm(object.url)){shown={url:object.url,lines:object.lines,name:name||object.name};drawSource();if(line)scrollTo(line);return Promise.resolve();}
@@ -3114,11 +3115,22 @@ function recordedName(url,unit){
   }
   return name+" "+part;
 }
+/* A function module stands in a generated include - LZGROUPU01 - that holds nothing else:
+   its name is the one a reader knows. Any other include keeps its own name. */
+function functionOf(include){
+  include=String(include||"").toUpperCase();
+  if(!/^(?:\/\w+\/)?L.+U\w\d$/.test(include))return null;
+  var stacks=[typeof picture!=="undefined"&&picture.stopped&&picture.stopped.frames||[]].concat((flow.timeline||[]).map(function(t){return t.stack||[];}));
+  for(var stack of stacks)for(var f of stack)
+    if(f.unit&&/^FUNC/i.test(f.unitType||"")&&String(f.include||"").toUpperCase()===include)return String(f.unit).toUpperCase();
+  return null;
+}
 function showStop(i){
   var t=flow.timeline[i];markNow(t.cur,t.upto);if(t.stack)drawStack(t.stack);syncVarSwitches();drawRecordedVars(i);
   revealInEditor(t);
   if(!t.at)return Promise.resolve();
-  return show(t.at.url,recordedName(t.at.url,t.stack&&t.stack[0]&&t.stack[0].unit),t.at.line).then(function(){
+  var top=t.stack&&t.stack[0];
+  return show(t.at.url,recordedName(t.at.url,top&&top.unit)||functionOf(top&&top.include),t.at.line).then(function(){
     document.querySelectorAll("#code .line.here").forEach(function(r){r.classList.remove("here");});
     var h=$("l"+t.at.line);if(h)h.classList.add("here");});
 }
@@ -4508,7 +4520,7 @@ function apply(p){
   if(key===stopKey){markSource();return;}
   stopKey=key;
   if(!p.stopped){scopes=null;lastStep=null;markSource();drawVars();return;}
-  var name=f?String(f.label).split(" ")[0].split(":")[0]:"";
+  var name=f?functionOf(f.include)||String(f.label).split(" ")[0].split(":")[0]:"";
   // A Visual run shows the line the program stands on, and reads nothing else.
   if(series){show(f.url,name,f.line).catch(failed);return;}
   previous=current;
