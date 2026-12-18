@@ -173,7 +173,7 @@ test("the recordings list imports from the clipboard and from a file", async () 
     vm.runInNewContext(code.slice(start, code.indexOf('vscode.commands.registerCommand("vertex.knownEvidenceSessions"', start)).trim().replace(/,$/, ""),
       { vscode, context: { globalStorageUri: { fsPath: root } }, fs, path, __dirname: path.join(__dirname, ".."), sapDebugRunsPanel: null, transpilerHistory: { list: () => [] },
         require: name => name.startsWith("./") ? require(path.join(__dirname, "..", name)) : require(name),
-        systems: () => [{ name: "a4h" }], pinTo: (name, work, client) => { pinned.push(name + "/" + client); return work(); }, sapCode: { sourceAt: async () => source } });
+        active: () => ({ system: { name: "a4h", client: "001" } }), systems: () => [{ name: "a4h" }], pinTo: (name, work, client) => { pinned.push(name + "/" + client); return work(); }, sapCode: { sourceAt: async () => source } });
     await commands.get("vertex.openSapDebugRuns")();
     await receive({ action: "importClipboard" }); await receive({ action: "importFile" });
     assert.deepEqual(errors, []); assert.deepEqual(said, Array(2).fill("VERTEX: imported ZCL_PRICE, 7 steps.")); assert.equal(pinned[0], "a4h/001");
@@ -184,4 +184,30 @@ test("the recordings list imports from the clipboard and from a file", async () 
     clipboard = "nothing"; await receive({ action: "importClipboard" });
     assert.match(errors[0], /not a complete Smart Debugger JSON/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("reopening sparse CLASS_CONSTRUCTOR restores CALL FUNCTION parameters once and keeps recorded stops", async () => {
+  const data = run(), method = "CLASS_CONSTRUCTOR";
+  const lines = ["METHOD class_constructor.", "  DATA x TYPE i.", "  x = 1.", "  x = 2.",
+    "  CALL FUNCTION 'CONVERT_DATE_TO_INTERNAL'", "    EXPORTING", "      input = x.", "ENDMETHOD."];
+  data.SESSION.STEPS = [2, 3, 4, 5, 8].map((n, i) => ({ ...stop(i + 1, 1, 1, n, lines[n - 1]), EVENTNAME: method }));
+  const { record } = await replayOf(data, null);
+  const url = record.timeline[0].at.url, calls = [];
+  const read = async address => { calls.push(address); return lines.join("\n").replace("x = 1.", "x = 3."); };
+  const result = await importer.completeReplay(record, read);
+  assert.deepEqual(result.supplemented, [pool + "CM001"]);
+  assert.deepEqual(record.sources[url].split("\n"), lines);
+  await importer.completeReplay(record, read);
+  assert.deepEqual(calls, ["/sap/bc/adt/oo/classes/zcl_price/source/main"]);
+});
+
+test("a method with over 200 header lines aligns and an ADT failure keeps the sparse recording", async () => {
+  const data = run();
+  data.SESSION.STEPS.forEach(step => { step.LINE += 300; });
+  const { record } = await replayOf(data, null);
+  const before = { ...record.sources };
+  await importer.completeReplay(record, async () => { throw new Error("offline"); });
+  assert.deepEqual(record.sources, before);
+  await importer.completeReplay(record, async () => source);
+  assert.equal(record.sources[record.timeline[0].at.url].split("\n")[300].trim(), "METHOD calc.");
 });

@@ -1,3 +1,9 @@
+## VSIX 0.9.151
+
+Opening an incomplete Smart Debugger JSON recording now retries the source read on the matching SAP system and client. Coverage can highlight continuation lines of a restored statement.
+
+The VS Code extension version is 0.9.151. The VSIX is built on a separate request.
+
 ## Transport Review and Diff
 
 Review now uses the previous release for every object type, including class includes. If only earlier copies remain, the build log identifies the fallback copy.

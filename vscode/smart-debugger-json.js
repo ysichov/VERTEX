@@ -120,7 +120,7 @@ const squeeze = line => String(line || "").replace(/\s+/g, " ").trim();
 
 /* readSource(url) reads through ADT; without it, or where it fails, the replay shows the executed lines the export took along. */
 async function sourcesOf(session, readSource) {
-  const includes = new Map(), sources = {}, unread = [], changed = [], cache = new Map();
+  const includes = new Map(), sources = {}, unread = [], changed = [], supplemented = [], cache = new Map();
   for (const step of session.STEPS) {
     const include = step.INCLUDE || step.PROGRAM;
     if (!includes.has(include)) includes.set(include, []);
@@ -136,18 +136,40 @@ async function sourcesOf(session, readSource) {
       if (typeof text !== "string" || !text.trim()) throw new Error("ADT returned no source");
       const lines = text.split(/\r?\n/);
       // A method's include can hold comment lines above METHOD, which the method read through ADT does not have.
-      let above = 0;
-      const fits = () => recorded.every(step => squeeze(lines[step.LINE - 1 - above]) === squeeze(step.CODE));
-      while (above < 200 && !fits()) above++;
-      if (fits()) { sources[url] = "\n".repeat(above) + text; return; }
-      // Code changed since the run: its line numbers no longer fit, so the recorded lines are shown instead.
+      const stops = [...new Map(recorded.map(step => [step.LINE, step])).values()].sort((a, b) => a.LINE - b.LINE);
+      const matches = (step, offset) => squeeze(lines[step.LINE - 1 - offset]) === squeeze(step.CODE);
+      const offsets = new Set([0]);
+      // A class include can have a long header. Locate it using recorded statements at either end.
+      for (const step of [stops[0], stops.at(-1)]) {
+        if (!step) continue;
+        const code = squeeze(step.CODE);
+        for (let i = 0; i < Math.min(lines.length, step.LINE); i++)
+          if (squeeze(lines[i]) === code) offsets.add(step.LINE - i - 1);
+      }
+      for (const offset of offsets) {
+        if (stops.every(step => matches(step, offset))) {
+          sources[url] = "\n".repeat(offset) + text;
+          return;
+        }
+      }
+      // Keep recorded statements authoritative. Fill gaps only when the first and last stops
+      // agree on one offset and the intervening stops independently confirm the alignment.
+      const aligned = [...offsets].filter(offset => stops.length >= 3 && matches(stops[0], offset)
+        && matches(stops.at(-1), offset) && stops.filter(step => matches(step, offset)).length >= stops.length * 0.75);
+      if (aligned.length === 1 && stops.at(-1).LINE - stops[0].LINE + 1 > stops.length) {
+        const offset = aligned[0];
+        for (const step of stops) lines[step.LINE - 1 - offset] = step.CODE;
+        sources[url] = "\n".repeat(offset) + lines.join("\n");
+        supplemented.push(include);
+        return;
+      }
       changed.push(include);
     } catch (error) { unread.push(include + ": " + error.message); }
     const lines = [];
     for (const step of recorded) lines[step.LINE - 1] = step.CODE;
     sources[url] = Array.from(lines, line => line || "").join("\n");
   }));
-  return { sources, unread, changed };
+  return { sources, unread, changed, supplemented };
 }
 
 /* The same export imported again refreshes its replay: the session ID comes from the content. */
@@ -156,14 +178,42 @@ async function importSession(folder, session, readSource) {
   const id = [hash.slice(0, 8), hash.slice(8, 12), "8" + hash.slice(13, 16), "8" + hash.slice(17, 20), hash.slice(20, 32)].join("-");
   const timeline = timelineOf(session);
   addSubrc(session, timeline);
-  const { sources, unread, changed } = await sourcesOf(session, readSource);
+  const { sources, unread, changed, supplemented } = await sourcesOf(session, readSource);
   const file = path.join(folder, id + ".vertex-debug.json"), previous = fs.existsSync(file) ? history.load(file) : null;
   const first = session.STEPS[0], owner = String(first.PROGRAM || first.INCLUDE);
   const name = /=*CP$/.test(owner) && owner.length === 32 ? owner.slice(0, 30).replace(/=+$/, "") : owner;
   history.checkpoint(folder, { format: 1, session_id: id, meta: { name: previous?.meta.name || name, type: "PROG",
-    created: previous?.meta.created || new Date().toISOString(), system: session.SYSTEM, client: session.CLIENT, recording: "Smart Debugger JSON" },
+    created: previous?.meta.created || new Date().toISOString(), system: session.SYSTEM, client: session.CLIENT, recording: "Smart Debugger JSON", offline: !readSource, supplemented },
     timeline, sources, flow: { nodes: {}, edges: {}, order: [] } });
-  return { session_id: id, name, steps: timeline.length, unread, changed };
+  return { session_id: id, name, steps: timeline.length, unread, changed, supplemented };
 }
 
-module.exports = { parse, importSession };
+// Older exports stored a sparse source with one line per stop. Never replace a complete snapshot.
+async function completeReplay(record, readSource) {
+  const groups = new Map();
+  for (const { at, stack } of record.timeline) {
+    const frame = stack?.[0];
+    if (!frame || !at?.url || !at.line || at.line > 100000 || frame.url !== at.url) continue;
+    if (!groups.has(at.url)) groups.set(at.url, new Map());
+    groups.get(at.url).set(at.line, frame);
+  }
+  const STEPS = [];
+  for (const [url, frames] of groups) {
+    const lines = String(record.sources[url] || "").split(/\r?\n/);
+    if (lines.some((line, i) => line.trim() && !frames.has(i + 1))) continue;
+    for (const [LINE, frame] of frames) {
+      const CODE = lines[LINE - 1];
+      if (CODE) STEPS.push({ LINE, CODE, PROGRAM: frame.program, INCLUDE: frame.include, EVENTNAME: frame.unit });
+    }
+  }
+  if (!STEPS.length) return;
+  const result = await sourcesOf({ STEPS }, readSource);
+  for (const include of [...result.changed, ...result.unread.map(item => item.split(": ")[0])]) {
+    delete result.sources[history.replayFrame({ include }).url];
+  }
+  Object.assign(record.sources, result.sources);
+  record.meta.supplemented = [...(record.meta.supplemented || []), ...result.supplemented];
+  return result;
+}
+
+module.exports = { parse, importSession, completeReplay };

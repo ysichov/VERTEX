@@ -2007,6 +2007,19 @@ function activate(context) {
                   local:true, transpilerReplay:{url:run.main, trace:run.records, output:run.output, ended:true}});
               } else {
                 const record = history.load(item.file);
+                if (record.meta.recording === "Smart Debugger JSON" && !record.meta.offline) {
+                  const selected = active().system;
+                  if (selected && selected.name.toUpperCase() === String(record.meta.system).toUpperCase()
+                      && String(selected.client) === String(record.meta.client)) {
+                    const version = generation;
+                    const result = await require("./smart-debugger-json").completeReplay(record,
+                      url => pinTo(selected.name, () => sapCode.sourceAt(url), selected.client));
+                    if (version !== generation) return;
+                    if (result?.unread.length || result?.changed.length)
+                      vscode.window.showWarningMessage("VERTEX: only recorded lines available. " +
+                        (result.unread[0] || "Source no longer aligns with the recording: " + result.changed.join(", ")));
+                  }
+                }
                 Object.assign(initial, {name:record.meta.name, type:record.meta.type, savedRecord:record});
               }
               const replayHtml = require("./tools-window").debugHtml(initial, ++generation);

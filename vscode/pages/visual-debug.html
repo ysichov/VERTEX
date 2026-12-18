@@ -3142,7 +3142,8 @@ function drawPos(){
   var n=replayCount(),current=replayPosition(replayAt),sl=$("fslide");
   if(INITIAL.savedRecord){
     $("state").textContent=new Date(INITIAL.savedRecord.meta.created).toLocaleString(undefined,{hourCycle:"h23"})
-      +" · "+n+" recorded steps · offline replay";
+      +" · "+n+" recorded steps · offline replay"
+      +(INITIAL.savedRecord.meta.supplemented?.length?" · Recorded lines with current SAP context":"");
   }
   $("recbar").hidden=$("recmore").hidden=!stops();
   $("saveRecord").hidden=!!INITIAL.recordingsReplay||!!INITIAL.savedRecord||!!INITIAL.local||!n;

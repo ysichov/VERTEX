@@ -1,3 +1,9 @@
+## Prepare VSIX 0.9.151
+
+Smart Debugger JSON replay reuses readAdtSource for sparse includes in memory. Header alignment uses recorded positions without a 200-line cap. Mixed source requires a unique offset, matching endpoints and at least 75% matching stops. The replay retains recorded lines and flags current SAP context. Tested with mocked ADT, including CLASS_CONSTRUCTOR and offline fallback.
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
 ## Transport Review and Diff
 
 Build and staleness use E070 ToC metadata for all ADT and VRSD histories. OLD precedes the earliest numbered version of the request, its tasks or copies. Prefer a foreign non-copy, then the nearest earlier foreign ToC. An active-only request has no numbered start marker. The log marks copies and warns on fallback.
