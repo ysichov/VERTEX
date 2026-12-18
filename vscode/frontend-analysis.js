@@ -1,7 +1,7 @@
 "use strict";
 // Tools transport adapter. Every analysis fact comes from standard ADT source
 // and the bundled parser; the /vertex paths are UI protocol names only.
-const { buildIndex, assignment, customerObject } = require('./value-origin-model');
+const { firstBy, buildIndex, assignment, customerObject } = require('./value-origin-model');
 const callGraph = require('./call-graph');
 const { createParser } = require('./value-origin-linter');
 const upper = s => String(s || '').toUpperCase();
@@ -77,8 +77,22 @@ function grammarKeywords() {
   }
   return metricKeywords;
 }
-function metric(p) {
-  const body = p.source.aceStatements.filter(s=>s.offset>=p.start&&(p.unitType==='EVENT'?s.offset<p.end:s.offset<=p.end)), lines = p.source.text.split(/\r?\n/), first = p.line;
+// ACE offsets are in source order. Chained statements can share the same
+// offset, so take the first match at each boundary.
+function statementAt(statements, offset) {
+  let lo = 0, hi = statements.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (statements[mid].offset < offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function metric(p, preparedLines) {
+  const lines = Array.isArray(preparedLines) ? preparedLines : p.source.text.split(/\r?\n/);
+  const statements = p.source.aceStatements, first = p.line;
+  const body = statements.slice(statementAt(statements, p.start),
+    statementAt(statements, p.unitType === 'EVENT' ? p.end : p.end + 1));
   const last = body.at(-1)?.tokens.at(-1)?.line || first;
   const text = lines.slice(first - 1, last), tokens = body.flatMap(s => s.tokens);
   const ops = [], operands = [];
@@ -98,11 +112,15 @@ function metric(p) {
 }
 // ACE Parts are routine/event boundaries, not the model's synthetic GLOBAL.
 function analysisUnits(index) {
-  const result=[];
+  const result=[], procedures=new Map();
+  for(const p of index.procedures)if(p.name!=='GLOBAL'){
+    if(!procedures.has(p.source))procedures.set(p.source,[]);
+    procedures.get(p.source).push(p);
+  }
   for(const p of index.procedures){
     if(p.name!=='GLOBAL'){
-      const header=p.source.aceStatements.find(s=>s.offset===p.start);
-      const type=upper(header?.tokens[0]?.value);
+      const statements=p.source.aceStatements,header=statements[statementAt(statements,p.start)];
+      const type=header?.offset===p.start?upper(header.tokens[0]?.value):'';
       result.push({...p,unitType:['METHOD','FORM','FUNCTION','MODULE'].includes(type)?type:(p.owner?'METHOD':'FORM')});
       continue;
     }
@@ -116,10 +134,10 @@ function analysisUnits(index) {
     }
     for(let i=0;i<events.length;i++){
       const first=events[i],next=events[i+1]?.offset??p.end;
-      const end=Math.min(next,...index.procedures.filter(q=>q.source===p.source&&q.name!=='GLOBAL'&&q.start>first.offset).map(q=>q.start),...modules.filter(q=>q.start>first.offset).map(q=>q.start));
+      const end=Math.min(next,...(procedures.get(p.source)||[]).filter(q=>q.start>first.offset).map(q=>q.start),...modules.filter(q=>q.start>first.offset).map(q=>q.start));
       result.push({...p,id:p.id+':'+first.offset,name:upper(first.text.replace(/\.$/,'').trim()),unitType:'EVENT',line:first.line,start:first.offset,end,body:p.body.filter(s=>s.offset>=first.offset&&s.offset<end)});
     }
-    if(!events.length&&!modules.length&&!index.procedures.some(q=>q.source===p.source&&q.name!=='GLOBAL')){
+    if(!events.length&&!modules.length&&!procedures.has(p.source)){
       const body=p.body.filter(s=>!['REPORT','PROGRAM'].includes(upper(s.tokens[0]?.value)));
       /* Statements outside every event belong to START-OF-SELECTION only when one of them runs: an include of
          declarations - a local class's DEFINITION, DATA, TYPES - has no event of its own. */
@@ -262,24 +280,33 @@ async function request(api, resource, progress, cancelled = () => false) {
       packageTotal=objects.length;report();
       for (const object of objects) {await load(object.object_name, object.object_type);packageDone++;report();}
     } else await load(name, type);
+    let callUnits;
     if (service === 'flow' && url.searchParams.get('mode') === 'calls') {
       const seen = new Set(sources.map(s => s.objectName));
       const depth = callDepth;
-      let currentIndex=buildIndex(sources),indexed=analysisUnits(currentIndex),executionCalls=callGraph.create(currentIndex,indexed);
-      const refreshCalls=()=>{currentIndex=buildIndex(sources);indexed=analysisUnits(currentIndex);executionCalls=callGraph.create(currentIndex,indexed);};
-      await callGraph.walk(entries(indexed),{
+      const state = {};
+      let executionCalls, indexedCount = 0;
+      const refreshCalls = () => {
+        const index = buildIndex(sources.slice(indexedCount), state);
+        indexedCount = sources.length;
+        callUnits = analysisUnits(index);
+        executionCalls = callGraph.create(index, callUnits);
+      };
+      refreshCalls();
+      await callGraph.walk(entries(callUnits),{
         maxDepth:depth,cancelled,
         onLevel:level=>stage('Resolving calls: level '+level+' / '+depth),
         calls:async(p,s,level)=>{
           check();
-          const records=executionCalls.calls(p,s);
+          const original=executionCalls, records=original.calls(p,s);
           for(const record of records){
             const c=record.call;
             for(const owner of record.owners)if(level+1<depth&&owner&&customerObject(owner)&&!seen.has(owner)){
               if(seen.size>=100){warnings.push('Call source closure limited to 100 objects.');}
-              else{seen.add(owner);try{await load(owner,c.kind==='FORM'?'PROG':c.kind==='FUNCTION'?'FUNC':'CLAS');refreshCalls();}catch(e){check();warnings.push(owner+': '+e.message);}}
+              else{seen.add(owner);try{await load(owner,c.kind==='FORM'?'PROG':c.kind==='FUNCTION'?'FUNC':'CLAS');}catch(e){check();warnings.push(owner+': '+e.message);}}
             }
-            const refreshed=executionCalls.calls(p,s).find(r=>r.call.method===c.method&&r.call.owner===c.owner&&r.call.receiver===c.receiver&&r.call.kind===c.kind);
+            if(indexedCount!==sources.length)refreshCalls();
+            const refreshed=executionCalls!==original && executionCalls.calls(p,s).find(r=>r.call.method===c.method&&r.call.owner===c.owner&&r.call.receiver===c.receiver&&r.call.kind===c.kind);
             record.targets=refreshed?.targets||record.targets;
             walkedCalls.push({caller:p.id,owner:record.owners[0]||'',receiver:c.receiver,method:c.method,kind:c.kind,targets:record.targets.map(q=>q.id),boundary:level+1===depth});
           }
@@ -292,32 +319,51 @@ async function request(api, resource, progress, cancelled = () => false) {
     await new Promise(resolve=>setTimeout(resolve,0));
     // Empty routines are real ACE units too (metrics and call leaves).
     if (service === 'flow' && url.searchParams.get('mode') === 'origin') return { sources, warnings };
-    const index = buildIndex(sources), units = analysisUnits(index);
     const base = { object: name, program: name, type, engine: api.local ? 'Local source + abaplint' : 'ADT + abaplint', warnings };
     if (service === 'class' || service === 'package') {
       const graph=declarations(sources);
       if(service==='class'){graph.nodes=graph.nodes.filter(n=>n.name===name);graph.edges=graph.edges.filter(e=>e.source===name);}
       return { ...base, ...graph };
     }
+    const units = callUnits || analysisUnits(buildIndex(sources));
     if (service === 'metrics') {
       stage('Calculating metrics');
       await new Promise(resolve=>setTimeout(resolve,0));
       // A unit a program keeps in an include opens there, at its line: its name alone would be looked for in the program.
-      const rows = units.map(p => p.source.programInclude ? { ...metric(p), writtenIn: { name: p.source.programInclude, type: api.local ? 'PROG' : 'INCL', line: p.line } } : metric(p)), totals = { units: rows.length };
+      const lines = new Map(), groups = new Map();
+      if (type === 'DEVC') for (const source of sources) {
+        const object = source.objectName;
+        if (!groups.has(object)) groups.set(object, { object, object_type: source.objectType, unit_rows: [], units: 0, cyclomatic: 0, loc: 0 });
+      }
+      const rows = units.map(p => {
+        const source = p.source;
+        if (!lines.has(source)) lines.set(source, source.text.split(/\r?\n/));
+        const row = metric(p, lines.get(source));
+        if (source.programInclude) row.writtenIn = { name: source.programInclude, type: api.local ? 'PROG' : 'INCL', line: p.line };
+        const group = groups.get(source.objectName);
+        if (group) {
+          group.unit_rows.push(row);
+          group.units++;
+          group.cyclomatic += row.cyclomatic;
+          group.loc += row.loc;
+        }
+        return row;
+      }), totals = { units: rows.length };
       for (const key of ['cyclomatic','loc','lloc','cloc','volume','effort','time_t','bugs']) totals[key] = rows.reduce((sum, r) => sum + r[key], 0);
-      const definitions = declarations(sources);
+      const definitions = declarations(sources), methods = new Map(), visibility = new Map();
+      for (const node of definitions.nodes) if (!methods.has(node.name))
+        methods.set(node.name, new Map(node.methods.map(m => [m.name, m])));
+      for (const edge of definitions.edges) if (edge.kind === 'implementation') {
+        const key = edge.source + '~' + edge.target;
+        if (!visibility.has(key)) visibility.set(key, edge.visibility);
+      }
       for (const row of rows) {
         const [owner, method] = row.unit_name.split('=>');
-        const member = definitions.nodes.find(n => n.name === owner)?.methods.find(m => m.name === method);
+        const member = methods.get(owner)?.get(method);
         if (member) { row.visibility = member.visibility; row.is_static = member.is_static; }
-        else if (method?.includes('~')) row.visibility = definitions.edges.find(e => e.kind === 'implementation' && e.source === owner && e.target === method.split('~')[0])?.visibility || 'public';
+        else if (method?.includes('~')) row.visibility = visibility.get(owner + '~' + method.split('~')[0]) || 'public';
       }
-      const objects = type === 'DEVC' ? [...new Set(sources.map(s => s.objectName))].map(object => {
-        const unit_rows = rows.filter((r, i) => units[i].source.objectName === object);
-        const cyclomatic = unit_rows.reduce((sum,r) => sum + r.cyclomatic, 0);
-        return { object, object_type: sources.find(s => s.objectName === object).objectType, unit_rows, units: unit_rows.length,
-          cyclomatic, loc: unit_rows.reduce((sum,r) => sum + r.loc,0) };
-      }) : undefined;
+      const objects = type === 'DEVC' ? [...groups.values()] : undefined;
       return { ...base, units: rows, totals, ...(objects ? { objects } : {}) };
     }
     const mode = url.searchParams.get('mode') || 'scheme';
@@ -345,10 +391,11 @@ async function request(api, resource, progress, cancelled = () => false) {
       // name, so a click opens the object the routine was read from, at its line.
       const places={},place=p=>{const key=routineLabel(p).replace(/\s+/g,'');if(!places[key])places[key]=p.source.programInclude?{name:p.source.programInclude,type:api.local?'PROG':'INCL',line:p.line||0}:{name:p.source.objectName,type:p.source.objectType,line:p.line||0};};
       const link=(from,to,arrow,cost=1)=>{if(from!==to){links.push({from,to,cost,text:from+arrow+to});}};
+      const byId = firstBy(units, unit => unit.id);
       for (const c of walkedCalls) {
-        check();const p=units.find(q=>q.id===c.caller);if(!p)continue;
+        check();const p=byId.get(c.caller);if(!p)continue;
         const label=routineLabel(p),owner=c.owner;place(p);
-        const matches=c.targets.map(target=>units.find(q=>q.id===target)).filter(Boolean);
+        const matches=c.targets.map(target=>byId.get(target)).filter(Boolean);
         // NEW also works without an explicit constructor. Keep source discovery
         // in the walker, but draw only executable constructor implementations.
         if(c.method==='CONSTRUCTOR'&&!matches.length)continue;

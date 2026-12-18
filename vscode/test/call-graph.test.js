@@ -32,3 +32,14 @@ test('a variable made by NEW x( )->m( ) is of the type m returns, not of x - als
  for(const p of index.procedures.filter(p=>p.source.objectName==='ZTEST'))for(const s of p.body)for(const record of shared.calls(p,s))if(record.call.method==='PARTS')owners.push(...record.owners);
  assert.deepEqual(owners,['ZCL_OBJ']);
 });
+
+test('incremental source discovery preserves navigation, signatures and dispatch',()=>{
+ const sources=fixture(),state={};
+ model.buildIndex(sources.slice(0,1),state);
+ const incremental=model.buildIndex(sources.slice(1),state),full=model.buildIndex(sources);
+ for(const key of ['procedures','signatures','interfaces','dependencies','referenceTypes'])
+  assert.deepEqual(incremental[key],full[key]);
+ const target={source:'ZTEST',line:1,variable:'RESULT'};
+ assert.deepEqual(model.analyze(sources,target,{index:incremental}),model.analyze(sources,target));
+ assert.equal(model.buildIndex([sources[0]]).procedures.some(p=>p.owner==='ZCL_IMPL'),false);
+});

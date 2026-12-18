@@ -1,4 +1,4 @@
-/* Recorded ABAP calls for the VS Code and ADT Smart Debugger pages. */
+/* Recorded and statically analyzed ABAP calls for the VS Code and ADT Smart Debugger pages. */
 (function (root) {
   "use strict";
 
@@ -11,7 +11,7 @@
       events = [];
     const frames = new WeakMap(),
       implementsAt = new Map();
-    function identify(f) {
+    function identify(f, staticCall) {
       if (frames.has(f)) return frames.get(f);
       const program = String(f.program || ""),
         include = String(f.include || "");
@@ -20,7 +20,7 @@
       const raw = String(f.unit || f.label || "").trim();
       const type = String(f.unitType || "").trim().toUpperCase() ||
         (raw.match(/^(METHOD|FUNCTION(?: MODULE)?|FORM|MODULE(?: *\((?:PAI|PBO)\))?)\s+/i)?.[1] || "").toUpperCase();
-      const kind = /^(FUNCTION(?: MODULE)?|FUNC)$/.test(type) ? "FUNCTION"
+      const kind = staticCall && type === "EVENT" ? "EVENT" : /^(FUNCTION(?: MODULE)?|FUNC)$/.test(type) ? "FUNCTION"
         : type === "FORM" ? "FORM"
         : /^MODULE(?: *\((?:PAI|PBO)\)| (?:PAI|PBO))?$/.test(type) ? "MODULE"
         : type === "METHOD" || pool || (!type && /^(?:ZCL_|YCL_|CL_|LCL_)/i.test(program)) ? "METHOD" : "";
@@ -30,7 +30,7 @@
       if (owner && unit && kind && (full || custom)) {
         if (kind !== "METHOD") {
           owner = kind === "FUNCTION" ? "FG " + program.replace(/^SAPL/i, "") : "PROG " + program;
-        } else if ((/CCIMP$/i.test(include) || !pool) && source) {
+        } else if (!staticCall && (/CCIMP$/i.test(include) || !pool) && source) {
           const url = f.url || include;
           if (!implementsAt.has(url)) {
             const blocks = [];
@@ -45,7 +45,7 @@
         }
         const phase = kind === "MODULE" && type.match(/PAI|PBO/);
         const m = kind === "METHOD" ? (unit.startsWith(owner + "=>") ? unit.slice(owner.length + 2) : unit)
-          : (phase ? phase[0] : kind) + " " + unit;
+          : kind === "EVENT" ? unit : (phase ? phase[0] : kind) + " " + unit;
         const k = owner + " → " + m;
         if (!classes.has(owner))
           classes.set(owner, { c: owner, zcode: custom, ms: [], d: Infinity, first: Infinity });
@@ -55,6 +55,8 @@
           methods.set(k, method);
           group.ms.push(method);
         } else method = methods.get(k);
+        if (Number.isInteger(f.loc) && f.loc > 0) method.loc = f.loc;
+        if (staticCall && f.bse) method.bse = group.bse = true;
         if (
           slicePoints &&
           [owner.split("/")[0], owner, program, include].some(
@@ -70,9 +72,12 @@
     }
     let previous = [];
     timeline.forEach((stop, index) => {
-      const row = (stop.stack || []).map(identify).reverse();
+      const row = (stop.stack || []).map(frame => identify(frame, stop.staticCall)).reverse();
       let d = 0;
       while (d < row.length && row[d].key === previous[d]?.key) d++;
+      // Each analyzed site contributes its own edge even for consecutive
+      // calls to the same method. Ancestors are context only.
+      if (stop.staticCall) d = Math.max(0, row.length - 1);
       for (; d < row.length; d++) {
         const v = row[d].method,
           u = row[d - 1]?.method;
@@ -101,7 +106,7 @@
         a.label = shorten && names[i] !== prefix ? names[i].slice(prefix.length + 1) : names[i];
       });
     }
-    return { groups, methods, routes, events };
+    return { groups, methods, routes, events, staticAnalysis: !!timeline[0]?.staticCall };
   }
 
   // Greedy modularity on sparse undirected edges. All direction and event data
@@ -183,9 +188,29 @@
 
   // A method body alone does not tell us its visibility.
   function access(model, sources) {
-    const declared = new Map();
+    const declared = new Map(), lengths = new Map();
     for (const input of sources) {
       const text = Array.isArray(input) ? input.join("\n") : input;
+      // Recorded frames can arrive before the class implementation.
+      // Keep physical line numbers while ignoring comments and literals.
+      if (/\bimplementation\b/i.test(text)) {
+        let owner, name, first;
+        const lines = text.split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          const code = lines[i].replace(/^\*.*$|'(?:''|[^'])*'|`(?:``|[^`])*`|"[\s\S]*$/g, " ");
+          for (const part of code.toUpperCase().split(".")) {
+            const match = /^\s*(CLASS\s+([\w/]+)\s+IMPLEMENTATION|METHOD\s+([\w/~]+)|ENDMETHOD|ENDCLASS)\s*$/.exec(part);
+            if (!match) continue;
+            if (match[2]) owner = match[2];
+            else if (match[3]) { name = match[3]; first = i; }
+            else if (match[1] === "ENDCLASS") owner = name = null;
+            else if (owner && name) {
+              lengths.set(owner + "=>" + name, i - first + 1);
+              name = null;
+            }
+          }
+        }
+      }
       if (!/\bdefinition\b/i.test(text)) continue;
       let owner, section;
       for (const raw of text
@@ -216,6 +241,7 @@
       for (const m of a.ms) {
         if (m.kind !== "METHOD") continue;
         const key = (owner + "=>" + m.m).toUpperCase();
+        if (lengths.has(key)) m.loc = lengths.get(key);
         m.access =
           declared.get(key) ||
           (m.m.includes("~") && declared.get(key.slice(0, key.indexOf("~") + 1))) ||
@@ -224,6 +250,16 @@
     }
   }
   function distribute(a, j) {
+    a.membrane = a.ms.some(m => m.access === "PRIVATE");
+    if (!a.membrane) {
+      // Without a visibility boundary the entire surface is available.
+      a.ms.forEach((m, i) => {
+        const h = (2 * i + 1) / a.ms.length - 1;
+        const r = Math.sqrt(1 - h * h), t = i * 2.4 + j * 0.73;
+        m.vec = [r * Math.cos(t), h, r * Math.sin(t)];
+      });
+      return;
+    }
     const buckets = new Map();
     for (const m of a.ms) {
       const band = m.access === "PUBLIC" ? -1 : m.access === "PRIVATE" ? 1 : 0;
@@ -241,10 +277,70 @@
         m.vec = [r * Math.cos(t), h, r * Math.sin(t)];
       });
   }
+  // Both views use the same first-visit order and observed stack levels.
+  // A shared terminal service belongs after its callers even when first
+  // used near the start. Intra-class calls do not change that role.
+  function callGrid({ groups, routes }) {
+    const callers = new Map(), outgoing = new Set();
+    for (const { u, v } of routes.values()) {
+      if (u.group === v.group) continue;
+      outgoing.add(u.group);
+      if (!callers.has(v.group)) callers.set(v.group, new Set());
+      callers.get(v.group).add(u.group);
+    }
+    const order = groups.slice().sort((a, b) => a.first - b.first || a.d - b.d);
+    const ordinary = [], shared = [], depths = new Set();
+    for (const g of order) {
+      if (!outgoing.has(g) && callers.get(g)?.size > 1) shared.push(g);
+      else {
+        ordinary.push(g);
+        depths.add(g.d);
+      }
+    }
+    const level = new Map([...depths].sort((a, b) => a - b).map((d, i) => [d, i]));
+    const cells = new Map(), used = new Set();
+    let col = 0;
+    // A descent or return may share a column. Advance as soon as the
+    // current column already contains this depth. Never rewind on a return.
+    for (const g of ordinary) {
+      const row = level.get(g.d);
+      if (used.has(row)) {
+        col++;
+        used.clear();
+      }
+      cells.set(g, { row, col });
+      used.add(row);
+    }
+    for (const g of shared) cells.set(g, { row: level.size, col: ++col });
+    return { cells, columns: col + 1, levels: level.size + (shared.length ? 1 : 0), sharedLevel: level.size };
+  }
+
+  function sizeByLoc(groups, full) {
+    let maxClass = 0, maxMethod = 0;
+    for (const a of groups) {
+      a.loc = a.measured = 0;
+      for (const m of a.ms) {
+        if (!m.loc) continue;
+        a.loc += m.loc;
+        a.measured++;
+        maxMethod = Math.max(maxMethod, m.loc);
+      }
+      maxClass = Math.max(maxClass, a.loc);
+    }
+    // Scale area with LOC above a minimum visible area. Apply the grid
+    // limit before scaling so dense rows retain their size differences.
+    for (const a of groups) {
+      const cap = Math.min(a.limit, full ? 0.052 : 0.15);
+      a.r = a.loc ? cap * Math.sqrt(0.16 + 0.84 * a.loc / maxClass)
+        : Math.min(a.defaultRadius, a.limit, maxClass ? cap * 0.5 : Infinity);
+      for (const m of a.ms)
+        m.dotRadius = (full ? 3.5 : 6) * (m.loc ? Math.sqrt(0.12 + 0.88 * m.loc / maxMethod) : 0.45);
+    }
+  }
+
   function position(model, full) {
-    const { groups, routes } = model,
-      N = groups.length;
-    const levels = [...new Set(groups.map((a) => a.d))];
+    const { groups, routes } = model;
+    const { cells, columns, levels } = callGrid(model);
     const sections = [true, false]
       .map((custom) =>
         clusterClasses(
@@ -254,7 +350,6 @@
         ),
       )
       .filter((side) => side.groups.length);
-    const chronological = groups.slice().sort((a, b) => a.first - b.first || a.d - b.d);
     const planes = sections
       .flatMap((side) => side.clusters)
       .filter((a) => a[0].zone)
@@ -277,123 +372,232 @@
     groups.forEach((a, j) => {
       const palette = a.zcode ? warm : cool;
       a.col = a.zone ? palette[(a.zone - 1) % palette.length] : a.zcode ? "#ffdeae" : "#94a6ba";
-      a.r = full
+      a.defaultRadius = full
         ? (0.036 + Math.min(0.024, 0.006 * Math.sqrt(a.ms.length))) * 0.81
         : (0.091 + Math.sqrt(a.ms.length) * 0.023) * 0.86;
       distribute(a, j);
     });
-    chronological.forEach((a, i) => {
-      a.x = a.x0 = N === 1 ? 0 : 1.85 * (i / (N - 1) - 0.5);
-      a.y = a.y0 = levels.length === 1 ? 0 : 1.47 * ((a.d - levels[0]) / (levels.at(-1) - levels[0]) - 0.5);
+    // Start head-on so cluster depth cannot reverse the reading order.
+    // Rotation reveals the original interaction planes along Z.
+    const dx = 1.85 / Math.max(1, columns - 1), dy = 1.47 / Math.max(1, levels - 1);
+    for (const a of groups) {
+      const { col, row } = cells.get(a);
+      a.x = dx * (col - (columns - 1) / 2);
+      a.y = dy * (row - (levels - 1) / 2);
       a.z = a.zone && planes.length > 1 ? 1.45 * (a.plane / (planes.length - 1) - 0.5) : 0;
-    });
-    // Separate markers in the initial projection without changing their cluster plane.
-    const az = -0.32,
-      el = 0.23;
-    for (let pass = 0; pass < Math.min(90, Math.floor(4000000 / (N * N))); pass++) {
-      for (let i = 0; i < N; i++) {
-        const a = groups[i];
-        a.x += (a.x0 - a.x) * 0.022;
-        a.y += (a.y0 - a.y) * 0.022;
-        for (let j = 0; j < i; j++) {
-          const b = groups[j],
-            dx = (a.x - b.x) * Math.cos(az) - (a.z - b.z) * Math.sin(az),
-            dy =
-              (a.y - b.y) * Math.cos(el) -
-              ((a.x - b.x) * Math.sin(az) + (a.z - b.z) * Math.cos(az)) * Math.sin(el);
-          const d = Math.hypot(dx, dy) || 0.001,
-            min = (a.r + b.r) * (full ? 1.13 : 1.24);
-          if (d < min) {
-            const f = (0.49 * (min - d)) / d;
-            a.x += dx * f;
-            b.x -= dx * f;
-            a.y += dy * f;
-            b.y -= dy * f;
-          }
-        }
-      }
+      a.limit = Math.min(dx, dy) * 0.41;
     }
+    sizeByLoc(groups, full);
     return sections;
   }
-  // Board geometry stays separate from the sphere coordinates so switching
-  // views preserves the camera, selection and current recorded transition.
-  function boardLayout(model) {
-    const { groups, routes } = model,
-      chip = 248,
-      gutter = 82;
-    const columns = Math.max(1, Math.ceil(Math.sqrt(groups.length)));
-    const chips = groups.map((group, i) => ({
-      group,
-      h: 46 + 21 * group.ms.length,
-      id: i + 1,
-      col: Math.floor((i * columns) / groups.length),
+  // Rank dispatchers by distinct destinations. Repeated calls to one
+  // service, recursive calls and inbound traffic cannot win the ranking.
+  function boardCore(model) {
+    const candidates = new Map(), adjacent = new Map();
+    function link(a, b) {
+      if (!adjacent.has(a)) adjacent.set(a, new Set());
+      adjacent.get(a).add(b);
+    }
+    for (const { u, v } of model.routes.values()) {
+      if (u === v) continue;
+      link(u, v);
+      link(v, u);
+      if (!candidates.has(u)) candidates.set(u, { method: u, services: new Set(), targets: new Set() });
+      const item = candidates.get(u);
+      item.targets.add(v);
+      if (u.group !== v.group) item.services.add(v.group);
+    }
+    const ranked = [...candidates.values()].filter(c => c.targets.size >= 2);
+    ranked.sort((a, b) => Number(b.method.group.zcode) - Number(a.method.group.zcode) ||
+      b.services.size - a.services.size || b.targets.size - a.targets.size ||
+      a.method.group.d - b.method.group.d || a.method.group.first - b.method.group.first);
+    const core = ranked[0];
+    if (!core) return null;
+
+    // Walk real method edges in both directions. A chip takes the nearest
+    // distance of its methods. Disconnected components have no distance.
+    const queue = [core.method], distance = new Map([[core.method, 0]]);
+    core.rings = new Map();
+    for (let i = 0; i < queue.length; i++) {
+      const m = queue[i], depth = distance.get(m);
+      if (!core.rings.has(m.group)) core.rings.set(m.group, depth);
+      for (const next of adjacent.get(m)) {
+        if (distance.has(next)) continue;
+        distance.set(next, depth + 1);
+        queue.push(next);
+      }
+    }
+    return core;
+  }
+
+  // Rectangular rings leave horizontal labels and uninterrupted routing
+  // channels. A busy ring grows along the axis with more available space.
+  function placeRings(chips, core, aspect, sharedLevel) {
+    const rings = new Map();
+    for (const c of chips) {
+      c.ring = core.rings.get(c.group) ?? Infinity;
+      if (!rings.has(c.ring)) rings.set(c.ring, []);
+      rings.get(c.ring).push(c);
+    }
+    const center = rings.get(0)[0];
+    center.row = center.col = 0;
+    let rx = 0, ry = 0;
+    for (const depth of [...rings.keys()].sort((a, b) => a - b)) {
+      if (!depth) continue;
+      const items = rings.get(depth);
+      rx++; ry++;
+      while (4 * (rx + ry) < items.length) {
+        if ((2 * rx + 1) / (2 * ry + 1) < aspect) rx++;
+        else ry++;
+      }
+      // Index the perimeter clockwise from the top left. Sample only
+      // occupied slots so long chains do not allocate a whole matrix.
+      const w = 2 * rx, h = 2 * ry, size = 2 * (w + h);
+      function slot(i) {
+        if (i < w) return [-ry, i - rx];
+        if (i < w + h) return [i - w - ry, rx];
+        if (i < 2 * w + h) return [ry, rx - (i - w - h)];
+        return [ry - (i - 2 * w - h), -rx];
+      }
+      items.sort((a, b) => a.group.first - b.group.first || a.id - b.id);
+      const callers = [], services = [], sinks = [];
+      for (const c of items) {
+        if (c.level === sharedLevel) sinks.push(c);
+        else if (c.group.d < center.group.d) callers.push(c);
+        else services.push(c);
+      }
+      const taken = new Set();
+      function put(c, i) {
+        while (taken.has(i)) i = (i + 1) % size;
+        taken.add(i);
+        [c.row, c.col] = slot(i);
+      }
+      callers.forEach((c, i) => put(c, (rx + size - Math.floor(callers.length / 2) + i) % size));
+      sinks.forEach((c, i) => put(c, (w + h + sinks.length - 1 - i) % size));
+      if (services.length) {
+        const reserved = [...taken].sort((a, b) => a - b);
+        let skip = 0;
+        const slots = services.map((_, i) => {
+          const freeIndex = Math.floor((i + 0.5) * (size - reserved.length) / services.length);
+          while (skip < reserved.length && reserved[skip] <= freeIndex + skip) skip++;
+          return freeIndex + skip;
+        });
+        slots.sort((a, b) => slot(a)[0] - slot(b)[0] || slot(a)[1] - slot(b)[1]);
+        services.forEach((c, i) => put(c, slots[i]));
+      }
+    }
+    for (const c of chips) { c.row += ry; c.col += rx; }
+    return { columns: 2 * rx + 1, rows: 2 * ry + 1 };
+  }
+
+  // The board never moves a chip during playback or changes the 3D layout.
+  function boardLayout(model, width = 1200, height = 720) {
+    const chip = 248, pitch = chip + 62, gap = 44;
+    const { cells, sharedLevel } = callGrid(model);
+    const core = boardCore(model);
+    const chips = model.groups.map((group, i) => ({
+      group, h: 42 + 21 * group.ms.length, id: i + 1, level: cells.get(group).row,
     }));
+    const aspect = (width || 1200) / (height || 720) * 130 / pitch;
+    let columns, rowCount;
+    if (core) {
+      const bounds = placeRings(chips, core, aspect, sharedLevel);
+      columns = bounds.columns;
+      rowCount = bounds.rows;
+    } else {
+      // No branching routine: pack consecutive entries without inventing a core.
+      columns = Math.max(1, Math.min(chips.length, Math.round(Math.sqrt(chips.length * aspect))));
+      rowCount = Math.ceil(chips.length / columns);
+      chips.slice().sort((a, b) => a.level - b.level || a.group.first - b.group.first)
+        .forEach((c, i) => { c.row = Math.floor(i / columns); c.col = i % columns; });
+    }
+    const heights = Array(rowCount).fill(0), tops = [];
+    for (const c of chips) {
+      heights[c.row] = Math.max(heights[c.row], c.h);
+      if (core) {
+        const opposite = rowCount - 1 - c.row;
+        heights[opposite] = Math.max(heights[opposite], c.h);
+      }
+    }
+    let total = 0;
+    for (const h of heights) {
+      tops.push(total + gap / 2);
+      total += h + gap;
+    }
+    for (const c of chips) {
+      c.x = 31 + c.col * pitch;
+      c.y = tops[c.row] + (heights[c.row] - c.h) / 2;
+    }
     const rows = new Map();
     for (const c of chips) c.group.ms.forEach((m, i) => rows.set(m, { chip: c, offset: 44 + 21 * i }));
+    const wires = new Map();
     function contacts(r) {
+      if (wires.has(r)) return wires.get(r);
       const a = rows.get(r.u),
         b = rows.get(r.v),
         left = a.chip.x,
         right = b.chip.x;
       const inner = a.chip === b.chip;
-      return {
-        x: left + (inner ? chip - 55 : right < left ? -6 : chip + 6),
-        y: a.chip.y + a.offset,
-        u: right + (inner ? chip - 55 : left < right ? -6 : chip + 6),
-        v: b.chip.y + b.offset,
-        inner,
-      };
-    }
-    let height;
-    const lanes = Array.from({ length: columns }, () => []);
-    for (const c of chips) lanes[c.col].push(c);
-    function place() {
-      const heights = lanes.map((set) => set.reduce((n, c) => n + c.h + 30, 0));
-      height = Math.max(...heights) + 40;
-      lanes.forEach((set, j) => {
-        let y = 20,
-          gap = (height - 40 - heights[j]) / Math.max(1, set.length);
-        for (const c of set) {
-          c.x = 24 + j * (chip + gutter);
-          c.y = y + gap / 2;
-          y += gap + c.h + 30;
-        }
-      });
-    }
-    // Refine small boards using call counts as edge weights. Keep larger
-    // recordings in depth / first-visit order to bound layout time.
-    if (chips.length > 1 && chips.length <= 24) {
-      function score() {
-        place();
-        let sum = height * 60;
-        for (const r of routes.values()) {
-          const p = contacts(r);
-          if (!p.inner) sum += r.n * Math.hypot(p.x - p.u, p.y - p.v);
-        }
-        lanes.forEach((set, i) => set.forEach((c) => (sum += Math.abs(c.col - i) * 2000)));
-        return sum;
-      }
-      let best = score();
-      for (let pass = 0; pass < 6; pass++) {
-        const old = best;
-        for (let i = 0; i < columns; i++)
-          for (let j = i; j <= Math.min(columns - 1, i + 1); j++) {
-            const a = lanes[i],
-              b = lanes[j];
-            for (let k = 0; k < a.length; k++)
-              for (let l = i === j ? k + 1 : 0; l < b.length; l++) {
-                if (a[k].id === 1 || b[l].id === 1) continue;
-                [a[k], b[l]] = [b[l], a[k]];
-                const val = score();
-                if (val < best) best = val;
-                else [a[k], b[l]] = [b[l], a[k]];
-              }
+      const x = left + (inner ? chip - 55 : right < left ? -6 : chip + 6);
+      const y = a.chip.y + a.offset;
+      const u = right + (inner ? chip - 55 : left < right ? -6 : chip + 6);
+      const v = b.chip.y + b.offset;
+      // Cross columns in the horizontal channel above the lower chip.
+      const points = [[inner && r.u !== r.v ? x - 54 : x, y]];
+      if (!inner) {
+        const offset = 10 + (r.id % 4) * 4;
+        const exit = x + (right < left ? -offset : offset);
+        const entry = u + (left < right ? -offset : offset);
+        if (a.chip.row === b.chip.row && Math.abs(a.chip.col - b.chip.col) === 1) {
+          const mid = (x + u) / 2;
+          points.push([mid, y], [mid, v]);
+        } else {
+          points.push([exit, y]);
+          if (left !== right) {
+            const lower = a.chip.row < b.chip.row ? b.chip : a.chip;
+            const track = tops[lower.row] - gap / 2 + ((r.id % 5) - 2) * 4;
+            points.push([exit, track], [entry, track]);
           }
-        if (old === best) break;
+          points.push([entry, v]);
+        }
       }
+      points.push([u, v]);
+      let length = 0;
+      const path = points.map(([px, py], i) => {
+        if (i) length += Math.hypot(px - points[i-1][0], py - points[i-1][1]);
+        return { x: px, y: py, distance: length };
+      });
+      const wire = { x, y, u, v, inner, path, length };
+      wires.set(r, wire);
+      return wire;
     }
-    place();
-    return { chips, rows, contacts, chip, width: columns * (chip + gutter) - gutter + 48, height };
+    return { chips, rows, contacts, chip, core, width: columns * pitch, height: total || gap };
+  }
+
+  // Trace a fraction of the wire by distance, keeping pulse speed constant
+  // around corners. Base tracks and live highlights use identical geometry.
+  function traceWire(ctx, wire, start = 0, end = 1) {
+    const { path, length } = wire;
+    let point = path[0], started = false;
+    ctx.beginPath();
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i], span = b.distance - a.distance;
+      if (!span || b.distance < start * length) continue;
+      const at = t => ({
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+      });
+      if (!started) {
+        const from = at(Math.max(0, (start * length - a.distance) / span));
+        ctx.moveTo(from.x, from.y);
+        started = true;
+      }
+      point = at(Math.min(1, (end * length - a.distance) / span));
+      ctx.lineTo(point.x, point.y);
+      if (b.distance >= end * length) break;
+    }
+    ctx.stroke();
+    return point;
   }
 
   function flightDuration(dist, rate) {
@@ -446,6 +650,8 @@
       hover,
       selected,
       highlight,
+      neighbors,
+      selectedRoutes,
       center,
       drag,
       g = overlay,
@@ -453,8 +659,8 @@
       lastDraw = "",
       dark = true;
     let zoom = 1,
-      yaw = -0.32,
-      pitch = 0.23,
+      yaw = 0,
+      pitch = 0,
       spinning = false,
       following = false,
       cursor = 0,
@@ -503,9 +709,11 @@
       const e = seq[index];
       statusLine.data = e
         ? describeStep(e.s) + " · " + e.u.k + " → " + e.v.k + " · " + (index + 1) + " / " + seq.length
-        : groups.length
+        : model.staticAnalysis
+          ? "Static · No direct calls in this selection. Check the path or enable SAP standard."
+          : groups.length
           ? "No direct calls in this selection"
-          : "No visible calls. Record a run or enable SAP standard.";
+          : "No visible calls. Analyze flow path in Breakpoints or record a run.";
       if (!playing) status.title = statusLine.data;
       else if (status.title) status.removeAttribute("title");
       if (playing) return;
@@ -575,6 +783,13 @@
               method ? e.u === method || e.v === method : set.has(e.u.group) || set.has(e.v.group),
             )
           : events;
+      neighbors = set && new Set(set);
+      selectedRoutes = set && new Set();
+      if (set) for (const e of seq) {
+        neighbors.add(e.u.group);
+        neighbors.add(e.v.group);
+        selectedRoutes.add(e.r);
+      }
       toggle($("Bridge"), bridge);
       legend.querySelectorAll("button").forEach((b) => toggle(b, b.impulseSet === set));
       sync(step - 1);
@@ -586,8 +801,8 @@
       bzoom = 1;
       center = null;
       zoom = 1;
-      yaw = -0.32;
-      pitch = 0.23;
+      yaw = 0;
+      pitch = 0;
       choose(null);
     }
     function frame(now) {
@@ -773,12 +988,9 @@
       }
       $("Rotate").hidden = $("Flash").hidden = active;
       $("Focus").hidden = !active;
-      $("Help").textContent = active
-        ? "Drag to pan · Scroll to zoom · Click a chip or routine to filter · Double-click to focus"
-        : "Drag to rotate · Scroll to zoom · Click a group or routine to filter · Double-click to focus";
       cv.setAttribute(
         "aria-label",
-        active ? "Group chips and direct calls" : "Group spheres and calls",
+        active ? "Group chips and direct calls" : "Constellations of classes and method calls",
       );
       spinning = false;
       toggle($("Rotate"), false);
@@ -786,7 +998,8 @@
       hover = null;
       drag = null;
       setBackdrop();
-      if (board && !geometry) geometry = boardLayout(model);
+      if (board && !geometry) geometry = boardLayout(model, W, H);
+      if (board) boardHelp();
       invalidate();
     }
     const glass = [
@@ -856,20 +1069,18 @@
         if (links.checked) {
           base.strokeStyle = dark ? "#45816d99" : "#627e9b75";
           base.lineWidth = 1 / bk;
-          for (const r of routes.values()) {
+          for (const r of selectedRoutes || routes.values()) {
             const p = contacts(r);
             if (p.inner) continue;
-            base.beginPath();
-            base.moveTo(p.x, p.y);
-            base.lineTo(p.u, p.v);
-            base.stroke();
+            traceWire(base, p);
           }
         }
         for (const c of chips) {
           const { group: a, x, y, h } = c;
           if (x * bk + bx > W || (x + chip) * bk + bx < 0 || y * bk + by > H || (y + h) * bk + by < 0)
             continue;
-          const muted = highlight && !highlight.has(a);
+          const muted = neighbors && !neighbors.has(a);
+          const main = geometry.core?.method.group === a;
           if (!dark) glassChip(a, x, y, chip, h, muted);
           else {
             base.globalAlpha = muted ? 0.27 : 1;
@@ -885,16 +1096,24 @@
             base.fillStyle = hue(a);
             base.fillRect(x, y, 5, 30);
           }
+          if (main) {
+            base.strokeStyle = dark ? "#5affdc" : "#007563";
+            base.lineWidth = 2.5;
+            base.strokeRect(x - 3, y - 3, chip + 6, h + 6);
+          }
           base.textAlign = "left";
-          base.font = "bold 15px monospace";
+          base.font = "bold 17px monospace";
           base.fillText(a.label, x + 10, y + 20, chip - 60);
           base.textAlign = "right";
           base.font = "12px monospace";
           base.fillStyle = dark ? "#94abae" : "#344f69";
-          base.fillText("U" + String(c.id).padStart(2, "0"), x + chip - 8, y + 20);
+          base.fillText(main ? "CORE" : c.ring === Infinity ? "—" : c.ring ? "R" + c.ring : "D" + a.d, x + chip - 8, y + 20);
           a.ms.forEach((m, i) => {
             const yy = y + rows.get(m).offset;
-            if (!dark && m.bse) {
+            if (m === geometry.core?.method) {
+              base.fillStyle = dark ? "#5affdc38" : "#00756322";
+              base.fillRect(x + 2, yy - 10, chip - 4, 20);
+            } else if (!dark && m.bse) {
               base.fillStyle = "#ff657437";
               base.fillRect(x + 2, yy - 10, chip - 4, 20);
               base.fillStyle = "#c02542";
@@ -910,10 +1129,10 @@
               base.fillRect(side, yy - 3, 12, 2);
             }
             if (bk < 0.23) return;
-            base.font = "14px monospace";
+            base.font = m === geometry.core?.method ? "bold 16px monospace" : "16px monospace";
             base.fillStyle = !dark && m.bse ? "#98243d" : ink;
             base.textAlign = "left";
-            base.fillText(short(m), x + 23, yy + 5, chip - 100);
+            base.fillText(short(m), x + 23, yy + 5, chip - 68);
             base.fillStyle = methodColor(m);
             base.beginPath();
             base.arc(x + 13, yy, 4.4, 0, Math.PI * 2);
@@ -944,8 +1163,8 @@
       }
       for (const p of playing ? pulses.filter((p) => !p.thinned) : [{ e: current, age: 0.72, dur: 1 }]) {
         const r = p.e.r,
-          { x: pin, y, u, v, inner } = contacts(r),
-          x = inner && r.u !== r.v ? pin - 54 : pin,
+          wire = contacts(r),
+          { x, y, inner } = wire,
           t = Math.min(1, p.age / p.dur);
         const col =
           r.u === r.v
@@ -967,27 +1186,20 @@
         }
         c.strokeStyle = col;
         c.fillStyle = col;
+        let point = wire.path[0];
         if (r.u === r.v) {
           c.beginPath();
           c.lineWidth = 2;
           c.arc(x, y, 4 + 5 * Math.sin(t * Math.PI), 0, 7);
           c.stroke();
         } else {
-          c.beginPath();
-          c.moveTo(x, y);
-          c.lineTo(u, v);
           c.lineWidth = 1.2 / bk;
-          c.stroke();
-          const start = Math.max(0, t - 0.35);
-          c.beginPath();
-          c.moveTo(x + (u - x) * start, y + (v - y) * start);
-          c.lineTo(x + (u - x) * t, y + (v - y) * t);
+          traceWire(c, wire);
           c.lineWidth = 3 / bk;
-          c.stroke();
+          point = traceWire(c, wire, Math.max(0, t - 0.35), t);
         }
         c.beginPath();
-        const px = x + (u - x) * t,
-          py = y + (v - y) * t,
+        const { x: px, y: py } = point,
           size = inner ? Math.min(7, 5 / bk) : 5 / bk;
         c.fillStyle = col + "50";
         c.arc(px, py, size * 2, 0, 7);
@@ -1003,8 +1215,6 @@
         c.restore();
       }
     }
-    bind("Board", () => boardMode(true));
-    bind("Spheres", () => boardMode(false));
     bind("Focus", () => {
       if (seq[index]) boardFocus(seq[index].v);
     });
@@ -1023,9 +1233,16 @@
       return img;
     }
     function resize() {
+      const changed = W !== cv.clientWidth || H !== cv.clientHeight;
       W = cv.clientWidth;
       H = cv.clientHeight;
       if (!W || !H) return;
+      if (changed) {
+        geometry = board ? boardLayout(model, W, H) : null;
+        if (board) boardHelp();
+        panX = panY = 0;
+        bzoom = 1;
+      }
       scale = Math.min(devicePixelRatio, full ? 1.4 : 1.75);
       for (let layer of [baseLayer, cv]) {
         layer.width = W * scale;
@@ -1098,14 +1315,16 @@
       let radius = (r * 96) / 94;
       g.drawImage(img, -radius, -radius, 2 * radius, 2 * radius);
       g.restore();
-      // Project the equatorial plane with the same tilt as the method positions.
-      g.beginPath();
-      g.ellipse(x, y, r, Math.abs(Math.sin(pitch)) * r, 0, 0, Math.PI * 2);
-      g.fillStyle = dark ? "#acf0ff36" : "#368cbe30";
-      g.fill();
-      g.strokeStyle = dark ? "#d7f8ffd0" : "#34698999";
-      g.lineWidth = 1;
-      g.stroke();
+      if (a.membrane) {
+        // Project the equatorial plane with the same tilt as the method positions.
+        g.beginPath();
+        g.ellipse(x, y, r, Math.abs(Math.sin(pitch)) * r, 0, 0, Math.PI * 2);
+        g.fillStyle = dark ? "#acf0ff36" : "#368cbe30";
+        g.fill();
+        g.strokeStyle = dark ? "#d7f8ffd0" : "#34698999";
+        g.lineWidth = 1;
+        g.stroke();
+      }
       for (let v of a.ms) {
         const col = methodColor(v);
         let star = sprite("star" + col, 48, () => {
@@ -1117,10 +1336,7 @@
           dot(0, 0, 8, col);
           dot(0, 0, 4, "white");
         });
-        let d =
-          (full ? Math.min(3.3, 1.65 + Math.log1p(v.n) * 0.22) : Math.min(7, 2.6 + Math.log1p(v.n) * 0.48)) *
-          3 *
-          Math.sqrt(zoom);
+        const d = v.dotRadius * 3 * Math.sqrt(zoom);
         g.globalAlpha = (highlight && !highlight.has(a) ? 0.18 : 1) * (v.D < a.D ? 0.67 : 1);
         g.drawImage(star, v.X - d, v.Y - d, 2 * d, 2 * d);
       }
@@ -1133,12 +1349,20 @@
         dx = v.X - x,
         dy = v.Y - y,
         k = Math.sin(t * Math.PI);
-      if (u === v) {
-        let r = u.group.radius * 0.58;
-        return [x + r * Math.sin(t * 6.283), y - r * (1 - Math.cos(t * 6.283))];
+      if (u.group === v.group) {
+        const a = u.group;
+        if (t === 0 || t === 1) return t ? [v.X, v.Y] : [x, y];
+        if (u === v) {
+          // A loop tangent at the method, with its centre towards the sphere centre.
+          const angle = Math.atan2(y - a.Y, x - a.X), r = a.radius * 0.25;
+          const turn = angle + t * Math.PI * 2;
+          return [x + r * (Math.cos(turn) - Math.cos(angle)), y + r * (Math.sin(turn) - Math.sin(angle))];
+        }
+        // All three Bezier points lie in the projected disk, even after rotation.
+        const b = 2 * t * (1 - t);
+        return [x + t * dx + b * (a.X - x - dx / 2 - dy * 0.18),
+                y + t * dy + b * (a.Y - y - dy / 2 + dx * 0.18)];
       }
-      if (u.group === v.group)
-        return [x + t * dx + k * u.group.radius * 0.65, y + t * dy - k * u.group.radius * 1.18];
       return [x + t * dx - dy * 0.1 * k, y + t * dy + dx * 0.1 * k];
     }
     function stroke(e, from, to, col, w, jitter = 0, seed = 0) {
@@ -1176,6 +1400,15 @@
                   : dark
                     ? "#53efff"
                     : "#007a9e";
+      const internal = e.u.group === e.v.group;
+      if (internal) {
+        // Contain the glow, arrival ring and lightning jitter as well.
+        const a = e.u.group;
+        g.save();
+        g.beginPath();
+        g.arc(a.X, a.Y, a.radius, 0, Math.PI * 2);
+        g.clip();
+      }
       g.globalAlpha = fade;
       g.shadowColor = col;
       g.shadowBlur = 0;
@@ -1211,6 +1444,7 @@
       }
       g.shadowBlur = 0;
       g.globalAlpha = 1;
+      if (internal) g.restore();
     }
     function caption(text, x, y, col, font = 12) {
       g.font = "600 " + font + "px Consolas,monospace";
@@ -1411,6 +1645,10 @@
               (hover.ms[0].kind === "METHOD" ? " · " +
               hover.ms.filter((m) => m.access && m.access !== "UNKNOWN").length +
               " with known visibility" : "");
+          if (!board) tip.textContent += hover.loc
+            ? " · " + hover.loc + " LOC" + (!hover.k && hover.measured < hover.ms.length
+              ? " (" + hover.measured + "/" + hover.ms.length + " measured)" : "")
+            : " · LOC unavailable";
           tip.style.left = Math.max(0, Math.min(W - tip.offsetWidth, e.offsetX + 14)) + "px";
           tip.style.top = Math.max(0, e.offsetY - tip.offsetHeight - 10) + "px";
         }
@@ -1456,17 +1694,21 @@
       },
       { passive: false },
     );
+    function boardHelp() {
+      const core = geometry?.core;
+      $("Help").textContent = core
+        ? "Core · " + core.method.k + " · " + core.targets.size + " call targets · " +
+          core.services.size + " external groups · R1 direct · R2 two calls away · Click to filter"
+        : "D = stack depth · Click a chip or routine to filter · Double-click to focus";
+    }
     function setBackdrop() {
       if (!board)
         $("Help").textContent =
-          "Green · Public ↑   Blue · Private ↓   Amber · Protected   Grey · Unknown   |   Drag to rotate · Scroll to zoom · Double-click to focus";
+          "Size · LOC   |   Green · Public   Blue · Private   Amber · Protected   Grey · Unknown   |   Drag to rotate · Scroll to zoom · Double-click to focus";
 
       for (const [button, group] of swatches)
         button.style.setProperty("--impulse-hue", board && !dark ? chipGlass(group)[0] : hue(group));
-      if (board)
-        $("Help").textContent =
-          (dark ? "" : "Blue · Custom   Green · SAP standard   Red · BSE   |   ") +
-          "Dots · Green public · Blue private · Amber protected · Grey unknown";
+      if (board) boardHelp();
       cv.style.background = board
         ? ""
         : dark
@@ -1503,7 +1745,7 @@
         return [
           ...new Set(
             groups
-              .filter((a) => a.ms.some((m) => m.access === "UNKNOWN"))
+              .filter((a) => a.ms.some((m) => m.access === "UNKNOWN" || (m.kind === "METHOD" && !m.loc)))
               .map((a) => a.c.split("/LCL_")[0])
               .filter((n) => /^(?:\/\w+\/)?[A-Z][A-Z0-9_]{0,29}$/i.test(n)),
           ),
@@ -1512,8 +1754,11 @@
       updateAccess(sources) {
         access(model, sources);
         groups.forEach(distribute);
+        sizeByLoc(groups, full);
         invalidate();
       },
+      boardMode,
+      currentStep: () => seq[index] ? seq[index].s - 1 : null,
       sync,
       pause,
       dispose() {

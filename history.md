@@ -1,3 +1,29 @@
+## Smart Debugger Flow
+
+Constellations shows a membrane only for groups with visible private methods. Internal calls and recursive loops stay inside the sphere.
+
+Smart Debugger groups Calls, Constellations and Board under Flow. Switch between Static and History in any view. The former Flow tab is now Analysis.
+
+## Impulse layout
+
+In Impulse, Spheres is now called Constellations.
+
+Sphere and method dot sizes now reflect lines of code. Hover to see the count and whether all displayed routines were measured. Repeated calls count once.
+
+Impulse → Board now places the inferred main method at the centre. Rings show how many calls separate each class from the core. Click a chip to isolate its connections. Constellations keeps the stack layout, with first calls ordered from left to right and shared endpoints at the bottom right.
+
+## Static calls in Smart Debugger
+
+After Analyze flow path, Impulse animates possible calls in Spheres and Board without a recording. Open source jumps to the call site. Calls shows the analyzed graph with its own step controls and playback speed.
+
+## VSIX 0.9.153
+
+The VS Code extension version is 0.9.153. The VSIX is built after the version changes are approved.
+
+## Faster analysis and transport reviews
+
+Metrics and Logic handle large classes and routines more efficiently. Calls and Value Origin reuse analysis as they discover dependencies. Code Review shares task ownership lookups across changed parts and spends less time attributing lines. Source searches skip subpackages already covered by a parent.
+
 ## SAP navigation without AI
 
 All providers can now be switched off in LLM Providers. SAP object searches still work, including function groups, which open in Object Navigator.

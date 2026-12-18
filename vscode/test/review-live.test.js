@@ -350,3 +350,45 @@ test("CINC and REPS compare active with the release before foreign copies", asyn
   assert.deepStrictEqual(payload.OBJ_STATS.map(s => [s.OBJTYPE, s.VERSNO_OLD]), [["CINC", "00313"], ["REPS", "00313"]]);
   assert.ok(payload.DIAG.some(line => line.includes("00320 COPY OTHER [ToC]")));
 });
+
+test("one task lookup supplies distinct owners for changed parts, with scoped fallback at the row limit", async () => {
+  for (const capped of [false, true]) {
+    const names = ["ZFIRST", "ZSECOND"];
+    const holders = names.map((OBJ_NAME, i) => ({ OBJ_NAME, OBJECT: "REPS", AS4USER: "DEV" + i, TRKORR: "KT" + i }));
+    let joins = 0;
+    const api = {
+      query: async (sql, limit) => {
+        if (sql.includes("INNER JOIN e071")) {
+          joins++;
+          if (sql.includes("e071~object, e071~obj_name")) return { values: capped ? Array(limit).fill(holders[0]) : holders };
+          return { values: holders.filter(h => sql.includes(h.OBJ_NAME)) };
+        }
+        if (sql.includes("FROM e070 WHERE trkorr")) return { values: [{ TRKORR: "K1", TRSTATUS: "R" }] };
+        if (sql.includes("FROM e070 WHERE strkorr")) return { values: [{ TRKORR: "K1T" }] };
+        if (sql.includes("SELECT pgmid, object, obj_name FROM e071")) return { values: names.map(OBJ_NAME => ({ PGMID: "R3TR", OBJECT: "PROG", OBJ_NAME })) };
+        return { values: [] };
+      },
+      revisions: async () => FEED,
+      revisionSource: async uri => uri === "/p/1" ? "a." : "a.\nb.\nb."
+    };
+    const result = await build(api, "K1", undefined, true, true);
+    assert.deepStrictEqual(result.MISSING, []);
+    assert.deepStrictEqual(result.OBJ_STATS.map(s => s.AUTHOR), ["DEV0", "DEV1"]);
+    assert.deepStrictEqual(result.DIFF_DATA.map(d => d.BLAME_MAP.map(r => r.AUTHOR)), [["DEV0","DEV0"],["DEV1","DEV1"]]);
+    assert.strictEqual(joins, capped ? 3 : 1);
+  }
+});
+
+test("large change runs keep AVE first-match ordering for duplicate, contained and structural lines", () => {
+  const { countChanges } = require("../review-live"), { hasCommonChars } = require("../ave-diff");
+  const adds = Array.from({length: 100}, (_, i) => ["ABC.", "XXXabc", "ENDIF.", "WRITE bar.", "xyz"][i % 5]);
+  const dels = Array.from({length: 100}, (_, i) => ["* ABC.", "abc", "ENDDO.", "xyz xyz", "WRITE foo.", "XYZ"][i % 6]);
+  const remaining = adds.slice();
+  for (const text of dels) {
+    const i = remaining.findIndex(a => hasCommonChars(text, a));
+    if (i >= 0) remaining.splice(i, 1);
+  }
+  const ops = dels.map(text => ({op:"-", text})).concat(adds.map(text => ({op:"+", text})));
+  const mod = adds.length - remaining.length;
+  assert.deepStrictEqual(countChanges(ops), {ins: remaining.length, del: dels.length - mod, mod});
+});

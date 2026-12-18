@@ -126,6 +126,34 @@ function build(sf,mode){
   nodes.forEach(function(n){if(!n.branch||!/^WHEN[\s.]/i.test(n.text))return;var into=diagramEdges.filter(function(e){return e.to===n.id;});if(!into.length)return;n.diagramHidden=true;var out=diagramEdges.filter(function(e){return e.from===n.id;});diagramEdges=diagramEdges.filter(function(e){return e.to!==n.id&&e.from!==n.id;});into.forEach(function(e){out.forEach(function(o){diagramEdges.push({from:e.from,to:o.to,label:e.label||o.label});});});});
   return {nodes:[],edges:[],formula:{nodes:[],edges:[]},bseFlow:{nodes:nodes,edges:edges,palette:palette,diagramEdges:diagramEdges,grouped:mode==="steps"||mode==="logic"},originTitle:"",maxStack:deepest,maxLevel:0,bseFlowHtml:"",sequence:sequence,ids:idOf,said:said};
 }
+// Use the same bounded call sites as Flow → Methods. Expand each body once
+// and keep every incoming call, including repeated calls and recursion.
+// These paths are local to the two visualizations, never debugger stops.
+function staticCalls(path) {
+  const graph = build(path, "methods").bseFlow;
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  const sites = new Map(), paths = new Map(), steps = [], lengths = new Map();
+  for (const row of path.rows) {
+    const key = row.scope + "|" + row.line;
+    if (!sites.has(key)) sites.set(key, row);
+    if (row.loc) lengths.set(row.scope, row.loc);
+  }
+  for (const edge of graph.edges) {
+    const node = nodes.get(edge.to);
+    if (node?.type !== "method") continue;
+    const caller = nodes.get(edge.from), parents = paths.get(edge.from) || [];
+    const site = sites.get(caller.location + "|" + edge.label);
+    const unit = node.location.slice(node.location.indexOf("→") + 1);
+    const kind = { event: "EVENT", form: "FORM", func: "FUNCTION" }[node.colorType] || "METHOD";
+    const frame = { program: node.owner, unit, unitType: kind, line: node.line, bse: node.bse };
+    if (lengths.has(node.location)) frame.loc = lengths.get(node.location);
+    const stack = [frame, ...parents];
+    if (!paths.has(node.id)) paths.set(node.id, stack);
+    steps.push({ stack, site, staticCall: true });
+  }
+  return steps;
+}
+
 // A recorded stack is leaf-first. Reuse one block per routine across callers.
 function stackLevel(frame, index, stack) {
   return frame.level > 0 ? Number(frame.level) : stack.length - index;
@@ -150,9 +178,10 @@ function callSpace(timeline, poolName, isStandard = () => false, showStandard = 
         byName.set(key, node);
       }
       const node = byName.get(key);
+      if (step.staticCall && frame.bse) node.bse = true;
       if (slicePoints && [owner, frame.program, frame.include].some(name =>
         name && Object.hasOwn(slicePoints, String(name).toUpperCase() + ":" + frame.line))) node.bse = true;
-      same = same && node === previous[depth];
+      same = same && node === previous[depth] && !(step.staticCall && depth === frames.length - 1);
       if (!same) node.visits.push(index);
       if (depth) {
         const from = path[depth - 1];
@@ -382,7 +411,8 @@ function space(viewport, host, status, poolName, replay, isStandard, depthInput,
     const stack = timeline[at]?.stack || [];
     const recordedDepth = stack.reduce((deepest, frame, index) =>
       Math.max(deepest, stackLevel(frame, index, stack)), 0);
-    status.textContent = (leaf ? leaf.owner + " · " + leaf.unit : "No recorded calls at this step")
+    const analysis = timeline[at]?.staticCall;
+    status.textContent = (analysis ? "Static · " : "") + (leaf ? leaf.owner + " · " + leaf.unit : analysis ? "No visible calls at this step" : "No recorded calls at this step")
       + (recordedDepth ? " · Stack depth " + recordedDepth : "");
     if (changed) {
       diagram = callDiagram(model, Infinity, direction);
@@ -450,6 +480,6 @@ function filterCalls(graph, isVisible) {
     ...(graph.diagramEdges && {diagramEdges:reconnect(graph.diagramEdges)})};
 }
 
-var api={space:space,callSpace:callSpace,callDiagram:callDiagram,filterCalls:filterCalls,build:build,palette:palette,routineColor:routineColor};
+var api={staticCalls:staticCalls,space:space,callSpace:callSpace,callDiagram:callDiagram,filterCalls:filterCalls,build:build,palette:palette,routineColor:routineColor};
 if(typeof module!=="undefined"&&module.exports){module.exports=api;}else{root.vertexFlowGraph=api;}
 })(typeof window!=="undefined"?window:this);

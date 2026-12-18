@@ -425,8 +425,13 @@ function selectionParameters(sources) {
   }
   return result;
 }
-function buildIndex(sources) {
-  const procedures = [], signatures = new Map(), interfaces = new Map(), dependencies = new Map(), referenceTypes = new Map();
+// Calls and Value Origin append newly discovered sources to request-local
+// state. Callers that omit state get an independent index.
+function buildIndex(sources, state = {}) {
+  const { signatures, interfaces, dependencies, referenceTypes, selected, globals, navigation } =
+    state.tables ??= { signatures: new Map(), interfaces: new Map(), dependencies: new Map(), referenceTypes: new Map(),
+      selected: new Map(), globals: [], navigation: new Map() };
+  const procedures = [];
   for (const source of sources) {
     // ACE resolves reference declarations in its scanner pass. Keep that
     // fact with this source; a CM include normally has no CLASS DEFINITION.
@@ -539,7 +544,7 @@ function buildIndex(sources) {
   // ACE can expose a method both through an assembled class unit and through
   // its CM include.  They are two representations of one ABAP procedure, not
   // two dispatch targets.  Keep the richest body before resolving calls.
-  const selected = new Map(), globals = [];
+
   for (const procedure of procedures) {
     if (procedure.name === 'GLOBAL') { globals.push(procedure); continue; }
     const key = procedure.owner + '~' + procedure.name, previous = selected.get(key);
@@ -550,27 +555,22 @@ function buildIndex(sources) {
   // the assembled class source. Attach every procedure to the matching METHOD
   // statement in the richest loaded class source so both the shown number and
   // the navigation position are meaningful to the reader.
-  // Each source's METHOD statements by name, the first of each, read once rather than for every procedure.
-  const methodStatements = new Map();
-  const methodStatement = (source, name) => {
-    if (!methodStatements.has(source)) {
-      const byName = new Map();
-      for (const raw of parse(source).statements) if (val(raw.tokens, 0) === 'METHOD') { const at = pathAt(raw.tokens, 1)?.name; if (!byName.has(at)) byName.set(at, raw); }
-      methodStatements.set(source, byName);
+  for (const source of sources) {
+    if (source.objectType === 'INTF' || source.aceOwnerType === 'INTF') continue;
+    const owner = U(source.objectName);
+    if (!navigation.has(owner)) navigation.set(owner, new Map());
+    const methods = navigation.get(owner);
+    for (const statement of parse(source).statements) {
+      if (val(statement.tokens, 0) !== 'METHOD') continue;
+      const name = pathAt(statement.tokens, 1)?.name, previous = methods.get(name);
+      if (!previous || previous.source.text.length < source.text.length) methods.set(name, { source, statement });
     }
-    return methodStatements.get(source).get(name);
-  };
+  }
   for (const procedure of selected.values()) {
-    const candidates = [];
-    for (const source of sources) {
-      if (U(source.objectName) !== procedure.owner || source.objectType === 'INTF' || source.aceOwnerType === 'INTF') continue;
-      const statement = methodStatement(source, procedure.name);
-      if (statement) candidates.push({ source, statement });
-    }
-    candidates.sort((a, b) => b.source.text.length - a.source.text.length);
-    if (candidates.length) {
-      procedure.navigationSource = candidates[0].source;
-      procedure.navigationLine = candidates[0].statement.line;
+    const match = navigation.get(procedure.owner)?.get(procedure.name);
+    if (match) {
+      procedure.navigationSource = match.source;
+      procedure.navigationLine = match.statement.line;
     }
   }
   const signature = p => signatures.get(p.owner + '~' + p.name) || (p.name.includes('~') ? signatures.get(p.name) : null) || [];
@@ -599,8 +599,32 @@ function argumentsOf(call, p, s, inherited, signature) {
   }
   return result;
 }
+function firstBy(items, key) {
+  const map = new Map();
+  for (const item of items) {
+    const k = key(item);
+    if (!map.has(k)) map.set(k, item);
+  }
+  return map;
+}
+function proceduresByStatement(procedures) {
+  const result = new Map();
+  for (const p of procedures) for (const s of p.body) {
+    if (!result.has(s.aceIndex)) result.set(s.aceIndex, p);
+  }
+  return result;
+}
 function resolver(index) {
-  const resolving = new Set();
+  const resolving = new Set(), byMethod = new Map(), statements = new WeakMap();
+  for (const candidate of index.procedures) {
+    if (candidate.source.objectType === 'INTF' || candidate.source.aceOwnerType === 'INTF') continue;
+    // Preserve source order for both qualified and unqualified calls.
+    for (let name = candidate.name; ; name = name.slice(name.indexOf('~') + 1)) {
+      if (!byMethod.has(name)) byMethod.set(name, []);
+      byMethod.get(name).push(candidate);
+      if (!name.includes('~')) break;
+    }
+  }
   function types(ts, p, before, bound, depth = 0) {
     if (depth > 15) return new Set();
     if (newOnly(ts)) return new Set([val(ts, 1)]);
@@ -640,25 +664,23 @@ function resolver(index) {
   }
   function resolve(call, p, before, bound, depth = 0) {
     let owners = call.owner ? new Set([call.owner]) : (!call.receiver || call.receiver === 'ME') ? new Set([p.owner]) : variableTypes(p, call.receiver, before, bound, depth + 1);
-    const statement = p.body.find(s => s.offset === before);
+    if (!statements.has(p)) statements.set(p, firstBy(p.body, s => s.offset));
+    const statement = statements.get(p).get(before);
     const aceTargets = (statement?.aceCalls || []).filter(c => U(c.name).split('~').pop() === call.method.split('~').pop() && c.class).map(c => U(c.class));
     // Concrete ACE targets are authoritative. Interface targets are expanded
     // by the inferred concrete references and known implementors below.
     for (const owner of aceTargets) owners.add(owner);
     const result = [];
-    const executable = candidate => candidate.source.objectType !== 'INTF' && candidate.source.aceOwnerType !== 'INTF';
-    for (const candidate of index.procedures) {
-      const named = candidate.name === call.method || candidate.name.endsWith('~' + call.method);
-      if (executable(candidate) && named && (owners.has(candidate.owner) || [...owners].some(owner => index.interfaces.get(candidate.owner)?.has(owner)))) result.push(candidate);
+    const candidates = byMethod.get(call.method) || [];
+    for (const candidate of candidates) {
+      if (owners.has(candidate.owner) || [...owners].some(owner => index.interfaces.get(candidate.owner)?.has(owner))) result.push(candidate);
     }
     // A dynamic receiver can remain unknown even though ACE has supplied the
     // complete source closure.  That must widen the static call set, not cut
     // the backward path: all loaded implementations of the named method are
     // alternatives.  The caller renders these as "possible targets".
     if (!result.length && call.arrow === '->' && !call.owner) {
-      for (const candidate of index.procedures) {
-        if (executable(candidate) && (candidate.name === call.method || candidate.name.endsWith('~' + call.method))) result.push(candidate);
-      }
+      for (const candidate of candidates) result.push(candidate);
       result.possible = result.length > 0;
     }
     return result;
@@ -668,14 +690,21 @@ function resolver(index) {
 }
 
 function analyze(sources, target, options = {}) {
-  const index = buildIndex(sources), resolve = resolver(index), nodes = [], edges = [], seen = new Map(), calls = new Map();
+  const index = options.index || buildIndex(sources), resolve = resolver(index), nodes = [], edges = [], seen = new Map(), calls = new Map();
   const limit = options.maxNodes || 1200; let truncated = false;
   const node = (kind, label, p, s, extra = {}) => {
     if (nodes.length >= limit) { truncated = true; return null; }
     const location = p.owner && p.name !== 'GLOBAL' ? p.owner + '->' + p.name : (p.source.objectName || p.source.name || p.source.id);
     const id = 'n' + nodes.length; nodes.push({ id, kind, text: label, source: p.source.id, location, line: s.line || p.line, statementIndex: s.aceIndex, statementOffset: s.offset, procedureId: p.id, ...extra }); return id;
   };
-  const edge = (from, to, label) => { if (from && to && !edges.some(e => e.from === from && e.to === to && e.label === label)) edges.push({ from, to, label }); };
+  const edgeKeys = new Set();
+  const edge = (from, to, label) => {
+    if (!from || !to) return;
+    const key = JSON.stringify([from, to, label]);
+    if (edgeKeys.has(key)) return;
+    edgeKeys.add(key);
+    edges.push({ from, to, label });
+  };
   function record(call, p, s, matches) {
     const key = p.id + ':' + s.offset + ':' + call.method;
     calls.set(key, { source: p.source.id, line: s.line, statementIndex: s.aceIndex || s.idx || 0, text: s.text, caller: p.owner ? p.owner + '->' + p.name : p.source.objectName || p.source.name || p.source.id,
@@ -897,11 +926,14 @@ function analyze(sources, target, options = {}) {
   const operationKinds = new Set(['calculation', 'select', 'call', 'parameter']);
   // Lookups the per-step loops below make, built once per source: a step of a long flow no longer walks every procedure,
   // statement and node. Each map keeps the match a linear search would have found first.
-  const firstBy = (items, key) => { const map = new Map(); for (const item of items) { const k = key(item); if (!map.has(k)) map.set(k, item); } return map; };
+  const procedureById = firstBy(index.procedures, p => p.id), bySource = new Map();
+  for (const p of index.procedures) {
+    if (!bySource.has(p.source.id)) bySource.set(p.source.id, []);
+    bySource.get(p.source.id).push(p);
+  }
   const lookups = new Map(sources.map(source => {
-    const procedures = index.procedures.filter(p => p.source.id === source.id);
-    const procedureByStatement = new Map();
-    for (const p of procedures) for (const s of p.body) if (!procedureByStatement.has(s.aceIndex)) procedureByStatement.set(s.aceIndex, p);
+    const procedures = bySource.get(source.id) || [];
+    const procedureByStatement = proceduresByStatement(procedures);
     return [source.id, { procedures, procedureByStatement, global: procedures.find(p => p.name === 'GLOBAL'),
       statementByLine: firstBy(source.aceStatements || [], statement => statement.line),
       reachedIndex: new Set(), reachedOffset: new Set(), calculatedLines: new Set() }];
@@ -960,7 +992,7 @@ function analyze(sources, target, options = {}) {
       for (const call of relatedCalls) {
         executionFlow.push({ type: 'call', depth, source: call.source, line: call.line, text: call.text, caller: call.caller, targets: call.targets || [] });
         for (const target of call.targets || []) {
-          const procedure = index.procedures.find(p => p.id === target.procedureId);
+          const procedure = procedureById.get(target.procedureId);
           if (procedure) emitFlow(procedure.source.id, depth + 1, next, procedure.name);
         }
       }
@@ -1048,7 +1080,7 @@ function analyze(sources, target, options = {}) {
   }).map(point => flowBounds && point.source === target.source && (point.line < flowBounds.from || point.line > flowBounds.to)
     ? { ...point, outside: true } : point);
   const flowLog = nodes.map(node => ({ source: node.source, scope: node.location || node.source, line: node.line, text: node.text,
-    included: true, reason: edges.filter(edge => edge.to === node.id).map(edge => edge.label).join(', ') || 'selected value' }));
+    included: true, reason: (edgesTo.get(node.id) || []).map(edge => edge.label).join(', ') || 'selected value' }));
   const selectedProgram = sources.find(source => source.id === target.source)?.objectName || sources.find(source => source.id === target.source)?.name || target.source;
   // Every call that a statement makes, with the routines it can reach - not only those the slice walked through. A flow
   // between two breakpoints needs them to nest a call where it happens; the slice only marks what it reaches.
@@ -1166,7 +1198,7 @@ async function collectSources(initial, load, options = {}) {
   }
   return { sources, warnings, skipped };
 }
-module.exports = { analyze, buildIndex, collectSources, radioGroups, selectionParameters, variableAt, literalAt, customerObject, typeComponents, assignment, variablePaths, callsIn, resolver, declaredIn, formParameters };
+module.exports = { proceduresByStatement, firstBy, analyze, buildIndex, collectSources, radioGroups, selectionParameters, variableAt, literalAt, customerObject, typeComponents, assignment, variablePaths, callsIn, resolver, declaredIn, formParameters };
 
 },
 function(module,exports,__vertexRequire){
@@ -6414,7 +6446,7 @@ function selectFlow(tokens) {
 
 function parseSource(source) {
   const lint = (function () { if (!window.vertexAbaplint) { throw new Error('abaplint did not load into this window.'); } return window.vertexAbaplint; }());
-  const { assignment, variablePaths, buildIndex } = __vertexRequire(3);
+  const { assignment, variablePaths, buildIndex, proceduresByStatement } = __vertexRequire(3);
   const kind = { CLAS: 'clas', INTF: 'intf' }[source.objectType] || 'prog';
   const registry = new lint.Registry().addFile(new lint.MemoryFile('vertex.' + kind + '.abap', source.text));
   registry.parse();
@@ -6463,7 +6495,7 @@ function parseSource(source) {
       localParameterOffsets: [...parameterOffsets], parserKind: statementKind });
   }
   const indexed = { ...source, aceStatements: statements, aceFlowSteps: [], lexColors: colours(lint, file) };
-  const index = buildIndex([indexed]);
+  const procedureByStatement = proceduresByStatement(buildIndex([indexed]).procedures);
   for (const statement of statements) {
     const a = assignment(statement.tokens), sql = String(statement.tokens[0].value).toUpperCase() === 'SELECT' ? selectFlow(statement.tokens) : null;
     const names = a ? [a.name] : sql ? sql.calculated : statement.localTargets.map(ts => ts.map(t => t.value).join(''))
@@ -6471,7 +6503,7 @@ function parseSource(source) {
     const operands = a ? a.expression : statement.tokens;
     const dependencies = sql ? [...new Set(sql.composed)] : [...new Set(variablePaths(operands)
       .filter(p => !statement.localParameterOffsets.includes(operands[p.from].offset)).map(p => p.name))];
-    const procedure = index.procedures.find(p => p.body.some(s => s.aceIndex === statement.aceIndex));
+    const procedure = procedureByStatement.get(statement.aceIndex);
     indexed.aceFlowSteps.push({ statement_index: statement.aceIndex, line: statement.line,
       eventname: procedure?.name || 'GLOBAL',
       calculated: [...new Set(names)].map(name => ({ name, class: procedure?.owner || source.objectName,
@@ -6493,6 +6525,16 @@ var require=__vertexRequire;
 const upper=s=>String(s||'').toUpperCase();
 function create(index,units=index.procedures){
  const model=__vertexRequire(3),resolve=model.resolver(index);
+ const byId=model.firstBy(units,q=>q.id),forms=new Map(),functions=new Map(),headers=new Map();
+ for(const q of units){
+  if(!q.unitType&&!headers.has(q.source))headers.set(q.source,model.firstBy(q.source.aceStatements||[],s=>s.offset));
+  const kind=q.unitType||upper(headers.get(q.source).get(q.start)?.tokens[0]?.value);
+  if(kind!=='FORM'&&kind!=='FUNCTION')continue;
+  const table=kind==='FORM'?forms:functions;
+  const key=kind==='FORM'?q.source.objectName+':'+q.name:q.name;
+  if(!table.has(key))table.set(key,[]);
+  table.get(key).push(q);
+ }
  function calls(p,s){
   const found=model.callsIn(s.tokens),t=s.tokens.map(t=>upper(t.value));
   let classic;
@@ -6503,9 +6545,10 @@ function create(index,units=index.procedures){
   else if(t[0]==='CALL'&&t[1]==='METHOD'&&!found.length){const at=t.findIndex(v=>v==='->'||v==='=>');if(at>1)classic={method:t[at+1],owner:t[at]==='=>'?t[at-1]:'',receiver:t[at-1],arrow:t[at]};else if(/^[\w~]+$/.test(t[2]||''))classic={method:t[2],owner:'',receiver:''};}
   if(classic)found.unshift(classic);
   return found.map(call=>{
-   const kind=q=>q.unitType||upper(q.source.aceStatements?.find(s=>s.offset===q.start)?.tokens[0]?.value);
    const owners=call.kind==='FORM'?[call.owner||p.source.objectName]:call.kind==='FUNCTION'?[call.method]:resolve.owners(call,p,s.offset).filter(Boolean);
-   const targets=call.kind==='FORM'?units.filter(q=>kind(q)==='FORM'&&q.name===call.method&&q.source.objectName===owners[0]):call.kind==='FUNCTION'?units.filter(q=>kind(q)==='FUNCTION'&&q.name===call.method):resolve(call,p,s.offset,{}).map(q=>units.find(u=>u.id===q.id)||q);
+   const targets=call.kind==='FORM'?forms.get(owners[0]+':'+call.method)||[]
+     :call.kind==='FUNCTION'?functions.get(call.method)||[]
+     :resolve(call,p,s.offset,{}).map(q=>byId.get(q.id)||q);
    return {call,owners,targets};
   }).filter(({call,targets})=>!builtin(call,targets));
  }
@@ -6672,6 +6715,12 @@ function aliasesOf(graph) {
 // stream of ACE, bounded, each statement under the routine it belongs to - with `included` where the slice of a
 // chosen value reaches it. It is there with no value chosen too; the slice only marks.
 function pathRows(graph, sources) {
+  // Use complete routines even when the path starts or ends inside one.
+  const lengths = new Map();
+  for (const d of graph.declarations || []) {
+    if (d.first > 0 && d.last >= d.first && d.name !== "GLOBAL")
+      lengths.set(d.source + "|" + upper(d.owner + "→" + d.name), d.last - d.first + 1);
+  }
   const byId = new Map(sources.map(source => [source.id, source]));
   const rows = [];
   for (const row of graph.fullFlow || []) {
@@ -6684,7 +6733,8 @@ function pathRows(graph, sources) {
     // The model files a statement outside every procedure under START-OF-SELECTION. In a class that is no event:
     // it is the class's own text between methods (sections, METHODS ...), which runs nothing.
     if (type === "CLAS" && method === "START-OF-SELECTION") { continue; }
-    rows.push({ name, type,
+    const loc = lengths.get(row.source + "|" + upper(scope));
+    rows.push({ name, type, ...(loc ? { loc } : {}),
       line: row.line, aceLine: row.line, source: row.source, location: scope.replace("→", "->"),
       control: row.control, text: String(row.text || "").trim(), scope, included: !!row.included, outside: !!row.outside,
       method,
@@ -8113,9 +8163,19 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
   const sources = initial.slice(), warnings = [], skipped = new Set();
   const visited = new Set(sources.map(s => up(s.objectName))), parts = new Set(sources.map(s => s.id));
   const limit = options.maxSources || 240;
+  const state = {};
+  let indexed = 0;
   for (;;) {
     if (options.cancelled?.()) throw new Error('Value origin cancelled.');
-    const index = buildIndex(sources), graph = analyze(sources, target);
+    const index = buildIndex(sources.slice(indexed), state), graph = analyze(sources, target, { index });
+    indexed = sources.length;
+    const owners = new Set(), implementations = new Set(), procedures = new Map(), locations = new Map();
+    for (const p of index.procedures) {
+      owners.add(p.owner);
+      if (p.name !== 'GLOBAL') implementations.add(p.owner);
+      if (!procedures.has(p.source.id)) procedures.set(p.source.id, []);
+      procedures.get(p.source.id).push(p);
+    }
     const requested = new Map(), neededParts = new Map();
     const reached = new Map();
     if (target.declarationTypes) {
@@ -8150,6 +8210,8 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
       });
     }
     for (const node of graph.nodes) {
+      if (!locations.has(node.source)) locations.set(node.source, new Set());
+      locations.get(node.source).add(node.location);
       if (!reached.has(node.source)) reached.set(node.source, new Set());
       reached.get(node.source).add(node.line);
       for (const [name, type] of objectsIn(tokenize(node.text || ''))) requested.set(name, type);
@@ -8165,14 +8227,14 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
         }
         if (source.objectType === 'CLAS' && lines.has(statement.line) && ['Unknown', 'MacroCall', 'MacroContent'].includes(statement.parserKind)) neededParts.set(source.objectName, 'macros');
       }
-      for (const procedure of index.procedures.filter(p => p.source.id === source.id &&
-        graph.nodes.some(n => n.source === source.id && n.location === (p.owner ? p.owner + '->' + p.name : source.objectName)))) {
+      for (const procedure of procedures.get(source.id) || []) {
+        if (!locations.get(source.id)?.has(procedure.owner ? procedure.owner + '->' + procedure.name : source.objectName)) continue;
         for (const param of index.signature(procedure)) for (const [name, type] of objectsIn(tokenize(param.type || ''))) requested.set(name, type);
         if (source.objectType === 'CLAS' && procedure.body.some(statement => ['Unknown', 'MacroCall', 'MacroContent'].includes(statement.parserKind))) neededParts.set(source.objectName, 'macros');
       }
       // A local call with no implementation can live in class local includes.
       const missingLocal = [...requested.keys()].some(name => /^(LCL_|LIF_)/.test(name) &&
-        !index.procedures.some(p => p.owner === name && p.name !== 'GLOBAL'));
+        !implementations.has(name));
       const unresolvedLocal = graph.nodes.some(n => n.source === source.id && n.kind === 'unknown' && /^Unresolved call:/.test(n.text) &&
         !/(?:->|=>)/.test(n.text));
       if (source.objectType === 'CLAS' && (missingLocal || unresolvedLocal)) {
@@ -8182,7 +8244,7 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
     }
     let added = false;
     for (const [name, type] of requested) {
-      if (visited.has(name) || index.procedures.some(p => p.owner === name)) continue;
+      if (visited.has(name) || owners.has(name)) continue;
       if (!customerObject(name)) { skipped.add(name); continue; }
       visited.add(name);
       if (sources.length >= limit) { warnings.push('Source limit reached: ' + name); continue; }

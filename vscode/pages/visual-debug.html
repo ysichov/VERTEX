@@ -210,7 +210,7 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 #flameChart button{position:absolute;box-sizing:border-box;height:25px;min-width:0;overflow:hidden;white-space:nowrap;text-align:left;text-indent:4px;padding:0;border-radius:0;border:0;border-right:1px solid var(--vscode-editor-background,Canvas);border-bottom:1px solid var(--vscode-editor-background,Canvas);background:color-mix(in srgb,var(--flame-color) 32%,var(--vscode-editor-background,Canvas));color:var(--vscode-editor-foreground,CanvasText)}
 #flameChart button.current{box-shadow:inset 0 -3px var(--vscode-focusBorder,Highlight)}
 #flameChart button:hover,#flameChart button:focus-visible{outline:2px solid var(--vscode-focusBorder,Highlight);outline-offset:-2px}
-#impulseTools{flex-wrap:wrap}
+#callModes,#impulseTools{flex-wrap:wrap}
 #impulseStatus{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #impulseView{position:relative;flex:1;min-height:90px;overflow:hidden;background:var(--vscode-editor-background,Canvas)}
 #impulseCanvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
@@ -264,10 +264,10 @@ header .dropbox{margin-left:auto}
 #flowbar .grow{flex:1}
 #flowbar{align-items:center}
 #fzoom{min-width:3.5em;text-align:center;color:var(--vscode-descriptionForeground,GrayText);font-family:var(--vscode-editor-font-family,monospace)}
-#fspeed{background:var(--vscode-dropdown-background,Canvas);color:var(--vscode-dropdown-foreground,CanvasText);border:1px solid var(--vscode-dropdown-border,GrayText)}
-#fslide{appearance:none;-webkit-appearance:none;flex:1 1 60px;min-width:40px;width:60px;height:4px;padding:0;border:1px solid var(--vscode-input-border,var(--vscode-panel-border));border-radius:3px;background:var(--vscode-input-background)}
-#fslide::-webkit-slider-runnable-track{height:4px;background:var(--vscode-input-background);border-radius:3px}
-#fslide::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;margin-top:-4px;border-radius:50%;background:var(--vscode-focusBorder);border:1px solid var(--vscode-editor-background)}
+#fspeed,#spaceSpeed{background:var(--vscode-dropdown-background,Canvas);color:var(--vscode-dropdown-foreground,CanvasText);border:1px solid var(--vscode-dropdown-border,GrayText)}
+#fslide,#spaceSlide{appearance:none;-webkit-appearance:none;flex:1 1 60px;min-width:40px;width:60px;height:4px;padding:0;border:1px solid var(--vscode-input-border,var(--vscode-panel-border));border-radius:3px;background:var(--vscode-input-background)}
+#fslide::-webkit-slider-runnable-track,#spaceSlide::-webkit-slider-runnable-track{height:4px;background:var(--vscode-input-background);border-radius:3px}
+#fslide::-webkit-slider-thumb,#spaceSlide::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;margin-top:-4px;border-radius:50%;background:var(--vscode-focusBorder);border:1px solid var(--vscode-editor-background)}
 #flowpane.full{position:fixed;inset:0;height:auto;z-index:300;background:var(--vscode-editor-background,Canvas)}
 #flowpane .mermaid-panel.fullscreen{z-index:320;background:var(--vscode-editor-background,Canvas)}
 #fdepthbox{display:inline-flex;align-items:center;gap:8px;margin-left:4px}
@@ -405,13 +405,13 @@ body.source-hidden #right{flex:1;min-width:0}
     <div><button id="visual" title="Draw where the program is at every step of a run (F8 with recording); off, the window is drawn when the run stops">Visual</button><button id="zonly" class="on" title="In a run of F5 steps, a step that lands outside Z/Y code returns at once (F7): SAP's own code is passed in one go">Z only</button><span class="vertex-segment-toggle" id="recmode" role="group" aria-label="Record" title="Continue (F8) as a run of F5 steps, keeping every stop for the player. Values are the expensive half of a stop - with Steps &amp; values the parameters and locals are read at every stop, so Formula and Expression can say which statement changed a value"><button data-rec="off">No record</button><button class="active" data-rec="steps">Rec steps</button><button data-rec="values">Steps &amp; values</button></span></div>
     <div id="recmore" hidden><button id="ffirst" title="The first recorded stop">&#9198;</button><button id="fplay" title="Replay the recorded run as fast as the chart draws">&#9205;</button><button id="flast" title="The last recorded stop">&#9197;</button><select id="fspeed" title="Replay speed, stops per second"><option value="1">1/s</option><option value="2">2/s</option><option value="3" selected>3/s</option><option value="5">5/s</option><option value="10">10/s</option><option value="0">max</option></select><button id="saveRecord" hidden title="Save this SAP debug session and its source snapshots to a file">Save session</button></div>
     <div class="actions"><button id="dumptab" hidden title="Short dumps: ask ST22 whether the run ended in one">Dump</button><button id="analysis-copy" aria-label="Copy analysis log" title="Copy the latest path and value analysis, including FLOW, Formula and Expression">🐞 Copy analysis log</button><button id="context-copy" title="Copy the record and what the window derived from it as one text for an AI chat - the same text the VERTEX chat is given with a question">Copy context</button></div>
-    <details class="debug-help"><summary>Help</summary><div><strong>VERTEX Smart Debugger</strong><p>Understand before you debug. One window for three ways to see what ABAP code does: <b>analysis</b> from the source, without running it - every place that may change a value and how it is computed; the <b>ABAP transpiler</b>, which runs the code on this machine, fast and with no SAP round trips, and records every step with its values; and <b>debugging in SAP</b> through ADT - breakpoints, watchpoints and a run recorded step by step. A recorded run, from either, is evidence: the formula shows its values, and the VERTEX chat can read it and link each claim to its step.</p><p><b>The window.</b> The top line starts, steps and replays; its last button holds the rest. Under it stands where the program is: its path of calls and the line, with <b>Stack</b> for the whole table. The tabs show one section at a time: Variables, Flow, Breakpoints and, once there is something in them, Dump, Output and Log.</p><p><b>Run.</b> <b>Run in SAP</b> starts the program in WebGUI and the breakpoints catch it there; a class or a function module is run by the program named beside it, or on its test screen. <b>Run with ABAP Transpiler</b> runs it on this machine: a program opens its selection screen, Execute (F8), the list and Back (F3); a method or a function module asks its parameters first. <b>Recompile</b> reads the object and what it uses from SAP again. <b>Exit program</b> ends a stopped program; <b>Detach</b> lets an SAP run go on and stops listening.</p><p><b>Steps.</b> Single Step, Execute, Return and Continue (F5-F8, here or in the editor). <b>Z only</b> passes SAP's own code in one go. The record - <b>No record</b>, <b>Rec steps</b>, <b>Steps &amp; values</b> - makes Continue a run of steps kept for the player; with values, every stop's parameters and locals are read too. <b>Visual</b> draws where the program is at every step; off, when the run stops. The player's slider and buttons replay a recorded run; <b>Save session</b> keeps an SAP session in a file.</p><p><b>Breakpoints.</b> A breakpoint can carry a condition SAP evaluates, or log instead of stopping. <b>Analyze flow path</b> shows how the program reaches it without running; <b>Where used</b> lists its callers. <b>All BP</b> takes every ABAP breakpoint in VS Code, not only this object's; <b>Deactivate all</b> turns them off and keeps them; <b>Clear all</b> removes them here and in SAP.</p><p><b>Variables.</b> Globals, locals, parameters, SY and initial values, chosen under <b>Show</b>. What is watched stands first: <b>+ add</b>, or a double click on a variable, stops the run when the variable changes and its optional condition holds; <b>Watch Follow</b> watches every name of the selected value's calculation.</p><p><b>Flow</b>, the code flow analysis - choose a value (in Variables, or Analyze flow path on a breakpoint) and see, before any run, every class, method and statement that may change it, as a tree or a diagram; <b>BSE</b> keeps only the code that really affects it. <b>Derivation</b> shows the fields and tables it comes from; <b>Formula</b> writes the whole calculation out. After a run recorded with Steps &amp; values (a transpiler run always is), the formula carries the run's values: <b>Recorded</b> is the path this run took, <b>Optimized</b> only what can define the value, and a value shown red is a suspect - one read before it was set, say. The arrows step to where a value was made. <b>Classes</b>, <b>Methods</b>, <b>Logic</b> (branches, loops, calls) and <b>Statements</b> set the level of detail.</p><p><b>Dump</b> asks ST22 whether the run ended in a short dump, shows it in full and opens it in SAP. <b>Output</b> is what the program wrote. <b>Log</b> is what each step cost and how it was decided.</p><p>Click a linked label or a breakpoint's place to open its source; Alt+Left returns. 🐞 Copy analysis log copies the latest path and value analysis. Clear starts this panel again; the breakpoints and an SAP session stay.</p></div></details>
+    <details class="debug-help"><summary>Help</summary><div><strong>VERTEX Smart Debugger</strong><p>Understand before you debug. One window for three ways to see what ABAP code does: <b>analysis</b> from the source, without running it - every place that may change a value and how it is computed; the <b>ABAP transpiler</b>, which runs the code on this machine, fast and with no SAP round trips, and records every step with its values; and <b>debugging in SAP</b> through ADT - breakpoints, watchpoints and a run recorded step by step. A recorded run, from either, is evidence: the formula shows its values, and the VERTEX chat can read it and link each claim to its step.</p><p><b>The window.</b> The top line starts, steps and replays; its last button holds the rest. Under it stands where the program is: its path of calls and the line, with <b>Stack</b> for the whole table. The tabs show one section at a time: Variables, Analysis, Flow, Flame, Breakpoints and, once there is something in them, Dump, Output and Log.</p><p><b>Run.</b> <b>Run in SAP</b> starts the program in WebGUI and the breakpoints catch it there; a class or a function module is run by the program named beside it, or on its test screen. <b>Run with ABAP Transpiler</b> runs it on this machine: a program opens its selection screen, Execute (F8), the list and Back (F3); a method or a function module asks its parameters first. <b>Recompile</b> reads the object and what it uses from SAP again. <b>Exit program</b> ends a stopped program; <b>Detach</b> lets an SAP run go on and stops listening.</p><p><b>Steps.</b> Single Step, Execute, Return and Continue (F5-F8, here or in the editor). <b>Z only</b> passes SAP's own code in one go. The record - <b>No record</b>, <b>Rec steps</b>, <b>Steps &amp; values</b> - makes Continue a run of steps kept for the player; with values, every stop's parameters and locals are read too. <b>Visual</b> draws where the program is at every step; off, when the run stops. The player's slider and buttons replay a recorded run; <b>Save session</b> keeps an SAP session in a file.</p><p><b>Breakpoints.</b> A breakpoint can carry a condition SAP evaluates, or log instead of stopping. <b>Analyze flow path</b> shows how the program reaches it without running; <b>Where used</b> lists its callers. <b>All BP</b> takes every ABAP breakpoint in VS Code, not only this object's; <b>Deactivate all</b> turns them off and keeps them; <b>Clear all</b> removes them here and in SAP.</p><p><b>Variables.</b> Globals, locals, parameters, SY and initial values, chosen under <b>Show</b>. What is watched stands first: <b>+ add</b>, or a double click on a variable, stops the run when the variable changes and its optional condition holds; <b>Watch Follow</b> watches every name of the selected value's calculation.</p><p><b>Flow</b> shows calls in Calls, Constellations or Board. Choose Static for an analyzed path or History for a recording.</p><p><b>Analysis</b>, the code flow analysis - choose a value (in Variables, or Analyze flow path on a breakpoint) and see, before any run, every class, method and statement that may change it, as a tree or a diagram; <b>BSE</b> keeps only the code that really affects it. <b>Derivation</b> shows the fields and tables it comes from; <b>Formula</b> writes the whole calculation out. After a run recorded with Steps &amp; values (a transpiler run always is), the formula carries the run's values: <b>Recorded</b> is the path this run took, <b>Optimized</b> only what can define the value, and a value shown red is a suspect - one read before it was set, say. The arrows step to where a value was made. <b>Classes</b>, <b>Methods</b>, <b>Logic</b> (branches, loops, calls) and <b>Statements</b> set the level of detail.</p><p><b>Dump</b> asks ST22 whether the run ended in a short dump, shows it in full and opens it in SAP. <b>Output</b> is what the program wrote. <b>Log</b> is what each step cost and how it was decided.</p><p>Click a linked label or a breakpoint's place to open its source; Alt+Left returns. 🐞 Copy analysis log copies the latest path and value analysis. Clear starts this panel again; the breakpoints and an SAP session stay.</p></div></details>
   </div></span>
 </header>
 <div id="place"><span id="title">VERTEX Smart Debugger</span><span id="path"></span><span id="state">Click beside a line number to set a breakpoint; right-click for a condition.</span><span id="sysvars" hidden></span><button id="stackopen" hidden title="Show or hide the whole stack" aria-expanded="false">Stack</button></div>
 <section id="stacksec" hidden><h3><span>Stack</span><span id="depth" class="dim"></span><span class="grow"></span><button id="callers" hidden></button></h3><div class="list" id="stack"></div></section>
 <!-- One section at a time; Dump, Output and Log have a tab while there is something in them. -->
-<div id="panes"><span class="vertex-segment-toggle" role="group" aria-label="Section"><button data-pane="varsec" class="active">Variables</button><button data-pane="flowpane" title="Code Flow Analysis: how a value comes about">Flow</button><button data-pane="spacepane" title="Recorded call network">Calls</button><button data-pane="flamepane" title="Flame Graph of recorded stacks">Flame</button><button data-pane="impulsepane" title="Recorded class calls as spheres or chips">Impulse</button><button data-pane="bpsec">Breakpoints</button><button data-pane="dumpsec" hidden>Dump</button><button data-pane="outsec" hidden title="What the program wrote (WRITE), up to where it stands">Output</button><button data-pane="logsec" hidden>Log</button></span><span class="grow"></span>
+<div id="panes"><span class="vertex-segment-toggle" role="group" aria-label="Section"><button data-pane="varsec" class="active">Variables</button><button data-pane="flowpane" title="Code Flow Analysis: how a value comes about">Analysis</button><button data-pane="spacepane" title="Static and recorded calls">Flow</button><button data-pane="flamepane" title="Flame Graph of recorded stacks">Flame</button><button data-pane="bpsec">Breakpoints</button><button data-pane="dumpsec" hidden>Dump</button><button data-pane="outsec" hidden title="What the program wrote (WRITE), up to where it stands">Output</button><button data-pane="logsec" hidden>Log</button></span><span class="grow"></span>
   <button id="sapStandard" class="vertex-toggle" aria-pressed="false" title="Show SAP standard code in the debugger">SAP standard</button>
   <button id="sourceToggle" class="vertex-toggle" aria-pressed="false" aria-controls="left" title="Show or hide the source pane">Source</button>
   <button id="coverage" class="vertex-toggle" aria-pressed="false" hidden title="Colour the statements the whole recorded run stopped at">Coverage</button>
@@ -447,8 +447,11 @@ body.source-hidden #right{flex:1;min-width:0}
     <section id="runscreen" hidden><h3><span id="runscreentitle">Selection screen</span><span class="grow"></span><button id="runexecute" class="primary">Execute (F8)</button></h3><div id="runscreenbody"></div></section>
     <section id="outsec" hidden><h3><span>Output</span><span class="grow"></span><button id="runback" hidden title="Back to the selection screen, to run again (F3)">Back (F3)</button></h3><pre id="outbox" class="list"></pre></section>
     <section id="impulsepane" hidden>
+      <h3 id="callModes">
+        <span class="vertex-segment-toggle" role="group" aria-label="Flow view"><button id="callDiagram" class="active" aria-pressed="true">Calls</button><button id="impulseSpheres" aria-pressed="false">Constellations</button><button id="impulseBoard" aria-pressed="false">Board</button></span>
+        <span class="vertex-segment-toggle" role="group" aria-label="Flow source"><button id="callStatic">Static</button><button id="callHistory">History</button></span>
+      </h3>
       <h3 id="impulseTools">
-        <span class="vertex-segment-toggle" role="group" aria-label="Call view"><button id="impulseSpheres" class="active" aria-pressed="true">Spheres</button><button id="impulseBoard" aria-pressed="false">Board</button></span>
         <button id="impulseFocus" title="Zoom to the method receiving this call" hidden>Focus</button>
         <button id="impulsePlay" title="Animate recorded calls at the selected rate">Play</button>
         <select id="impulseRate" aria-label="Calls per second"><option value="1">1/s</option><option value="4">4/s</option><option value="10" selected>10/s</option><option value="30">30/s</option><option value="80">80/s</option></select>
@@ -464,7 +467,7 @@ body.source-hidden #right{flex:1;min-width:0}
       </h3>
       <h3 id="impulseStatus"></h3>
       <div id="impulseView">
-        <canvas id="impulseCanvas" aria-label="Class spheres and method calls"></canvas>
+        <canvas id="impulseCanvas" aria-label="Constellations of classes and method calls"></canvas>
         <small id="impulseCount"></small><div id="impulseTip" hidden></div>
       </div>
       <details id="impulseDetails"><summary>Groups · select to filter</summary><div id="impulseLegend"></div></details>
@@ -482,7 +485,7 @@ body.source-hidden #right{flex:1;min-width:0}
     </section>
     <section id="spacepane" hidden>
       <h3 id="spaceControls" role="toolbar" aria-label="Call diagram depth, layout and zoom">
-        <label class="fdepth" title="Maximum recorded stack level to show">Depth: calls <input type="number" id="spaceDepth" min="1" max="1" value="1" step="1" disabled aria-label="Call depth"><output id="spaceDepthValue" for="spaceDepth" class="dim">all</output></label>
+        <label class="fdepth" title="Maximum call depth to show">Depth: calls <input type="number" id="spaceDepth" min="1" max="1" value="1" step="1" disabled aria-label="Call depth"><output id="spaceDepthValue" for="spaceDepth" class="dim">all</output></label>
         <span class="vertex-segment-toggle" role="group" aria-label="Direction"><button data-space-direction="TD" aria-pressed="false" title="Caller above callee">↓ Top-down</button><button class="active" data-space-direction="LR" aria-pressed="true" title="Caller left of callee">→ Left-right</button></span>
         <button id="spaceLens" class="vertex-toggle" aria-pressed="false" aria-label="Magnifier"></button>
         <label class="fdepth"><input id="spaceZoom" type="range" min="1" max="300" value="100" aria-label="Diagram zoom"><output id="spaceZoomValue" for="spaceZoom">100%</output></label>
@@ -490,8 +493,17 @@ body.source-hidden #right{flex:1;min-width:0}
         <button id="spaceFit" title="Fit the diagram to the window">Fit</button>
         <span class="grow"></span><button id="spaceFull" title="The whole window (Esc to leave)">&#10530;</button>
       </h3>
-      <h3 id="spaceStatus">Record a run to see calls</h3>
-      <div id="spaceViewport" aria-label="Recorded calls. Drag to pan, Ctrl-scroll to zoom."><div id="spaceDiagram"></div></div>
+      <h3 id="spacePlayer" class="grp" hidden>
+        <span title="Possible calls from the analyzed source, including alternative branches">Static</span>
+        <button id="spacePrev" title="Previous static call" aria-label="Previous static call">&#9664;</button>
+        <input type="range" id="spaceSlide" min="1" max="1" value="1" aria-label="Static call">
+        <span id="spacePos" class="dim"></span>
+        <button id="spaceNext" title="Next static call" aria-label="Next static call">&#9654;|</button>
+        <button id="spacePlay" title="Play static calls" aria-label="Play static calls">&#9654;</button>
+        <select id="spaceSpeed" aria-label="Calls per second"><option value="1">1/s</option><option value="2">2/s</option><option value="3" selected>3/s</option><option value="5">5/s</option><option value="10">10/s</option></select>
+      </h3>
+      <h3 id="spaceStatus">Analyze flow path in Breakpoints or record a run</h3>
+      <div id="spaceViewport" aria-label="Calls. Drag to pan, Ctrl-scroll to zoom."><div id="spaceDiagram"></div></div>
       <small>Drag to rotate · Shift + drag to pan · Scroll to zoom · Click for next visit</small>
     </section>
     <div id="flowpane" hidden><div id="flowbar"><button id="fvalues" class="vertex-toggle on" hidden title="Show the value a recorded run holds for each name of Formula and Expression, in brackets after it. The values come from a run recorded with Steps &amp; values (a transpiler run always has them); before a run there are none to show">With values</button><span id="fexpressionmodes" class="vertex-segment-toggle" role="group" aria-label="Flow source" hidden><button id="fanalysis" class="active" title="Show the statically analysed path">Static</button><button id="frecorded" title="Show the path and formulas from the recorded run">History</button></span><button id="foptimized" class="vertex-toggle" hidden title="Optimized Expression, for Analyze and for Recorded: each value by its name, opened under where - for a recorded run its last step, where, and the same as one rule of the first value and the rates. Off: the derivation written out as one line">Optimized</button><span id="fstepnav" class="vertex-segment-toggle" role="group" aria-label="Formula steps" hidden><button id="fprevstep" title="The previous step of the run at which a value of this formula was made">&#9664;</button><button id="fnextstep" title="The next step of the run at which a value of this formula was made">&#9654;</button></span><button id="fclasses" class="active">Classes</button><button id="fmethods">Methods</button><button id="flogic" title="Branches, loops, calls and control transfers">Logic</button><button id="fsteps" hidden title="The recorded run as statements: one node per statement, however many times it ran">Statements</button><span id="fdepthbox" hidden><span class="vertex-segment-toggle" id="fexpand" role="group" aria-label="Branches"><button class="active" data-open="collapse">Collapse all</button><button data-open="expand">Expand all</button></span><label class="fdepth" title="How deep the statements are shown - the program is 0, a class 1, a routine 2">Depth <input type="range" id="fdepth" min="1" max="1" value="1" step="1" aria-label="Depth"><output id="fdepthvalue" class="dim">all</output></label></span><span class="grow"></span><button id="ffull" title="The whole window (Esc to leave)">&#10530;</button></div><div id="bse-workspace" class="bse-workspace"></div></div>
@@ -940,6 +952,7 @@ function analyzePathNow(b){
     staticFlow.stopAt=end?{name:String(end.name).toUpperCase(),line:end.line}:null;
     var shown=end?sequence.indexOf(end)+1:sequence.length;
     bpPaths[b.id]={count:shown,to:end?end.name+":"+end.line:"the end of the flow"};
+    flowSourceChoice="analysis";
     pointFocus={object_name:b.name,object_type:type,line:b.line};autoVariables();
     setPane("flowpane");showFlow();drawBreakpoints();publishDebugContext();
   });
@@ -1010,9 +1023,64 @@ $("bpclear").onclick=function(){notice("");debug("clear",{}).then(refresh).catch
 var PANES=["varsec","flowpane","spacepane","flamepane","impulsepane","bpsec","dumpsec","outsec","logsec"];
 function paneOn(id){return !$(id).hidden;}
 function tabOf(id){return document.querySelector('#panes [data-pane="'+id+'"]');}
+var callMode="callDiagram",callCursor=null;
+function refreshCallModes(){
+  var analysis=flowSource()==="analysis";
+  $("callStatic").disabled=!staticFlow;
+  $("callHistory").disabled=!flow.timeline?.length;
+  for(var key of ["callDiagram","impulseSpheres","impulseBoard","callStatic","callHistory"]){
+    var on=key==="callStatic"?analysis:key==="callHistory"?!analysis:key===callMode;
+    $(key).classList.toggle("active",on);
+    $(key).setAttribute("aria-pressed",String(on));
+  }
+}
+function selectCallMode(mode){
+  if(mode===callMode)return;
+  var before=callMode==="callDiagram"?"spacepane":"impulsepane";
+  var after=mode==="callDiagram"?"spacepane":"impulsepane";
+  callMode=mode;
+  refreshCallModes();
+  if(before===after){
+    if(impulseState)impulseState.view.boardMode(mode==="impulseBoard");
+    return;
+  }
+  if(before==="impulsepane"&&impulseState){
+    var step=impulseState.view.currentStep();
+    if(step!=null){
+      if(impulseState.path)callCursor={timeline:impulseState.timeline,step:step};
+      else if(impulseState.timeline===flow.timeline)replay(step);
+    }
+  }else if(before==="spacepane"){
+    if(spaceSteps)callCursor={timeline:spaceSteps,step:spaceAt};
+    else if(flow.timeline?.length)callCursor={timeline:flow.timeline,step:replayAt??(flow.timeline.length-1)};
+  }
+  if($(before).classList.contains("full")){
+    $(before).classList.remove("full");$(after).classList.add("full");
+  }
+  setPane(after);
+}
+for(const mode of ["callDiagram","impulseSpheres","impulseBoard"])$(mode).onclick=function(){selectCallMode(mode);};
+function selectCallSource(source){
+  flowSourceChoice=source;flowStale=true;callCursor=null;
+  pauseStaticCalls();refreshCallModes();
+  if(paneOn("spacepane"))drawSpace();else drawImpulse();
+}
+$("callStatic").onclick=function(){selectCallSource("analysis");};
+$("callHistory").onclick=function(){selectCallSource("recorded");};
 function setPane(id){
-  PANES.forEach(function(p){$(p).hidden=p!==id;tabOf(p).classList.toggle("active",p===id);});
-  tabOf(id).hidden=false;
+  var calls=id==="spacepane"||id==="impulsepane";
+  if(calls){
+    id=callMode==="callDiagram"?"spacepane":"impulsepane";
+    $(id).prepend($("callModes"));
+    refreshCallModes();
+    if(id==="impulsepane"&&impulseState)impulseState.view.boardMode(callMode==="impulseBoard");
+  }else callCursor=null;
+  if(id!=="spacepane")pauseStaticCalls();
+  PANES.forEach(function(p){
+    $(p).hidden=p!==id;
+    if(p!=="impulsepane")tabOf(p).classList.toggle("active",p==="spacepane"?calls:p===id);
+  });
+  tabOf(calls?"spacepane":id).hidden=false;
   // The filter and what is read are the variables' own.
   $("vartools").hidden=id!=="varsec";
   if(id==="impulsepane")drawImpulse();else if(impulseState)impulseState.view.pause();
@@ -2024,6 +2092,7 @@ function stepFlow(){
 /* Where the program stands now, in whichever reading is shown: the view
    marks the node, in its tree and on its diagram. */
 function markNow(){
+  if(flowSource()==="analysis")return;
   if(!window.vertexFlow||!window.vertexFlow.mark)return;
   var tl=flow.timeline||[],t=replayAt!=null?tl[replayAt]:tl[tl.length-1];
   if(!t){window.vertexFlow.mark("");return;}
@@ -2043,6 +2112,18 @@ function darkPane(){
    handed to a webview as a string cannot link one, so it asks the host for it
    the way it asks for the diagram library. */
 var controlsReady=null;
+// Calls and both Impulse layouts read the same bounded method graph.
+var callCache;
+function activeCallPath(){return staticFlow&&flowSource()==="analysis"?staticFlow:null;}
+function analysisCustomer(owner){
+  return !isSapStandard(owner)||/^L(CL|IF)_/i.test(owner)&&customer(staticFlow.name);
+}
+function analyzedCalls(path){
+  if(!callCache||callCache.path!==path||callCache.rows!==path.rows||callCache.sites!==path.sites||callCache.stop!==path.stopAt){
+    callCache={path:path,rows:path.rows,sites:path.sites,stop:path.stopAt,steps:window.vertexFlowGraph.staticCalls(path)};
+  }
+  return callCache.steps;
+}
 var impulseState=null,impulseAsset=null,impulseFrame=null;
 var impulseSources=new Map();
 function impulseDefinitions(){return [...impulseSources.values(),...Object.values(texts)];}
@@ -2078,7 +2159,7 @@ function drawImpulse(){
     if(!paneOn("impulsepane"))return;
     if(!window.vertexImpulse){
       if(!impulseAsset){
-        $("impulseStatus").textContent="Loading Impulse…";
+        $("impulseStatus").textContent="Loading Flow…";
         impulseAsset=ask(function(){sdeAsset("impulse");},true).then(function(text){
           var tag=document.createElement("script");tag.textContent=String(text);document.head.appendChild(tag);
           if(!window.vertexImpulse)throw new Error("Could not load vertex-impulse.js");
@@ -2087,11 +2168,15 @@ function drawImpulse(){
       }
       return;
     }
-    var tl=flow.timeline||[], at=replayAt==null?tl.length-1:replayAt;
-    var follow=!!playing;
-    if(impulseState&&impulseState.timeline===tl&&impulseState.length===tl.length&&
+    var path=activeCallPath();
+    var tl=path?analyzedCalls(path):flow.timeline||[], at=path?0:replayAt==null?tl.length-1:replayAt;
+    refreshCallModes();
+    var cursor=callCursor?.timeline===tl?callCursor:null;callCursor=null;
+    if(cursor)at=cursor.step;
+    var follow=!path&&!!playing;
+    if(impulseState&&impulseState.path===path&&impulseState.timeline===tl&&impulseState.length===tl.length&&
         impulseState.tail===tl[tl.length-1]&&impulseState.standard===showSapStandard&&impulseState.slice===slicePoints){
-      if(follow||impulseState.follow!==follow||impulseState.at!==at){
+      if(cursor||follow||impulseState.follow!==follow||impulseState.at!==at){
         impulseState.at=at;impulseState.follow=follow;impulseState.view.sync(at,follow);
       }
       return;
@@ -2100,19 +2185,28 @@ function drawImpulse(){
     try{
       var model=window.vertexImpulse.build(tl,showSapStandard,function(frame){
         return frame.url?texts[norm(frame.url)]:null;
-      },customer,slicePoints);
+      },path?analysisCustomer:customer,path?null:slicePoints);
       window.vertexImpulse.access(model,impulseDefinitions());
+      $("impulseGo").textContent=path?"Open source":"Go to step";
+      $("impulseGo").title=path?"Open the analyzed call site":"Open this call in debugger replay";
+      $("impulsePlay").title=path?"Animate possible calls from source analysis":"Animate recorded calls at the selected rate";
       var view=window.vertexImpulse.mount($("impulsepane"),model,showSapStandard,function(step){
+        if(path){
+          var site=tl[step]?.site;
+          if(site)openSourceAt("origin:"+site.source+"|"+site.location,site.aceLine||site.line,site.location);
+          return;
+        }
         if(playing)playing.stop=true;
         replay(step);
       },at,function(step){
+        if(path)return "Static · line "+tl[step-1].site.line;
         var position=replayPosition(step-1);
         return replayStops
           ? "Call at recorded step "+step+(replayIndex(position)===step-1?" · slider "+(position+1)+"/"+replayCount():" · not on slider")
           : "Call at step "+step;
       });
-      if(follow)view.sync(at,true);
-      impulseState={slice:slicePoints,follow:follow,timeline:tl,length:tl.length,tail:tl[tl.length-1],standard:showSapStandard,at:at,view:view};
+      if(follow||cursor)view.sync(at,follow);
+      impulseState={path:path,slice:slicePoints,follow:follow,timeline:tl,length:tl.length,tail:tl[tl.length-1],standard:showSapStandard,at:at,view:view};
       readImpulseAccess(impulseState);
     }catch(error){$("impulseStatus").textContent=error.message;failed(error);}
   });
@@ -2213,18 +2307,66 @@ new ResizeObserver(drawFlame).observe($("flameViewport"));
    the zoom. The window supplies the graph; nothing about the drawing is
    written twice. */
 /* The one builder of the code flow (vertex-flow-graph.js): the path is drawn from it, so it is loaded before any path is. */
-var spaceView;
+var spaceView,spaceSteps=null,spaceAt=0,spaceTimer=null;
+function pauseStaticCalls(){
+  clearTimeout(spaceTimer);spaceTimer=null;
+  $("spacePlay").textContent="▶";
+  $("spacePlay").title="Play static calls";
+  $("spacePlay").setAttribute("aria-label",$("spacePlay").title);
+}
+function seekStaticCall(index){
+  if(!spaceSteps)return;
+  spaceAt=Math.max(0,Math.min(spaceSteps.length-1,index));
+  $("spaceSlide").max=Math.max(1,spaceSteps.length);
+  $("spaceSlide").value=spaceAt+1;
+  $("spacePos").textContent=(spaceSteps.length?spaceAt+1:0)+"/"+spaceSteps.length;
+  $("spacePrev").disabled=spaceAt===0;
+  $("spaceNext").disabled=spaceAt>=spaceSteps.length-1;
+  $("spaceSlide").disabled=$("spacePlay").disabled=spaceSteps.length<2;
+  spaceView.update(spaceSteps,spaceAt,showSapStandard,null);
+}
+function visitCall(index){
+  if(spaceSteps){pauseStaticCalls();seekStaticCall(index);}
+  else replay(index);
+}
+$("spacePrev").onclick=function(){visitCall(spaceAt-1);};
+$("spaceNext").onclick=function(){visitCall(spaceAt+1);};
+$("spaceSlide").oninput=function(){visitCall(Number(this.value)-1);};
+$("spacePlay").onclick=function(){
+  if(spaceTimer!==null){pauseStaticCalls();return;}
+  if(!spaceSteps||spaceSteps.length<2)return;
+  if(spaceAt===spaceSteps.length-1)seekStaticCall(0);
+  this.textContent="⏸";this.title="Pause static calls";this.setAttribute("aria-label",this.title);
+  function advance(){
+    if(!spaceSteps||!paneOn("spacepane")||document.hidden){pauseStaticCalls();return;}
+    seekStaticCall(spaceAt+1);
+    if(spaceAt===spaceSteps.length-1)pauseStaticCalls();
+    else spaceTimer=setTimeout(advance,1000/Number($("spaceSpeed").value));
+  }
+  spaceTimer=setTimeout(advance,1000/Number($("spaceSpeed").value));
+};
+
 function drawSpace(){
   if(!paneOn("spacepane"))return;
   Promise.all([loadFlowGraph(),loadMermaid(),loadDiagramLens()]).then(function(){
     if(!paneOn("spacepane"))return;
     if(!spaceView){
       window.vertexLens.button($("spaceLens"));
-      spaceView=window.vertexFlowGraph.space($("spaceViewport"),$("spaceDiagram"),$("spaceStatus"),poolName,replay,
-        function(frame){return isSapStandard(frame.program);}, $("spaceDepth"), $("spaceDepthValue"), renderRecordedCalls, failed,
+      spaceView=window.vertexFlowGraph.space($("spaceViewport"),$("spaceDiagram"),$("spaceStatus"),poolName,visitCall,
+        function(frame){return spaceSteps?!analysisCustomer(frame.program):isSapStandard(frame.program);}, $("spaceDepth"), $("spaceDepthValue"), renderRecordedCalls, failed,
         {zoom:$("spaceZoom"),zoomValue:$("spaceZoomValue"),autoFit:$("spaceAutoFit"),installLens:function(svg){if(paneOn("spacepane"))window.vertexLens.install(svg,true);}});
     }
-    spaceView.update(flow&&flow.timeline||[],replayAt,showSapStandard,slicePoints);
+    var path=activeCallPath(),steps=path?analyzedCalls(path):null;
+    if(steps!==spaceSteps){
+      pauseStaticCalls();spaceSteps=steps;
+      spaceAt=steps?steps.length-1:0;
+    }
+    refreshCallModes();
+    if(callCursor&&callCursor.timeline===steps)spaceAt=callCursor.step;
+    callCursor=null;
+    $("spacePlayer").hidden=!steps;
+    if(steps)seekStaticCall(spaceAt);
+    else spaceView.update(flow&&flow.timeline||[],replayAt,showSapStandard,slicePoints);
   }).catch(failed);
 }
 function initializeFlowMermaid(){
@@ -3128,7 +3270,7 @@ function drawPos(){
   if(typeof drawSy==="function")drawSy();
   if(typeof drawCoverage==="function")drawCoverage();
   if(typeof drawImpulse==="function"){
-    if(impulseState&&impulseState.timeline!==flow.timeline){impulseState.view.dispose();impulseState=null;}
+    if(impulseState&&!impulseState.path&&impulseState.timeline!==flow.timeline){impulseState.view.dispose();impulseState=null;}
     drawImpulse();
   }
   if(typeof drawFlame==="function"){
@@ -4558,7 +4700,7 @@ function autoPanes(p){
   // The log is a run's: it is there once a program has stopped or a run has left steps - after the run ends it is still what was done.
   var ran=stopped||(typeof steplog!=="undefined"&&steplog.rows.length>0)||(flow.timeline||[]).length>0,changed=stopped!==autoStopped;
   if(changed)tabChosen=false;
-  if(changed&&stopped){if(!paneOn("flowpane")&&!paneOn("flamepane")&&!paneOn("impulsepane")&&!paneOn("logsec"))setPane("varsec");}
+  if(changed&&stopped){if(!paneOn("flowpane")&&!paneOn("flamepane")&&!paneOn("spacepane")&&!paneOn("impulsepane")&&!paneOn("logsec"))setPane("varsec");}
   else if(!stopped&&has&&!ran&&!staticVars&&!tabChosen&&paneOn("varsec")&&(changed||!autoHadBps))setPane("bpsec");
   if(changed&&!stopped)autoVariables();
   autoStopped=stopped;autoHadBps=has;

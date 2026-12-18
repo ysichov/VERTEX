@@ -105,11 +105,13 @@ test("Impulse handles empty recordings, a single class, and SAP-only calls", () 
     [false],
   );
 });
-test("Impulse uses the same asset and tab on both debugger hosts", () => {
+test("Flow groups the three call views on both debugger hosts", () => {
   const read = (name) => fs.readFileSync(path.resolve(__dirname, "../..", name), "utf8");
   for (const file of ["vscode/pages/visual-debug.html", "org.vertex.abap.ui/assistant/visual-debug.html"]) {
     const html = read(file);
-    assert.match(html, /data-pane="impulsepane"/);
+    assert.doesNotMatch(html, /data-pane="impulsepane"/);
+    assert.match(html, /data-pane="spacepane"[^>]*>Flow</);
+    assert.match(html, /aria-label="Flow view".*>Calls<.*>Constellations<.*>Board</);
     assert.match(html, /sdeAsset\("impulse"\)/);
     assert.match(html, /vertexImpulse\.mount/);
   }
@@ -136,7 +138,7 @@ test("Board keeps internal contacts on the chip and recursion on one row", () =>
   assert.equal(recursive.x, recursive.u);
   assert.equal(recursive.y, recursive.v);
   assert.equal(external.inner, false);
-  assert.ok(external.u > external.x);
+  assert.ok(external.v > external.y, "a deeper call moves down");
   assert.deepEqual(
     model.groups.map((v) => [v.x, v.y, v.z]),
     before,
@@ -203,14 +205,18 @@ test("Pulses on a busy route only move forward and stay visible until they arriv
 test("Timeline steps keep pulses moving and Board composites its chip layer", () => {
   const controls = {},
     points = [],
+    tracks = [],
     rings = [],
     ringColors = [],
     whiteDots = [],
     copies = [],
     noop = () => {};
-  let next, base;
+  let next, base, pathPoints;
   const ctx = new Proxy(
     {
+      beginPath() { pathPoints = []; },
+      lineTo(x, y) { pathPoints.push([x, y]); },
+      stroke() { if (pathPoints?.length > 1) tracks.push(...pathPoints); },
       arc(x, y, r) {
         if (r === 3.5) points.push([x, y]);
         if (ctx.fillStyle === "white") whiteDots.push([x, y]);
@@ -302,7 +308,8 @@ test("Timeline steps keep pulses moving and Board composites its chip layer", ()
   assert.ok(ringsAtTarget(), "the ring appears on arrival");
   assert.deepEqual(points.at(-1), [model.events[0].v.X, model.events[0].v.Y]);
   copies.length = 0;
-  controls["#impulseBoard"].click();
+  view.boardMode(true);
+  assert.equal(view.currentStep(), 1);
   next(2300);
   assert.ok(copies.includes(base));
   view.sync(3, false);
@@ -320,9 +327,21 @@ test("Timeline steps keep pulses moving and Board composites its chip layer", ()
     assert.equal(ringColors.includes("#7e26aa"), recursive);
     preview.dispose();
   }
+  for (const target of [a, frame("ZCL_DEMO", "OTHER")]) {
+    const local = build([row(a), row(target, a)], false, null, customer);
+    const ball = local.groups[0];
+    const session = env.window.vertexImpulse.mount(pane, local, false, noop, 1);
+    session.sync(1);
+    tracks.length = 0;
+    next(2450);
+    assert.ok(tracks.length >= 20);
+    for (const [x, y] of tracks)
+      assert.ok(Math.hypot(x - ball.X, y - ball.Y) <= ball.radius + 1e-6);
+    session.dispose();
+  }
   const busy = build(Array.from({ length: 12 }, (_, i) => (i % 2 ? row(b, a) : row(a))), false, null, customer);
   const boardView = env.window.vertexImpulse.mount(pane, busy, false, noop, 0);
-  controls["#impulseBoard"].click();
+  boardView.boardMode(true);
   boardView.sync(1, true);
   boardView.sync(11, true);
   whiteDots.length = 0;
@@ -357,6 +376,7 @@ test("Sphere visibility follows ABAP declarations including chained and interfac
     ms.map((m) => m.access),
     ["PUBLIC", "PUBLIC", "PRIVATE", "PROTECTED", "UNKNOWN"],
   );
+  assert.equal(model.groups[0].membrane, true);
   assert.ok(ms[0].vec[1] < 0 && ms[2].vec[1] > 0 && ms[4].vec[1] !== 0);
 });
 
@@ -366,4 +386,135 @@ const pool={program:"ZCL_ACE_WINDOW".padEnd(30,"=")+"CP"};
 for(const record of [{stackFrames:[pool]},{timeline:[{stack:[pool]}]}]){
 assert.deepEqual([...recordedClasses(record)],["ZCL_ACE_WINDOW"]);
 }
+});
+
+test("Static Impulse and Calls share bounded call sites without a recording", () => {
+  const { staticCalls, callSpace } = require("../../org.vertex.abap.ui/resources/vertex-flow-graph");
+  const entry = "ZVERTEX_DEBUG_LAB→START-OF-SELECTION", run = "ZCL_CALC_FACADE→RUN", add = "ZCL_CALC_LOG→ADD";
+  const statement = (scope, line) => ({ scope, line, aceLine: line, name: scope.split("→")[0], source: scope,
+    text: "WRITE result.", type: scope === entry ? "PROG" : "CLAS", included: scope === add });
+  const rows = [statement(entry, 11), statement(entry, 16), statement(entry, 17), statement(run, 30), statement(run, 31), statement(add, 42)];
+  const sites = [ [1, run], [2, "ZOTHER→LATER"], [3, add], [4, add] ].map(([index, target]) =>
+    ({ name: rows[index].name, line: rows[index].line, callees: [target] }));
+  const steps = staticCalls({name: rows[0].name, point: {line: 11}, rows, sites, stopAt: {name: rows[0].name, line: 17}});
+  const model = build(steps, false, null, customer);
+  assert.deepEqual(model.events.map(e => [e.u.m, e.v.m, steps[e.s - 1].site.line]),
+    [["START-OF-SELECTION", "RUN", 16], ["RUN", "ADD", 30], ["RUN", "ADD", 31]]);
+  assert.equal(model.events[2].v.bse, true);
+  assert.equal(model.events[1].r.n, 2);
+  assert.equal(model.groups.length, 3);
+  const calls = callSpace(steps, name => name);
+  assert.equal(calls.nodes.length, 3);
+  assert.deepEqual(calls.nodes[2].visits, [2, 3]);
+  assert.deepEqual(calls.paths[3].path.map(node => node.unit), ["START-OF-SELECTION", "RUN", "ADD"]);
+});
+
+test("Spheres preserve stack order while Board centers the dispatcher and routes around chips", () => {
+  const root = frame("ZROOT", "RUN"), facade = frame("ZMAIN", "RUN"), provider = frame("ZPROVIDER", "GET");
+  const common = frame("ZSHARED", "ADD"), fuel = frame("ZFUEL", "APPLY"), tax = frame("ZTAX", "APPLY");
+  const model = build([
+    row(root), row(facade, root), row(provider, facade, root), row(common, provider, facade, root),
+    row(fuel, facade, root), row(common, fuel, facade, root), row(tax, facade, root), row(common, tax, facade, root),
+    row(frame("ZEND", "FINISH"), root)
+  ], false, null, customer);
+  position(model, false);
+  const board = boardLayout(model);
+  assert.equal(board.core.method.group.c, "ZMAIN");
+  const center = board.rows.get(board.core.method).chip;
+  assert.equal(center.x + board.chip / 2, board.width / 2);
+  assert.equal(center.y + center.h / 2, board.height / 2);
+  const chips = Object.fromEntries(board.chips.map(c => [c.group.c, c]));
+  assert.equal(chips.ZROOT.ring, 1);
+  assert.equal(chips.ZSHARED.ring, 2);
+  assert.ok(chips.ZSHARED.x > center.x && chips.ZSHARED.y > center.y);
+  {
+    const byName = Object.fromEntries(model.groups.map(item => [item.c, item]));
+    const {ZROOT, ZMAIN, ZPROVIDER, ZSHARED, ZFUEL, ZTAX, ZEND} = byName;
+    assert.ok(ZROOT.y < ZMAIN.y && ZMAIN.y < ZPROVIDER.y);
+    assert.equal(ZMAIN.y, ZEND.y);
+    assert.equal(ZPROVIDER.y, ZFUEL.y);
+    assert.equal(ZFUEL.y, ZTAX.y);
+    assert.ok(ZPROVIDER.x < ZFUEL.x && ZFUEL.x < ZTAX.x && ZTAX.x <= ZEND.x);
+    assert.ok(ZSHARED.y > ZTAX.y && ZSHARED.x > ZEND.x);
+  }
+  for (const route of model.routes.values()) {
+    const {path} = board.contacts(route);
+    for (let i = 1; i < path.length; i++) {
+      const p = path[i-1], q = path[i];
+      assert.ok(p.x === q.x || p.y === q.y);
+      for (const c of board.chips) {
+        assert.ok(Math.max(p.x, q.x) <= c.x || Math.min(p.x, q.x) >= c.x + board.chip ||
+          Math.max(p.y, q.y) <= c.y || Math.min(p.y, q.y) >= c.y + c.h);
+      }
+    }
+  }
+});
+
+test("Board ranks distinct targets, ignores recursion and keeps the shortest ring for shared services", () => {
+  const run = frame("ZCORE", "RUN"), log = frame("ZLOG", "ADD"), child = frame("ZCHILD", "READ");
+  const other = frame("ZOTHER", "RUN");
+  const timeline = [row(run), row(run, run), row(child, run), row(log, child, run), row(run), row(log, run)];
+  for (let i = 0; i < 20; i++) timeline.push(row(child, run), row(log, child, run));
+  timeline.push(row(other));
+  const model = build(timeline, false, null, customer);
+  const board = boardLayout(model);
+  assert.equal(board.core.method.k, "ZCORE → RUN");
+  assert.equal(board.core.services.size, 2);
+  assert.equal(board.chips.find(c => c.group.c === "ZLOG").ring, 1);
+  assert.equal(board.chips.find(c => c.group.c === "ZOTHER").ring, Infinity);
+  assert.equal(boardLayout(build([row(run), row(child, run)], false, null, customer)).core, null);
+});
+
+test("a wide fan-out stays on one perimeter without overlapping chips in either aspect ratio", () => {
+  const run = frame("ZCORE", "EXECUTE");
+  const model = build(Array.from({length: 11}, (_, i) => row(frame("ZS" + i, "USE"), run)), false, null, customer);
+  for (const [w, h] of [[1654,416],[400,900]]) {
+    const board = boardLayout(model, w, h);
+    assert.equal(new Set(board.chips.map(c => c.row + "/" + c.col)).size, 12);
+    assert.equal(board.chips.filter(c => c.ring === 1).length, 11);
+    const center = board.rows.get(board.core.method).chip;
+    assert.equal(center.x + board.chip / 2, board.width / 2);
+    assert.equal(center.y + center.h / 2, board.height / 2);
+    if (w > h) assert.ok(board.width / 5 < 320);
+  }
+});
+
+test("Spheres measure unique method spans, including comments, independent of entry counts", () => {
+  const small = frame("ZCL_DEMO", "SHORT");
+  const model = build([row(a), row(small, a), row(a), row(small, a), row(b)], false, null, customer);
+  access(model, [
+    'class zcl_demo implementation.\nmethod run.\n* endmethod.\n\nWRITE 1.\nendmethod.\nmethod short. endmethod.\nendclass.',
+    'class zcl_demo_parse implementation.\nmethod parse.\nendmethod.\nendclass.'
+  ]);
+  for (const full of [false, true]) {
+    position(model, full);
+    const [demo, parse] = model.groups;
+    assert.equal(demo.loc, 6);
+    assert.equal(parse.loc, 2);
+    assert.ok(demo.r > parse.r);
+    assert.ok(demo.ms[0].dotRadius > demo.ms[1].dotRadius);
+  }
+});
+
+test("Static LOC comes from complete declarations even with a single path row", () => {
+  const { pathRows } = require("../value-origin-points");
+  const { staticCalls } = require("../../org.vertex.abap.ui/resources/vertex-flow-graph");
+  const rows = pathRows({
+    declarations: [{source:"s", owner:"ZCL_DEMO", name:"RUN", first:10, last:70}],
+    fullFlow: [{source:"s", scope:"ZCL_DEMO→RUN", line:20, text:"WRITE 1."}]
+  }, [{id:"s", objectName:"ZCL_DEMO", objectType:"CLAS"}]);
+  assert.equal(rows[0].loc, 61);
+  const model = build(staticCalls({name:"ZCL_DEMO", point:{line:20}, rows, sites:[]}), false, null, customer);
+  position(model, false);
+  assert.equal(model.groups[0].loc, 61);
+});
+
+
+test("Public methods occupy both hemispheres without a private boundary", () => {
+  const model = build([row(a), row(frame("ZCL_DEMO", "CHECK"), a)], false, null, customer);
+  access(model, ["CLASS zcl_demo DEFINITION. PUBLIC SECTION. METHODS: run, check. ENDCLASS."]);
+  position(model, false);
+  const group = model.groups[0];
+  assert.equal(group.membrane, false);
+  assert.ok(group.ms[0].vec[1] < 0 && group.ms[1].vec[1] > 0);
 });

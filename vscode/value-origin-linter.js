@@ -92,7 +92,7 @@ function selectFlow(tokens) {
 
 function parseSource(source) {
   const lint = require('@abaplint/core');
-  const { assignment, variablePaths, buildIndex } = require('./value-origin-model');
+  const { assignment, variablePaths, buildIndex, proceduresByStatement } = require('./value-origin-model');
   const kind = { CLAS: 'clas', INTF: 'intf' }[source.objectType] || 'prog';
   const registry = new lint.Registry().addFile(new lint.MemoryFile('vertex.' + kind + '.abap', source.text));
   registry.parse();
@@ -141,7 +141,7 @@ function parseSource(source) {
       localParameterOffsets: [...parameterOffsets], parserKind: statementKind });
   }
   const indexed = { ...source, aceStatements: statements, aceFlowSteps: [], lexColors: colours(lint, file) };
-  const index = buildIndex([indexed]);
+  const procedureByStatement = proceduresByStatement(buildIndex([indexed]).procedures);
   for (const statement of statements) {
     const a = assignment(statement.tokens), sql = String(statement.tokens[0].value).toUpperCase() === 'SELECT' ? selectFlow(statement.tokens) : null;
     const names = a ? [a.name] : sql ? sql.calculated : statement.localTargets.map(ts => ts.map(t => t.value).join(''))
@@ -149,7 +149,7 @@ function parseSource(source) {
     const operands = a ? a.expression : statement.tokens;
     const dependencies = sql ? [...new Set(sql.composed)] : [...new Set(variablePaths(operands)
       .filter(p => !statement.localParameterOffsets.includes(operands[p.from].offset)).map(p => p.name))];
-    const procedure = index.procedures.find(p => p.body.some(s => s.aceIndex === statement.aceIndex));
+    const procedure = procedureByStatement.get(statement.aceIndex);
     indexed.aceFlowSteps.push({ statement_index: statement.aceIndex, line: statement.line,
       eventname: procedure?.name || 'GLOBAL',
       calculated: [...new Set(names)].map(name => ({ name, class: procedure?.owner || source.objectName,

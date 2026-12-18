@@ -24,9 +24,19 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
   const sources = initial.slice(), warnings = [], skipped = new Set();
   const visited = new Set(sources.map(s => up(s.objectName))), parts = new Set(sources.map(s => s.id));
   const limit = options.maxSources || 240;
+  const state = {};
+  let indexed = 0;
   for (;;) {
     if (options.cancelled?.()) throw new Error('Value origin cancelled.');
-    const index = buildIndex(sources), graph = analyze(sources, target);
+    const index = buildIndex(sources.slice(indexed), state), graph = analyze(sources, target, { index });
+    indexed = sources.length;
+    const owners = new Set(), implementations = new Set(), procedures = new Map(), locations = new Map();
+    for (const p of index.procedures) {
+      owners.add(p.owner);
+      if (p.name !== 'GLOBAL') implementations.add(p.owner);
+      if (!procedures.has(p.source.id)) procedures.set(p.source.id, []);
+      procedures.get(p.source.id).push(p);
+    }
     const requested = new Map(), neededParts = new Map();
     const reached = new Map();
     if (target.declarationTypes) {
@@ -61,6 +71,8 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
       });
     }
     for (const node of graph.nodes) {
+      if (!locations.has(node.source)) locations.set(node.source, new Set());
+      locations.get(node.source).add(node.location);
       if (!reached.has(node.source)) reached.set(node.source, new Set());
       reached.get(node.source).add(node.line);
       for (const [name, type] of objectsIn(tokenize(node.text || ''))) requested.set(name, type);
@@ -76,14 +88,14 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
         }
         if (source.objectType === 'CLAS' && lines.has(statement.line) && ['Unknown', 'MacroCall', 'MacroContent'].includes(statement.parserKind)) neededParts.set(source.objectName, 'macros');
       }
-      for (const procedure of index.procedures.filter(p => p.source.id === source.id &&
-        graph.nodes.some(n => n.source === source.id && n.location === (p.owner ? p.owner + '->' + p.name : source.objectName)))) {
+      for (const procedure of procedures.get(source.id) || []) {
+        if (!locations.get(source.id)?.has(procedure.owner ? procedure.owner + '->' + procedure.name : source.objectName)) continue;
         for (const param of index.signature(procedure)) for (const [name, type] of objectsIn(tokenize(param.type || ''))) requested.set(name, type);
         if (source.objectType === 'CLAS' && procedure.body.some(statement => ['Unknown', 'MacroCall', 'MacroContent'].includes(statement.parserKind))) neededParts.set(source.objectName, 'macros');
       }
       // A local call with no implementation can live in class local includes.
       const missingLocal = [...requested.keys()].some(name => /^(LCL_|LIF_)/.test(name) &&
-        !index.procedures.some(p => p.owner === name && p.name !== 'GLOBAL'));
+        !implementations.has(name));
       const unresolvedLocal = graph.nodes.some(n => n.source === source.id && n.kind === 'unknown' && /^Unresolved call:/.test(n.text) &&
         !/(?:->|=>)/.test(n.text));
       if (source.objectType === 'CLAS' && (missingLocal || unresolvedLocal)) {
@@ -93,7 +105,7 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
     }
     let added = false;
     for (const [name, type] of requested) {
-      if (visited.has(name) || index.procedures.some(p => p.owner === name)) continue;
+      if (visited.has(name) || owners.has(name)) continue;
       if (!customerObject(name)) { skipped.add(name); continue; }
       visited.add(name);
       if (sources.length >= limit) { warnings.push('Source limit reached: ' + name); continue; }

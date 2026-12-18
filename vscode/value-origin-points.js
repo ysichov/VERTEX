@@ -61,6 +61,12 @@ function aliasesOf(graph) {
 // stream of ACE, bounded, each statement under the routine it belongs to - with `included` where the slice of a
 // chosen value reaches it. It is there with no value chosen too; the slice only marks.
 function pathRows(graph, sources) {
+  // Use complete routines even when the path starts or ends inside one.
+  const lengths = new Map();
+  for (const d of graph.declarations || []) {
+    if (d.first > 0 && d.last >= d.first && d.name !== "GLOBAL")
+      lengths.set(d.source + "|" + upper(d.owner + "→" + d.name), d.last - d.first + 1);
+  }
   const byId = new Map(sources.map(source => [source.id, source]));
   const rows = [];
   for (const row of graph.fullFlow || []) {
@@ -73,7 +79,8 @@ function pathRows(graph, sources) {
     // The model files a statement outside every procedure under START-OF-SELECTION. In a class that is no event:
     // it is the class's own text between methods (sections, METHODS ...), which runs nothing.
     if (type === "CLAS" && method === "START-OF-SELECTION") { continue; }
-    rows.push({ name, type,
+    const loc = lengths.get(row.source + "|" + upper(scope));
+    rows.push({ name, type, ...(loc ? { loc } : {}),
       line: row.line, aceLine: row.line, source: row.source, location: scope.replace("→", "->"),
       control: row.control, text: String(row.text || "").trim(), scope, included: !!row.included, outside: !!row.outside,
       method,

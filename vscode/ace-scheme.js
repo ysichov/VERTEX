@@ -15,20 +15,36 @@ function analyze(p) {
   const rootAt=source.findIndex(s=>Object.hasOwn(procedureEnds,String(s.tokens[0]?.value).toUpperCase()));
   if(rootAt>=0){source=source.slice(rootAt);const close=closers[String(source[0].tokens[0].value).toUpperCase()];const endAt=source.findIndex(s=>String(s.tokens[0]?.value).toUpperCase()===close);if(endAt>=0)source=source.slice(0,endAt+1);}
   const rows=source.map((s,i)=>{const flow=classifyStatement(s,callsIn);return {line:i+1,source_line:s.line,tokens:s.tokens,text:s.text,word:flow.word,kind:'P',depth:0,end:0,all:0,call:flow.hasCalls,flow};});
-  const stack=[],blocks=[];
+  // Match the nearest compatible opener first. Incomplete blocks must not
+  // contribute to depth (for example a SELECT without ENDSELECT).
+  const stack=[],pending=new Map();
   for(const r of rows){
-    const at=stack.findIndex(o=>o.closer===r.word);
-    if(at>=0){const o=stack[at];blocks.push({open:o.line,close:r.line,word:o.word});stack.splice(0,at+1);}
-    if(closers[r.word])stack.unshift({...r,closer:closers[r.word]});
+    const open=pending.get(r.word)?.at(-1);
+    if(open){
+      let item;
+      do {
+        item=stack.pop();
+        pending.get(closers[item.word]).pop();
+      } while(item!==open);
+      open.kind='O';open.all=r.line-1;r.kind='C';
+    }
+    const closer=closers[r.word];
+    if(closer){
+      if(!pending.has(closer))pending.set(closer,[]);
+      pending.get(closer).push(r);
+      stack.push(r);
+    }
   }
-  for(const b of blocks){rows[b.open-1].kind='O';rows[b.close-1].kind='C';for(let i=b.open;i<b.close-1;i++)rows[i].depth++;}
+  stack.length=0;
   for(const r of rows){
-    const owner=blocks.filter(b=>b.open<r.line&&b.close>r.line).sort((a,b)=>b.open-a.open)[0]?.word;
-    if(r.kind==='P'&&((['ELSE','ELSEIF'].includes(r.word)&&owner==='IF')||(r.word==='WHEN'&&owner==='CASE')||(['CATCH','CLEANUP'].includes(r.word)&&owner==='TRY'))){r.kind='B';r.depth=Math.max(0,r.depth-1);}
-  }
-  for(const r of rows){
-    if(['O','B'].includes(r.kind)){r.end=r.line;for(const next of rows.slice(r.line)){if(next.depth<=r.depth&&['B','C'].includes(next.kind))break;r.end=next.line;}}
-    if(r.kind==='O')r.all=blocks.find(b=>b.open===r.line)?.close-1||r.line;
+    if(r.kind==='C')stack.pop().head.end=r.line-1;
+    r.depth=stack.length;
+    const parent=stack.at(-1),owner=parent?.open.word;
+    if(r.kind==='O')stack.push({open:r,head:r});
+    else if(r.kind==='P'&&((['ELSE','ELSEIF'].includes(r.word)&&owner==='IF')||(r.word==='WHEN'&&owner==='CASE')||(['CATCH','CLEANUP'].includes(r.word)&&owner==='TRY'))){
+      r.kind='B';r.depth--;
+      parent.head.end=r.line-1;parent.head=r;
+    }
   }
   return rows;
 }
@@ -42,8 +58,14 @@ function scheme(p,expandedText='',logicOnly=false,maxDepth=0) {
   const external=r=>r.flow.logic;
   /* Where the routine is left: RETURN, LEAVE PROGRAM, and an EXIT that no loop encloses. The branch ends there, marked
      as an exit; a line from it across the whole diagram to ENDMETHOD said the same thing and only crossed the rest. */
+  const loopExits=new Set();
+  let loopEnd=0;
+  for(const r of rows){
+    if(r.kind==='O'&&['LOOP','DO','WHILE','SELECT'].includes(r.word))loopEnd=Math.max(loopEnd,r.all);
+    if(r.word==='EXIT'&&r.line<=loopEnd)loopExits.add(r);
+  }
   const exits=r=>r.word==='RETURN'||(r.word==='LEAVE'&&String(r.tokens[1]?.value).toUpperCase()==='PROGRAM')
-    ||(r.word==='EXIT'&&!rows.some(b=>b.kind==='O'&&['LOOP','DO','WHILE','SELECT'].includes(b.word)&&b.line<r.line&&b.all>=r.line));
+    ||(r.word==='EXIT'&&!loopExits.has(r));
   const arrow=l=>l?' -->|"'+l+'"| ':' --> ';
   const connect=(a,b,l='')=>{if(a&&typeof a==='object'){connect(a.id,b,a.label);return;}if(a&&b)edges.push(a+arrow(l)+b);};
   const click=(id,action)=>clicks.push('click '+id+' "sapevent:'+action+'" _self');
@@ -82,7 +104,7 @@ function scheme(p,expandedText='',logicOnly=false,maxDepth=0) {
     }
     let run=[];
     const flush=()=>{folded(run,(id,text,klass)=>append(id,text,'round',klass));run=[];};
-    for(const r of rows.filter(r=>r.line>from&&r.line<to&&r.kind==='P'&&!r.flow.declaration)){
+    for(const r of rows.slice(from,to-1).filter(r=>r.kind==='P'&&!r.flow.declaration)){
       if(!label(r.text))continue;
       if(exits(r)){flush();append('p'+r.line,r.text,'round','exitnode');click('p'+r.line,'acego_'+r.source_line+'_'+r.source_line);lastExit='p'+r.line;return '';}
       if(logicOnly&&!external(r)){run.push(r);continue;}
@@ -106,7 +128,8 @@ function scheme(p,expandedText='',logicOnly=false,maxDepth=0) {
     const id='n'+r.line,condition=['IF','ELSEIF'].includes(r.word)?conditionLabel(r.tokens,p.owner,label):null,text=condition?condition.label:label(r.line===root?title:r.text);
     if(condition){conditionCalls[id]=condition.calls;nodeRanges[id]=[r.source_line,r.tokens.at(-1)?.line||r.source_line];}
     let loop=r.kind==='O'&&r.all>r.line&&['LOOP','DO','WHILE','TRY'].includes(r.word);
-    const inner=rows.some(x=>x.line>r.line&&x.line<=r.all&&['O','B','S'].includes(x.kind));
+    let inner=false;
+    if(loop)for(let i=r.line;i<r.all;i++)if(['O','B','S'].includes(rows[i].kind)){inner=true;break;}
     if(loop&&r.word==='LOOP')clusterRanges['g'+r.line]=[r.source_line,rows[r.all]?.source_line||r.source_line];
     if(loop){prev=ops(prevLine,r.line,prev,pendingLabel);pendingLabel='';prevLine=r.line;}
     if(loop&&!prev)continue;
@@ -116,7 +139,7 @@ function scheme(p,expandedText='',logicOnly=false,maxDepth=0) {
       let run=[];
       const put=(xid,text,klass)=>{mm.push(xid+'("'+label(text)+'")');connect(chain,xid);if(!first)first=xid;chain=xid;if(klass)styles.push('class '+xid+' '+klass);};
       const flush=()=>{folded(run,put);run=[];};
-      for(const x of rows.filter(x=>x.line>r.line&&x.line<=r.all&&x.kind==='P'&&!x.flow.declaration)){if(!label(x.text))continue;if(logicOnly&&!external(x)&&!exits(x)){run.push(x);continue;}flush();put('p'+x.line,x.text,'');if(exits(x)){styles.push('class p'+x.line+' exitnode');chain='';break;}}
+      for(const x of rows.slice(r.line,r.all).filter(x=>x.kind==='P'&&!x.flow.declaration)){if(!label(x.text))continue;if(logicOnly&&!external(x)&&!exits(x)){run.push(x);continue;}flush();put('p'+x.line,x.text,'');if(exits(x)){styles.push('class p'+x.line+' exitnode');chain='';break;}}
       flush();
       mm.push('end');connect(prev,first,pendingLabel);pendingLabel='';if(first){prev=chain;prevLine=r.all;}continue;
     }
@@ -160,7 +183,7 @@ function folds(rows,maxDepth,opened){
   const result=[],taken=new Set(),levelOf=r=>r.depth-(root?1:0)+1;
   for(const r of rows){
     if(r.kind!=='O'||Object.hasOwn(procedureEnds,r.word)||taken.has(r.line)||levelOf(r)<maxDepth||opened.has(r.line))continue;
-    const inner=rows.filter(x=>x.line>r.line&&x.line<=r.all);
+    const inner=rows.slice(r.line,r.all);
     inner.forEach(x=>taken.add(x.line));
     result.push({open:r,inner,count:inner.filter(x=>!['C','B'].includes(x.kind)).length});
   }
@@ -187,7 +210,8 @@ function codeView(p,expandedText='',maxDepth=0){
     for(const r of rows){
       if(r.kind!=='O'||Object.hasOwn(procedureEnds,r.word)||levelOf(r)<maxDepth||!opened.has(r.line))continue;
       closes.set(r.source_line,[r.line,-r.line]);
-      const heads=[r,...rows.filter(x=>x.kind==='B'&&x.depth===r.depth&&x.line>r.line&&x.line<=r.all)];
+      const heads=[r];
+      while(heads.at(-1).end<r.all)heads.push(rows[heads.at(-1).end]);
       heads.slice(1).forEach(head=>{if(opened.has(head.line))closes.set(head.source_line,[head.line]);});
       if(heads.length<2)continue;
       const close=rows[r.all];
@@ -195,7 +219,7 @@ function codeView(p,expandedText='',maxDepth=0){
         const key=at?head.line:-r.line,next=heads[at+1];
         if(opened.has(key))return;
         const from=lastLine(head)+1,to=(next?next.source_line:close&&close.line===r.all+1?close.source_line:last+1)-1;
-        const end=next?next.line:r.all+1,count=rows.filter(x=>x.line>head.line&&x.line<end&&!['C','B'].includes(x.kind)).length;
+        const end=next?next.line:r.all+1,count=rows.slice(head.line,end-1).filter(x=>!['C','B'].includes(x.kind)).length;
         // Nothing but comments inside: shown as they are, a fold of no operations would only hide them.
         if(to>=from&&count>0)ranges.push({from,to,fold:key,count});
       });
@@ -203,6 +227,8 @@ function codeView(p,expandedText='',maxDepth=0){
   }
   // The parser's colouring of the tokens (value-origin-linter lexColors), by line: a line becomes its pieces, each a
   // stretch of text and the kind of token it is, '' for what is left plain.
+  const byStart=new Map();
+  for(const range of ranges)if(!byStart.has(range.from))byStart.set(range.from,range);
   const painted=new Map();
   for(const c of p.source.lexColors||[])if(c.line>=first&&c.line<=last){if(!painted.has(c.line))painted.set(c.line,[]);painted.get(c.line).push(c);}
   const parts=(line,marks)=>{const out=[];let at=0;
@@ -210,7 +236,7 @@ function codeView(p,expandedText='',maxDepth=0){
     if(at<line.length)out.push({t:line.slice(at),k:''});return out;};
   const items=[];
   for(let n=first;n<=last;n++){
-    const fold=ranges.find(f=>f.from===n);
+    const fold=byStart.get(n);
     if(fold){items.push({fold:fold.fold,count:fold.count,line:n,to:fold.to});n=fold.to;continue;}
     items.push({line:n,text:text[n-1]??'',...(painted.has(n)?{parts:parts(text[n-1]??'',painted.get(n))}:{}),...(closes.has(n)?{closes:closes.get(n)}:{})});
   }

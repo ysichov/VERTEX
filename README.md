@@ -7,7 +7,7 @@ AI coding agent, ABAP development tools and SAP MCP integration.
 **[VS Code — the Marketplace](https://marketplace.visualstudio.com/items?itemName=YuriiSychov.vertex-abap)**
 · **[Eclipse ADT — the update site](https://ysichov.github.io/VERTEX/)**
 
-Current VS Code extension: **0.9.152**.
+Current VS Code extension: **0.9.153**.
 
 For VS Code, the recommended companion is
 [ABAP Syntax Highlighting by Lars Hvam](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap)
@@ -53,7 +53,7 @@ VERTEX can work as an AI coding agent for an ordinary local Git repository: Pyth
 - code explorer: metrics, UML, Logic and Calls diagrams
 - data explorer (SelecTor): tables, joins, pivots
 
-The **Impulse** tab in Smart Debugger animates recorded calls between methods, functions, forms and screen modules in Spheres and Board. Filter by group or routine, then use **Go to step** to inspect the call in replay.
+The **Flow** tab in Smart Debugger animates recorded calls between methods, functions, forms and screen modules in Constellations and Board. Filter by group or routine, then use **Go to step** to inspect the call in replay.
 
 The **Flame** tab in Smart Debugger groups recorded steps by stack path. Click a bar to zoom into its callees or use **First step** to inspect the first visit in replay.
 
@@ -296,6 +296,8 @@ For a saved transport review, **Code review** and **Technical documentation** op
 
 
 In VS Code both directions are reached through **VERTEX Smart Debugger** - a breakpoint's *Analyze flow path* (forward) and *Where used* (backward) - not from the editor menu or the palette.
+
+After **Analyze flow path**, open **Flow → Static**. Choose **Calls** to step through the diagram or **Constellations** and **Board** to animate possible calls. **History** uses the recorded run. **Analysis** contains the code tree and formulas.
 
 **VERTEX: Forward Usage Analysis** (formerly *Analyze Variable Value Origin*), on the cursor in a VERTEX ABAP source tab, answers
 where that value came from - backwards across calls, without running the program. ACE indexes

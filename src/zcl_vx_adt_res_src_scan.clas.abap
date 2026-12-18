@@ -132,7 +132,11 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
         RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = 'Package mask matches more than 100 packages'.
       ENDIF.
       CLEAR package_filter.
+      DATA covered TYPE HASHED TABLE OF tdevc-devclass WITH UNIQUE KEY table_line.
       LOOP AT packages INTO DATA(package).
+        IF line_exists( covered[ table_line = package-devclass ] ).
+          CONTINUE.
+        ENDIF.
         APPEND VALUE #( sign = 'I' option = 'EQ' low = package-devclass ) TO package_filter.
         cl_pak_package_queries=>get_all_subpackages(
           EXPORTING im_package = package-devclass
@@ -142,7 +146,10 @@ CLASS zcl_vx_adt_res_src_scan IMPLEMENTATION.
           RAISE EXCEPTION TYPE cx_adt_res_bad_request EXPORTING explanation = 'Cannot read subpackages'.
         ENDIF.
         LOOP AT subpackages INTO DATA(subpackage).
-          APPEND VALUE #( sign = 'I' option = 'EQ' low = subpackage-package ) TO package_filter.
+          INSERT subpackage-package INTO TABLE covered.
+          IF sy-subrc = 0.
+            APPEND VALUE #( sign = 'I' option = 'EQ' low = subpackage-package ) TO package_filter.
+          ENDIF.
         ENDLOOP.
       ENDLOOP.
       SORT package_filter BY low.

@@ -1,3 +1,35 @@
+## Smart Debugger Flow
+
+The visibility pass redistributes methods across the full surface when no private method is shown. Internal links use a quadratic curve with an interior control point. Recursive loops turn inward. A circular canvas clip contains pulse effects and lightning.
+
+Both debugger pages move the same mode selector between the call diagram and the animation canvas. Static views exchange timeline indices. The animation resolves the latest visible call at the selected step. The existing analysis workspace keeps its own pane and shares the source choice.
+
+## Impulse layout
+
+The Constellations label retains the impulseSpheres element ID and existing event bindings.
+
+Static path rows carry inclusive declaration spans through the call graph. For recordings, Impulse reads method spans alongside visibility from available class implementations. Sphere and dot areas use separate maxima and a visible minimum. Missing lengths are excluded from totals and reported on hover. Recorded includes without a class implementation can lack LOC.
+
+Board ranks methods with at least two distinct callees, preferring custom code, then distinct external groups and distinct targets. A breadth-first search follows incoming and outgoing method edges. Each chip takes its nearest method’s distance. Rectangular rings adapt to the viewport and leave channels for orthogonal traces and pulses. This estimates a dispatcher from visible edges. Filtering SAP code can change the choice. Without a candidate Board uses the stack grid. Constellations retains the first-entry and minimum-depth grid with shared sinks on the last row.
+
+## Static calls in Impulse and Calls
+
+Both views use the bounded Methods graph from the selected static analysis. Each incoming edge keeps its source row and the first path to its caller. Repeated sites stay separate while recursive edges terminate at the previously expanded routine. Static playback follows discovery order, with no debugger stops or runtime values added to history. The Flow tree and diagram keep their original controls.
+
+Tested repeated calls, breakpoint bounds, slice marking and switching between Spheres and Board. The static player lives in Calls. Impulse reuses its existing playback controls.
+
+## Prepare VSIX 0.9.153
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging runs after all files are applied; a verified build is reported separately.
+
+## Analysis and transport review performance
+
+Metrics uses ordered statement offsets, shared source lines and per-object totals. Logic matches block boundaries with stacks before assigning depth, preserving unmatched SELECT handling. Calls and Value Origin extend a request-local index with newly loaded sources. Method and statement lookups preserve first-match order and the richest implementation.
+
+Review fetches E070/E071 holders lazily for multiple parts and falls back to scoped queries on errors or at the 10,000-row limit. Blame tracks duplicate positions and reuses line pairings for author counts. Large change runs reject impossible AVE matches using three-character substrings. Similar lines can still require quadratic comparisons. The ABAP source scanner skips roots already returned by get_all_subpackages.
+
+Compared metrics, block analysis, code views and diagrams for 26 units across eight repository ABAP sources. Incremental indexing of these files took 1.73 ms versus 5.47 ms for repeated full indexing (median of five local runs). The full VS Code suite had the same 197 failing tests as the baseline. After sharing the statement lookup with the parser, all 141 focused tests passed. No live SAP timing or ABAP activation was performed.
+
 ## SAP navigation without AI
 
 Provider switches are saved in one settings update. When none are enabled, chat skips catalogs, web routing and model fallback. SAP search includes R3TR FUGR in TADIR and opens the existing FUGR/F navigator tree. Tested using mocked VS Code and SAP clients.

@@ -28,7 +28,7 @@ var require=__vertexRequire;
 "use strict";
 // Tools transport adapter. Every analysis fact comes from standard ADT source
 // and the bundled parser; the /vertex paths are UI protocol names only.
-const { buildIndex, assignment, customerObject } = __vertexRequire(1);
+const { firstBy, buildIndex, assignment, customerObject } = __vertexRequire(1);
 const callGraph = __vertexRequire(1542);
 const { createParser } = __vertexRequire(23);
 const upper = s => String(s || '').toUpperCase();
@@ -104,8 +104,22 @@ function grammarKeywords() {
   }
   return metricKeywords;
 }
-function metric(p) {
-  const body = p.source.aceStatements.filter(s=>s.offset>=p.start&&(p.unitType==='EVENT'?s.offset<p.end:s.offset<=p.end)), lines = p.source.text.split(/\r?\n/), first = p.line;
+// ACE offsets are in source order. Chained statements can share the same
+// offset, so take the first match at each boundary.
+function statementAt(statements, offset) {
+  let lo = 0, hi = statements.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (statements[mid].offset < offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function metric(p, preparedLines) {
+  const lines = Array.isArray(preparedLines) ? preparedLines : p.source.text.split(/\r?\n/);
+  const statements = p.source.aceStatements, first = p.line;
+  const body = statements.slice(statementAt(statements, p.start),
+    statementAt(statements, p.unitType === 'EVENT' ? p.end : p.end + 1));
   const last = body.at(-1)?.tokens.at(-1)?.line || first;
   const text = lines.slice(first - 1, last), tokens = body.flatMap(s => s.tokens);
   const ops = [], operands = [];
@@ -125,11 +139,15 @@ function metric(p) {
 }
 // ACE Parts are routine/event boundaries, not the model's synthetic GLOBAL.
 function analysisUnits(index) {
-  const result=[];
+  const result=[], procedures=new Map();
+  for(const p of index.procedures)if(p.name!=='GLOBAL'){
+    if(!procedures.has(p.source))procedures.set(p.source,[]);
+    procedures.get(p.source).push(p);
+  }
   for(const p of index.procedures){
     if(p.name!=='GLOBAL'){
-      const header=p.source.aceStatements.find(s=>s.offset===p.start);
-      const type=upper(header?.tokens[0]?.value);
+      const statements=p.source.aceStatements,header=statements[statementAt(statements,p.start)];
+      const type=header?.offset===p.start?upper(header.tokens[0]?.value):'';
       result.push({...p,unitType:['METHOD','FORM','FUNCTION','MODULE'].includes(type)?type:(p.owner?'METHOD':'FORM')});
       continue;
     }
@@ -143,10 +161,10 @@ function analysisUnits(index) {
     }
     for(let i=0;i<events.length;i++){
       const first=events[i],next=events[i+1]?.offset??p.end;
-      const end=Math.min(next,...index.procedures.filter(q=>q.source===p.source&&q.name!=='GLOBAL'&&q.start>first.offset).map(q=>q.start),...modules.filter(q=>q.start>first.offset).map(q=>q.start));
+      const end=Math.min(next,...(procedures.get(p.source)||[]).filter(q=>q.start>first.offset).map(q=>q.start),...modules.filter(q=>q.start>first.offset).map(q=>q.start));
       result.push({...p,id:p.id+':'+first.offset,name:upper(first.text.replace(/\.$/,'').trim()),unitType:'EVENT',line:first.line,start:first.offset,end,body:p.body.filter(s=>s.offset>=first.offset&&s.offset<end)});
     }
-    if(!events.length&&!modules.length&&!index.procedures.some(q=>q.source===p.source&&q.name!=='GLOBAL')){
+    if(!events.length&&!modules.length&&!procedures.has(p.source)){
       const body=p.body.filter(s=>!['REPORT','PROGRAM'].includes(upper(s.tokens[0]?.value)));
       /* Statements outside every event belong to START-OF-SELECTION only when one of them runs: an include of
          declarations - a local class's DEFINITION, DATA, TYPES - has no event of its own. */
@@ -289,24 +307,33 @@ async function request(api, resource, progress, cancelled = () => false) {
       packageTotal=objects.length;report();
       for (const object of objects) {await load(object.object_name, object.object_type);packageDone++;report();}
     } else await load(name, type);
+    let callUnits;
     if (service === 'flow' && url.searchParams.get('mode') === 'calls') {
       const seen = new Set(sources.map(s => s.objectName));
       const depth = callDepth;
-      let currentIndex=buildIndex(sources),indexed=analysisUnits(currentIndex),executionCalls=callGraph.create(currentIndex,indexed);
-      const refreshCalls=()=>{currentIndex=buildIndex(sources);indexed=analysisUnits(currentIndex);executionCalls=callGraph.create(currentIndex,indexed);};
-      await callGraph.walk(entries(indexed),{
+      const state = {};
+      let executionCalls, indexedCount = 0;
+      const refreshCalls = () => {
+        const index = buildIndex(sources.slice(indexedCount), state);
+        indexedCount = sources.length;
+        callUnits = analysisUnits(index);
+        executionCalls = callGraph.create(index, callUnits);
+      };
+      refreshCalls();
+      await callGraph.walk(entries(callUnits),{
         maxDepth:depth,cancelled,
         onLevel:level=>stage('Resolving calls: level '+level+' / '+depth),
         calls:async(p,s,level)=>{
           check();
-          const records=executionCalls.calls(p,s);
+          const original=executionCalls, records=original.calls(p,s);
           for(const record of records){
             const c=record.call;
             for(const owner of record.owners)if(level+1<depth&&owner&&customerObject(owner)&&!seen.has(owner)){
               if(seen.size>=100){warnings.push('Call source closure limited to 100 objects.');}
-              else{seen.add(owner);try{await load(owner,c.kind==='FORM'?'PROG':c.kind==='FUNCTION'?'FUNC':'CLAS');refreshCalls();}catch(e){check();warnings.push(owner+': '+e.message);}}
+              else{seen.add(owner);try{await load(owner,c.kind==='FORM'?'PROG':c.kind==='FUNCTION'?'FUNC':'CLAS');}catch(e){check();warnings.push(owner+': '+e.message);}}
             }
-            const refreshed=executionCalls.calls(p,s).find(r=>r.call.method===c.method&&r.call.owner===c.owner&&r.call.receiver===c.receiver&&r.call.kind===c.kind);
+            if(indexedCount!==sources.length)refreshCalls();
+            const refreshed=executionCalls!==original && executionCalls.calls(p,s).find(r=>r.call.method===c.method&&r.call.owner===c.owner&&r.call.receiver===c.receiver&&r.call.kind===c.kind);
             record.targets=refreshed?.targets||record.targets;
             walkedCalls.push({caller:p.id,owner:record.owners[0]||'',receiver:c.receiver,method:c.method,kind:c.kind,targets:record.targets.map(q=>q.id),boundary:level+1===depth});
           }
@@ -319,32 +346,51 @@ async function request(api, resource, progress, cancelled = () => false) {
     await new Promise(resolve=>setTimeout(resolve,0));
     // Empty routines are real ACE units too (metrics and call leaves).
     if (service === 'flow' && url.searchParams.get('mode') === 'origin') return { sources, warnings };
-    const index = buildIndex(sources), units = analysisUnits(index);
     const base = { object: name, program: name, type, engine: api.local ? 'Local source + abaplint' : 'ADT + abaplint', warnings };
     if (service === 'class' || service === 'package') {
       const graph=declarations(sources);
       if(service==='class'){graph.nodes=graph.nodes.filter(n=>n.name===name);graph.edges=graph.edges.filter(e=>e.source===name);}
       return { ...base, ...graph };
     }
+    const units = callUnits || analysisUnits(buildIndex(sources));
     if (service === 'metrics') {
       stage('Calculating metrics');
       await new Promise(resolve=>setTimeout(resolve,0));
       // A unit a program keeps in an include opens there, at its line: its name alone would be looked for in the program.
-      const rows = units.map(p => p.source.programInclude ? { ...metric(p), writtenIn: { name: p.source.programInclude, type: api.local ? 'PROG' : 'INCL', line: p.line } } : metric(p)), totals = { units: rows.length };
+      const lines = new Map(), groups = new Map();
+      if (type === 'DEVC') for (const source of sources) {
+        const object = source.objectName;
+        if (!groups.has(object)) groups.set(object, { object, object_type: source.objectType, unit_rows: [], units: 0, cyclomatic: 0, loc: 0 });
+      }
+      const rows = units.map(p => {
+        const source = p.source;
+        if (!lines.has(source)) lines.set(source, source.text.split(/\r?\n/));
+        const row = metric(p, lines.get(source));
+        if (source.programInclude) row.writtenIn = { name: source.programInclude, type: api.local ? 'PROG' : 'INCL', line: p.line };
+        const group = groups.get(source.objectName);
+        if (group) {
+          group.unit_rows.push(row);
+          group.units++;
+          group.cyclomatic += row.cyclomatic;
+          group.loc += row.loc;
+        }
+        return row;
+      }), totals = { units: rows.length };
       for (const key of ['cyclomatic','loc','lloc','cloc','volume','effort','time_t','bugs']) totals[key] = rows.reduce((sum, r) => sum + r[key], 0);
-      const definitions = declarations(sources);
+      const definitions = declarations(sources), methods = new Map(), visibility = new Map();
+      for (const node of definitions.nodes) if (!methods.has(node.name))
+        methods.set(node.name, new Map(node.methods.map(m => [m.name, m])));
+      for (const edge of definitions.edges) if (edge.kind === 'implementation') {
+        const key = edge.source + '~' + edge.target;
+        if (!visibility.has(key)) visibility.set(key, edge.visibility);
+      }
       for (const row of rows) {
         const [owner, method] = row.unit_name.split('=>');
-        const member = definitions.nodes.find(n => n.name === owner)?.methods.find(m => m.name === method);
+        const member = methods.get(owner)?.get(method);
         if (member) { row.visibility = member.visibility; row.is_static = member.is_static; }
-        else if (method?.includes('~')) row.visibility = definitions.edges.find(e => e.kind === 'implementation' && e.source === owner && e.target === method.split('~')[0])?.visibility || 'public';
+        else if (method?.includes('~')) row.visibility = visibility.get(owner + '~' + method.split('~')[0]) || 'public';
       }
-      const objects = type === 'DEVC' ? [...new Set(sources.map(s => s.objectName))].map(object => {
-        const unit_rows = rows.filter((r, i) => units[i].source.objectName === object);
-        const cyclomatic = unit_rows.reduce((sum,r) => sum + r.cyclomatic, 0);
-        return { object, object_type: sources.find(s => s.objectName === object).objectType, unit_rows, units: unit_rows.length,
-          cyclomatic, loc: unit_rows.reduce((sum,r) => sum + r.loc,0) };
-      }) : undefined;
+      const objects = type === 'DEVC' ? [...groups.values()] : undefined;
       return { ...base, units: rows, totals, ...(objects ? { objects } : {}) };
     }
     const mode = url.searchParams.get('mode') || 'scheme';
@@ -372,10 +418,11 @@ async function request(api, resource, progress, cancelled = () => false) {
       // name, so a click opens the object the routine was read from, at its line.
       const places={},place=p=>{const key=routineLabel(p).replace(/\s+/g,'');if(!places[key])places[key]=p.source.programInclude?{name:p.source.programInclude,type:api.local?'PROG':'INCL',line:p.line||0}:{name:p.source.objectName,type:p.source.objectType,line:p.line||0};};
       const link=(from,to,arrow,cost=1)=>{if(from!==to){links.push({from,to,cost,text:from+arrow+to});}};
+      const byId = firstBy(units, unit => unit.id);
       for (const c of walkedCalls) {
-        check();const p=units.find(q=>q.id===c.caller);if(!p)continue;
+        check();const p=byId.get(c.caller);if(!p)continue;
         const label=routineLabel(p),owner=c.owner;place(p);
-        const matches=c.targets.map(target=>units.find(q=>q.id===target)).filter(Boolean);
+        const matches=c.targets.map(target=>byId.get(target)).filter(Boolean);
         // NEW also works without an explicit constructor. Keep source discovery
         // in the walker, but draw only executable constructor implementations.
         if(c.method==='CONSTRUCTOR'&&!matches.length)continue;
@@ -810,8 +857,13 @@ function selectionParameters(sources) {
   }
   return result;
 }
-function buildIndex(sources) {
-  const procedures = [], signatures = new Map(), interfaces = new Map(), dependencies = new Map(), referenceTypes = new Map();
+// Calls and Value Origin append newly discovered sources to request-local
+// state. Callers that omit state get an independent index.
+function buildIndex(sources, state = {}) {
+  const { signatures, interfaces, dependencies, referenceTypes, selected, globals, navigation } =
+    state.tables ??= { signatures: new Map(), interfaces: new Map(), dependencies: new Map(), referenceTypes: new Map(),
+      selected: new Map(), globals: [], navigation: new Map() };
+  const procedures = [];
   for (const source of sources) {
     // ACE resolves reference declarations in its scanner pass. Keep that
     // fact with this source; a CM include normally has no CLASS DEFINITION.
@@ -924,7 +976,7 @@ function buildIndex(sources) {
   // ACE can expose a method both through an assembled class unit and through
   // its CM include.  They are two representations of one ABAP procedure, not
   // two dispatch targets.  Keep the richest body before resolving calls.
-  const selected = new Map(), globals = [];
+
   for (const procedure of procedures) {
     if (procedure.name === 'GLOBAL') { globals.push(procedure); continue; }
     const key = procedure.owner + '~' + procedure.name, previous = selected.get(key);
@@ -935,27 +987,22 @@ function buildIndex(sources) {
   // the assembled class source. Attach every procedure to the matching METHOD
   // statement in the richest loaded class source so both the shown number and
   // the navigation position are meaningful to the reader.
-  // Each source's METHOD statements by name, the first of each, read once rather than for every procedure.
-  const methodStatements = new Map();
-  const methodStatement = (source, name) => {
-    if (!methodStatements.has(source)) {
-      const byName = new Map();
-      for (const raw of parse(source).statements) if (val(raw.tokens, 0) === 'METHOD') { const at = pathAt(raw.tokens, 1)?.name; if (!byName.has(at)) byName.set(at, raw); }
-      methodStatements.set(source, byName);
+  for (const source of sources) {
+    if (source.objectType === 'INTF' || source.aceOwnerType === 'INTF') continue;
+    const owner = U(source.objectName);
+    if (!navigation.has(owner)) navigation.set(owner, new Map());
+    const methods = navigation.get(owner);
+    for (const statement of parse(source).statements) {
+      if (val(statement.tokens, 0) !== 'METHOD') continue;
+      const name = pathAt(statement.tokens, 1)?.name, previous = methods.get(name);
+      if (!previous || previous.source.text.length < source.text.length) methods.set(name, { source, statement });
     }
-    return methodStatements.get(source).get(name);
-  };
+  }
   for (const procedure of selected.values()) {
-    const candidates = [];
-    for (const source of sources) {
-      if (U(source.objectName) !== procedure.owner || source.objectType === 'INTF' || source.aceOwnerType === 'INTF') continue;
-      const statement = methodStatement(source, procedure.name);
-      if (statement) candidates.push({ source, statement });
-    }
-    candidates.sort((a, b) => b.source.text.length - a.source.text.length);
-    if (candidates.length) {
-      procedure.navigationSource = candidates[0].source;
-      procedure.navigationLine = candidates[0].statement.line;
+    const match = navigation.get(procedure.owner)?.get(procedure.name);
+    if (match) {
+      procedure.navigationSource = match.source;
+      procedure.navigationLine = match.statement.line;
     }
   }
   const signature = p => signatures.get(p.owner + '~' + p.name) || (p.name.includes('~') ? signatures.get(p.name) : null) || [];
@@ -984,8 +1031,32 @@ function argumentsOf(call, p, s, inherited, signature) {
   }
   return result;
 }
+function firstBy(items, key) {
+  const map = new Map();
+  for (const item of items) {
+    const k = key(item);
+    if (!map.has(k)) map.set(k, item);
+  }
+  return map;
+}
+function proceduresByStatement(procedures) {
+  const result = new Map();
+  for (const p of procedures) for (const s of p.body) {
+    if (!result.has(s.aceIndex)) result.set(s.aceIndex, p);
+  }
+  return result;
+}
 function resolver(index) {
-  const resolving = new Set();
+  const resolving = new Set(), byMethod = new Map(), statements = new WeakMap();
+  for (const candidate of index.procedures) {
+    if (candidate.source.objectType === 'INTF' || candidate.source.aceOwnerType === 'INTF') continue;
+    // Preserve source order for both qualified and unqualified calls.
+    for (let name = candidate.name; ; name = name.slice(name.indexOf('~') + 1)) {
+      if (!byMethod.has(name)) byMethod.set(name, []);
+      byMethod.get(name).push(candidate);
+      if (!name.includes('~')) break;
+    }
+  }
   function types(ts, p, before, bound, depth = 0) {
     if (depth > 15) return new Set();
     if (newOnly(ts)) return new Set([val(ts, 1)]);
@@ -1025,25 +1096,23 @@ function resolver(index) {
   }
   function resolve(call, p, before, bound, depth = 0) {
     let owners = call.owner ? new Set([call.owner]) : (!call.receiver || call.receiver === 'ME') ? new Set([p.owner]) : variableTypes(p, call.receiver, before, bound, depth + 1);
-    const statement = p.body.find(s => s.offset === before);
+    if (!statements.has(p)) statements.set(p, firstBy(p.body, s => s.offset));
+    const statement = statements.get(p).get(before);
     const aceTargets = (statement?.aceCalls || []).filter(c => U(c.name).split('~').pop() === call.method.split('~').pop() && c.class).map(c => U(c.class));
     // Concrete ACE targets are authoritative. Interface targets are expanded
     // by the inferred concrete references and known implementors below.
     for (const owner of aceTargets) owners.add(owner);
     const result = [];
-    const executable = candidate => candidate.source.objectType !== 'INTF' && candidate.source.aceOwnerType !== 'INTF';
-    for (const candidate of index.procedures) {
-      const named = candidate.name === call.method || candidate.name.endsWith('~' + call.method);
-      if (executable(candidate) && named && (owners.has(candidate.owner) || [...owners].some(owner => index.interfaces.get(candidate.owner)?.has(owner)))) result.push(candidate);
+    const candidates = byMethod.get(call.method) || [];
+    for (const candidate of candidates) {
+      if (owners.has(candidate.owner) || [...owners].some(owner => index.interfaces.get(candidate.owner)?.has(owner))) result.push(candidate);
     }
     // A dynamic receiver can remain unknown even though ACE has supplied the
     // complete source closure.  That must widen the static call set, not cut
     // the backward path: all loaded implementations of the named method are
     // alternatives.  The caller renders these as "possible targets".
     if (!result.length && call.arrow === '->' && !call.owner) {
-      for (const candidate of index.procedures) {
-        if (executable(candidate) && (candidate.name === call.method || candidate.name.endsWith('~' + call.method))) result.push(candidate);
-      }
+      for (const candidate of candidates) result.push(candidate);
       result.possible = result.length > 0;
     }
     return result;
@@ -1053,14 +1122,21 @@ function resolver(index) {
 }
 
 function analyze(sources, target, options = {}) {
-  const index = buildIndex(sources), resolve = resolver(index), nodes = [], edges = [], seen = new Map(), calls = new Map();
+  const index = options.index || buildIndex(sources), resolve = resolver(index), nodes = [], edges = [], seen = new Map(), calls = new Map();
   const limit = options.maxNodes || 1200; let truncated = false;
   const node = (kind, label, p, s, extra = {}) => {
     if (nodes.length >= limit) { truncated = true; return null; }
     const location = p.owner && p.name !== 'GLOBAL' ? p.owner + '->' + p.name : (p.source.objectName || p.source.name || p.source.id);
     const id = 'n' + nodes.length; nodes.push({ id, kind, text: label, source: p.source.id, location, line: s.line || p.line, statementIndex: s.aceIndex, statementOffset: s.offset, procedureId: p.id, ...extra }); return id;
   };
-  const edge = (from, to, label) => { if (from && to && !edges.some(e => e.from === from && e.to === to && e.label === label)) edges.push({ from, to, label }); };
+  const edgeKeys = new Set();
+  const edge = (from, to, label) => {
+    if (!from || !to) return;
+    const key = JSON.stringify([from, to, label]);
+    if (edgeKeys.has(key)) return;
+    edgeKeys.add(key);
+    edges.push({ from, to, label });
+  };
   function record(call, p, s, matches) {
     const key = p.id + ':' + s.offset + ':' + call.method;
     calls.set(key, { source: p.source.id, line: s.line, statementIndex: s.aceIndex || s.idx || 0, text: s.text, caller: p.owner ? p.owner + '->' + p.name : p.source.objectName || p.source.name || p.source.id,
@@ -1282,11 +1358,14 @@ function analyze(sources, target, options = {}) {
   const operationKinds = new Set(['calculation', 'select', 'call', 'parameter']);
   // Lookups the per-step loops below make, built once per source: a step of a long flow no longer walks every procedure,
   // statement and node. Each map keeps the match a linear search would have found first.
-  const firstBy = (items, key) => { const map = new Map(); for (const item of items) { const k = key(item); if (!map.has(k)) map.set(k, item); } return map; };
+  const procedureById = firstBy(index.procedures, p => p.id), bySource = new Map();
+  for (const p of index.procedures) {
+    if (!bySource.has(p.source.id)) bySource.set(p.source.id, []);
+    bySource.get(p.source.id).push(p);
+  }
   const lookups = new Map(sources.map(source => {
-    const procedures = index.procedures.filter(p => p.source.id === source.id);
-    const procedureByStatement = new Map();
-    for (const p of procedures) for (const s of p.body) if (!procedureByStatement.has(s.aceIndex)) procedureByStatement.set(s.aceIndex, p);
+    const procedures = bySource.get(source.id) || [];
+    const procedureByStatement = proceduresByStatement(procedures);
     return [source.id, { procedures, procedureByStatement, global: procedures.find(p => p.name === 'GLOBAL'),
       statementByLine: firstBy(source.aceStatements || [], statement => statement.line),
       reachedIndex: new Set(), reachedOffset: new Set(), calculatedLines: new Set() }];
@@ -1345,7 +1424,7 @@ function analyze(sources, target, options = {}) {
       for (const call of relatedCalls) {
         executionFlow.push({ type: 'call', depth, source: call.source, line: call.line, text: call.text, caller: call.caller, targets: call.targets || [] });
         for (const target of call.targets || []) {
-          const procedure = index.procedures.find(p => p.id === target.procedureId);
+          const procedure = procedureById.get(target.procedureId);
           if (procedure) emitFlow(procedure.source.id, depth + 1, next, procedure.name);
         }
       }
@@ -1433,7 +1512,7 @@ function analyze(sources, target, options = {}) {
   }).map(point => flowBounds && point.source === target.source && (point.line < flowBounds.from || point.line > flowBounds.to)
     ? { ...point, outside: true } : point);
   const flowLog = nodes.map(node => ({ source: node.source, scope: node.location || node.source, line: node.line, text: node.text,
-    included: true, reason: edges.filter(edge => edge.to === node.id).map(edge => edge.label).join(', ') || 'selected value' }));
+    included: true, reason: (edgesTo.get(node.id) || []).map(edge => edge.label).join(', ') || 'selected value' }));
   const selectedProgram = sources.find(source => source.id === target.source)?.objectName || sources.find(source => source.id === target.source)?.name || target.source;
   // Every call that a statement makes, with the routines it can reach - not only those the slice walked through. A flow
   // between two breakpoints needs them to nest a call where it happens; the slice only marks what it reaches.
@@ -1551,7 +1630,7 @@ async function collectSources(initial, load, options = {}) {
   }
   return { sources, warnings, skipped };
 }
-module.exports = { analyze, buildIndex, collectSources, radioGroups, selectionParameters, variableAt, literalAt, customerObject, typeComponents, assignment, variablePaths, callsIn, resolver, declaredIn, formParameters };
+module.exports = { proceduresByStatement, firstBy, analyze, buildIndex, collectSources, radioGroups, selectionParameters, variableAt, literalAt, customerObject, typeComponents, assignment, variablePaths, callsIn, resolver, declaredIn, formParameters };
 
 },
 function(module,exports,__vertexRequire){
@@ -6859,7 +6938,7 @@ function selectFlow(tokens) {
 
 function parseSource(source) {
   const lint = __vertexRequire(24);
-  const { assignment, variablePaths, buildIndex } = __vertexRequire(1);
+  const { assignment, variablePaths, buildIndex, proceduresByStatement } = __vertexRequire(1);
   const kind = { CLAS: 'clas', INTF: 'intf' }[source.objectType] || 'prog';
   const registry = new lint.Registry().addFile(new lint.MemoryFile('vertex.' + kind + '.abap', source.text));
   registry.parse();
@@ -6908,7 +6987,7 @@ function parseSource(source) {
       localParameterOffsets: [...parameterOffsets], parserKind: statementKind });
   }
   const indexed = { ...source, aceStatements: statements, aceFlowSteps: [], lexColors: colours(lint, file) };
-  const index = buildIndex([indexed]);
+  const procedureByStatement = proceduresByStatement(buildIndex([indexed]).procedures);
   for (const statement of statements) {
     const a = assignment(statement.tokens), sql = String(statement.tokens[0].value).toUpperCase() === 'SELECT' ? selectFlow(statement.tokens) : null;
     const names = a ? [a.name] : sql ? sql.calculated : statement.localTargets.map(ts => ts.map(t => t.value).join(''))
@@ -6916,7 +6995,7 @@ function parseSource(source) {
     const operands = a ? a.expression : statement.tokens;
     const dependencies = sql ? [...new Set(sql.composed)] : [...new Set(variablePaths(operands)
       .filter(p => !statement.localParameterOffsets.includes(operands[p.from].offset)).map(p => p.name))];
-    const procedure = index.procedures.find(p => p.body.some(s => s.aceIndex === statement.aceIndex));
+    const procedure = procedureByStatement.get(statement.aceIndex);
     indexed.aceFlowSteps.push({ statement_index: statement.aceIndex, line: statement.line,
       eventname: procedure?.name || 'GLOBAL',
       calculated: [...new Set(names)].map(name => ({ name, class: procedure?.owner || source.objectName,
@@ -103878,6 +103957,16 @@ var require=__vertexRequire;
 const upper=s=>String(s||'').toUpperCase();
 function create(index,units=index.procedures){
  const model=__vertexRequire(1),resolve=model.resolver(index);
+ const byId=model.firstBy(units,q=>q.id),forms=new Map(),functions=new Map(),headers=new Map();
+ for(const q of units){
+  if(!q.unitType&&!headers.has(q.source))headers.set(q.source,model.firstBy(q.source.aceStatements||[],s=>s.offset));
+  const kind=q.unitType||upper(headers.get(q.source).get(q.start)?.tokens[0]?.value);
+  if(kind!=='FORM'&&kind!=='FUNCTION')continue;
+  const table=kind==='FORM'?forms:functions;
+  const key=kind==='FORM'?q.source.objectName+':'+q.name:q.name;
+  if(!table.has(key))table.set(key,[]);
+  table.get(key).push(q);
+ }
  function calls(p,s){
   const found=model.callsIn(s.tokens),t=s.tokens.map(t=>upper(t.value));
   let classic;
@@ -103888,9 +103977,10 @@ function create(index,units=index.procedures){
   else if(t[0]==='CALL'&&t[1]==='METHOD'&&!found.length){const at=t.findIndex(v=>v==='->'||v==='=>');if(at>1)classic={method:t[at+1],owner:t[at]==='=>'?t[at-1]:'',receiver:t[at-1],arrow:t[at]};else if(/^[\w~]+$/.test(t[2]||''))classic={method:t[2],owner:'',receiver:''};}
   if(classic)found.unshift(classic);
   return found.map(call=>{
-   const kind=q=>q.unitType||upper(q.source.aceStatements?.find(s=>s.offset===q.start)?.tokens[0]?.value);
    const owners=call.kind==='FORM'?[call.owner||p.source.objectName]:call.kind==='FUNCTION'?[call.method]:resolve.owners(call,p,s.offset).filter(Boolean);
-   const targets=call.kind==='FORM'?units.filter(q=>kind(q)==='FORM'&&q.name===call.method&&q.source.objectName===owners[0]):call.kind==='FUNCTION'?units.filter(q=>kind(q)==='FUNCTION'&&q.name===call.method):resolve(call,p,s.offset,{}).map(q=>units.find(u=>u.id===q.id)||q);
+   const targets=call.kind==='FORM'?forms.get(owners[0]+':'+call.method)||[]
+     :call.kind==='FUNCTION'?functions.get(call.method)||[]
+     :resolve(call,p,s.offset,{}).map(q=>byId.get(q.id)||q);
    return {call,owners,targets};
   }).filter(({call,targets})=>!builtin(call,targets));
  }
@@ -105247,16 +105337,47 @@ const aveDiff = __vertexRequire(1549);
 // Each run that counts is handed to `run` with, per deleted line, the index of the inserted line it pairs with (-1 for
 // none), and per inserted line whether it was paired.
 const blank = list => list.every(line => String(line).replace(/\s/g, "") === "");
+// AVE accepts containment, a common prefix of at least three characters,
+// and special cases for short or empty lines. Reject only impossible pairs.
+// A repeated deletion can resume after its last match: used lines never return.
+function lineMatcher(adds, dels) {
+  const next = new Map(), prefixes = new Set(), triples = new Set();
+  let first = 0;
+  const indexed = adds.length * dels.length >= 4096 && adds.every(a => a.trim().length >= 3);
+  if (indexed) for (const text of adds) {
+    const a = text.trim();
+    prefixes.add(a.slice(0, 3));
+    for (let i = 0; i <= a.length - 3; i++) triples.add(a.slice(i, i + 3));
+  }
+  return (text, used) => {
+    while (used?.[first]) first++;
+    let i = Math.max(first, next.get(text) || 0);
+    if (i >= adds.length) return -1;
+    if (indexed) {
+      const d = text.trim();
+      if (d.length >= 3 && !triples.has(d.slice(0, 3))) {
+        let possible = false;
+        for (let k = 0; k <= d.length - 3; k++) if (prefixes.has(d.slice(k, k + 3))) { possible = true; break; }
+        if (!possible) i = adds.length;
+      }
+    }
+    for (; i < adds.length; i++) {
+      if (used?.[i] || !aveDiff.hasCommonChars(text, adds[i])) continue;
+      if (used) used[i] = true;
+      next.set(text, i + 1);
+      return i;
+    }
+    next.set(text, adds.length);
+    return -1;
+  };
+}
 function changeRuns(ops, run) {
   let dels = [], adds = [];
   const flush = () => {
     if ((dels.length || adds.length) && !blank(dels.concat(adds))) {
       const used = adds.map(() => false);
-      const pairs = dels.map(d => {
-        const at = adds.findIndex((a, i) => !used[i] && aveDiff.hasCommonChars(d, a));
-        if (at >= 0) { used[at] = true; }
-        return at;
-      });
+      const match = lineMatcher(adds, dels);
+      const pairs = dels.map(d => match(d, used));
       run(adds, pairs, used, dels);
     }
     dels = []; adds = [];
@@ -105264,9 +105385,10 @@ function changeRuns(ops, run) {
   ops.forEach(o => { if (o.op === "-") { dels.push(o.text); } else if (o.op === "+") { adds.push(o.text); } else { flush(); } });
   flush();
 }
-function countChanges(ops) {
+function countChanges(ops, runs) {
   let ins = 0, del = 0, mod = 0;
-  changeRuns(ops, (adds, pairs, used) => {
+  changeRuns(ops, (adds, pairs, used, dels) => {
+    if (runs) runs.push({ adds, pairs, used, dels });
     pairs.forEach(at => { if (at >= 0) { mod++; } else { del++; } });
     ins += used.filter(u => !u).length;
   });
@@ -105277,7 +105399,8 @@ function countChanges(ops) {
 function classify(adds, dels) {
   if (!dels.length) { return "added"; }
   if (!adds.length) { return "deleted"; }
-  if (dels.some(d => adds.some(a => aveDiff.hasCommonChars(d, a)))) { return "changed"; }
+  const match = lineMatcher(adds, dels);
+  if (dels.some(d => match(d) >= 0)) { return "changed"; }
   return adds.length >= dels.length ? "added" : "deleted";
 }
 // Who wrote which line - AVE's "Who is Blame" (ZCL_VX_POPUP_DIFF=>BUILD_BLAME_MAP). The versions from OLD to NEW are
@@ -105289,7 +105412,20 @@ const num = e => e.id === "00000" ? 99999 : Number(e.id);
 const blameEntry = (e, text) => ({ TEXT: text, AUTHOR: e.owner || e.author, AUTHOR_NAME: "", DATUM: String(e.time || "").slice(0, 10),
   ZEIT: String(e.time || "").slice(11, 19), VERSNO_TEXT: e.id === "00000" ? "Active" : String(Number(e.id)),
   KORRNUM: e.transport || "", TASK: e.transport || "", TASK_TEXT: "" });
-const drop = (map, text) => { for (let i = map.length - 1; i >= 0; i--) { if (map[i].TEXT === text) { map.splice(i, 1); } } };
+// Preserve every initial occurrence, and move a replacement to the end.
+function blameList() {
+  const entries = [], positions = new Map();
+  const drop = text => {
+    for (const at of positions.get(text) || []) entries[at] = null;
+    positions.delete(text);
+  };
+  const append = (version, text) => {
+    if (!positions.has(text)) positions.set(text, []);
+    positions.get(text).push(entries.length);
+    entries.push(blameEntry(version, text));
+  };
+  return { drop, append, rows: () => entries.filter(Boolean) };
+}
 // ZCL_VX_VERSION_LIST=>LOAD, OBJ_OWNER: a version is the work of the developer whose task it came from. A task's
 // version (S, R) is its owner's. A request's version (K), or a transport of copies (T, read back to its K through its
 // CORR/MERG entry), is the owner's of the K's S/R task that carries the object and is the nearest before the version,
@@ -105371,9 +105507,41 @@ async function soleHolder(api, request, p, fresh) {
   const holders = (await api.query("SELECT e070~trkorr, e070~as4user FROM e070"
     + " INNER JOIN e071 ON e071~trkorr = e070~trkorr WHERE e070~strkorr = " + sqlText(request)
     + " AND e070~trfunction IN ('S', 'R') AND " + which, 1000)).values;
+  return singleOwner(holders, fresh);
+}
+function singleOwner(holders, fresh) {
   const users = [...new Set(holders.map(h => h.AS4USER).filter(Boolean))];
   return users.length === 1 ? Object.assign({}, fresh, { owner: users[0], transport: holders.find(h => h.AS4USER === users[0]).TRKORR,
     tasks: [...new Set(holders.map(h => h.TRKORR))] }) : null;
+}
+// Read tasks once on the first changed part. An incomplete result cannot
+// prove sole ownership, so retain the original scoped lookup as fallback.
+function requestHolders(api, request, parts) {
+  let byName;
+  return async (p, fresh) => {
+    if (byName === undefined && parts.length > 1) {
+      byName = null;
+      try {
+        const rows = (await api.query("SELECT e070~trkorr, e070~as4user, e071~object, e071~obj_name FROM e070"
+          + " INNER JOIN e071 ON e071~trkorr = e070~trkorr WHERE e070~strkorr = " + sqlText(request)
+          + " AND e070~trfunction IN ('S', 'R')", 10000)).values;
+        if (rows.length < 10000 && rows.every(r => r.OBJ_NAME && r.OBJECT)) {
+          byName = new Map();
+          for (const [order, row] of rows.entries()) {
+            const name = row.OBJ_NAME.trimEnd();
+            if (!byName.has(name)) byName.set(name, []);
+            byName.get(name).push({ ...row, order });
+          }
+        }
+      } catch { byName = null; }
+    }
+    if (!byName) return soleHolder(api, request, p, fresh);
+    const rows = byName.get(p.part.trimEnd()) || [];
+    if (p.ptype === "METH") return singleOwner(rows.filter(r => r.OBJECT === "METH"), fresh);
+    const other = p.object.trimEnd();
+    return singleOwner(other === p.part.trimEnd() ? rows :
+      rows.concat(byName.get(other) || []).sort((a, b) => a.order - b.order), fresh);
+  };
 }
 const wholeBlame = (ops, sole) => ({ map: ops.filter(o => o.op === "+").map(o => blameEntry(sole, o.text)),
   deleted: ops.filter(o => o.op === "-").map(o => blameEntry(sole, o.text)) });
@@ -105390,37 +105558,42 @@ async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers) {
     ops.forEach(o => { if (o.op === "+") { map.push(blameEntry(pair.fresh, o.text)); } else if (o.op === "-") { deleted.push(blameEntry(pair.fresh, o.text)); } });
     return { map, deleted };
   }
+  const inserted = blameList(), removed = blameList();
   let prev = await textOf(range[0]);
-  if (!pair.old) { prev.forEach(text => map.push(blameEntry(range[0], text))); }
+  if (!pair.old) { prev.forEach(text => inserted.append(range[0], text)); }
   for (const e of range.slice(1)) {
     const cur = await textOf(e);
     for (const d of await versions.diff(prev, cur, "indentation", api)) {
-      if (d.op === "+") { drop(map, d.text); map.push(blameEntry(e, d.text)); }
-      else if (d.op === "-") { drop(deleted, d.text); deleted.push(blameEntry(e, d.text)); drop(map, d.text); }
+      if (d.op === "+") { inserted.drop(d.text); inserted.append(e, d.text); }
+      else if (d.op === "-") { removed.drop(d.text); removed.append(e, d.text); inserted.drop(d.text); }
     }
     prev = cur;
   }
-  return { map, deleted };
+  return { map: inserted.rows(), deleted: removed.rows() };
 }
-const blamed = (map, text) => { const b = map.find(m => m.TEXT === text); return b && b.AUTHOR ? b.AUTHOR : ""; };
+function authorsByText(entries) {
+  const authors = new Map();
+  for (const row of entries) if (!authors.has(row.TEXT)) authors.set(row.TEXT, row.AUTHOR);
+  return authors;
+}
 
 // Per author, inserted and modified lines use the new text's blame; unpaired deleted lines use the deletion map.
 // A line its map does not know is booked on DEF. Blocks are counted from the review's own blocks, so an author's
 // blocks are the blocks the page lists under them.
-function blameAuthors(ops, map, deleted, def, hunks) {
+function blameAuthors(runs, map, deleted, def, hunks) {
   const by = new Map();
   const at = author => {
     if (!by.has(author)) { by.set(author, { AUTHOR: author, AUTHOR_NAME: "", INS_COUNT: 0, DEL_COUNT: 0, MOD_COUNT: 0,
       HUNK_COUNT: 0, HUNK_INS: 0, HUNK_MOD: 0, HUNK_DEL: 0 }); }
     return by.get(author);
   };
-  changeRuns(ops, (adds, pairs, used, dels) => {
+  for (const { adds, pairs, used, dels } of runs) {
     pairs.forEach((i, k) => {
-      if (i >= 0) { at(blamed(map, adds[i]) || def).MOD_COUNT++; }
-      else { at(blamed(deleted, dels[k]) || def).DEL_COUNT++; }
+      if (i >= 0) { at(map.get(adds[i]) || def).MOD_COUNT++; }
+      else { at(deleted.get(dels[k]) || def).DEL_COUNT++; }
     });
-    adds.forEach((a, k) => { if (!used[k]) { at(blamed(map, a) || def).INS_COUNT++; } });
-  });
+    adds.forEach((a, k) => { if (!used[k]) { at(map.get(a) || def).INS_COUNT++; } });
+  }
   hunks.forEach(h => {
     const a = at(h.AUTHOR);
     a.HUNK_COUNT++;
@@ -105431,7 +105604,7 @@ function blameAuthors(ops, map, deleted, def, hunks) {
 // ZCL_VX_ACR_HUNK_INFO: whoever wrote most of a block's inserted lines owns it; DEF when the map knows none of them.
 function blockAuthor(adds, map, def) {
   const count = new Map();
-  adds.forEach(text => { const a = blamed(map, text); if (a) { count.set(a, (count.get(a) || 0) + 1); } });
+  adds.forEach(text => { const a = map.get(text); if (a) { count.set(a, (count.get(a) || 0) + 1); } });
   let top = "", most = 0;
   count.forEach((n, a) => { if (n > most) { most = n; top = a; } });
   return top || def;
@@ -105795,6 +105968,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
   const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress);
   const selected = selectedKeys && new Set(selectedKeys.map(k => String(k).toUpperCase()));
   const parts = selected ? requestPartsList.filter(p => selected.has(p.ptype + "~" + p.part.trim().toUpperCase())) : requestPartsList;
+  const holder = requestHolders(api, request, parts);
   log("REQUEST " + request + ": " + [...numbers].join(", ") + (open ? ", open" : ", released") + "; " + parts.length + " part(s)");
   // One resolver per object read through, so its tasks and requests are asked once for all its parts.
   const resolvers = new Map();
@@ -105864,7 +106038,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
         continue;
       }
       blame = { map: [], deleted: [] };
-      const sole = await soleHolder(api, request, p, pair.fresh);
+      const sole = await holder(p, pair.fresh);
       if (sole) {
         pair.fresh.owner = sole.owner;
         log("  OWNER " + sole.owner + ": the only developer whose tasks hold it (" + sole.tasks.join(", ") + ")");
@@ -105886,26 +106060,28 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
     else { log("  BLOCKS " + ranges.length); }
     const { fresh: versnoNew, old: versnoOld } = versnos(pair);
     const display = p.ptype === "METH" ? p.unit : p.part;
-    const { ins, del, mod } = countChanges(ops);
+    const runs = withBlame ? [] : null, authors = authorsByText(blame.map);
+    const { ins, del, mod } = countChanges(ops, runs);
+    const firstHunk = payload.HUNKS.length;
     let hIns = 0, hMod = 0, hDel = 0;
     ranges.forEach((r, i) => {
       const block = ops.slice(r.op_from - 1, r.op_to);
       const adds = block.filter(o => o.op === "+").map(o => o.text), dels = block.filter(o => o.op === "-").map(o => o.text);
       const plus = adds.length, minus = dels.length;
       const kind = classify(adds, dels);
-      const hunkAuthor = blockAuthor(adds, blame.map, pair.fresh.owner || pair.fresh.author);
+      const hunkAuthor = blockAuthor(adds, authors, pair.fresh.owner || pair.fresh.author);
       if (kind === "changed") { hMod++; } else if (kind === "added") { hIns++; } else { hDel++; }
       payload.HUNKS.push({ HUNK_KEY: p.ptype + "~" + p.part + "~" + (i + 1), OBJTYPE: p.ptype, OBJ_NAME: p.part, CLASS_NAME: p.className,
         DISPLAY_NAME: display, HUNK_NO: i + 1, START_LINE: r.start_line, CHANGE_COUNT: plus + minus, CHANGE_KIND: kind,
         AUTHOR: hunkAuthor, AUTHOR_NAME: "", VERSNO_NEW: versnoNew, VERSNO_OLD: versnoOld });
     });
-    const partHunks = payload.HUNKS.filter(h => h.OBJTYPE === p.ptype && h.OBJ_NAME === p.part);
+    const partHunks = payload.HUNKS.slice(firstHunk);
     payload.DIFF_DATA.push({ KEY: { OBJTYPE: p.ptype, OBJNAME: p.part, VERSNO_O: versnoOld, VERSNO_N: versnoNew, BLAME: withBlame },
       RETROFIT: false, DIFF: ops.map(o => ({ OP: o.op, TEXT: o.text })), BLAME_MAP: blame.map, BLAME_DELETED: blame.deleted });
     payload.OBJ_STATS.push({ OBJTYPE: p.ptype, CLASS_NAME: p.className, OBJ_NAME: p.part, VERSNO_NEW: versnoNew, VERSNO_OLD: versnoOld,
       AUTHOR: pair.fresh.owner || pair.fresh.author, AUTHOR_NAME: "", INS_COUNT: ins, DEL_COUNT: del, MOD_COUNT: mod, HUNK_COUNT: ranges.length,
       HUNK_INS: hIns, HUNK_MOD: hMod, HUNK_DEL: hDel, DISPLAY_NAME: display, IS_CREATED: !pair.old,
-      BT_AUTHORS: withBlame ? blameAuthors(ops, blame.map, blame.deleted, pair.fresh.owner || pair.fresh.author, partHunks) : [] });
+      BT_AUTHORS: withBlame ? blameAuthors(runs, authors, authorsByText(blame.deleted), pair.fresh.owner || pair.fresh.author, partHunks) : [] });
     onPart(payload);
   }
 
@@ -107209,20 +107385,36 @@ function analyze(p) {
   const rootAt=source.findIndex(s=>Object.hasOwn(procedureEnds,String(s.tokens[0]?.value).toUpperCase()));
   if(rootAt>=0){source=source.slice(rootAt);const close=closers[String(source[0].tokens[0].value).toUpperCase()];const endAt=source.findIndex(s=>String(s.tokens[0]?.value).toUpperCase()===close);if(endAt>=0)source=source.slice(0,endAt+1);}
   const rows=source.map((s,i)=>{const flow=classifyStatement(s,callsIn);return {line:i+1,source_line:s.line,tokens:s.tokens,text:s.text,word:flow.word,kind:'P',depth:0,end:0,all:0,call:flow.hasCalls,flow};});
-  const stack=[],blocks=[];
+  // Match the nearest compatible opener first. Incomplete blocks must not
+  // contribute to depth (for example a SELECT without ENDSELECT).
+  const stack=[],pending=new Map();
   for(const r of rows){
-    const at=stack.findIndex(o=>o.closer===r.word);
-    if(at>=0){const o=stack[at];blocks.push({open:o.line,close:r.line,word:o.word});stack.splice(0,at+1);}
-    if(closers[r.word])stack.unshift({...r,closer:closers[r.word]});
+    const open=pending.get(r.word)?.at(-1);
+    if(open){
+      let item;
+      do {
+        item=stack.pop();
+        pending.get(closers[item.word]).pop();
+      } while(item!==open);
+      open.kind='O';open.all=r.line-1;r.kind='C';
+    }
+    const closer=closers[r.word];
+    if(closer){
+      if(!pending.has(closer))pending.set(closer,[]);
+      pending.get(closer).push(r);
+      stack.push(r);
+    }
   }
-  for(const b of blocks){rows[b.open-1].kind='O';rows[b.close-1].kind='C';for(let i=b.open;i<b.close-1;i++)rows[i].depth++;}
+  stack.length=0;
   for(const r of rows){
-    const owner=blocks.filter(b=>b.open<r.line&&b.close>r.line).sort((a,b)=>b.open-a.open)[0]?.word;
-    if(r.kind==='P'&&((['ELSE','ELSEIF'].includes(r.word)&&owner==='IF')||(r.word==='WHEN'&&owner==='CASE')||(['CATCH','CLEANUP'].includes(r.word)&&owner==='TRY'))){r.kind='B';r.depth=Math.max(0,r.depth-1);}
-  }
-  for(const r of rows){
-    if(['O','B'].includes(r.kind)){r.end=r.line;for(const next of rows.slice(r.line)){if(next.depth<=r.depth&&['B','C'].includes(next.kind))break;r.end=next.line;}}
-    if(r.kind==='O')r.all=blocks.find(b=>b.open===r.line)?.close-1||r.line;
+    if(r.kind==='C')stack.pop().head.end=r.line-1;
+    r.depth=stack.length;
+    const parent=stack.at(-1),owner=parent?.open.word;
+    if(r.kind==='O')stack.push({open:r,head:r});
+    else if(r.kind==='P'&&((['ELSE','ELSEIF'].includes(r.word)&&owner==='IF')||(r.word==='WHEN'&&owner==='CASE')||(['CATCH','CLEANUP'].includes(r.word)&&owner==='TRY'))){
+      r.kind='B';r.depth--;
+      parent.head.end=r.line-1;parent.head=r;
+    }
   }
   return rows;
 }
@@ -107236,8 +107428,14 @@ function scheme(p,expandedText='',logicOnly=false,maxDepth=0) {
   const external=r=>r.flow.logic;
   /* Where the routine is left: RETURN, LEAVE PROGRAM, and an EXIT that no loop encloses. The branch ends there, marked
      as an exit; a line from it across the whole diagram to ENDMETHOD said the same thing and only crossed the rest. */
+  const loopExits=new Set();
+  let loopEnd=0;
+  for(const r of rows){
+    if(r.kind==='O'&&['LOOP','DO','WHILE','SELECT'].includes(r.word))loopEnd=Math.max(loopEnd,r.all);
+    if(r.word==='EXIT'&&r.line<=loopEnd)loopExits.add(r);
+  }
   const exits=r=>r.word==='RETURN'||(r.word==='LEAVE'&&String(r.tokens[1]?.value).toUpperCase()==='PROGRAM')
-    ||(r.word==='EXIT'&&!rows.some(b=>b.kind==='O'&&['LOOP','DO','WHILE','SELECT'].includes(b.word)&&b.line<r.line&&b.all>=r.line));
+    ||(r.word==='EXIT'&&!loopExits.has(r));
   const arrow=l=>l?' -->|"'+l+'"| ':' --> ';
   const connect=(a,b,l='')=>{if(a&&typeof a==='object'){connect(a.id,b,a.label);return;}if(a&&b)edges.push(a+arrow(l)+b);};
   const click=(id,action)=>clicks.push('click '+id+' "sapevent:'+action+'" _self');
@@ -107276,7 +107474,7 @@ function scheme(p,expandedText='',logicOnly=false,maxDepth=0) {
     }
     let run=[];
     const flush=()=>{folded(run,(id,text,klass)=>append(id,text,'round',klass));run=[];};
-    for(const r of rows.filter(r=>r.line>from&&r.line<to&&r.kind==='P'&&!r.flow.declaration)){
+    for(const r of rows.slice(from,to-1).filter(r=>r.kind==='P'&&!r.flow.declaration)){
       if(!label(r.text))continue;
       if(exits(r)){flush();append('p'+r.line,r.text,'round','exitnode');click('p'+r.line,'acego_'+r.source_line+'_'+r.source_line);lastExit='p'+r.line;return '';}
       if(logicOnly&&!external(r)){run.push(r);continue;}
@@ -107300,7 +107498,8 @@ function scheme(p,expandedText='',logicOnly=false,maxDepth=0) {
     const id='n'+r.line,condition=['IF','ELSEIF'].includes(r.word)?conditionLabel(r.tokens,p.owner,label):null,text=condition?condition.label:label(r.line===root?title:r.text);
     if(condition){conditionCalls[id]=condition.calls;nodeRanges[id]=[r.source_line,r.tokens.at(-1)?.line||r.source_line];}
     let loop=r.kind==='O'&&r.all>r.line&&['LOOP','DO','WHILE','TRY'].includes(r.word);
-    const inner=rows.some(x=>x.line>r.line&&x.line<=r.all&&['O','B','S'].includes(x.kind));
+    let inner=false;
+    if(loop)for(let i=r.line;i<r.all;i++)if(['O','B','S'].includes(rows[i].kind)){inner=true;break;}
     if(loop&&r.word==='LOOP')clusterRanges['g'+r.line]=[r.source_line,rows[r.all]?.source_line||r.source_line];
     if(loop){prev=ops(prevLine,r.line,prev,pendingLabel);pendingLabel='';prevLine=r.line;}
     if(loop&&!prev)continue;
@@ -107310,7 +107509,7 @@ function scheme(p,expandedText='',logicOnly=false,maxDepth=0) {
       let run=[];
       const put=(xid,text,klass)=>{mm.push(xid+'("'+label(text)+'")');connect(chain,xid);if(!first)first=xid;chain=xid;if(klass)styles.push('class '+xid+' '+klass);};
       const flush=()=>{folded(run,put);run=[];};
-      for(const x of rows.filter(x=>x.line>r.line&&x.line<=r.all&&x.kind==='P'&&!x.flow.declaration)){if(!label(x.text))continue;if(logicOnly&&!external(x)&&!exits(x)){run.push(x);continue;}flush();put('p'+x.line,x.text,'');if(exits(x)){styles.push('class p'+x.line+' exitnode');chain='';break;}}
+      for(const x of rows.slice(r.line,r.all).filter(x=>x.kind==='P'&&!x.flow.declaration)){if(!label(x.text))continue;if(logicOnly&&!external(x)&&!exits(x)){run.push(x);continue;}flush();put('p'+x.line,x.text,'');if(exits(x)){styles.push('class p'+x.line+' exitnode');chain='';break;}}
       flush();
       mm.push('end');connect(prev,first,pendingLabel);pendingLabel='';if(first){prev=chain;prevLine=r.all;}continue;
     }
@@ -107354,7 +107553,7 @@ function folds(rows,maxDepth,opened){
   const result=[],taken=new Set(),levelOf=r=>r.depth-(root?1:0)+1;
   for(const r of rows){
     if(r.kind!=='O'||Object.hasOwn(procedureEnds,r.word)||taken.has(r.line)||levelOf(r)<maxDepth||opened.has(r.line))continue;
-    const inner=rows.filter(x=>x.line>r.line&&x.line<=r.all);
+    const inner=rows.slice(r.line,r.all);
     inner.forEach(x=>taken.add(x.line));
     result.push({open:r,inner,count:inner.filter(x=>!['C','B'].includes(x.kind)).length});
   }
@@ -107381,7 +107580,8 @@ function codeView(p,expandedText='',maxDepth=0){
     for(const r of rows){
       if(r.kind!=='O'||Object.hasOwn(procedureEnds,r.word)||levelOf(r)<maxDepth||!opened.has(r.line))continue;
       closes.set(r.source_line,[r.line,-r.line]);
-      const heads=[r,...rows.filter(x=>x.kind==='B'&&x.depth===r.depth&&x.line>r.line&&x.line<=r.all)];
+      const heads=[r];
+      while(heads.at(-1).end<r.all)heads.push(rows[heads.at(-1).end]);
       heads.slice(1).forEach(head=>{if(opened.has(head.line))closes.set(head.source_line,[head.line]);});
       if(heads.length<2)continue;
       const close=rows[r.all];
@@ -107389,7 +107589,7 @@ function codeView(p,expandedText='',maxDepth=0){
         const key=at?head.line:-r.line,next=heads[at+1];
         if(opened.has(key))return;
         const from=lastLine(head)+1,to=(next?next.source_line:close&&close.line===r.all+1?close.source_line:last+1)-1;
-        const end=next?next.line:r.all+1,count=rows.filter(x=>x.line>head.line&&x.line<end&&!['C','B'].includes(x.kind)).length;
+        const end=next?next.line:r.all+1,count=rows.slice(head.line,end-1).filter(x=>!['C','B'].includes(x.kind)).length;
         // Nothing but comments inside: shown as they are, a fold of no operations would only hide them.
         if(to>=from&&count>0)ranges.push({from,to,fold:key,count});
       });
@@ -107397,6 +107597,8 @@ function codeView(p,expandedText='',maxDepth=0){
   }
   // The parser's colouring of the tokens (value-origin-linter lexColors), by line: a line becomes its pieces, each a
   // stretch of text and the kind of token it is, '' for what is left plain.
+  const byStart=new Map();
+  for(const range of ranges)if(!byStart.has(range.from))byStart.set(range.from,range);
   const painted=new Map();
   for(const c of p.source.lexColors||[])if(c.line>=first&&c.line<=last){if(!painted.has(c.line))painted.set(c.line,[]);painted.get(c.line).push(c);}
   const parts=(line,marks)=>{const out=[];let at=0;
@@ -107404,7 +107606,7 @@ function codeView(p,expandedText='',maxDepth=0){
     if(at<line.length)out.push({t:line.slice(at),k:''});return out;};
   const items=[];
   for(let n=first;n<=last;n++){
-    const fold=ranges.find(f=>f.from===n);
+    const fold=byStart.get(n);
     if(fold){items.push({fold:fold.fold,count:fold.count,line:n,to:fold.to});n=fold.to;continue;}
     items.push({line:n,text:text[n-1]??'',...(painted.has(n)?{parts:parts(text[n-1]??'',painted.get(n))}:{}),...(closes.has(n)?{closes:closes.get(n)}:{})});
   }
@@ -108835,6 +109037,12 @@ function aliasesOf(graph) {
 // stream of ACE, bounded, each statement under the routine it belongs to - with `included` where the slice of a
 // chosen value reaches it. It is there with no value chosen too; the slice only marks.
 function pathRows(graph, sources) {
+  // Use complete routines even when the path starts or ends inside one.
+  const lengths = new Map();
+  for (const d of graph.declarations || []) {
+    if (d.first > 0 && d.last >= d.first && d.name !== "GLOBAL")
+      lengths.set(d.source + "|" + upper(d.owner + "→" + d.name), d.last - d.first + 1);
+  }
   const byId = new Map(sources.map(source => [source.id, source]));
   const rows = [];
   for (const row of graph.fullFlow || []) {
@@ -108847,7 +109055,8 @@ function pathRows(graph, sources) {
     // The model files a statement outside every procedure under START-OF-SELECTION. In a class that is no event:
     // it is the class's own text between methods (sections, METHODS ...), which runs nothing.
     if (type === "CLAS" && method === "START-OF-SELECTION") { continue; }
-    rows.push({ name, type,
+    const loc = lengths.get(row.source + "|" + upper(scope));
+    rows.push({ name, type, ...(loc ? { loc } : {}),
       line: row.line, aceLine: row.line, source: row.source, location: scope.replace("→", "->"),
       control: row.control, text: String(row.text || "").trim(), scope, included: !!row.included, outside: !!row.outside,
       method,
@@ -109025,9 +109234,19 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
   const sources = initial.slice(), warnings = [], skipped = new Set();
   const visited = new Set(sources.map(s => up(s.objectName))), parts = new Set(sources.map(s => s.id));
   const limit = options.maxSources || 240;
+  const state = {};
+  let indexed = 0;
   for (;;) {
     if (options.cancelled?.()) throw new Error('Value origin cancelled.');
-    const index = buildIndex(sources), graph = analyze(sources, target);
+    const index = buildIndex(sources.slice(indexed), state), graph = analyze(sources, target, { index });
+    indexed = sources.length;
+    const owners = new Set(), implementations = new Set(), procedures = new Map(), locations = new Map();
+    for (const p of index.procedures) {
+      owners.add(p.owner);
+      if (p.name !== 'GLOBAL') implementations.add(p.owner);
+      if (!procedures.has(p.source.id)) procedures.set(p.source.id, []);
+      procedures.get(p.source.id).push(p);
+    }
     const requested = new Map(), neededParts = new Map();
     const reached = new Map();
     if (target.declarationTypes) {
@@ -109062,6 +109281,8 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
       });
     }
     for (const node of graph.nodes) {
+      if (!locations.has(node.source)) locations.set(node.source, new Set());
+      locations.get(node.source).add(node.location);
       if (!reached.has(node.source)) reached.set(node.source, new Set());
       reached.get(node.source).add(node.line);
       for (const [name, type] of objectsIn(tokenize(node.text || ''))) requested.set(name, type);
@@ -109077,14 +109298,14 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
         }
         if (source.objectType === 'CLAS' && lines.has(statement.line) && ['Unknown', 'MacroCall', 'MacroContent'].includes(statement.parserKind)) neededParts.set(source.objectName, 'macros');
       }
-      for (const procedure of index.procedures.filter(p => p.source.id === source.id &&
-        graph.nodes.some(n => n.source === source.id && n.location === (p.owner ? p.owner + '->' + p.name : source.objectName)))) {
+      for (const procedure of procedures.get(source.id) || []) {
+        if (!locations.get(source.id)?.has(procedure.owner ? procedure.owner + '->' + procedure.name : source.objectName)) continue;
         for (const param of index.signature(procedure)) for (const [name, type] of objectsIn(tokenize(param.type || ''))) requested.set(name, type);
         if (source.objectType === 'CLAS' && procedure.body.some(statement => ['Unknown', 'MacroCall', 'MacroContent'].includes(statement.parserKind))) neededParts.set(source.objectName, 'macros');
       }
       // A local call with no implementation can live in class local includes.
       const missingLocal = [...requested.keys()].some(name => /^(LCL_|LIF_)/.test(name) &&
-        !index.procedures.some(p => p.owner === name && p.name !== 'GLOBAL'));
+        !implementations.has(name));
       const unresolvedLocal = graph.nodes.some(n => n.source === source.id && n.kind === 'unknown' && /^Unresolved call:/.test(n.text) &&
         !/(?:->|=>)/.test(n.text));
       if (source.objectType === 'CLAS' && (missingLocal || unresolvedLocal)) {
@@ -109094,7 +109315,7 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
     }
     let added = false;
     for (const [name, type] of requested) {
-      if (visited.has(name) || index.procedures.some(p => p.owner === name)) continue;
+      if (visited.has(name) || owners.has(name)) continue;
       if (!customerObject(name)) { skipped.add(name); continue; }
       visited.add(name);
       if (sources.length >= limit) { warnings.push('Source limit reached: ' + name); continue; }

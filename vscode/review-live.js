@@ -15,16 +15,47 @@ const aveDiff = require("./ave-diff");
 // Each run that counts is handed to `run` with, per deleted line, the index of the inserted line it pairs with (-1 for
 // none), and per inserted line whether it was paired.
 const blank = list => list.every(line => String(line).replace(/\s/g, "") === "");
+// AVE accepts containment, a common prefix of at least three characters,
+// and special cases for short or empty lines. Reject only impossible pairs.
+// A repeated deletion can resume after its last match: used lines never return.
+function lineMatcher(adds, dels) {
+  const next = new Map(), prefixes = new Set(), triples = new Set();
+  let first = 0;
+  const indexed = adds.length * dels.length >= 4096 && adds.every(a => a.trim().length >= 3);
+  if (indexed) for (const text of adds) {
+    const a = text.trim();
+    prefixes.add(a.slice(0, 3));
+    for (let i = 0; i <= a.length - 3; i++) triples.add(a.slice(i, i + 3));
+  }
+  return (text, used) => {
+    while (used?.[first]) first++;
+    let i = Math.max(first, next.get(text) || 0);
+    if (i >= adds.length) return -1;
+    if (indexed) {
+      const d = text.trim();
+      if (d.length >= 3 && !triples.has(d.slice(0, 3))) {
+        let possible = false;
+        for (let k = 0; k <= d.length - 3; k++) if (prefixes.has(d.slice(k, k + 3))) { possible = true; break; }
+        if (!possible) i = adds.length;
+      }
+    }
+    for (; i < adds.length; i++) {
+      if (used?.[i] || !aveDiff.hasCommonChars(text, adds[i])) continue;
+      if (used) used[i] = true;
+      next.set(text, i + 1);
+      return i;
+    }
+    next.set(text, adds.length);
+    return -1;
+  };
+}
 function changeRuns(ops, run) {
   let dels = [], adds = [];
   const flush = () => {
     if ((dels.length || adds.length) && !blank(dels.concat(adds))) {
       const used = adds.map(() => false);
-      const pairs = dels.map(d => {
-        const at = adds.findIndex((a, i) => !used[i] && aveDiff.hasCommonChars(d, a));
-        if (at >= 0) { used[at] = true; }
-        return at;
-      });
+      const match = lineMatcher(adds, dels);
+      const pairs = dels.map(d => match(d, used));
       run(adds, pairs, used, dels);
     }
     dels = []; adds = [];
@@ -32,9 +63,10 @@ function changeRuns(ops, run) {
   ops.forEach(o => { if (o.op === "-") { dels.push(o.text); } else if (o.op === "+") { adds.push(o.text); } else { flush(); } });
   flush();
 }
-function countChanges(ops) {
+function countChanges(ops, runs) {
   let ins = 0, del = 0, mod = 0;
-  changeRuns(ops, (adds, pairs, used) => {
+  changeRuns(ops, (adds, pairs, used, dels) => {
+    if (runs) runs.push({ adds, pairs, used, dels });
     pairs.forEach(at => { if (at >= 0) { mod++; } else { del++; } });
     ins += used.filter(u => !u).length;
   });
@@ -45,7 +77,8 @@ function countChanges(ops) {
 function classify(adds, dels) {
   if (!dels.length) { return "added"; }
   if (!adds.length) { return "deleted"; }
-  if (dels.some(d => adds.some(a => aveDiff.hasCommonChars(d, a)))) { return "changed"; }
+  const match = lineMatcher(adds, dels);
+  if (dels.some(d => match(d) >= 0)) { return "changed"; }
   return adds.length >= dels.length ? "added" : "deleted";
 }
 // Who wrote which line - AVE's "Who is Blame" (ZCL_VX_POPUP_DIFF=>BUILD_BLAME_MAP). The versions from OLD to NEW are
@@ -57,7 +90,20 @@ const num = e => e.id === "00000" ? 99999 : Number(e.id);
 const blameEntry = (e, text) => ({ TEXT: text, AUTHOR: e.owner || e.author, AUTHOR_NAME: "", DATUM: String(e.time || "").slice(0, 10),
   ZEIT: String(e.time || "").slice(11, 19), VERSNO_TEXT: e.id === "00000" ? "Active" : String(Number(e.id)),
   KORRNUM: e.transport || "", TASK: e.transport || "", TASK_TEXT: "" });
-const drop = (map, text) => { for (let i = map.length - 1; i >= 0; i--) { if (map[i].TEXT === text) { map.splice(i, 1); } } };
+// Preserve every initial occurrence, and move a replacement to the end.
+function blameList() {
+  const entries = [], positions = new Map();
+  const drop = text => {
+    for (const at of positions.get(text) || []) entries[at] = null;
+    positions.delete(text);
+  };
+  const append = (version, text) => {
+    if (!positions.has(text)) positions.set(text, []);
+    positions.get(text).push(entries.length);
+    entries.push(blameEntry(version, text));
+  };
+  return { drop, append, rows: () => entries.filter(Boolean) };
+}
 // ZCL_VX_VERSION_LIST=>LOAD, OBJ_OWNER: a version is the work of the developer whose task it came from. A task's
 // version (S, R) is its owner's. A request's version (K), or a transport of copies (T, read back to its K through its
 // CORR/MERG entry), is the owner's of the K's S/R task that carries the object and is the nearest before the version,
@@ -139,9 +185,41 @@ async function soleHolder(api, request, p, fresh) {
   const holders = (await api.query("SELECT e070~trkorr, e070~as4user FROM e070"
     + " INNER JOIN e071 ON e071~trkorr = e070~trkorr WHERE e070~strkorr = " + sqlText(request)
     + " AND e070~trfunction IN ('S', 'R') AND " + which, 1000)).values;
+  return singleOwner(holders, fresh);
+}
+function singleOwner(holders, fresh) {
   const users = [...new Set(holders.map(h => h.AS4USER).filter(Boolean))];
   return users.length === 1 ? Object.assign({}, fresh, { owner: users[0], transport: holders.find(h => h.AS4USER === users[0]).TRKORR,
     tasks: [...new Set(holders.map(h => h.TRKORR))] }) : null;
+}
+// Read tasks once on the first changed part. An incomplete result cannot
+// prove sole ownership, so retain the original scoped lookup as fallback.
+function requestHolders(api, request, parts) {
+  let byName;
+  return async (p, fresh) => {
+    if (byName === undefined && parts.length > 1) {
+      byName = null;
+      try {
+        const rows = (await api.query("SELECT e070~trkorr, e070~as4user, e071~object, e071~obj_name FROM e070"
+          + " INNER JOIN e071 ON e071~trkorr = e070~trkorr WHERE e070~strkorr = " + sqlText(request)
+          + " AND e070~trfunction IN ('S', 'R')", 10000)).values;
+        if (rows.length < 10000 && rows.every(r => r.OBJ_NAME && r.OBJECT)) {
+          byName = new Map();
+          for (const [order, row] of rows.entries()) {
+            const name = row.OBJ_NAME.trimEnd();
+            if (!byName.has(name)) byName.set(name, []);
+            byName.get(name).push({ ...row, order });
+          }
+        }
+      } catch { byName = null; }
+    }
+    if (!byName) return soleHolder(api, request, p, fresh);
+    const rows = byName.get(p.part.trimEnd()) || [];
+    if (p.ptype === "METH") return singleOwner(rows.filter(r => r.OBJECT === "METH"), fresh);
+    const other = p.object.trimEnd();
+    return singleOwner(other === p.part.trimEnd() ? rows :
+      rows.concat(byName.get(other) || []).sort((a, b) => a.order - b.order), fresh);
+  };
 }
 const wholeBlame = (ops, sole) => ({ map: ops.filter(o => o.op === "+").map(o => blameEntry(sole, o.text)),
   deleted: ops.filter(o => o.op === "-").map(o => blameEntry(sole, o.text)) });
@@ -158,37 +236,42 @@ async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers) {
     ops.forEach(o => { if (o.op === "+") { map.push(blameEntry(pair.fresh, o.text)); } else if (o.op === "-") { deleted.push(blameEntry(pair.fresh, o.text)); } });
     return { map, deleted };
   }
+  const inserted = blameList(), removed = blameList();
   let prev = await textOf(range[0]);
-  if (!pair.old) { prev.forEach(text => map.push(blameEntry(range[0], text))); }
+  if (!pair.old) { prev.forEach(text => inserted.append(range[0], text)); }
   for (const e of range.slice(1)) {
     const cur = await textOf(e);
     for (const d of await versions.diff(prev, cur, "indentation", api)) {
-      if (d.op === "+") { drop(map, d.text); map.push(blameEntry(e, d.text)); }
-      else if (d.op === "-") { drop(deleted, d.text); deleted.push(blameEntry(e, d.text)); drop(map, d.text); }
+      if (d.op === "+") { inserted.drop(d.text); inserted.append(e, d.text); }
+      else if (d.op === "-") { removed.drop(d.text); removed.append(e, d.text); inserted.drop(d.text); }
     }
     prev = cur;
   }
-  return { map, deleted };
+  return { map: inserted.rows(), deleted: removed.rows() };
 }
-const blamed = (map, text) => { const b = map.find(m => m.TEXT === text); return b && b.AUTHOR ? b.AUTHOR : ""; };
+function authorsByText(entries) {
+  const authors = new Map();
+  for (const row of entries) if (!authors.has(row.TEXT)) authors.set(row.TEXT, row.AUTHOR);
+  return authors;
+}
 
 // Per author, inserted and modified lines use the new text's blame; unpaired deleted lines use the deletion map.
 // A line its map does not know is booked on DEF. Blocks are counted from the review's own blocks, so an author's
 // blocks are the blocks the page lists under them.
-function blameAuthors(ops, map, deleted, def, hunks) {
+function blameAuthors(runs, map, deleted, def, hunks) {
   const by = new Map();
   const at = author => {
     if (!by.has(author)) { by.set(author, { AUTHOR: author, AUTHOR_NAME: "", INS_COUNT: 0, DEL_COUNT: 0, MOD_COUNT: 0,
       HUNK_COUNT: 0, HUNK_INS: 0, HUNK_MOD: 0, HUNK_DEL: 0 }); }
     return by.get(author);
   };
-  changeRuns(ops, (adds, pairs, used, dels) => {
+  for (const { adds, pairs, used, dels } of runs) {
     pairs.forEach((i, k) => {
-      if (i >= 0) { at(blamed(map, adds[i]) || def).MOD_COUNT++; }
-      else { at(blamed(deleted, dels[k]) || def).DEL_COUNT++; }
+      if (i >= 0) { at(map.get(adds[i]) || def).MOD_COUNT++; }
+      else { at(deleted.get(dels[k]) || def).DEL_COUNT++; }
     });
-    adds.forEach((a, k) => { if (!used[k]) { at(blamed(map, a) || def).INS_COUNT++; } });
-  });
+    adds.forEach((a, k) => { if (!used[k]) { at(map.get(a) || def).INS_COUNT++; } });
+  }
   hunks.forEach(h => {
     const a = at(h.AUTHOR);
     a.HUNK_COUNT++;
@@ -199,7 +282,7 @@ function blameAuthors(ops, map, deleted, def, hunks) {
 // ZCL_VX_ACR_HUNK_INFO: whoever wrote most of a block's inserted lines owns it; DEF when the map knows none of them.
 function blockAuthor(adds, map, def) {
   const count = new Map();
-  adds.forEach(text => { const a = blamed(map, text); if (a) { count.set(a, (count.get(a) || 0) + 1); } });
+  adds.forEach(text => { const a = map.get(text); if (a) { count.set(a, (count.get(a) || 0) + 1); } });
   let top = "", most = 0;
   count.forEach((n, a) => { if (n > most) { most = n; top = a; } });
   return top || def;
@@ -563,6 +646,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
   const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress);
   const selected = selectedKeys && new Set(selectedKeys.map(k => String(k).toUpperCase()));
   const parts = selected ? requestPartsList.filter(p => selected.has(p.ptype + "~" + p.part.trim().toUpperCase())) : requestPartsList;
+  const holder = requestHolders(api, request, parts);
   log("REQUEST " + request + ": " + [...numbers].join(", ") + (open ? ", open" : ", released") + "; " + parts.length + " part(s)");
   // One resolver per object read through, so its tasks and requests are asked once for all its parts.
   const resolvers = new Map();
@@ -632,7 +716,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
         continue;
       }
       blame = { map: [], deleted: [] };
-      const sole = await soleHolder(api, request, p, pair.fresh);
+      const sole = await holder(p, pair.fresh);
       if (sole) {
         pair.fresh.owner = sole.owner;
         log("  OWNER " + sole.owner + ": the only developer whose tasks hold it (" + sole.tasks.join(", ") + ")");
@@ -654,26 +738,28 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
     else { log("  BLOCKS " + ranges.length); }
     const { fresh: versnoNew, old: versnoOld } = versnos(pair);
     const display = p.ptype === "METH" ? p.unit : p.part;
-    const { ins, del, mod } = countChanges(ops);
+    const runs = withBlame ? [] : null, authors = authorsByText(blame.map);
+    const { ins, del, mod } = countChanges(ops, runs);
+    const firstHunk = payload.HUNKS.length;
     let hIns = 0, hMod = 0, hDel = 0;
     ranges.forEach((r, i) => {
       const block = ops.slice(r.op_from - 1, r.op_to);
       const adds = block.filter(o => o.op === "+").map(o => o.text), dels = block.filter(o => o.op === "-").map(o => o.text);
       const plus = adds.length, minus = dels.length;
       const kind = classify(adds, dels);
-      const hunkAuthor = blockAuthor(adds, blame.map, pair.fresh.owner || pair.fresh.author);
+      const hunkAuthor = blockAuthor(adds, authors, pair.fresh.owner || pair.fresh.author);
       if (kind === "changed") { hMod++; } else if (kind === "added") { hIns++; } else { hDel++; }
       payload.HUNKS.push({ HUNK_KEY: p.ptype + "~" + p.part + "~" + (i + 1), OBJTYPE: p.ptype, OBJ_NAME: p.part, CLASS_NAME: p.className,
         DISPLAY_NAME: display, HUNK_NO: i + 1, START_LINE: r.start_line, CHANGE_COUNT: plus + minus, CHANGE_KIND: kind,
         AUTHOR: hunkAuthor, AUTHOR_NAME: "", VERSNO_NEW: versnoNew, VERSNO_OLD: versnoOld });
     });
-    const partHunks = payload.HUNKS.filter(h => h.OBJTYPE === p.ptype && h.OBJ_NAME === p.part);
+    const partHunks = payload.HUNKS.slice(firstHunk);
     payload.DIFF_DATA.push({ KEY: { OBJTYPE: p.ptype, OBJNAME: p.part, VERSNO_O: versnoOld, VERSNO_N: versnoNew, BLAME: withBlame },
       RETROFIT: false, DIFF: ops.map(o => ({ OP: o.op, TEXT: o.text })), BLAME_MAP: blame.map, BLAME_DELETED: blame.deleted });
     payload.OBJ_STATS.push({ OBJTYPE: p.ptype, CLASS_NAME: p.className, OBJ_NAME: p.part, VERSNO_NEW: versnoNew, VERSNO_OLD: versnoOld,
       AUTHOR: pair.fresh.owner || pair.fresh.author, AUTHOR_NAME: "", INS_COUNT: ins, DEL_COUNT: del, MOD_COUNT: mod, HUNK_COUNT: ranges.length,
       HUNK_INS: hIns, HUNK_MOD: hMod, HUNK_DEL: hDel, DISPLAY_NAME: display, IS_CREATED: !pair.old,
-      BT_AUTHORS: withBlame ? blameAuthors(ops, blame.map, blame.deleted, pair.fresh.owner || pair.fresh.author, partHunks) : [] });
+      BT_AUTHORS: withBlame ? blameAuthors(runs, authors, authorsByText(blame.deleted), pair.fresh.owner || pair.fresh.author, partHunks) : [] });
     onPart(payload);
   }
 

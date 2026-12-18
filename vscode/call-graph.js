@@ -4,6 +4,16 @@
 const upper=s=>String(s||'').toUpperCase();
 function create(index,units=index.procedures){
  const model=require('./value-origin-model'),resolve=model.resolver(index);
+ const byId=model.firstBy(units,q=>q.id),forms=new Map(),functions=new Map(),headers=new Map();
+ for(const q of units){
+  if(!q.unitType&&!headers.has(q.source))headers.set(q.source,model.firstBy(q.source.aceStatements||[],s=>s.offset));
+  const kind=q.unitType||upper(headers.get(q.source).get(q.start)?.tokens[0]?.value);
+  if(kind!=='FORM'&&kind!=='FUNCTION')continue;
+  const table=kind==='FORM'?forms:functions;
+  const key=kind==='FORM'?q.source.objectName+':'+q.name:q.name;
+  if(!table.has(key))table.set(key,[]);
+  table.get(key).push(q);
+ }
  function calls(p,s){
   const found=model.callsIn(s.tokens),t=s.tokens.map(t=>upper(t.value));
   let classic;
@@ -14,9 +24,10 @@ function create(index,units=index.procedures){
   else if(t[0]==='CALL'&&t[1]==='METHOD'&&!found.length){const at=t.findIndex(v=>v==='->'||v==='=>');if(at>1)classic={method:t[at+1],owner:t[at]==='=>'?t[at-1]:'',receiver:t[at-1],arrow:t[at]};else if(/^[\w~]+$/.test(t[2]||''))classic={method:t[2],owner:'',receiver:''};}
   if(classic)found.unshift(classic);
   return found.map(call=>{
-   const kind=q=>q.unitType||upper(q.source.aceStatements?.find(s=>s.offset===q.start)?.tokens[0]?.value);
    const owners=call.kind==='FORM'?[call.owner||p.source.objectName]:call.kind==='FUNCTION'?[call.method]:resolve.owners(call,p,s.offset).filter(Boolean);
-   const targets=call.kind==='FORM'?units.filter(q=>kind(q)==='FORM'&&q.name===call.method&&q.source.objectName===owners[0]):call.kind==='FUNCTION'?units.filter(q=>kind(q)==='FUNCTION'&&q.name===call.method):resolve(call,p,s.offset,{}).map(q=>units.find(u=>u.id===q.id)||q);
+   const targets=call.kind==='FORM'?forms.get(owners[0]+':'+call.method)||[]
+     :call.kind==='FUNCTION'?functions.get(call.method)||[]
+     :resolve(call,p,s.offset,{}).map(q=>byId.get(q.id)||q);
    return {call,owners,targets};
   }).filter(({call,targets})=>!builtin(call,targets));
  }
