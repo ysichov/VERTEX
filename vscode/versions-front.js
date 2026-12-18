@@ -62,7 +62,8 @@ const lines = text => String(text == null ? "" : text).replace(/\r\n/g, "\n").re
 
 // A class's main source cut into AVE's parts: the three sections of its definition and each implemented method, by
 // line, as abaplint parses the statements. Rows are counted from 0.
-function classLayout(text) {
+function classLayout(text, cache) {
+  if (cache && cache.has(text)) { return cache.get(text); }
   const lint = require("@abaplint/core");
   const file = new lint.Registry().addFile(new lint.MemoryFile("vertex.clas.abap", text)).parse().getFirstObject()?.getABAPFiles()[0];
   if (!file) { throw new Error("abaplint did not parse the class."); }
@@ -95,6 +96,11 @@ function classLayout(text) {
     if (kind === "EndMethod" && method) { method.to = last(s); layout.methods.push(method); method = null; }
   }
   layout.methods.forEach(m => { m.section = declared[m.name] || ""; });
+  if (cache) {
+    // Keep a small working set of whole class revisions while cutting their individual methods.
+    if (cache.size >= 6) { cache.delete(cache.keys().next().value); }
+    cache.set(text, layout);
+  }
   return layout;
 }
 
@@ -327,14 +333,14 @@ async function partOf(api, type, name, part, ptype) {
   if (SECTIONS[ptype] && part === name) {
     const section = SECTIONS[ptype];
     return { url, include: "main", cut: text => {
-      const at = classLayout(text).sections[section];
+      const at = classLayout(text, api.reviewLayouts).sections[section];
       return at ? lines(text).slice(at.from, at.to + 1) : null;
     } };
   }
   if (ptype === "METH" && part.startsWith(padded(name, " "))) {
     const method = part.slice(30).trim();
     return { url, include: "main", cut: text => {
-      const at = classLayout(text).methods.find(m => m.name === method);
+      const at = classLayout(text, api.reviewLayouts).methods.find(m => m.name === method);
       return at ? lines(text).slice(at.from, at.to + 1) : null;
     } };
   }

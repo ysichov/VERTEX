@@ -205,9 +205,12 @@ test("a LIMU METH entry names its class and method in the long form and in AVE's
 test("request discovery reads a class once for all named methods and reports progress", async () => {
   let structures = 0, includes = 0;
   const messages = [];
+  let feeds = 0, active = 0, numbered = 0, classifications = 0, holders = 0;
   const name = "ZCL_DISCOVERY";
   const api = {
     query: async sql => {
+      if (/trfunction = 'T'/.test(sql)) classifications++;
+      if (/INNER JOIN e071/.test(sql)) holders++;
       if (/FROM e070 WHERE trkorr/.test(sql)) return { values: [{ TRKORR: "K1", TRSTATUS: "D" }] };
       if (/SELECT pgmid, object, obj_name FROM e071/.test(sql)) return { values: ["ONE", "TWO", "ONE"].map(method =>
         ({ PGMID: "LIMU", OBJECT: "METH", OBJ_NAME: name.padEnd(30, " ") + method })) };
@@ -216,12 +219,24 @@ test("request discovery reads a class once for all named methods and reports pro
     classComponents: async () => { structures++; return { components: ["ONE", "TWO"].map(method =>
       ({ "adtcore:type": "CLAS/OM", "adtcore:name": method, visibility: "public" })) }; },
     currentSource: async () => { includes++; return ""; },
-    revisions: async () => []
+    revisions: async () => {
+      feeds++;
+      return [{ id: "00000", uri: "/active", transport: "K1" }, { id: "00001", uri: "/old", transport: "K0" }];
+    },
+    revisionSource: async uri => {
+      if (uri === "/active") active++; else numbered++;
+      return ["CLASS zcl_discovery DEFINITION.", "PUBLIC SECTION.", "METHODS one.", "METHODS two.", "ENDCLASS.",
+        "CLASS zcl_discovery IMPLEMENTATION.", "METHOD one.", "WRITE 1.", "ENDMETHOD.", "METHOD two.", "WRITE 2.", "ENDMETHOD.", "ENDCLASS."].join("\n");
+    }
   };
-  await build(api, "K1", text => messages.push(text));
+  const result = await build(api, "K1", text => messages.push(text));
+  assert.deepStrictEqual(result.MISSING, []);
+  assert.deepStrictEqual([feeds, active, numbered, classifications, holders], [1, 1, 1, 1, 0]);
   assert.equal(structures, 1);
   assert.equal(includes, 4, "the four optional includes are checked once per class");
   assert.ok(messages.some(text => /Reading request objects 3 of 3/.test(text)));
+  await build(api, "K1", undefined, true);
+  assert.deepStrictEqual([feeds, active, numbered, classifications, holders], [2, 2, 1, 2, 0]);
 });
 
 test("indentation-only edits create no review object or changed blocks", async () => {

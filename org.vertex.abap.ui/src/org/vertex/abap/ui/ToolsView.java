@@ -97,8 +97,24 @@ public class ToolsView extends ChatView {
                 String operation = args.length > 1 ? String.valueOf(args[1]) : "";
                 String content = args.length > 2 && args[2] != null ? String.valueOf(args[2]) : "";
                 int id;
-                try { id = args.length > 3 ? Integer.parseInt(String.valueOf(args[3])) : 0; }
+                try { id = args.length > 3 && args[3] instanceof Number number ? number.intValue() : args.length > 3 ? Integer.parseInt(String.valueOf(args[3])) : 0; }
                 catch (NumberFormatException e) { id = 0; }
+                if ("export".equals(operation)) {
+                    org.eclipse.swt.widgets.FileDialog dialog = new org.eclipse.swt.widgets.FileDialog(browser.getShell(), org.eclipse.swt.SWT.SAVE);
+                    dialog.setText("Save AI prompt");
+                    dialog.setFileName(kind.replaceAll("[^a-zA-Z0-9_.-]", "_"));
+                    dialog.setFilterExtensions(new String[] { "*.txt" });
+                    dialog.setOverwrite(true);
+                    String file = dialog.open();
+                    String prefix = "{\"id\":" + id;
+                    if (file == null) return prefix + ",\"cancelled\":true}";
+                    try {
+                        java.nio.file.Files.writeString(java.nio.file.Path.of(file), content, java.nio.charset.StandardCharsets.UTF_8);
+                        return prefix + ",\"path\":" + AssistantBridge.quote(file) + "}";
+                    } catch (java.io.IOException | SecurityException e) {
+                        return prefix + ",\"error\":" + AssistantBridge.quote(String.valueOf(e.getMessage())) + "}";
+                    }
+                }
                 return PromptFiles.run(kind, operation, content, id);
             }
         };

@@ -306,7 +306,17 @@ function open(vscode, context, deps, initial) {
       if(message.call === "promptFile") {
         const id=Number(args[3])||0;
         let answer;
-        try { answer={id,...await require("./prompt-files").promptFile(String(args[0]||""),String(args[1]||""),args[2])}; }
+        try {
+          if (args[1] === "export") {
+            const name = path.basename(String(args[0])).replace(/[^a-z0-9_.-]/gi, "_");
+            const uri = await vscode.window.showSaveDialog({title:"Save AI prompt", filters:{"Text":["txt"]},
+              defaultUri:vscode.Uri.file(path.join(require("os").homedir(), name))});
+            if (uri) await vscode.workspace.fs.writeFile(uri, Buffer.from(String(args[2] || ""), "utf8"));
+            answer = uri ? {id, path:uri.fsPath} : {id, cancelled:true};
+          } else {
+            answer={id,...await require("./prompt-files").promptFile(String(args[0]||""),String(args[1]||""),args[2])};
+          }
+        }
         catch(error) { answer={id,error:String(error&&error.message||error)}; }
         await panel.webview.postMessage({type:"promptFile",payload:JSON.stringify(answer)});return;
       }

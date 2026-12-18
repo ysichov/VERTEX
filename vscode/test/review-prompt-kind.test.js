@@ -129,3 +129,19 @@ test("multi-object technical prompt uses one instruction and one transport foote
   state.promptKind = "review";
   assert.match(state.personPrompt(false), /^Review this ABAP change:/);
 });
+
+test("diff exports shared context once by position and keeps repeated changes and distant context", () => {
+  const state = context();
+  state.review_ops = Array.from({ length: 32 }, (_, i) => ({ op: "=", text: "WRITE " + i + "." }));
+  state.review_blocks = [5, 9, 26].map((i, n) => {
+    state.review_ops[i] = { op: "+", text: "PERFORM check." };
+    return { op_from: i + 1, op_to: i + 1, start_line: i + 1, hunk_no: n + 1 };
+  });
+  const text = state.reviewPrompt(false);
+  assert.equal(text.match(/PERFORM check/g).length, 3);
+  for (let i = 0; i < 32; i++) {
+    if ([5, 9, 26].includes(i)) continue;
+    assert.equal(text.split("WRITE " + i + ".").length - 1, i <= 14 || i >= 21 ? 1 : 0);
+  }
+  assert.match(state.reviewPrompt(true), /WRITE 18\./);
+});

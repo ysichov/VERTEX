@@ -96,6 +96,10 @@ Tool calls are numbered; tabular results appear as tables. Click a SELECT in the
 
 ## Versions and code review
 
+While a review builds, **Elapsed** includes preparation and saving. **Time left** estimates the remaining parts after the first part finishes. Saving time is excluded from the estimate.
+
+Choose **Clipboard** (default) or **File** beside **Prompts…**, then click **AI prompt diff** or **AI prompt full**. **File** opens **Save As** for the generated UTF-8 text. The prompt template stays unchanged.
+
 Choose **Search ABAP Source** in the VERTEX DevTools object-type dropdown to search active ABAP source by package or package mask. Select a hit to open its line in ADT or see the surrounding physical include in Tools. The SAP system needs the VERTEX source search resource.
 
 **Versions** in VERTEX DevTools lists an object's parts and their versions from ADT's revision feed and

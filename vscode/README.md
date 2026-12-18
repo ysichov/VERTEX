@@ -2,7 +2,7 @@
 
 AI coding agent, ABAP development tools and SAP MCP integration.
 
-**Version: 0.9.151**
+**Version: 0.9.152**
 
 
 [**VERTEX DevTools**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -668,6 +668,10 @@ already holds edits that SAP does not have, the chat's change is refused rather 
 them: save or undo yours first.
 
 ## Code reviewer
+
+While a review builds, **Elapsed** includes preparation and saving. **Time left** estimates the remaining parts after the first part finishes. Saving time is excluded from the estimate.
+
+Choose **Clipboard** (default) or **File** beside **Prompts…**, then click **AI prompt diff** or **AI prompt full**. **File** opens **Save As** for the generated UTF-8 text. The prompt template stays unchanged.
 
 For a transport review, open **VERTEX DevTools → Transport Request → Review**, then an object, class or **Expand all**. **Standard diff / VERTEX diff** switches line alignment without rebuilding the review or changing decisions. VERTEX diff is selected initially and keeps repeated statements in order when displaying a commented ABAP block, highlighting the added `*` markers. The same switch is available in developer and reviewer views. It uses the saved diff; source lines omitted by its original comparison cannot be recovered by this view.
 

@@ -16,7 +16,7 @@ test('person view shows all objects and filters their blocks, with working expan
  heading:text=>Object.assign(new Element('h3'),{textContent:text}),loadReview(){},copyText(){},status(){},
  segmented:(choices,index,pick)=>{if(choices[0]&&choices[0][0]==='All')context.pickFilter=pick;return new Element('controls')},
  blockRow:(block,scope)=>{scopes.push(scope);return new Element('tr')},saidRows:()=>[],diffTable:()=>new Element('table'),
- promptEditorButton:()=>new Element('button'),compact:true,vertexDiff:true,REVIEW_DIFF_CHOICES:[['Standard diff'],['VERTEX diff']],review_part:null,review_live:false,showing:{},promptKind:'review',PROMPT_CHOICES:[['Code review'],['Technical documentation']],sdeReviewAsk(){}});
+ promptDestination:()=>new Element('controls'),promptEditorButton:()=>new Element('button'),compact:true,vertexDiff:true,REVIEW_DIFF_CHOICES:[['Standard diff'],['VERTEX diff']],review_part:null,review_live:false,showing:{},promptKind:'review',PROMPT_CHOICES:[['Code review'],['Technical documentation']],sdeReviewAsk(){}});
  vm.runInContext(page.slice(page.indexOf('var personView = null;'),page.indexOf("/* One developer's part")),context);
  const make=(name,blocks)=>({object:{objtype:'METH',obj_name:name,class_name:'ZCL_X'},body:{blocks,ops:[{op:'+',text:name}]}});
  context.personView={title:'DEV',filter:'all',parts:[make('ONE',[{hunk_no:1,action:'A',op_from:1,op_to:1},{hunk_no:2,action:'D',op_from:1,op_to:1}]),make('TWO',[{hunk_no:1,action:'',messages:[{text:'note'}],op_from:1,op_to:1}])]};
@@ -47,7 +47,7 @@ test('buttons in the multi-object view keep the object scope they were rendered 
 
 test('Expand all in the request summary opens the code view, including for one class',()=>{
  const opened=[];
- const context=vm.createContext({document:{createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element('text'),{textContent:text})},
+ const context=vm.createContext({document:{querySelector:()=>null,createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element('text'),{textContent:text})},
  review:{saved:true},review_live:false,review_building:'',objectName:()=> 'K1',renderPerson:(...args)=>opened.push(args),aveTable:()=>new Element('table')});
  vm.runInContext(page.slice(page.indexOf('var promptPick ='),page.indexOf('/* Reviewers as AVE')),context);
  const view=context.objectGroups([{class_name:'ZCL_X',obj_name:'ONE'}]);
@@ -59,7 +59,7 @@ test('Expand all in the request summary opens the code view, including for one c
 });
 
 test('ticked objects narrow the combined review and its prompt to them; none ticked means all',()=>{
- const context=vm.createContext({document:{createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element('text'),{textContent:text})},
+ const context=vm.createContext({document:{querySelector:()=>null,createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element('text'),{textContent:text})},
  review:{saved:true},review_live:false,review_building:'',objectName:()=> 'K1',renderPerson(){},loadReviewPart(){},loadReviewClass(){},
  cell(){},rowsCell(){},count(){},shareCell(){},percentCell(){}});
  vm.runInContext(page.slice(page.indexOf('function aveTable('),page.indexOf('/* Reviewers as AVE')),context);
@@ -111,4 +111,21 @@ test('Open in the class view names the class: its parts carry class_name', () =>
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'org.vertex.abap.ui', 'resources', 'versions.html'), 'utf8');
   assert.match(html, /display_name: s\.display_name, class_name: data\.class_name \}/);
   assert.match(html, /openBlock\(b, \(scope && scope\.object\) \|\| b\.part\)/);
+});
+
+test('prompt destination switches both ways and preserves the generated text',async()=>{
+ const writes=[],copies=[],messages=[];
+ const ctx=vm.createContext({document:{createElement:t=>new Element(t)},objectName:()=>'ER6K9A1QP2',
+  loadPrompt:async()=>{},copyText:text=>copies.push(text),status:t=>messages.push(t),
+  promptFileRequest:async(...args)=>{writes.push(args);return {cancelled:true};}});
+ vm.runInContext(page.slice(page.indexOf('function segmented('),page.indexOf('var SIDE_CHOICES'))+
+  page.slice(page.indexOf('var promptToFile'),page.indexOf('function showPromptEditor(')),ctx);
+ let box=ctx.promptDestination();
+ const click=i=>{box.replaceWith=next=>{box=next;};box.children[i].click();};
+ const button={},text='ABAP'.repeat(30000);
+ const run=full=>ctx.exportReadyPrompt('technical',full,()=>text,button);
+ await run(false);click(1);await run(true);await run(false);click(0);await run(true);
+ assert.deepEqual(copies,[text,text]);
+ assert.deepEqual(writes, ['full','diff'].map(mode=>['ER6K9A1QP2-technical-'+mode+'.txt','export',text]));
+ assert.deepEqual(messages,[]);assert.equal(button.disabled,false);
 });

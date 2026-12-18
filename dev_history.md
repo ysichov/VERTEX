@@ -1,3 +1,21 @@
+## Prepare VSIX 0.9.152
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
+## Review timing
+
+The review timer uses wall time and distinct part counters. Partial summaries and repeated Blame progress keep the same clock. Saving clears the estimate and keeps the clock running until the final response.
+
+## Review prompt export
+
+Diff prompt export tracks the last emitted operation per object. Nearby blocks share unchanged context by position. Repeated statements at distinct positions remain intact. Full export is unchanged.
+
+Review uses the existing segmented control and prompt file bridge. The export operation invokes the native VS Code or SWT save dialog and writes UTF-8 independently of the template size limit. Cancelling leaves the clipboard and templates untouched.
+
+## Large transport reviews
+
+Review and staleness reuse class layouts, class feeds and transport classifications within each run. Feed entries are copied so method owners stay independent. TRDIR reads are batched, the two source reads overlap and unchanged parts skip owner lookup. A mock 40-method class with 10 changes produced identical results with 19 SQL, revision feed and text calls combined, down from 166. No live ER6 timing was measured.
+
 ## Prepare VSIX 0.9.151
 
 Smart Debugger JSON replay reuses readAdtSource for sparse includes in memory. Header alignment uses recorded positions without a 200-line cap. Mixed source requires a unique offset, matching endpoints and at least 75% matching stops. The replay retains recorded lines and flags current SAP context. Tested with mocked ADT, including CLASS_CONSTRUCTOR and offline fallback.

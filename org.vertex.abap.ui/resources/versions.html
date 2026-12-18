@@ -104,6 +104,7 @@
          border-bottom: 1px solid var(--border); display: flex;
          align-items: center; gap: 8px; flex: 0 0 auto; flex-wrap: wrap; }
   .bar .status { color: var(--muted); }
+  #review-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .bar select, .bar input { font: inherit; padding: 2px 4px; color: var(--fg);
                             background: var(--field-bg);
                             border: 1px solid var(--field-border); border-radius: 4px; }
@@ -464,6 +465,7 @@
     </span>
     <button id="assist" title="Say what to open, and let an assistant find it">Assistant</button>
     <button id="review-stop" type="button" hidden>Stop</button>
+    <span id="review-time" hidden title="Time left is estimated from completed review parts and excludes final saving."></span>
     <span class="status" id="status"></span>
   </div>
   <div class="review-scene" id="review-scene" hidden></div>
@@ -564,7 +566,57 @@ var PARTIAL_MARK = "VERTEX-REVIEW-PARTIAL ";
 var review_building = "";
 // The request whose review was just built and saved: it is the request as it is now, and needs no check.
 var review_fresh = "";
-function reviewStopControl() {
+var reviewClock = null;
+function reviewDuration(seconds) {
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(function (n) { return String(n).padStart(2, "0"); }).join(":");
+}
+function drawReviewTime() {
+  if (!reviewClock) return;
+  var now = Date.now(), clock = reviewClock;
+  var text = "Elapsed " + reviewDuration(Math.max(0, Math.floor((now - clock.started) / 1000)));
+  if (clock.left != null) {
+    var remaining = Math.ceil((clock.left - now) / 1000);
+    text += " · Time left " + (remaining > 0 ? "~" + reviewDuration(remaining) : "estimating…");
+  } else if (!clock.finishing) text += " · Time left —";
+  document.getElementById("review-time").textContent = text;
+}
+function reviewTimeProgress(text) {
+  if (!reviewClock) return;
+  var part = /^(\d+) of (\d+):/.exec(text);
+  if (!part) {
+    if (text === "reading the authors' names ..." || text === "VERTEX-REVIEW-SAVING") {
+      reviewClock.left = null;
+      reviewClock.finishing = true;
+      drawReviewTime();
+    }
+    return;
+  }
+  // The counter announces the next part. Blame can repeat it for the same part.
+  var index = Number(part[1]), total = Number(part[2]), now = Date.now();
+  if (index <= reviewClock.index) return;
+  if (!reviewClock.index) reviewClock.partsStarted = now;
+  reviewClock.index = index;
+  if (index > 1 && now > reviewClock.partsStarted) {
+    reviewClock.left = now + (now - reviewClock.partsStarted) * (total - index + 1) / (index - 1);
+  }
+  drawReviewTime();
+}
+function reviewStopControl(saving) {
+  var timer = document.getElementById("review-time");
+  if (review_building && !reviewClock) {
+    reviewClock = { started: Date.now(), index: 0, interval: setInterval(drawReviewTime, 1000) };
+    timer.hidden = false;
+    drawReviewTime();
+  } else if (!review_building && !saving) {
+    if (reviewClock) {
+      clearInterval(reviewClock.interval);
+      reviewClock.finishing = true;
+      reviewClock.left = null;
+      drawReviewTime();
+      reviewClock = null;
+    } else timer.hidden = true;
+  }
   var button = document.getElementById("review-stop");
   button.hidden = !review_building || typeof sdeStopReview !== "function";
   reviewScene();
@@ -600,7 +652,8 @@ function vertexProgress(text) {
   text = String(text);
   if (text === "VERTEX-REVIEW-SAVING") {
     review_building = "";
-    reviewStopControl();
+    reviewTimeProgress(text);
+    reviewStopControl(true);
     status("Saving review ...");
     return;
   }
@@ -610,6 +663,7 @@ function vertexProgress(text) {
     if (review_building && data.request === review_building && !review_part) { renderReview(data); }
     return;
   }
+  reviewTimeProgress(text);
   status(text);
   // A line of progress is work still going: the logo turns before it as before any other waiting line.
   document.getElementById("status").classList.add("vertex-busy");
@@ -933,7 +987,7 @@ function sdeReady() {
   // asked until that answer is in.
   if (askingAbout) { tookAbout(raw); return; }
   status("");
-  if (typeof raw !== "string") { message("No response from the host."); return; }
+  if (typeof raw !== "string") { review_building = ""; reviewStopControl(); message("No response from the host."); return; }
   if (raw.indexOf("ERROR:") === 0) {
     var said = raw.substring(6);
     stopPlan();
@@ -951,6 +1005,7 @@ function sdeReady() {
     data = JSON.parse(raw);
   } catch (e) {
     stopPlan();
+    review_building = ""; reviewStopControl();
     message("Response is not JSON:" + String.fromCharCode(10) + raw.substring(0, 2000));
     return;
   }
@@ -2153,8 +2208,28 @@ function loadPrompt(kind) {
     return answer;
   });
 }
-function copyReadyPrompt(kind, make, button) {
-  loadPrompt(kind).then(function () { copyText(make(), button); }, function (error) { status("Prompt file: " + error.message); });
+var promptToFile = false;
+function promptDestination() {
+  var control = segmented([["Clipboard", "Copy the generated prompt"], ["File", "Save the generated prompt as UTF-8 text"]],
+    promptToFile ? 1 : 0, function (index) {
+      promptToFile = index === 1;
+      control.replaceWith(promptDestination());
+    }, true);
+  control.setAttribute("aria-label", "AI prompt destination");
+  return control;
+}
+async function exportReadyPrompt(kind, full, make, button) {
+  var file = promptToFile;
+  button.disabled = true;
+  try {
+    await loadPrompt(kind);
+    var text = make();
+    if (!file) { copyText(text, button); return; }
+    var name = objectName().replace(/[^a-z0-9_-]/gi, "_") + "-" + kind + (full ? "-full" : "-diff") + ".txt";
+    var result = await promptFileRequest(name, "export", text);
+    if (!result.cancelled) status("Saved " + result.path + " (" + text.length.toLocaleString() + " characters)");
+  } catch (error) { status("Prompt file: " + error.message); }
+  finally { button.disabled = false; }
 }
 function showPromptEditor(kind) {
   var old = document.getElementById("prompt-editor-overlay"); if (old) old.remove();
@@ -2219,13 +2294,17 @@ function reviewPrompt(full, scope, kind) {
   }
   if (!full) {
     var placed = review_blocks.filter(function (b) { return b.op_from > 0; }).sort(function (a, c) { return a.op_from - c.op_from; });
-    var text = promptOpening(kind) + "\n\nMODIFIED object " + name + " - its changed blocks, each with five lines around it (+ added, - deleted):\n";
+    var text = promptOpening(kind) + "\n\nMODIFIED object " + name + " - diff (+ added, - deleted)";
+    var emitted = 0;
     placed.forEach(function (b) {
       var start = b.op_from - 1, end = Math.min(review_ops.length, b.op_to || b.op_from);
-      text += "\n--- block " + b.hunk_no + ", line " + b.start_line + "\n";
+      text += "\n@@ #" + b.hunk_no + " L" + b.start_line + " @@\n";
       var from = start, to = end;
       while (from > 0 && start - from < 5 && review_ops[from - 1].op === "=") from--;
       while (to < review_ops.length && to - end < 5 && review_ops[to].op === "=") to++;
+      // Nearby blocks share context. Only skip positions already printed in this object.
+      from = Math.max(from, emitted);
+      emitted = Math.max(emitted, to);
       review_ops.slice(from, to).forEach(function (o) {
         text += (o.op === "+" || o.op === "-" ? o.op : " ") + " " + o.text + "\n";
       });
@@ -2583,12 +2662,13 @@ function renderReviewPart(data) {
   editor.title = "View and edit the user prompt files";
   editor.onclick = function () { showPromptEditor(promptKind); };
   bar.appendChild(editor);
-  [["Copy prompt: diff", false, "The changed blocks with five lines around each, as a prompt to paste into any chat"],
-   ["Copy prompt: full", true, "The whole source with the changes marked, as a prompt to paste into any chat"]].forEach(function (c) {
+  bar.appendChild(promptDestination());
+  [["AI prompt diff", false, "The changed blocks with five lines around each, as a prompt to paste into any chat"],
+   ["AI prompt full", true, "The whole source with the changes marked, as a prompt to paste into any chat"]].forEach(function (c) {
     var copy = document.createElement("button");
     copy.textContent = c[0];
     copy.title = c[2];
-    copy.addEventListener("click", function () { var kind = promptKind; copyReadyPrompt(kind, function () { return reviewPrompt(c[1], null, kind); }, copy); });
+    copy.addEventListener("click", function () { var kind = promptKind; exportReadyPrompt(kind, c[1], function () { return reviewPrompt(c[1], null, kind); }, copy); });
     bar.appendChild(copy);
   });
 
@@ -3216,11 +3296,12 @@ function drawPersonView() {
     drawPersonView();
   }, true));
   bar.appendChild(promptEditorButton(promptKind));
+  bar.appendChild(promptDestination());
   [["AI prompt diff", false], ["AI prompt full", true]].forEach(function (choice) {
     var button = document.createElement("button"); button.textContent = choice[0];
     button.onclick = function () {
       var kind = promptKind;
-      copyReadyPrompt(kind, function () { return personPrompt(choice[1]); }, button);
+      exportReadyPrompt(kind, choice[1], function () { return personPrompt(choice[1], kind); }, button);
     }; bar.appendChild(button);
   });
   root.appendChild(bar); root.appendChild(heading(personView.title));

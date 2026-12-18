@@ -1,3 +1,21 @@
+## VSIX 0.9.152
+
+The VS Code extension version is 0.9.152. The VSIX is built on a separate request.
+
+## Review timing
+
+The review toolbar shows elapsed time and an estimate of time left for full and selected builds.
+
+## Review prompt export
+
+AI prompt diff prints overlapping context once and keeps all selected changes. File export shows the saved prompt size.
+
+Choose **Clipboard** (default) or **File** beside **Prompts…**, then click **AI prompt diff** or **AI prompt full**. **File** opens **Save As** for the generated UTF-8 text. The prompt template stays unchanged.
+
+## Large transport reviews
+
+Large transport reviews reuse class history and source reads across methods. Rebuilding reads the active source again.
+
 ## VSIX 0.9.151
 
 Opening an incomplete Smart Debugger JSON recording now retries the source read on the matching SAP system and client. Coverage can highlight continuation lines of a restored statement.

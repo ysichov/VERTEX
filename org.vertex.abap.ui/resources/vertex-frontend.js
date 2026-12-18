@@ -104517,7 +104517,8 @@ const lines = text => String(text == null ? "" : text).replace(/\r\n/g, "\n").re
 
 // A class's main source cut into AVE's parts: the three sections of its definition and each implemented method, by
 // line, as abaplint parses the statements. Rows are counted from 0.
-function classLayout(text) {
+function classLayout(text, cache) {
+  if (cache && cache.has(text)) { return cache.get(text); }
   const lint = __vertexRequire(24);
   const file = new lint.Registry().addFile(new lint.MemoryFile("vertex.clas.abap", text)).parse().getFirstObject()?.getABAPFiles()[0];
   if (!file) { throw new Error("abaplint did not parse the class."); }
@@ -104550,6 +104551,11 @@ function classLayout(text) {
     if (kind === "EndMethod" && method) { method.to = last(s); layout.methods.push(method); method = null; }
   }
   layout.methods.forEach(m => { m.section = declared[m.name] || ""; });
+  if (cache) {
+    // Keep a small working set of whole class revisions while cutting their individual methods.
+    if (cache.size >= 6) { cache.delete(cache.keys().next().value); }
+    cache.set(text, layout);
+  }
   return layout;
 }
 
@@ -104782,14 +104788,14 @@ async function partOf(api, type, name, part, ptype) {
   if (SECTIONS[ptype] && part === name) {
     const section = SECTIONS[ptype];
     return { url, include: "main", cut: text => {
-      const at = classLayout(text).sections[section];
+      const at = classLayout(text, api.reviewLayouts).sections[section];
       return at ? lines(text).slice(at.from, at.to + 1) : null;
     } };
   }
   if (ptype === "METH" && part.startsWith(padded(name, " "))) {
     const method = part.slice(30).trim();
     return { url, include: "main", cut: text => {
-      const at = classLayout(text).methods.find(m => m.name === method);
+      const at = classLayout(text, api.reviewLayouts).methods.find(m => m.name === method);
       return at ? lines(text).slice(at.from, at.to + 1) : null;
     } };
   }
@@ -105485,6 +105491,17 @@ async function partsOfRequest(api, keys, numbers, log, progress) {
     }
     return parts.length - before;
   };
+  // A transport often lists the same program on the request and several tasks.
+  const programs = [...new Set(keys.filter(k => k.OBJECT === "REPS" || k.OBJECT === "PROG")
+    .map(k => String(k.OBJ_NAME).trim()).filter(name => name && name.length <= 40))];
+  const kinds = new Map();
+  if (programs.length > 1) {
+    try {
+      for (const row of await inLists(api, "SELECT name, subc FROM trdir WHERE name", programs, 10000)) {
+        kinds.set(row.NAME, row.SUBC === "I" ? "INCL" : "PROG");
+      }
+    } catch (error) { say("TRDIR batch failed, reading individually: " + error.message); }
+  }
   /* A class whose methods the request names one by one is not opened whole: the METH entries say what changed, and
      the class entry beside them would add every method of it (GET_PARTS_EXPANDED). */
   const listed = new Set(keys.filter(k => String(k.OBJECT) === "METH").map(k => methodOf(k.OBJ_NAME).owner.toUpperCase()));
@@ -105497,7 +105514,11 @@ async function partsOfRequest(api, keys, numbers, log, progress) {
          for review; a request that names such an include (LIMU CINC) still has it. */
       if (k.PGMID === "R3TR" && object === "CLAS") { await add(object, name, p => p.part_type !== "CINC"); continue; }
       // A program's source may be an include - a user exit's ZX..., a program's _F01 - which ADT keeps under its own address.
-      if (object === "REPS" || (k.PGMID === "R3TR" && object === "PROG")) { await add(await programKind(api, name), name); continue; }
+      if (object === "REPS" || (k.PGMID === "R3TR" && object === "PROG")) {
+        if (!kinds.has(name)) { kinds.set(name, await programKind(api, name)); }
+        await add(kinds.get(name), name);
+        continue;
+      }
       if (k.PGMID === "R3TR" && REVIEW_ROOTS.includes(object)) { await add(object, name); continue; }
       if (object === "FUNC") { await add("FUNC", name); continue; }
       if (object === "METH") {
@@ -105617,17 +105638,41 @@ async function olderThanHistory(api, p, feed, pair, numbers) {
   return { created, oldest, own };
 }
 
-// The transports of copies among a feed's versions (E070 TRFUNCTION T).
-async function copiesIn(api, feed) {
-  const named = [...new Set(feed.map(e => e.transport).filter(Boolean))];
-  if (!named.length) { return new Set(); }
-  const rows = await inLists(api, "SELECT trkorr FROM e070 WHERE trfunction = 'T' AND trkorr", named, 10000);
-  return new Set(rows.map(r => String(r.TRKORR)));
+// Limit mutable data to this build or staleness check. Only numbered sources survive a rebuild.
+function reviewReads(host) {
+  const feeds = new Map(), active = new Map(), classified = new Set(), copies = new Set();
+  const api = Object.create(host);
+  api.reviewLayouts = new Map();
+  api.revisions = async (url, include) => {
+    if (include !== "main") { return host.revisions(url, include); }
+    if (!feeds.has(url)) {
+      if (feeds.size >= 16) { feeds.delete(feeds.keys().next().value); }
+      feeds.set(url, await host.revisions(url, include));
+    }
+    // Blame annotates individual entries with the owner of this method.
+    return feeds.get(url).map(entry => ({ ...entry }));
+  };
+  api.currentSource = async (url, include) => {
+    if (include !== "main") { return host.currentSource(url, include); }
+    if (!active.has(url)) {
+      if (active.size >= 16) { active.delete(active.keys().next().value); }
+      active.set(url, await host.currentSource(url, include));
+    }
+    return active.get(url);
+  };
+  api.reviewText = (entry, shared) => entry.id === "00000" && !shared
+    ? host.revisionSource(entry.uri) : versions.sourceAt(entry.id === "00000" ? api : host, entry.uri);
+  api.reviewCopies = async feed => {
+    const named = [...new Set(feed.map(e => e.transport).filter(t => t && !classified.has(t)))];
+    if (named.length) {
+      const rows = await inLists(host, "SELECT trkorr FROM e070 WHERE trfunction = 'T' AND trkorr", named, 10000);
+      for (const row of rows) { copies.add(row.TRKORR); }
+      for (const name of named) { classified.add(name); }
+    }
+    return copies;
+  };
+  return api;
 }
-
-// A numbered version never changes, so its text is read once a session; the active state (00000) can change under the
-// same address at any time, and is read anew - kept, it would hide the very edit a rebuild or a check is for.
-const activeOrKept = (api, entry) => entry.id === "00000" ? Promise.resolve(api.revisionSource(entry.uri)) : versions.sourceAt(api, entry.uri);
 
 // Code SAP wrote, not a developer - function group framework includes and the like, whose new version is authored by
 // SAP* - is not a change to review (ZCL_VX_ACR_PREPARE=>IS_SAP_GENERATED_AUTHOR, AVE's "Ignore SAP generated").
@@ -105739,6 +105784,7 @@ const labelOf = p => p.ptype === "METH" ? p.object + "->" + p.unit : p.part;
 const versnos = pair => ({ fresh: pair.fresh.id === "00000" ? "99998" : pair.fresh.id, old: pair.old ? pair.old.id : "00000" });
 
 async function buildNow(api, request, progress, withBlame, keepGenerated, onPart, selectedKeys) {
+  api = reviewReads(api);
   const skip = keepGenerated ? { object: () => false, pair: () => false, text: () => false, ops: ops => ops } : ignored;
   progress("reading what " + request + " holds ...");
   const payload = { TRKORR: request, OBJ_STATS: [], HUNKS: [], DIFF_DATA: [], HUNK_ACTIONS: [], USER_STATES: [], THREADS: [], HISTORY: [] };
@@ -105783,7 +105829,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
          request names it, so that state is the request's - a new object, as AVE reviews it (99998 against nothing). */
       const feed = dictionary && !history.feed.length ? [{ id: "00000", transport: request, author: "", uri: "ddic:00000", time: "" }]
         : history.feed;
-      const copies = await copiesIn(api, feed);
+      const copies = await api.reviewCopies(feed);
       pair = pairOf(feed, numbers, open, copies);
       // The versions down to OLD, the release the search stopped at; those below it say nothing about the pair.
       const floor = pair && pair.old ? Number(pair.old.id) : 0;
@@ -105804,40 +105850,37 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
       if (skip.pair(pair)) { log("SKIP " + label + ": SAP auto-generated code (author " + pair.fresh.author + ")"); continue; }
       const textOf = dictionary ? dictionary.textOf : async entry => {
         if (!entry) { return []; }
-        const text = await activeOrKept(api, entry);
+        const text = await api.reviewText(entry, where.cut);
         return (where.cut ? where.cut(text) : versions.lines(text)) || [];
       };
-      const oldLines = await textOf(pair.old), newLines = await textOf(pair.fresh);
+      const [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
       log("  TEXT old=" + oldLines.length + " line(s), new=" + newLines.length + " line(s)");
       if (skip.text(p, pair, oldLines, newLines)) { log("SKIP " + label + ": " + (maintenanceGenerated(newLines) ? "written by the table maintenance generator (SE54)"
         : "new object of comments only, or an empty class section")); continue; }
       ops = skip.ops(await versions.diff(oldLines, newLines, "indentation", api));
+      if (!ops.some(o => o.op !== "=")) {
+        log("SKIP " + label + ": no difference between the two versions; OLD=" + (pair.old ? pair.old.id + " " + (pair.old.transport || "-") : "none")
+          + "; NEW=" + pair.fresh.id + " " + (pair.fresh.transport || "-") + "; compared " + ops.length + " line(s)");
+        continue;
+      }
       blame = { map: [], deleted: [] };
       const sole = await soleHolder(api, request, p, pair.fresh);
       if (sole) {
         pair.fresh.owner = sole.owner;
         log("  OWNER " + sole.owner + ": the only developer whose tasks hold it (" + sole.tasks.join(", ") + ")");
         if (withBlame) { blame = wholeBlame(ops, sole); }
-      } else if (withBlame && ops.some(o => o.op !== "=")) {
+      } else if (withBlame) {
         progress((at + 1) + " of " + parts.length + ": " + labelOf(p) + " - who wrote which line ...");
         blame = await blameOf(api, feed, pair, ops, textOf, ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey), numbers);
         log("  BLAME " + feed.filter(e => e.owner).map(e => e.id + " " + (e.transport || "-") + " = " + e.owner + (e.ownerBy ? " by " + e.ownerBy : "")).join(", "));
       }
+      if (!pair.fresh.owner) { pair.fresh.owner = await ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey)(pair.fresh); }
     } catch (error) {
       missing.push({ object: p.ptype === "METH" ? "METH" : p.type, name: p.ptype === "METH" ? p.object + "->" + p.unit : p.part,
         reason: String(error && error.message || error) });
       log("SKIP " + label + ": " + String(error && error.message || error));
       continue;
     }
-    if (!ops.some(o => o.op !== "=")) {
-      log("SKIP " + label + ": no difference between the two versions; OLD=" + (pair.old ? pair.old.id + " " + (pair.old.transport || "-") : "none")
-        + "; NEW=" + pair.fresh.id + " " + (pair.fresh.transport || "-") + "; compared " + ops.length + " line(s)");
-      continue;
-    }
-
-    // The blocks are the NEW version's owner's when Blame is off too: the feed's author is whoever saved the version
-    // (a transport of copies is saved by its maker), not the developer of the task behind it.
-    if (!pair.fresh.owner) { pair.fresh.owner = await ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey)(pair.fresh); }
     const ranges = hunkRanges(ops);
     if (!ranges.length) { log("SKIP " + label + ": only blank lines changed"); }
     else { log("  BLOCKS " + ranges.length); }
@@ -105890,6 +105933,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
    version, and a part the request names that the review does not hold, which counts only when it differs. Answers
    { changed: [{ name, reason }], unchecked: [{ name, reason }] }; a part that cannot be read is unchecked, not fine. */
 async function staleness(api, request, saved, progress, keepGenerated, cancelled) {
+  api = reviewReads(api);
   const skip = keepGenerated ? { object: () => false, pair: () => false, text: () => false, ops: ops => ops } : ignored;
   const say = progress || (() => {});
   /* A released request is history: its versions no longer change, and its pair is taken from its own versions only, so
@@ -105918,7 +105962,7 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
           + " AND objname = " + sqlText(p.part), 1000)).values;
         // Never versioned: the object exists only as its active state, which the request created - AVE's 99998 : 0.
         const feed = rows.map(r => ({ id: String(r.VERSNO), transport: String(r.KORRNUM || ""), author: String(r.AUTHOR || "") }));
-        const pair = rows.length ? pairOf(feed, numbers, open, await copiesIn(api, feed)) : { fresh: { id: "00000", transport: request }, old: null };
+        const pair = rows.length ? pairOf(feed, numbers, open, await api.reviewCopies(feed)) : { fresh: { id: "00000", transport: request }, old: null };
         // Not in the saved review: AVE found nothing to review in it, and nothing here can say otherwise.
         if (!stats) { continue; }
         if (!pair) { changed.push({ name, reason: noPair(open) }); continue; }
@@ -105937,7 +105981,7 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
       if (!where) { continue; }
       const history = await versions.historyOf(api, p.ptype, p.part, where);
       const feed = history.feed;
-      const copies = await copiesIn(api, feed);
+      const copies = await api.reviewCopies(feed);
       const pair = pairOf(feed, numbers, open, copies);
       if (!pair) { throw new Error(noPair(open)); }
       if (await olderThanHistory(api, p, feed, pair, numbers) && !pair.old) { continue; }
@@ -105945,11 +105989,11 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
       const now = versnos(pair);
       const textOf = history.textOf || async function (entry) {
         if (!entry) { return []; }
-        const text = await activeOrKept(api, entry);
+        const text = await api.reviewText(entry, where.cut);
         return (where.cut ? where.cut(text) : versions.lines(text)) || [];
       };
       if (!stats) {
-        const oldLines = await textOf(pair.old), newLines = await textOf(pair.fresh);
+        const [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
         if (skip.text(p, pair, oldLines, newLines)) { continue; }
         const ops = skip.ops(await versions.diff(oldLines, newLines, "indentation", api));
         if (ops.some(o => o.op !== "=")) { changed.push({ name, reason: "changed by the request, not in the review" }); }
