@@ -859,7 +859,10 @@ function activate(context) {
   require("./review-jev").configure(context.secrets);
   const configureContextProtection = () => require("./context-protection").configure(vscode.workspace.getConfiguration("vertex.ai").get("context.secretFields", []));
   configureContextProtection();
+  const refreshAiAvailability = () => require("./ai-availability").set(require("./model-config").offered(vscode).length > 0);
+  refreshAiAvailability();
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
+    if (event.affectsConfiguration("vertex.ai.modelConfig")) refreshAiAvailability();
     if (event.affectsConfiguration("vertex.ai.context.secretFields")) configureContextProtection();
   }));
   require("./session-log").configureAccounting(context);

@@ -1070,7 +1070,7 @@ test("a bare object name is searched and opened without a model", async (t) => {
         : [], truncated: false };
     } };
   const server = { start: async () => { throw new Error("no server expected"); } };
-  const ask = chat.create(fakeVscode({ provider: "claude-subscription" }), tools, server);
+  const ask = chat.create(fakeVscode({ provider: "claude-subscription", contextMode: "sap" }), tools, server);
 
   const opened = await ask("z_calc");
   assert.equal(opened.direct, true);
@@ -2022,4 +2022,26 @@ test('a context measurement taken during a turn counts the question in flight on
  assert.match(during, /IN_FLIGHT_QUESTION/);
  const after = ask.previewRequestContext('history', {}, 'all');
  assert.equal(after.split('IN_FLIGHT_QUESTION').length - 1, 1);
+});
+
+test("all providers off keeps SAP navigation and never calls Codex on a miss", async t => {
+  const cfg = require("../model-config");
+  const modelConfig = Object.fromEntries(cfg.PROVIDERS.map(p => [p.id, { off:true }]));
+  const vscode = fakeVscode({provider:"codex-subscription", contextMode:"sap", modelConfig});
+  const calls = [];
+  const tools = {schemas:[],editorContext:()=>null, execute:async (tool,args)=>{
+    calls.push([tool,args]);
+    return {objects:args.query==="ZHR_FG_0014" ? [{object_type:"FUGR",object_name:args.query}] : []};
+  }};
+  const invoke=t.mock.method(assistant,"ask",async()=>assert.fail("model call"));
+  const catalog=t.mock.method(assistant,"models",async()=>assert.fail("model lookup"));
+  const ask=chat.create(vscode,tools,{});
+  assert.equal(ask.state().provider,"");
+  assert.deepEqual(ask.state().providers,[]);
+  assert.deepEqual((await ask.listModels()).models,[]);
+  assert.match((await ask("ZHR_FG_0014")).answer,/Opened FUGR/);
+  assert.equal(calls.at(-1)[0],"open_sap_object");
+  assert.match((await ask("Z_MISSING")).answer,/No SAP objects/);
+  assert.match((await ask("explain this program")).answer,/AI is off/);
+  assert.equal(invoke.mock.callCount()+catalog.mock.callCount(),0);
 });

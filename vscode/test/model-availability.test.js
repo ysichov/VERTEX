@@ -35,3 +35,21 @@ test('A model marked unavailable is withheld from every offered list until the m
  assert.equal(config.rows(list,cleared,'gemini-api')[0].available,undefined);
  assert.deepEqual(config.apply(host({'gemini-api':cleared}),'gemini-api',list,true).map(m=>m.id),['models/gemini-decision-1']);
 });
+
+test("the last provider can be switched off and saved without loading a catalog", async () => {
+ const vscode=host(Object.fromEntries(config.PROVIDERS.map(p=>[p.id,{off:p.id!=="codex"}])));
+ vscode.store.provider="codex-subscription";
+ let receive, dispose;
+ const replies=[];
+ vscode.ViewColumn={Active:1};
+ vscode.window={createWebviewPanel:()=>({webview:{onDidReceiveMessage(fn){receive=fn;},postMessage(m){replies.push(m);}},onDidDispose(fn){dispose=fn;}})};
+ const panel=config.open(vscode,async()=>assert.fail("catalog lookup"),()=>"",()=>{},{});
+ try {
+  assert.doesNotMatch(panel.webview.html,/disabled: use === p.id/);
+  await receive({action:"save",use:"",provider:"",providers:config.PROVIDERS.map(p=>({id:p.id,on:false,rows:null}))});
+  assert.equal(replies.at(-1).allOff,true);
+  assert.deepEqual(config.offered(vscode,true),[]);
+  await receive({action:"save",use:"codex",provider:"codex",providers:config.PROVIDERS.map(p=>({id:p.id,on:p.id==="codex",rows:null}))});
+  assert.deepEqual(config.offered(vscode).map(p=>p.id),["codex"]);
+ } finally { dispose(); }
+});

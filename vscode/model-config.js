@@ -109,14 +109,12 @@ async function mf0Models(vscode) {
 }
 
 // A provider switched off keeps its model ticks; it is only left out of every
-// provider choice. The one in use cannot be switched off.
+// provider choice. All providers can be switched off together.
 function isOn(vscode, id) { return !read(vscode, id).off; }
 const hasKeyProfiles = id => id === "anthropic-api" || Boolean(compatible.PROVIDERS[id]);
 function offered(vscode, includeDecisions = false) { return PROVIDERS.filter(p => (includeDecisions || !p.decisionOnly) && isOn(vscode, p.id)); }
 
-async function write(vscode, id, config) {
-  const settings = vscode.workspace.getConfiguration("vertex.ai");
-  const all = Object.assign({}, settings.get("modelConfig", {}) || {});
+function setProviderConfig(all, id, config) {
   const next = config.models === false ? Object.assign({}, all[id] || {})
     : { ...(all[id] || {}), ...(id === "claude" ? { enabled: config.enabled, versions: config.versions } : { enabled: config.enabled, known: config.known }),
         ...(config.unavailable ? { unavailable: config.unavailable } : {}),
@@ -125,7 +123,6 @@ async function write(vscode, id, config) {
   if (config.models !== false && id !== "claude") delete next.hidden;
   if (config.off) { next.off = true; } else if (compatible.isLocal(id)) { next.off = false; } else { delete next.off; }
   all[id] = next;
-  await settings.update("modelConfig", all, vscode.ConfigurationTarget.Global);
 }
 
 /** Selection and availability are independent model properties. */
@@ -266,7 +263,7 @@ function open(vscode, full, extensionPath, forget, secrets, executable) {
   panel.onDidDispose(() => { if (openPanel === panel) { openPanel = undefined; } });
   const nonce = require("crypto").randomBytes(24).toString("hex");
   const active = PROVIDERS.find(p => p.setting === vscode.workspace.getConfiguration("vertex.ai").get("provider", ""));
-  panel.webview.html = html(nonce, active ? active.id : PROVIDERS[0].id,
+  panel.webview.html = html(nonce, active && isOn(vscode, active.id) ? active.id : offered(vscode)[0]?.id || "",
     PROVIDERS.map(p => ({ id: p.id, label: p.label, on: isOn(vscode, p.id), decisionOnly: !!p.decisionOnly })));
   const post = message => panel.webview.postMessage(message);
 
@@ -425,7 +422,7 @@ function open(vscode, full, extensionPath, forget, secrets, executable) {
       return;
     }
     const id = String(message.provider || "");
-    if (!PROVIDERS.some(p => p.id === id)) return;
+    if (message.action !== "save" && !PROVIDERS.some(p => p.id === id)) return;
     if (message.action === "load") { await load(id, true); return; }
     if (message.action === "source") {
       if (id !== "claude" && id !== "codex") { return; }
@@ -504,15 +501,16 @@ function open(vscode, full, extensionPath, forget, secrets, executable) {
     if (message.action === "save") {
       const settings = vscode.workspace.getConfiguration("vertex.ai");
       const plan = Array.isArray(message.providers) ? message.providers : [];
-      const use = PROVIDERS.find(p => p.id === message.use);
+      const allOff = PROVIDERS.every(p => plan.some(row => row?.id === p.id && row.on === false));
+      const use = allOff ? null : PROVIDERS.find(p => p.id === message.use);
       const fail = text => post({ provider: id, saveError: text });
-      if (!use) { fail("Choose the provider in use."); return; }
-      const mine = plan.find(p => p && p.id === use.id);
-      if (!mine || !mine.on) { fail(use.label + " is in use and stays switched on. Switch to another provider first."); return; }
-      if (use.id === "mf0-api" && !mine.rows?.some(row => row.on && row.modelKind === "language" && row.available !== false)) {
+      if (!use && !allOff) { fail("Choose the provider in use."); return; }
+      const mine = use && plan.find(p => p && p.id === use.id);
+      if (use && !mine?.on) { fail("Choose an enabled provider."); return; }
+      if (use?.id === "mf0-api" && !mine.rows?.some(row => row.on && row.modelKind === "language" && row.available !== false)) {
         fail("MF0.AI: enable at least one text model for chat."); return;
       }
-      const api = use.id === "anthropic-api" || compatible.PROVIDERS[use.id];
+      const api = use && (use.id === "anthropic-api" || compatible.PROVIDERS[use.id]);
       if (api && (!secrets || !(await keyProfiles.getActiveKey(secrets, use.id)).key)) {
         fail("Enter the " + use.label + " key first."); return;
       }
@@ -521,15 +519,16 @@ function open(vscode, full, extensionPath, forget, secrets, executable) {
         if (!known) { fail("Unknown provider."); return; }
         // At least one model stays on: an empty list would leave the provider
         // with nothing to ask.
-        if (p.on && Array.isArray(p.rows) && !(p.id === "mf0-api" && p.id !== use.id)
+        if (p.on && Array.isArray(p.rows) && !(p.id === "mf0-api" && p.id !== use?.id)
             && !p.rows.some(r => r && r.on && !r.missing)) {
           fail(known.label + ": keep at least one model switched on."); return;
         }
       }
+      const all = { ...settings.get("modelConfig", {}) };
       for (const p of plan) {
         const list = Array.isArray(p.rows) ? p.rows : null;
         // A provider that could not be read keeps its model settings; only its switch is saved.
-        await write(vscode, p.id, list ? {
+        setProviderConfig(all, p.id, list ? {
           off: !p.on,
           enabled: list.filter(r => r && r.on).map(r => String(r.id)),
           known: list.filter(r => r && !r.missing).map(r => String(r.id)),
@@ -543,6 +542,9 @@ function open(vscode, full, extensionPath, forget, secrets, executable) {
             : []
         } : { off: !p.on, models: false });
       }
+      // Publish the switches together so refresh cannot start a provider midway through Save.
+      await settings.update("modelConfig", all, vscode.ConfigurationTarget.Global);
+      if (allOff) { post({ saved: true, allOff: true }); return; }
       // A model chosen for another provider, or just switched off, is chosen
       // no longer: the weakest one switched on takes its place.
       const switched = settings.get("provider", "") !== use.setting;
@@ -701,9 +703,11 @@ function build() {
     fold.setAttribute("aria-expanded", String(s.expanded));
     fold.addEventListener("click", () => { s.expanded = !s.expanded; build(); });
     head.appendChild(fold);
-    const on = el("input", { type: "checkbox", checked: s.on, disabled: use === p.id,
-      title: use === p.id ? "In use - switch to another provider first" : "Offer this provider" });
-    on.addEventListener("change", () => { s.on = on.checked; say(""); build(); });
+    const on = el("input", { type: "checkbox", checked: s.on, title: "Offer this provider" });
+    on.addEventListener("change", () => { s.on = on.checked;
+      if (!state[use]?.on) use = INIT.providers.find(item => state[item.id].on)?.id || "";
+      if (s.on && !s.rows) api.postMessage({ action: "load", provider: p.id });
+      say(""); build(); });
     head.appendChild(on);
     const providerName = INIT.providerUrls[p.id]
       ? el("a", { className: "provider-name provider-link", href: INIT.providerUrls[p.id], target: "_blank", rel: "noopener noreferrer", textContent: p.label, title: "Open " + p.label + " website" })
@@ -1033,7 +1037,7 @@ function fill(id) {
   }
 }
 $("save").addEventListener("click", () => {
-  if (!state[use] || !state[use].on) { say("The provider in use stays switched on.", "error"); return; }
+  if (use && !state[use]?.on) { say("Choose an enabled provider.", "error"); return; }
   const bad = INIT.providers.find(p => p.id !== "mf0-api" && state[p.id].on && state[p.id].rows && !state[p.id].rows.some(r => r.on));
   if (bad) { say(bad.label + ": keep at least one model switched on.", "error"); return; }
   api.postMessage({ action: "save", provider: use, use,
@@ -1086,7 +1090,7 @@ window.addEventListener("message", event => {
     });
     if (m.detection.cancelled && !m.detection.results.length) checkStatus[checkedProvider] = "Stopped before checking models";
     const first = INIT.providers.find(p => state[p.id].on);
-    if (!state[use].on && first) use = first.id;
+    if (!state[use]?.on) use = first?.id || "";
     const stopped = m.detection.cancelled || m.detection.results.some(r => r.stopReason);
     build(); say((stopped ? "Stopped. Checked results are kept; untested models are unchanged. " : "Check complete. Unavailable models are off. ")
       + "Save to apply." + (m.detection.results.find(r => r.stopReason)?.stopReason ? " " + m.detection.results.find(r => r.stopReason).stopReason : "")); return;
@@ -1097,6 +1101,8 @@ window.addEventListener("message", event => {
   }
   if (m?.logFolder) { say("Logs: " + m.logFolder, "ok"); return; }
   if (m?.logFolderError) { say(m.logFolderError, "error"); return; }
+  if (m?.allOff) { say("Saved. AI is off.", "ok"); return; }
+  if (m?.saveError) { say(m.saveError, "error"); return; }
   if (!m || !state[m.provider]) { return; }
   const s = state[m.provider];
   if (m.profiles) { s.profiles = m.profiles; }
@@ -1110,11 +1116,10 @@ window.addEventListener("message", event => {
     say(m.probed.label + " answered - Save to keep it.", "ok"); return;
   }
   if (m.probeError) { const c = $("check"); if (c) { c.disabled = false; } say(m.probeError, "error"); return; }
-  if (m.saveError) { say(m.saveError, "error"); return; }
   if (m.saved) { say(m.reset ? "Saved. " + m.reset + " is no longer offered - the weakest model switched on is used." : "Saved.", "ok"); }
 });
 build();
-INIT.providers.forEach(p => api.postMessage({ action: "load", provider: p.id }));
+INIT.providers.filter(p => p.on).forEach(p => api.postMessage({ action: "load", provider: p.id }));
 </script></body></html>`;
 }
 

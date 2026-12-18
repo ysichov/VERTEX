@@ -317,6 +317,11 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
           planner: ask.plannerState(),
           effort: String(vscode.workspace.getConfiguration("vertex.ai").get("effort", "") || "")
         });
+        if (!ai.providers.length && !require("./model-config").offered(vscode, true).length) {
+          modelsFailed = false;
+          await view.webview.postMessage({ jevOn:false, decisionModels:{models:[],selected:{}}, models:{models:[],model:""} });
+          return;
+        }
         // Provider/model controls must not wait for Jev's separate decision-model catalogs.
         // In particular, a slow or unavailable Jev endpoint must never leave the provider list blank.
         const loadModels = (async () => {

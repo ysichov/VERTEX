@@ -44,11 +44,11 @@ const schemas = require("./schemas/sap-code-tools.json").concat([{
   } }
 }, {
   name: "open_sap_object",
-  description: "Open SAP source in an editable VS Code tab, a package in Object Navigator, or a table in a VERTEX window on its data (a structure on its fields). Does not save to SAP.",
+  description: "Open SAP source in an editable VS Code tab, a package or function group in Object Navigator, or a table in a VERTEX window on its data (a structure on its fields). Does not save to SAP.",
   // Opens the SAP editor without modifying repository data.
   annotations: { readOnlyHint: true, destructiveHint: false },
   inputSchema: { ...openSchema, properties: { ...openSchema.properties,
-    object_type: { ...openSchema.properties.object_type, enum: openSchema.properties.object_type.enum.concat("DEVC", "TABL") } } }
+    object_type: { ...openSchema.properties.object_type, enum: openSchema.properties.object_type.enum.concat("DEVC", "TABL", "FUGR") } } }
 }, {
   name: "run_abap_unit",
   description: "Run the ABAP Unit tests of a class or program in SAP and return the result: test classes, passed, failed and the failure messages. "
@@ -1293,12 +1293,12 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     return entry;
   }
   async function showSource(repo, args) {
-    if (args.object_type === "DEVC") {
+    if (args.object_type === "DEVC" || args.object_type === "FUGR") {
       const packageName = String(args.object_name || "").toUpperCase();
-      if (!/^[A-Z0-9_/$]+$/.test(packageName) || packageName.length > 40) throw new Error("Invalid package name.");
-      await vscode.commands.executeCommand("vertex.tools", { type: "DEVC", name: packageName,
+      if (!/^[A-Z0-9_/$]+$/.test(packageName) || packageName.length > 40) throw new Error("Invalid " + args.object_type + " name.");
+      await vscode.commands.executeCommand("vertex.tools", { type: args.object_type, name: packageName,
         action: "navigator", systemName: repo.system.name });
-      return { opened: true, object_name: packageName, object_type: "DEVC", system: repo.label };
+      return { opened: true, object_name: packageName, object_type: args.object_type, system: repo.label };
     }
     // A table has no source tab: it opens in a VERTEX window on its data, as the chat's navigation opens one.
     if (args.object_type === "TABL") {

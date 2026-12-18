@@ -517,3 +517,11 @@ test("an exact name is looked up in TADIR, so a table the ADT search leaves out 
   assert.match(asked, /obj_name LIKE 'ZTEST#_MOV%' ESCAPE '#'/);
   assert.deepEqual(both.objects.map(object => object.object_name).sort(), ["ZTEST_MOVE", "ZTEST_MOVE_DATA"]);
 });
+
+test("direct SAP search includes function groups in TADIR",async()=>{
+  const f=fixture();
+  f.client.searchObject=async()=>[];
+  f.client.runQuery=async sql=>({values:sql.includes("'FUGR'")?[{OBJECT:"FUGR",OBJ_NAME:"ZHR_FG_0014",DEVCLASS:"ZHR"}]:[]});
+  const result=await f.repo.execute("search_sap_objects",{query:"ZHR_FG_0014"});
+  assert.equal(result.objects[0].object_type,"FUGR");
+});

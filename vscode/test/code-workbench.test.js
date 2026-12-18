@@ -1432,3 +1432,10 @@ test('a recorded run fills the conditions of a logged SELECT before it opens',as
  assert.ok(opened);assert.equal(opened[1].name,'T001W');
  assert.deepEqual(opened[1].selectorPlan.filters,[{field:'werks',sign:'I',option:'EQ',low:'1000',high:''}]);
 });
+
+test("opening a function group uses the VERTEX Object Navigator without ADT editor URIs",async()=>{
+ const h=host();
+ await h.tools.execute("open_sap_object",{object_type:"FUGR",object_name:"ZHR_FG_0014"});
+ assert.deepEqual(JSON.parse(JSON.stringify(h.diffs.at(-1))),["vertex.tools",{type:"FUGR",name:"ZHR_FG_0014",action:"navigator",systemName:"DEV"}]);
+ assert.equal(h.documents.length,0);
+});

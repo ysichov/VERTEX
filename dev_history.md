@@ -1,3 +1,7 @@
+## SAP navigation without AI
+
+Provider switches are saved in one settings update. When none are enabled, chat skips catalogs, web routing and model fallback. SAP search includes R3TR FUGR in TADIR and opens the existing FUGR/F navigator tree. Tested using mocked VS Code and SAP clients.
+
 ## Prepare VSIX 0.9.152
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.

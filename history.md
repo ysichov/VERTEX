@@ -1,3 +1,7 @@
+## SAP navigation without AI
+
+All providers can now be switched off in LLM Providers. SAP object searches still work, including function groups, which open in Object Navigator.
+
 ## VSIX 0.9.152
 
 The VS Code extension version is 0.9.152. The VSIX is built on a separate request.

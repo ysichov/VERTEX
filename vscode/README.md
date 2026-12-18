@@ -610,9 +610,7 @@ independently. **Clear all / Select all** switches that provider's model checks
 in one click; after clearing, tick the models you want before saving. Only the
 ticked models appear in the model lists; with no model
 chosen, the first enabled model is used. A provider switched off
-keeps its model ticks but is left out of every provider choice; the one in use cannot be switched
-off - choose another first. With no provider switched on, the chat panel shows no provider, model or
-effort choice; the same holds when the provider in use has no models - its error stays in the panel, and **VERTEX: LLM Providers** switches to another. While no provider with models is available, review pages hide their **ASK AI** buttons and keep the prompt buttons. Save refuses a provider with no model ticked, and resets a chosen
+keeps its model selections. To work without AI, clear all provider checkboxes in **LLM Providers**, including the one marked **In use**, and click **Save**. The chat hides provider, model and effort controls. In **SAP** mode you can still enter an object name or wildcard pattern. A function group opens in Object Navigator with its modules and includes. A search with no matches ends without contacting a model. Review pages hide **ASK AI** and keep the prompt buttons. Save refuses an enabled provider with no model ticked, and resets a chosen
 model that is no longer offered. The choice is kept in `vertex.ai.modelConfig`.
 If a provider has no model entries, the panel explains that instead of showing a blank table.
 The chat hides model-only controls while its catalog loads or has no models; sending is not blocked by the picker state, and the provider reports any request error.

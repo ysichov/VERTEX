@@ -107,10 +107,10 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
       const wanted = asked.toUpperCase().replace(/'/g, "''");
       const where = /[*+]/.test(wanted) ? "LIKE '" + wanted.replace(/[%_]/g, "#$&").replace(/\*/g, "%").replace(/\+/g, "_") + "' ESCAPE '#'" : "= '" + wanted + "'";
       const rows = (await query("SELECT object, obj_name, devclass FROM tadir WHERE pgmid = 'R3TR' AND obj_name " + where
-        + " AND object IN ('TABL', 'PROG', 'CLAS', 'INTF', 'DEVC')", max + 1)).values;
+        + " AND object IN ('TABL', 'PROG', 'CLAS', 'INTF', 'DEVC', 'FUGR')", max + 1)).values;
       for (const raw of rows) {
         const found = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key.toUpperCase(), String(value).trim()]));
-        if (seen.has(found.OBJ_NAME.toUpperCase())) continue;
+        if (found.OBJECT !== "FUGR" && seen.has(found.OBJ_NAME.toUpperCase())) continue;
         all.unshift({ object_name: found.OBJ_NAME, object_type: found.OBJECT, description: "", package: found.DEVCLASS || "" });
       }
     }

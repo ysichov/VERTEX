@@ -3,8 +3,8 @@ const fs = require("fs"), path = require("path"), motion = require("./motion"), 
 // Object Navigator is VS Code's: the page and the reading of ADT's trees are this host's. First in the picker and what a package, request, class or interface opens on.
 const objects = require("./resources/object-tools");
 if (!objects.objects.some(o => o[0] === "BSP")) objects.objects.push(["BSP", "UI5 / BSP", []]);
-const NAVIGATOR = ["navigator", "Object Navigator", ["CLAS", "INTF", "DEVC", "TR", "PROG", "INCL", "FUNC", "BSP"],
-  "Object Navigator also browses UI5 BSP resources.", ["CLAS", "INTF", "DEVC", "TR", "PROG", "FUNC", "BSP"]];
+const NAVIGATOR = ["navigator", "Object Navigator", ["CLAS", "INTF", "DEVC", "TR", "PROG", "INCL", "FUNC", "FUGR", "BSP"],
+  "Object Navigator also browses UI5 BSP resources.", ["CLAS", "INTF", "DEVC", "TR", "PROG", "FUNC", "FUGR", "BSP"]];
 require("./resources/object-tools").enable(...NAVIGATOR);
 function html(pages, initial) {
   const read = name => fs.readFileSync(path.join(pages, name), "utf8");
