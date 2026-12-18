@@ -113,6 +113,12 @@ function sourceAt(api, uri) {
 }
 
 const enc = name => encodeURIComponent(name.toLowerCase());
+const CLASS_PART_TYPES = ["METH", "CPUB", "CPRO", "CPRI", "CINC"];
+const REVIEW_ROOTS = ["CLAS", "PROG", "INTF", "FUGR", "DDLS", "TABL", "DOMA", "DTEL"];
+function reviewableKey({ PGMID, OBJECT }) {
+  return PGMID !== "CORR" && ((PGMID === "R3TR" && REVIEW_ROOTS.includes(OBJECT))
+    || OBJECT === "REPS" || OBJECT === "FUNC" || CLASS_PART_TYPES.includes(OBJECT));
+}
 const DDIC = { TABL: "TABD", DOMA: "DOMD", DTEL: "DTED" };
 
 // A part of a request or a package, by its own type: a REPS is a program, an include or a function group's main
@@ -128,7 +134,7 @@ async function partInScope(api, part, ptype) {
     return partOf(api, row.SUBC === "I" ? "INCL" : "PROG", part, part, "REPS");
   }
   if (ptype === "FUNC") { return partOf(api, "FUNC", part, part, "FUNC"); }
-  if (["METH", "CPUB", "CPRO", "CPRI", "CINC"].includes(ptype)) {
+  if (CLASS_PART_TYPES.includes(ptype)) {
     const owner = (ptype === "CINC" ? part.slice(0, 30).replace(/=+$/, "") : part.slice(0, 30).trim()) || part;
     return partOf(api, "CLAS", owner, part, ptype);
   }
@@ -247,10 +253,8 @@ async function scopeParts(api, type, name) {
     seen.add(key);
     parts.push({ class: owner || "", unit, name: partName, part_type: partType, section: "" });
   };
-  keys.sort((x, y) => (x.PGMID + x.OBJECT + x.OBJ_NAME).localeCompare(y.PGMID + y.OBJECT + y.OBJ_NAME)).forEach(k => {
+  keys.filter(reviewableKey).sort((x, y) => (x.PGMID + x.OBJECT + x.OBJ_NAME).localeCompare(y.PGMID + y.OBJECT + y.OBJ_NAME)).forEach(k => {
     const object = String(k.OBJECT), objName = String(k.OBJ_NAME);
-    // CORR entries are the request's own records (a task released into it, a merge, a comment), not objects.
-    if (k.PGMID === "CORR") { return; }
     if (k.PGMID === "R3TR" && ["CLAS", "INTF", "FUGR"].includes(object)) { add(objName, objName, object); return; }
     if (object === "PROG" || object === "REPS") { add(objName, objName, "REPS"); return; }
     if (object === "METH") {
@@ -463,13 +467,13 @@ async function requestOverview(api, name, tasks) {
   const rows = released.length
     ? keys.concat(await inLists(api, "SELECT trkorr, pgmid, object, obj_name FROM e071 WHERE trkorr", released, 10000)) : keys;
   const heads = new Map((await inLists(api, "SELECT trkorr, trfunction, as4user, as4date FROM e070 WHERE trkorr",
-    [...own, ...released], 10000)).map(h => [h.TRKORR, h]));
+    [...own, ...released], 10000).catch(() => [])).map(h => [h.TRKORR, h]));
   // The kind of each object as ADT names it; a host or a system that cannot say leaves the column empty and says why.
   let kinds = null, kindsError = "";
   try { kinds = await objectKinds(api); } catch (error) { kindsError = String(error && error.message || error); }
   const objects = new Map();
-  rows.forEach(k => {
-    if (k.PGMID === "CORR") { return; }
+  const { generatedObject } = require("./review-live");
+  rows.filter(reviewableKey).forEach(k => {
     const object = String(k.OBJECT), objName = String(k.OBJ_NAME);
     let label = objName.trim(), owner = "";
     if (object === "METH") { const m = methodOf(objName); owner = m.owner; label = m.method || m.owner; }
@@ -489,14 +493,14 @@ async function requestOverview(api, name, tasks) {
   });
   const users = [...new Set([...objects.values()].flatMap(o => [...o.authors]))];
   const names = new Map(users.length ? (await inLists(api, "SELECT u~bname, a~name_text FROM usr21 AS u INNER JOIN adrp AS a"
-    + " ON a~persnumber = u~persnumber WHERE u~bname", users, 1000)).map(r => [r.BNAME, r.NAME_TEXT]) : []);
+    + " ON a~persnumber = u~persnumber WHERE u~bname", users, 1000).catch(() => [])).map(r => [r.BNAME, r.NAME_TEXT]) : []);
   /* Deleted since: the object's TADIR entry is marked for deletion (DELFLAG X), as AVE's overview reads it - a method
      or a class part by its class, a program include by its program. */
   const tadirOf = o => o.type === "METH" ? ["CLAS", o.class] : o.type === "REPS" ? ["PROG", o.name]
     : o.pgmid === "R3TR" ? [o.type, o.name] : null;
-  const asked = [...new Set([...objects.values()].map(tadirOf).filter(Boolean).map(k => k[1]))];
+  const asked = [...new Set([...objects.values()].map(tadirOf).filter(Boolean).map(k => k[1]).filter(name => name && name.length <= 40))];
   const gone = new Set(asked.length ? (await inLists(api, "SELECT object, obj_name FROM tadir WHERE pgmid = 'R3TR' AND delflag = 'X' AND obj_name",
-    asked, 10000)).map(r => r.OBJECT + "|" + r.OBJ_NAME) : []);
+    asked, 10000).catch(() => [])).map(r => r.OBJECT + "|" + r.OBJ_NAME) : []);
   const asDay = d => d ? new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8))) : null;
   const rowsOut = [...objects.values()].map(o => ({
     pgmid: o.pgmid, type: o.type, name: o.name, class: o.class, type_text: o.type_text,
@@ -504,7 +508,7 @@ async function requestOverview(api, name, tasks) {
     start: o.start, finish: o.finish,
     days: o.start && o.finish ? Math.round((asDay(o.finish) - asDay(o.start)) / 86400000) + 1 : 0,
     deleted: Boolean(tadirOf(o) && gone.has(tadirOf(o).join("|"))),
-    generated: require("./review-live").generatedObject({ object: o.class || o.name, part: o.name, className: o.class })
+    generated: generatedObject({ object: o.class || o.name, part: o.name, className: o.class })
   }));
   if (kindsError) { rowsOut.kinds_error = kindsError; }
   return rowsOut;
@@ -617,4 +621,4 @@ async function request(api, resource, io) {
     history.notice ? { notice: history.notice } : {});
 }
 
-module.exports = { spacingKey, DICTIONARY, NEEDS_BACKEND, OLD_BACKEND, dictionaryHistory, historyOf, requestOverview, methodOf, componentLayout, request, diff, classLayout, partsOf, partOf, sourceAt, lines, padded };
+module.exports = { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey, spacingKey, DICTIONARY, NEEDS_BACKEND, OLD_BACKEND, dictionaryHistory, historyOf, requestOverview, methodOf, componentLayout, request, diff, classLayout, partsOf, partOf, sourceAt, lines, padded };

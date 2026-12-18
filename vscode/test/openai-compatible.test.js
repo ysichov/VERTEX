@@ -631,6 +631,13 @@ test('Gemini decisions use native URL and x-goog-api-key rather than the chat en
  await assert.rejects(api.ask({assistant:'gemini-api',apiKey:'gemini-fixture',model:'gemini-decision-1',prompt:'chat'}),/decision model/);
 });
 
+test('Every Gemini Decision version is classified by its ID family and probed through the Decisions API',async()=>{
+ const models=await api.models('gemini-api','key',async()=>({data:[{id:'models/gemini-decision-2'},{id:'models/gemini-3.6-flash'}]}));
+ assert.deepEqual(models.filter(m=>m.modelKind==='decision').map(m=>m.id).sort(),['gemini-decision-1','models/gemini-decision-2']);
+ const r=await api.probe('gemini-api','key','models/gemini-decision-2',async(id,key,route,body)=>{assert.equal(route,'/decisions');assert.equal(body.model,'gemini-decision-2');return{answers:{passed:{type:'noul',noul:0.997}},usage:{total_input_tokens:10,total_output_tokens:0}};});assert.equal(r.model,'gemini-decision-2');
+ await assert.rejects(api.ask({assistant:'gemini-api',apiKey:'k',model:'models/gemini-decision-2',prompt:'chat'}),/decision model/);
+});
+
 test('Gemini prefixed Decision ID from its model catalog is classified once and uses the native probe',async()=>{
  const models=await api.models('gemini-api','key',async()=>({data:[{id:'models/gemini-decision-1',name:'Gemini Decision 1'}]}));assert.equal(models.length,1);assert.equal(models[0].modelKind,'decision');assert.equal(models[0].id,'models/gemini-decision-1');
  const r=await api.probe('gemini-api','key',models[0].id,async(id,key,route,body)=>{assert.equal(route,'/decisions');assert.equal(body.model,'gemini-decision-1');return{answers:{passed:{type:'noul',noul:0.99}},usage:{total_input_tokens:10,total_output_tokens:0}};});assert.equal(r.model,'gemini-decision-1');assert.equal(r.usage.cost_usd,undefined);

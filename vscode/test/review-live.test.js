@@ -40,8 +40,12 @@ test("the pair follows AVE: the request's newest version, the active one when it
   const mine = new Set(["SKR", "TPX", "TP6"]), copies = new Set(["TPX", "TP6", "TN7", "TGS", "T53", "SUP"]);
   const method = pairOf(CLASS, mine, false, copies);
   assert.deepStrictEqual([method.old.id, method.fresh.id], ["00729", "00734"]);
-  const whole = pairOf(CLASS, mine, false);
-  assert.deepStrictEqual([whole.old.id, whole.fresh.id], ["00732", "00734"]);
+  const interleaved = pairOf(CLASS.map(e => e.id === "00730" ? { ...e, transport: "SKR" } : e), mine, false, new Set());
+  assert.deepStrictEqual([interleaved.old.id, interleaved.fresh.id], ["00729", "00734"]);
+  const onlyCopy = pairOf([{ id: "00000", transport: "SKR" }, CLASS[3]], mine, true, copies);
+  assert.strictEqual(onlyCopy.old, CLASS[3]);
+  const ownOnly = pairOf([{ id: "00000", transport: "SKR" }, { id: "00001", transport: "TPX" }], mine, true, copies);
+  assert.strictEqual(ownOnly.old, null);
   const created = pairOf([{ id: "00001", uri: "/n/1", author: "DEV", transport: "K5" }], new Set(["K5"]), true);
   assert.deepStrictEqual([created.old, created.fresh.id], [null, "00001"]);
   // A first version with no request under the request's own ones (ZHRR_EMP_ALERTS: 1 without a request, 2..13 the
@@ -306,4 +310,28 @@ test("a version's time is VRSD's, the system's like E070's, not the feed's in AD
   const entry = { id: "00518", transport: "TP6", author: "COPIER", time: "2026-10-28T13:55:07Z" };
   assert.strictEqual(await ownerResolver(api, "ZXINC", "", { type: "REPS", name: "ZXINC" })(entry), "VASYL");
   assert.strictEqual(await ownerResolver(api, "ZXINC", "")(Object.assign({}, entry)), "SINEM");
+});
+
+test("CINC and REPS compare active with the release before foreign copies", async t => {
+  const versions = require("../versions-front");
+  const owner = "ZCL_DLG_HR_UTILITY_APP", include = owner.padEnd(30, "=") + "CCIMP";
+  t.mock.method(versions, "partsOf", async (_, type, name) => type === "CLAS"
+    ? [{ name: include, part_type: "CINC" }] : [{ name, part_type: "REPS" }]);
+  const api = {
+    query: async sql => {
+      if (/trfunction = 'T'/.test(sql)) return { values: [{ TRKORR: "COPY" }] };
+      if (/FROM e070 WHERE trkorr/.test(sql)) return { values: [{ TRKORR: "K1", TRSTATUS: "D" }] };
+      if (/SELECT pgmid, object, obj_name FROM e071/.test(sql)) return { values: [
+        { PGMID: "LIMU", OBJECT: "CINC", OBJ_NAME: include }, { PGMID: "LIMU", OBJECT: "REPS", OBJ_NAME: "ZP" }] };
+      return { values: [] };
+    },
+    revisions: async () => [
+      { id: "00000", transport: "K1", author: "DEV", uri: "active" },
+      { id: "00320", transport: "COPY", author: "OTHER", uri: "copy" },
+      { id: "00313", transport: "K0", author: "OLD", uri: "old" }],
+    revisionSource: async uri => uri === "old" ? ["WRITE 1."] : ["WRITE 2."]
+  };
+  const payload = await build(api, "K1");
+  assert.deepStrictEqual(payload.OBJ_STATS.map(s => [s.OBJTYPE, s.VERSNO_OLD]), [["CINC", "00313"], ["REPS", "00313"]]);
+  assert.ok(payload.DIAG.some(line => line.includes("00320 COPY OTHER [ToC]")));
 });

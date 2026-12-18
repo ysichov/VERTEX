@@ -67,3 +67,13 @@ test('a released request is history: its saved review is not checked, and no ver
   assert.deepEqual(await staleness(api, 'A4HK900001', saved('00002', '00001')), { changed: [], unchecked: [] });
   assert.equal(feeds, 0);
 });
+
+test("staleness skips a foreign ToC before the request even for a standalone program", async () => {
+  const f = fixture([{ id: "00321", transport: "A4HK900001" }, { id: "00320", transport: "COPY" },
+    { id: "00313", transport: "K0" }], {});
+  const query = f.api.query;
+  f.api.query = async sql => /trfunction = 'T'/.test(sql) ? { values: [{ TRKORR: "COPY" }] } : query(sql);
+  try {
+    assert.deepEqual(await staleness(f.api, "A4HK900001", saved("00321", "00313")), { changed: [], unchecked: [] });
+  } finally { f.restore(); }
+});

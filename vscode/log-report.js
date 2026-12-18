@@ -943,7 +943,7 @@ function open(vscode, options = {}, context) {
         if(!["typesafe-api","gemini-api","opencode-api"].includes(provider)||!model)throw new Error("The saved input has no supported Jev provider and model.");
         require("./jev").validate(decision.state,decision.questions);
         const validModel=provider==="typesafe-api"?/^jev[-\w.]*$/.test(model)
-          :provider==="gemini-api"?model.replace(/^models\//,"")==="gemini-decision-1"
+          :provider==="gemini-api"?require("./jev").isGeminiDecision(model)
           :require("./opencode-models").isDecision(model);
         if(!validModel)throw new Error("The saved model is not a Jev decision model.");
         const modelConfig=require("./model-config"),config=modelConfig.read(vscode,provider);

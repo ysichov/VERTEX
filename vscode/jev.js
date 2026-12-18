@@ -1,4 +1,6 @@
 "use strict";
+// Google lists no model type; its decision models are recognised by their ID family.
+function isGeminiDecision(model) { return /^(?:models\/)?gemini-decision-/.test(String(model)); }
 // Explicit decision inputs only: no chat history, SAP context or tool execution.
 function validate(state, questions) {
   if (state === undefined || state === null || typeof state === "string" && !state.trim()) throw new Error("Enter State text or JSON.");
@@ -41,7 +43,7 @@ async function evaluate(provider, key, model, state, questions, options = {}) {
   validate(state, questions);
   if (provider === "gemini-api") model = String(model).replace(/^models\//, "");
   const api = require("./openai-compatible");
-  if (provider !== "typesafe-api" && !(provider === "gemini-api" && model === "gemini-decision-1") && !(provider === "opencode-api" && require("./opencode-models").isDecision(model))) throw new Error("Select a Jev decision model.");
+  if (provider !== "typesafe-api" && !(provider === "gemini-api" && isGeminiDecision(model)) && !(provider === "opencode-api" && require("./opencode-models").isDecision(model))) throw new Error("Select a Jev decision model.");
   const started = Date.now();
   const google = provider === "gemini-api";
   const response = await (options.request || api.requestJson)(provider, key, google ? "/decisions" : provider === "typesafe-api" ? "/systemone" : "/systemone/v1/systemone", google ? {model,input:typeof state === "string" ? state : JSON.stringify(state),questions} : {model, state, questions}, 262144, 60000, options.signal);
@@ -58,4 +60,4 @@ async function evaluate(provider, key, model, state, questions, options = {}) {
   }
   return {model:response.model || model, answers:response.answers, usage, elapsedMs:Date.now()-started};
 }
-module.exports = { validate, evaluate, formatAnswers, priceUsage };
+module.exports = { isGeminiDecision, validate, evaluate, formatAnswers, priceUsage };

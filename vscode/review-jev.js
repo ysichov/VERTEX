@@ -82,7 +82,7 @@ async function connection(vscode) {
   const config=require("./model-config").read(vscode,provider);
   if (config.enabled && !config.enabled.includes(model)) return null;
   const valid=provider === "typesafe-api" ? new RegExp("^jev[-\\w.]*$").test(model)
-    : provider === "gemini-api" ? model.replace(new RegExp("^models/"), "") === "gemini-decision-1" : require("./opencode-models").isDecision(model);
+    : provider === "gemini-api" ? require("./jev").isGeminiDecision(model) : require("./opencode-models").isDecision(model);
   return valid?{provider,key,model}:null;
 }
 function validateContext(context,allowLarge=false) {

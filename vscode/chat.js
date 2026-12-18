@@ -391,7 +391,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       ? (await keyProfiles.getActiveKey(secrets, id)).key : undefined;
     // Remote API catalogs survive restarts; credentials stay out of globalState.
     const persistent = !compatible.isLocal(id) && (id === "anthropic-api" || !!compatible.PROVIDERS[id]);
-    const cacheKey = "vertex.modelCatalog." + (id === "gemini-api" ? "v2." : "v1.") + id + "." + require("crypto").createHash("sha256").update(apiKey || id).digest("hex");
+    const cacheKey = "vertex.modelCatalog." + (id === "gemini-api" ? "v3." : "v1.") + id + "." + require("crypto").createHash("sha256").update(apiKey || id).digest("hex");
     if(full.has(id)&&full.get(id).key!==apiKey){full.delete(id);require("./log-report").setModelCatalog(id, []);}
     if (persistent && !invalidCatalogs.has(id)) {
       const saved = memory?.get(cacheKey);

@@ -1,3 +1,9 @@
+## Transport Review and Diff
+
+Review now uses the previous release for every object type, including class includes. If only earlier copies remain, the build log identifies the fallback copy.
+
+Review and Diff now skip unsupported transport entries such as TEXT and TABU. A failed object lookup no longer blocks the remaining objects.
+
 ## Function module names in Smart Debugger
 
 The Source header in Smart Debugger now shows the function module name instead of its generated include, such as `LZGROUPU01`.
@@ -13,6 +19,10 @@ Impulse now connects methods, functions, forms and screen modules in Board and S
 ## VSIX 0.9.148
 
 The VS Code extension version is 0.9.148. The VSIX is built after the version changes are approved.
+
+## Gemini Decision 2
+
+Gemini Decision 2 now works as a decision model: LLM Providers checks it through the Decisions API instead of failing with 404, marks it with ◇, and Auto (Jev), the Jev tab and review assessments offer it. Later Gemini Decision versions are recognised the same way.
 
 ## Import a Smart Debugger recording
 

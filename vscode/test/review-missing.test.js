@@ -96,3 +96,23 @@ test("a data element never versioned is the request's new object, reviewed from 
     assert.deepEqual(payload.HUNKS.map(h => [h.OBJ_NAME, h.CHANGE_KIND, h.VERSNO_NEW, h.VERSNO_OLD]), [['ZNEW', 'added', '99998', '00000']]);
   } finally { Object.assign(versions, saved); }
 });
+
+test("review skips unknown keys and continues after a program lookup fails", async () => {
+  const versions = require('../versions-front');
+  const partsOf = versions.partsOf, opened = [];
+  versions.partsOf = async (api, type, name) => { opened.push(name); return []; };
+  try {
+    const api = { query: async sql => {
+      if (/FROM e070 WHERE trkorr/.test(sql)) return { values: [{ TRKORR: 'A4HK900001' }] };
+      if (/FROM e071/.test(sql)) return { values: [
+        { PGMID: 'R3TR', OBJECT: 'TEXT', OBJ_NAME: 'ZTEXT' },
+        { PGMID: 'R3TR', OBJECT: 'PROG', OBJ_NAME: 'ZBAD' },
+        { PGMID: 'R3TR', OBJECT: 'CLAS', OBJ_NAME: 'ZKEPT' }] };
+      if (/FROM trdir/.test(sql)) throw new Error('lookup failed');
+      return { values: [] };
+    } };
+    const payload = await require('../review-live').build(api, 'A4HK900001', () => {});
+    assert.deepEqual(opened, ['ZKEPT']);
+    assert.deepEqual(payload.MISSING, [{ object: 'PROG', name: 'ZBAD', reason: 'lookup failed' }]);
+  } finally { versions.partsOf = partsOf; }
+});

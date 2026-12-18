@@ -1,3 +1,13 @@
+## Transport Review and Diff
+
+Build and staleness use E070 ToC metadata for all ADT and VRSD histories. OLD precedes the earliest numbered version of the request, its tasks or copies. Prefer a foreign non-copy, then the nearest earlier foreign ToC. An active-only request has no numbered start marker. The log marks copies and warns on fallback.
+
+Review overview, live expansion and Diff share a list of supported object types. TADIR lookups exclude keys longer than 40 characters. Optional metadata failures leave the list usable. Tested mixed transport entries and failed lookups with mocked SAP responses.
+
+## Gemini Decision 2
+
+`gemini-decision-1` was compared literally in five places, so `gemini-decision-2` was classified as a language model and probed through chat completions, which answered 404. `jev.isGeminiDecision` now recognises the `gemini-decision-` ID family for the catalog, probe, chat refusal, review connection and log rerun. Google documents no decision marker in its model list, so the ID is the only signal. The request and response shapes match version 1 in Google's documentation. The persisted Gemini catalog key moved from v2 to v3 to drop the old classification. Checked with mocked transports; no live call was made.
+
 ## Function module names in Smart Debugger
 
 `functionOf` maps a generated `L…Uxx` include to the FUNCTION frame recorded or stopped in it, in both hosts. The include keeps its name when no such frame is known, and FORM includes are unchanged. Frames, coverage and breakpoints still use the technical include.

@@ -174,9 +174,8 @@ async function models(id, apiKey, request = requestJson) {
     ...(id === "vercel-api" ? require("./model-capabilities").metadata(item) : {})
   }));
   if (id === "gemini-api") {
-    let decision = list.find(m => m.id.replace(/^models\//, "") === "gemini-decision-1");
-    if (!decision) { decision = {id:"gemini-decision-1",label:"Gemini Decision 1"}; list.push(decision); }
-    Object.assign(decision,{modelKind:"decision",capabilities:{tools:false,json:true,vision:true,web:false}});
+    if (!list.some(m => m.id.replace(/^models\//, "") === "gemini-decision-1")) list.push({id:"gemini-decision-1",label:"Gemini Decision 1"});
+    for (const decision of list.filter(m => require("./jev").isGeminiDecision(m.id))) Object.assign(decision,{modelKind:"decision",capabilities:{tools:false,json:true,vision:true,web:false}});
   }
   if (!list.length) { throw new Error(PROVIDERS[id].label + " returned no models" + (PROVIDERS[id].local ? ". Download or load a model in " + PROVIDERS[id].label + " first." : " for this key.")); }
   if (isLocal(id)) return loadedOnly(id, apiKey, list, request);
@@ -270,7 +269,7 @@ async function rateLimitedRequest(send, options = {}) {
 // One minimal paid generation request: no tool schemas, history or agent rounds.
 async function probe(id, apiKey, model, request = requestJson, options = {}) {
   if (id === "mf0-api") throw new Error("MF0.AI uses a bundled model catalog without availability probes.");
-  if (id === "gemini-api" && String(model).replace(/^models\//, "") === "gemini-decision-1") return require("./jev").evaluate(id,apiKey,model,"Synthetic connectivity check: the test passed.",{passed:{type:"noul",instructions:"Did the test pass?"}},{...options,request});
+  if (id === "gemini-api" && require("./jev").isGeminiDecision(model)) return require("./jev").evaluate(id,apiKey,model,"Synthetic connectivity check: the test passed.",{passed:{type:"noul",instructions:"Did the test pass?"}},{...options,request});
   if (id === "typesafe-api" || id === "opencode-api" && require("./opencode-models").isDecision(model)) {
     const response = await request(id, apiKey, id === "typesafe-api" ? "/systemone" : "/systemone/v1/systemone", {
       model, state: "Synthetic connectivity check: the test passed.",
@@ -345,7 +344,7 @@ async function ask(options) {
   if (isMf0 && !String(options.model || "").trim()) throw new Error("Choose an MF0.AI model in LLM Providers.");
   if (isMf0 && options.images?.length) throw new Error("MF0.AI text chat does not accept screenshots.");
   if (isMf0 && options.webSearch) throw new Error("MF0.AI does not support Gateway web search.");
-  if (id === "gemini-api" && String(options.model).replace(/^models\//, "") === "gemini-decision-1" || PROVIDERS[id]?.decisionOnly || id === "opencode-api" && require("./opencode-models").isDecision(options.model)) throw new Error("Jev is a decision model. Use Check models in LLM Providers to test its Decision API; choose a language model for chat.");
+  if (id === "gemini-api" && require("./jev").isGeminiDecision(options.model) || PROVIDERS[id]?.decisionOnly || id === "opencode-api" && require("./opencode-models").isDecision(options.model)) throw new Error("Jev is a decision model. Use Check models in LLM Providers to test its Decision API; choose a language model for chat.");
   const request = (id,key,route,body,maxBytes,timeout) => (options.request || requestJson)(id,key,route,body,maxBytes,timeout,options.signal,options.onApiRequest);
   if (options.images?.length && options.capabilities?.vision === false) throw new Error("This model does not accept screenshots. Choose a Vision model or remove the images.");
   if(options.webSearch && (options.capabilities?.tools===false || toolSupport.rejection(id,options.apiKey,options.model)))throw new Error("This model cannot use Gateway search tools. Choose another Vercel model for Web mode.");

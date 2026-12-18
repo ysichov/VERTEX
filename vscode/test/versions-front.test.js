@@ -144,7 +144,10 @@ function scopeSession() {
       if (/FROM e070 WHERE trkorr = 'A4HK900001'/.test(sql)) { return { values: [{ TRKORR: "A4HK900001" }] }; }
       if (/FROM e070 WHERE strkorr/.test(sql)) { return { values: [{ TRKORR: "A4HK900002" }] }; }
       if (/FROM e071/.test(sql)) {
-        return { values: [{ PGMID: "R3TR", OBJECT: "CLAS", OBJ_NAME: "ZCL_X" }, { PGMID: "LIMU", OBJECT: "METH", OBJ_NAME: "ZCL_Y" + " ".repeat(25) + "RUN" },
+        return { values: [{ TRKORR: "K1", PGMID: "R3TR", OBJECT: "TEXT", OBJ_NAME: "TEXT,ZHR_VAR_ZHR_RESUMPTION_REMOTE_AREA,Z_HR,E" },
+  { TRKORR: "K1", PGMID: "R3TR", OBJECT: "TABU", OBJ_NAME: "ZTABLE" },
+  { TRKORR: "K1", PGMID: "R3TR", OBJECT: "ZZZZ", OBJ_NAME: "ZUNKNOWN" },
+  { PGMID: "R3TR", OBJECT: "CLAS", OBJ_NAME: "ZCL_X" }, { PGMID: "LIMU", OBJECT: "METH", OBJ_NAME: "ZCL_Y" + " ".repeat(25) + "RUN" },
           { PGMID: "LIMU", OBJECT: "REPS", OBJ_NAME: "ZPROG" }, { PGMID: "R3TR", OBJECT: "TABL", OBJ_NAME: "ZTAB" },
           { PGMID: "R3TR", OBJECT: "PROG", OBJ_NAME: "ZPROG" }] };
       }

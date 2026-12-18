@@ -104568,6 +104568,12 @@ function sourceAt(api, uri) {
 }
 
 const enc = name => encodeURIComponent(name.toLowerCase());
+const CLASS_PART_TYPES = ["METH", "CPUB", "CPRO", "CPRI", "CINC"];
+const REVIEW_ROOTS = ["CLAS", "PROG", "INTF", "FUGR", "DDLS", "TABL", "DOMA", "DTEL"];
+function reviewableKey({ PGMID, OBJECT }) {
+  return PGMID !== "CORR" && ((PGMID === "R3TR" && REVIEW_ROOTS.includes(OBJECT))
+    || OBJECT === "REPS" || OBJECT === "FUNC" || CLASS_PART_TYPES.includes(OBJECT));
+}
 const DDIC = { TABL: "TABD", DOMA: "DOMD", DTEL: "DTED" };
 
 // A part of a request or a package, by its own type: a REPS is a program, an include or a function group's main
@@ -104583,7 +104589,7 @@ async function partInScope(api, part, ptype) {
     return partOf(api, row.SUBC === "I" ? "INCL" : "PROG", part, part, "REPS");
   }
   if (ptype === "FUNC") { return partOf(api, "FUNC", part, part, "FUNC"); }
-  if (["METH", "CPUB", "CPRO", "CPRI", "CINC"].includes(ptype)) {
+  if (CLASS_PART_TYPES.includes(ptype)) {
     const owner = (ptype === "CINC" ? part.slice(0, 30).replace(/=+$/, "") : part.slice(0, 30).trim()) || part;
     return partOf(api, "CLAS", owner, part, ptype);
   }
@@ -104702,10 +104708,8 @@ async function scopeParts(api, type, name) {
     seen.add(key);
     parts.push({ class: owner || "", unit, name: partName, part_type: partType, section: "" });
   };
-  keys.sort((x, y) => (x.PGMID + x.OBJECT + x.OBJ_NAME).localeCompare(y.PGMID + y.OBJECT + y.OBJ_NAME)).forEach(k => {
+  keys.filter(reviewableKey).sort((x, y) => (x.PGMID + x.OBJECT + x.OBJ_NAME).localeCompare(y.PGMID + y.OBJECT + y.OBJ_NAME)).forEach(k => {
     const object = String(k.OBJECT), objName = String(k.OBJ_NAME);
-    // CORR entries are the request's own records (a task released into it, a merge, a comment), not objects.
-    if (k.PGMID === "CORR") { return; }
     if (k.PGMID === "R3TR" && ["CLAS", "INTF", "FUGR"].includes(object)) { add(objName, objName, object); return; }
     if (object === "PROG" || object === "REPS") { add(objName, objName, "REPS"); return; }
     if (object === "METH") {
@@ -104918,13 +104922,13 @@ async function requestOverview(api, name, tasks) {
   const rows = released.length
     ? keys.concat(await inLists(api, "SELECT trkorr, pgmid, object, obj_name FROM e071 WHERE trkorr", released, 10000)) : keys;
   const heads = new Map((await inLists(api, "SELECT trkorr, trfunction, as4user, as4date FROM e070 WHERE trkorr",
-    [...own, ...released], 10000)).map(h => [h.TRKORR, h]));
+    [...own, ...released], 10000).catch(() => [])).map(h => [h.TRKORR, h]));
   // The kind of each object as ADT names it; a host or a system that cannot say leaves the column empty and says why.
   let kinds = null, kindsError = "";
   try { kinds = await objectKinds(api); } catch (error) { kindsError = String(error && error.message || error); }
   const objects = new Map();
-  rows.forEach(k => {
-    if (k.PGMID === "CORR") { return; }
+  const { generatedObject } = __vertexRequire(1548);
+  rows.filter(reviewableKey).forEach(k => {
     const object = String(k.OBJECT), objName = String(k.OBJ_NAME);
     let label = objName.trim(), owner = "";
     if (object === "METH") { const m = methodOf(objName); owner = m.owner; label = m.method || m.owner; }
@@ -104944,14 +104948,14 @@ async function requestOverview(api, name, tasks) {
   });
   const users = [...new Set([...objects.values()].flatMap(o => [...o.authors]))];
   const names = new Map(users.length ? (await inLists(api, "SELECT u~bname, a~name_text FROM usr21 AS u INNER JOIN adrp AS a"
-    + " ON a~persnumber = u~persnumber WHERE u~bname", users, 1000)).map(r => [r.BNAME, r.NAME_TEXT]) : []);
+    + " ON a~persnumber = u~persnumber WHERE u~bname", users, 1000).catch(() => [])).map(r => [r.BNAME, r.NAME_TEXT]) : []);
   /* Deleted since: the object's TADIR entry is marked for deletion (DELFLAG X), as AVE's overview reads it - a method
      or a class part by its class, a program include by its program. */
   const tadirOf = o => o.type === "METH" ? ["CLAS", o.class] : o.type === "REPS" ? ["PROG", o.name]
     : o.pgmid === "R3TR" ? [o.type, o.name] : null;
-  const asked = [...new Set([...objects.values()].map(tadirOf).filter(Boolean).map(k => k[1]))];
+  const asked = [...new Set([...objects.values()].map(tadirOf).filter(Boolean).map(k => k[1]).filter(name => name && name.length <= 40))];
   const gone = new Set(asked.length ? (await inLists(api, "SELECT object, obj_name FROM tadir WHERE pgmid = 'R3TR' AND delflag = 'X' AND obj_name",
-    asked, 10000)).map(r => r.OBJECT + "|" + r.OBJ_NAME) : []);
+    asked, 10000).catch(() => [])).map(r => r.OBJECT + "|" + r.OBJ_NAME) : []);
   const asDay = d => d ? new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8))) : null;
   const rowsOut = [...objects.values()].map(o => ({
     pgmid: o.pgmid, type: o.type, name: o.name, class: o.class, type_text: o.type_text,
@@ -104959,7 +104963,7 @@ async function requestOverview(api, name, tasks) {
     start: o.start, finish: o.finish,
     days: o.start && o.finish ? Math.round((asDay(o.finish) - asDay(o.start)) / 86400000) + 1 : 0,
     deleted: Boolean(tadirOf(o) && gone.has(tadirOf(o).join("|"))),
-    generated: __vertexRequire(1548).generatedObject({ object: o.class || o.name, part: o.name, className: o.class })
+    generated: generatedObject({ object: o.class || o.name, part: o.name, className: o.class })
   }));
   if (kindsError) { rowsOut.kinds_error = kindsError; }
   return rowsOut;
@@ -105072,7 +105076,7 @@ async function request(api, resource, io) {
     history.notice ? { notice: history.notice } : {});
 }
 
-module.exports = { spacingKey, DICTIONARY, NEEDS_BACKEND, OLD_BACKEND, dictionaryHistory, historyOf, requestOverview, methodOf, componentLayout, request, diff, classLayout, partsOf, partOf, sourceAt, lines, padded };
+module.exports = { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey, spacingKey, DICTIONARY, NEEDS_BACKEND, OLD_BACKEND, dictionaryHistory, historyOf, requestOverview, methodOf, componentLayout, request, diff, classLayout, partsOf, partOf, sourceAt, lines, padded };
 
 },
 function(module,exports,__vertexRequire){
@@ -105430,7 +105434,8 @@ function blockAuthor(adds, map, def) {
 const { inLists, quote: sqlText } = __vertexRequire(1543);
 const { hunkRanges } = __vertexRequire(1550);
 
-const CLASS_PART_TYPES = ["METH", "CPUB", "CPRO", "CPRI", "CINC"];
+const { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey } = versions;
+
 
 // The parts a request names, each with the object it is read through (type, name) - a class's parts from the class.
 /* An object a request names may be gone from the system since: deleted, it has no parts to read. Whether it exists is
@@ -105464,7 +105469,7 @@ async function partsOfRequest(api, keys, numbers, log, progress) {
       found = await layouts.get(key);
     }
     catch (error) {
-      const reason = await exists(api, type, name) ? String(error && error.message || error) : "deleted since";
+      const reason = await exists(api, type, name).catch(() => true) ? String(error && error.message || error) : "deleted since";
       if (!missing.some(m => m.object === type && m.name === name)) { missing.push({ object: type, name, reason }); }
       say("SKIP " + type + " " + name + ": " + reason);
       return;
@@ -105486,39 +105491,45 @@ async function partsOfRequest(api, keys, numbers, log, progress) {
   for (const [index, k] of keys.entries()) {
     if (progress) progress("Reading request objects " + (index + 1) + " of " + keys.length + ": " + k.OBJECT + " " + String(k.OBJ_NAME).trim());
     const object = String(k.OBJECT), name = String(k.OBJ_NAME).trim();
-    if (k.PGMID === "R3TR" && object === "CLAS" && listed.has(name.toUpperCase())) { continue; }
-    /* A whole class is opened without its technical includes - local types, test classes, macros - as AVE expands it
-       for review; a request that names such an include (LIMU CINC) still has it. */
-    if (k.PGMID === "R3TR" && object === "CLAS") { await add(object, name, p => p.part_type !== "CINC"); continue; }
-    // A program's source may be an include - a user exit's ZX..., a program's _F01 - which ADT keeps under its own address.
-    if (object === "REPS" || (k.PGMID === "R3TR" && object === "PROG")) { await add(await programKind(api, name), name); continue; }
-    if (k.PGMID === "R3TR" && ["CLAS", "INTF", "FUGR", "DDLS", "TABL", "DOMA", "DTEL"].includes(object)) { await add(object, name); continue; }
-    if (object === "FUNC") { await add("FUNC", name); continue; }
-    if (object === "METH") {
-      const { owner, method } = methodOf(k.OBJ_NAME);
-      if (!owner) { continue; }
-      // The class alone: its methods are the ones the request and its tasks hold versions of (VRSD).
-      let methods = method ? [method] : [];
-      if (!method && numbers && numbers.size) {
-        const rows = await inLists(api, "SELECT objname FROM vrsd WHERE objtype = 'METH' AND objname LIKE "
-          + sqlText(owner.padEnd(30, " ") + "%") + " AND korrnum", [...numbers], 10000);
-        methods = rows.map(r => String(r.OBJNAME).slice(30).trim()).filter(Boolean);
+    try {
+      if (k.PGMID === "R3TR" && object === "CLAS" && listed.has(name.toUpperCase())) { continue; }
+      /* A whole class is opened without its technical includes - local types, test classes, macros - as AVE expands it
+         for review; a request that names such an include (LIMU CINC) still has it. */
+      if (k.PGMID === "R3TR" && object === "CLAS") { await add(object, name, p => p.part_type !== "CINC"); continue; }
+      // A program's source may be an include - a user exit's ZX..., a program's _F01 - which ADT keeps under its own address.
+      if (object === "REPS" || (k.PGMID === "R3TR" && object === "PROG")) { await add(await programKind(api, name), name); continue; }
+      if (k.PGMID === "R3TR" && REVIEW_ROOTS.includes(object)) { await add(object, name); continue; }
+      if (object === "FUNC") { await add("FUNC", name); continue; }
+      if (object === "METH") {
+        const { owner, method } = methodOf(k.OBJ_NAME);
+        if (!owner) { continue; }
+        // The class alone: its methods are the ones the request and its tasks hold versions of (VRSD).
+        let methods = method ? [method] : [];
+        if (!method && numbers && numbers.size) {
+          const rows = await inLists(api, "SELECT objname FROM vrsd WHERE objtype = 'METH' AND objname LIKE "
+            + sqlText(owner.padEnd(30, " ") + "%") + " AND korrnum", [...numbers], 10000);
+          methods = rows.map(r => String(r.OBJNAME).slice(30).trim()).filter(Boolean);
+        }
+        const wanted = new Set(methods.map(m => m.toUpperCase()));
+        // E071 names the method in capitals; the class layout as it is written in the source.
+        say("METH " + owner + " " + (method || "(class alone)") + ": wanted " + ([...wanted].join(", ") || "nothing"));
+        // A method the class entry already took is reviewed there; only one the class does not list is skipped.
+        const taken = [...wanted].filter(m => seen.has("METH|" + owner.padEnd(30, " ") + m));
+        taken.forEach(m => wanted.delete(m));
+        if (taken.length) { say("METH " + owner + "->" + taken.join(", ") + ": already taken with the class"); }
+        if (wanted.size && !await add("CLAS", owner, p => p.part_type === "METH" && wanted.has(String(p.unit).toUpperCase()))) {
+          say("SKIP METH " + owner + "->" + [...wanted].join(", ") + ": not among the methods ADT lists for the class");
+        }
+        continue;
       }
-      const wanted = new Set(methods.map(m => m.toUpperCase()));
-      // E071 names the method in capitals; the class layout as it is written in the source.
-      say("METH " + owner + " " + (method || "(class alone)") + ": wanted " + ([...wanted].join(", ") || "nothing"));
-      // A method the class entry already took is reviewed there; only one the class does not list is skipped.
-      const taken = [...wanted].filter(m => seen.has("METH|" + owner.padEnd(30, " ") + m));
-      taken.forEach(m => wanted.delete(m));
-      if (taken.length) { say("METH " + owner + "->" + taken.join(", ") + ": already taken with the class"); }
-      if (wanted.size && !await add("CLAS", owner, p => p.part_type === "METH" && wanted.has(String(p.unit).toUpperCase()))) {
-        say("SKIP METH " + owner + "->" + [...wanted].join(", ") + ": not among the methods ADT lists for the class");
+      if (CLASS_PART_TYPES.includes(object)) {
+        const owner = String(k.OBJ_NAME).slice(0, 30).replace(/=+$/, "").trim();
+        await add("CLAS", owner, p => p.part_type === object);
       }
-      continue;
-    }
-    if (CLASS_PART_TYPES.includes(object)) {
-      const owner = String(k.OBJ_NAME).slice(0, 30).replace(/=+$/, "").trim();
-      await add("CLAS", owner, p => p.part_type === object);
+    } catch (error) {
+      const reason = String(error && error.message || error);
+      missing.push({ object, name, reason });
+      say("SKIP " + object + " " + name + ": " + reason);
     }
   }
   return { parts, missing };
@@ -105558,37 +105569,31 @@ const lastLog = request => lastLogs.get(String(request).toUpperCase()) || null;
 // The pair of versions the request's change is, read from the part's feed, by AVE's rule (ZCL_VX_VERSION_LIST=>LOAD
 // with a request scope). NEW: the newest numbered version of the request; if a version of another request sits above
 // it, that one stays NEW - the active state then holds the other request's work too; otherwise the active state when
-// it belongs to the request; with no version of the request at all, the active state. OLD: the first version below NEW
-// that is not the request's; none, and the oldest version unless that is NEW or the request's own (then the request
-// created the part). Whose the active state is comes from ADT's feed, not from VRSD: VRSD keeps naming the request
+// it belongs to the request; with no version of the request at all, the active state. OLD: the first version below the earliest request version
+// from another request that is not a transport of copies. Whose the active state is comes from ADT's feed, not from VRSD: VRSD keeps naming the request
 // that last released it while later, unreleased work of another request already sits in it.
 // NUMBERS holds the request, its tasks and its own transports of copies (see requestParts).
 // OPEN: the active state stands in for a missing version of the request only while the request is not released. A
 // released request is history - every part it changed has a version of its own - and the active state of a part it has
 // none of holds another request's work (AVE: IS_RELEASED_KORR); such a part has no pair.
-// COPIES: for a part cut from the whole class's feed (a method, a section), the Set of the feed's transports of copies.
-// Another request's ToC copies the class whole, the request's edits of the part with it, and is out of scope: the
-// boundary is the release of the previous request, so OLD is the first version below NEW that is neither the
-// request's nor a ToC. Without it the rule above stands. ToCs still name their developer in Blame.
+// COPIES applies to every history source. A foreign copy can already contain the open request's edits.
 function pairOf(feed, numbers, open, copies) {
   const ordered = feed.filter(e => e.id !== "00000").sort((a, b) => Number(b.id) - Number(a.id));
   const active = feed.find(e => e.id === "00000") || null;
   const at = ordered.findIndex(e => numbers.has(e.transport));
   const own = at >= 0 ? ordered[at] : null;
-  const foreignAbove = at > 0;
+  const foreignAbove = at > 0 && ordered.slice(0, at).some(e => !copies || !copies.has(e.transport));
   let fresh;
   if (own && foreignAbove) { fresh = own; }
   else if (active && numbers.has(active.transport)) { fresh = active; }
   else { fresh = own || (open ? active : null); }
   if (!fresh) { return null; }
-  const below = fresh === active ? ordered : ordered.slice(ordered.indexOf(fresh) + 1);
-  let old = below.find(e => e.transport && !numbers.has(e.transport) && !(copies && copies.has(e.transport))) || null;
-  if (!old && fresh.id !== "00001" && ordered.length) {
-    const oldest = ordered[ordered.length - 1];
-    // A version with no request under nothing but the request's own is the part before it went into a request - a
-    // developer's local first save - so the request created the part; only another request's version makes it older.
-    old = oldest === fresh || numbers.has(oldest.transport) || !oldest.transport ? null : oldest;
-  }
+  // An unrelated release between two saves of this request is already inside its change window.
+  let start = ordered.length;
+  while (start && !numbers.has(ordered[start - 1].transport)) { start--; }
+  // Prefer the preceding release. Truncated histories sometimes retain only copies.
+  const below = ordered.slice(start).filter(e => e.transport);
+  const old = below.find(e => !copies || !copies.has(e.transport)) || below[0] || null;
   return { fresh, old };
 }
 
@@ -105608,7 +105613,7 @@ async function olderThanHistory(api, p, feed, pair, numbers) {
   const ordered = feed.filter(e => e.id !== "00000").sort((x, y) => Number(y.id) - Number(x.id));
   const own = ordered.some(e => numbers.has(e.transport));
   const first = ordered[ordered.length - 1];
-  pair.old = own && first && first !== pair.fresh ? first : null;
+  pair.old = own && first && first !== pair.fresh && !first.transport ? first : null;
   return { created, oldest, own };
 }
 
@@ -105727,7 +105732,7 @@ async function requestParts(api, request, log, progress) {
   const numbers = new Set([request, ...tasks, ...copies]);
   const keys = await inLists(api, "SELECT pgmid, object, obj_name FROM e071 WHERE trkorr", carriers, 10000);
   const open = head.TRSTATUS !== "R" && head.TRSTATUS !== "N";
-  return Object.assign({ numbers, open }, await partsOfRequest(api, keys, numbers, log, progress));
+  return Object.assign({ numbers, open }, await partsOfRequest(api, keys.filter(reviewableKey), numbers, log, progress));
 }
 
 const labelOf = p => p.ptype === "METH" ? p.object + "->" + p.unit : p.part;
@@ -105778,12 +105783,16 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
          request names it, so that state is the request's - a new object, as AVE reviews it (99998 against nothing). */
       const feed = dictionary && !history.feed.length ? [{ id: "00000", transport: request, author: "", uri: "ddic:00000", time: "" }]
         : history.feed;
-      pair = pairOf(feed, numbers, open, where.cut && !history.method ? await copiesIn(api, feed) : null);
+      const copies = await copiesIn(api, feed);
+      pair = pairOf(feed, numbers, open, copies);
       // The versions down to OLD, the release the search stopped at; those below it say nothing about the pair.
       const floor = pair && pair.old ? Number(pair.old.id) : 0;
       feed.filter(e => e.id === "00000" || Number(e.id) >= floor)
-        .forEach(e => log("  VER " + e.id + " " + (e.transport || "-") + " " + (e.author || "")));
+        .forEach(e => log("  VER " + e.id + " " + (e.transport || "-") + " " + (e.author || "") + (copies.has(e.transport) ? " [ToC]" : "")));
       if (!pair) { throw new Error(noPair(open)); }
+      if (pair.old && copies.has(pair.old.transport)) {
+        log("  NOTE No earlier release in history; using ToC " + pair.old.transport + " as the baseline. It may already contain changes.");
+      }
       const older = await olderThanHistory(api, p, feed, pair, numbers);
       if (older) {
         log("  CREATED " + older.created + ", before the oldest version (" + older.oldest + "): not created by the request");
@@ -105864,7 +105873,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
     .filter(Boolean))];
   if (authors.length) {
     const names = new Map((await inLists(api, "SELECT u~bname, a~name_text FROM usr21 AS u INNER JOIN adrp AS a"
-      + " ON a~persnumber = u~persnumber WHERE u~bname", authors, 1000)).map(r => [r.BNAME, r.NAME_TEXT]));
+      + " ON a~persnumber = u~persnumber WHERE u~bname", authors, 1000).catch(error => { log("Author names: " + error); return []; })).map(r => [r.BNAME, r.NAME_TEXT]));
     payload.OBJ_STATS.forEach(s => { s.AUTHOR_NAME = names.get(s.AUTHOR) || ""; });
     payload.HUNKS.forEach(h => { h.AUTHOR_NAME = names.get(h.AUTHOR) || ""; });
     payload.OBJ_STATS.forEach(s => s.BT_AUTHORS.forEach(a => { a.AUTHOR_NAME = names.get(a.AUTHOR) || ""; }));
@@ -105908,8 +105917,8 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
         const rows = (await api.query("SELECT versno, korrnum, author, datum FROM vrsd WHERE objtype = " + sqlText(p.ptype)
           + " AND objname = " + sqlText(p.part), 1000)).values;
         // Never versioned: the object exists only as its active state, which the request created - AVE's 99998 : 0.
-        const pair = rows.length ? pairOf(rows.map(r => ({ id: String(r.VERSNO), transport: String(r.KORRNUM || ""), author: String(r.AUTHOR || "") })),
-          numbers, open) : { fresh: { id: "00000", transport: request }, old: null };
+        const feed = rows.map(r => ({ id: String(r.VERSNO), transport: String(r.KORRNUM || ""), author: String(r.AUTHOR || "") }));
+        const pair = rows.length ? pairOf(feed, numbers, open, await copiesIn(api, feed)) : { fresh: { id: "00000", transport: request }, old: null };
         // Not in the saved review: AVE found nothing to review in it, and nothing here can say otherwise.
         if (!stats) { continue; }
         if (!pair) { changed.push({ name, reason: noPair(open) }); continue; }
@@ -105928,7 +105937,8 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
       if (!where) { continue; }
       const history = await versions.historyOf(api, p.ptype, p.part, where);
       const feed = history.feed;
-      const pair = pairOf(feed, numbers, open, where.cut && !history.method ? await copiesIn(api, feed) : null);
+      const copies = await copiesIn(api, feed);
+      const pair = pairOf(feed, numbers, open, copies);
       if (!pair) { throw new Error(noPair(open)); }
       if (await olderThanHistory(api, p, feed, pair, numbers) && !pair.old) { continue; }
       if (skip.pair(pair)) { continue; }
