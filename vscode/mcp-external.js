@@ -296,7 +296,7 @@ async function checkedArgs(tool, args, { system, parentOf, conversation }) {
 
 /* catalog keeps, per server, the version and tool list read the last time it started: { get(), update(value) }.
    fetchLatest(name) answers the newest version npm has of a package. */
-function create({ vscode, active, password, storage, catalog = null, access = null, fetchLatest = latestOnNpm, importDebugBlock, importDebugRun, adtSystems = () => [], logonFiles = landscapeFiles }) {
+function create({ platform = process.platform, vscode, active, password, storage, catalog = null, access = null, fetchLatest = latestOnNpm, importDebugBlock, importDebugRun, adtSystems = () => [], logonFiles = landscapeFiles }) {
   clearEnvFiles(storage);
   const runs = new Map();       // server name -> { key, name, note, client, instructions, tools, version }
   const starting = new Map();   // server name -> { key, promise } while it starts
@@ -331,10 +331,11 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     const configured = settings.get("mcpServers");
     const list = (Array.isArray(configured) ? configured : []).filter(s => s && s.name && (s.command || s.url) && s.name !== VERTEX && s.name !== ORCHESTRATOR);
     const defaults = settings.inspect?.("mcpServers")?.defaultValue || [];
-    return list.concat(defaults.filter(s => guiMode(s.name) && !list.some(entry => entry.name === s.name)));
+    return list.concat(defaults.filter(s => guiMode(s.name) && !list.some(entry => entry.name === s.name)))
+      .filter(s => !guiMode(s.name) || s.url || platform === "win32");
   };
   const guiOnly = () => {
-    if (!servers().some(server => guiMode(server.name))) return false;
+    if (platform === "win32" && !servers().some(server => guiMode(server.name))) return false;
     try { const chosen = active(); return !chosen || !!chosen.error || !chosen.system; }
     catch (_) { return true; }
   };
@@ -359,7 +360,9 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
   const guiChoices = () => servers().map(s => s.name).filter(name => guiMode(name) && serverOn(name));
   const selected = () => {
     const saved = String(config().get("mcpServer", VERTEX) || VERTEX);
-    if (!guiOnly()) return saved;
+    const unavailable = platform !== "win32" && !servers().some(server => guiMode(server.name));
+    if (!guiOnly()) return unavailable && guiMode(saved) ? VERTEX : saved;
+    if (unavailable) return VERTEX;
     // Switched off, it stays selected and its start says that it is switched off.
     return saved === ORCHESTRATOR ? saved : SAP_GUI;
   };
@@ -369,10 +372,11 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
   /* What works with the SAP context off: the SAP GUI servers and the orchestrator. selected is empty when the picked
      server needs SAP, so the panel does not show a server the request will not use. */
   const withoutSap = () => {
-    const offered = [...guiChoices(), ...otherGui().map(s => s.name), ORCHESTRATOR], saved = String(config().get("mcpServer", VERTEX) || VERTEX);
+    const offered = [...guiChoices(), ...otherGui().map(s => s.name)], saved = String(config().get("mcpServer", VERTEX) || VERTEX);
+    if (offered.length || platform === "win32") offered.push(ORCHESTRATOR);
     return { servers: offered, selected: offered.includes(saved) ? saved : "" };
   };
-  const choices = () => guiOnly() ? [...guiChoices(), ORCHESTRATOR] : [VERTEX, ...servers().map(s => s.name).filter(serverOn), ORCHESTRATOR];
+  const choices = () => guiOnly() ? withoutSap().servers : [VERTEX, ...servers().map(s => s.name).filter(serverOn), ORCHESTRATOR];
 
   /* Versions the user updated to (vertex.chat.mcpVersions, package -> version) replace the ones a server's
      command line names. */
@@ -846,6 +850,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
        or the orchestrator limited to it. Null when the picked server is neither. With explicit, the GUI server
        selected only because no SAP system is configured, or switched off, does not count. */
     define("guiView", ({ explicit = false } = {}) => {
+      if (!withoutSap().servers.length) return null;
       const name = selected(), other = otherGui().some(server => server.name === name);
       if (name !== ORCHESTRATOR && !guiMode(name) && !other || explicit && (config().get("mcpServer", VERTEX) !== name || !serverOn(name))) return null;
       const view = Object.create(wrapped);
@@ -869,7 +874,7 @@ function create({ vscode, active, password, storage, catalog = null, access = nu
     define("external", name => { if(selected() === ORCHESTRATOR) { const route = orchestratorRoute(name); return !!route?.run.tools.some(t=>t.name===route.tool); } const ext = current(); return !!ext?.tools.some(t => t.name === name) || (!guiMode(selected()) && !!fromToolset(name)); });
     define("mcpNote", () => { if (guiMode(selected())) return ""; const ext = current(); return (ext ? "SAP tools come from the MCP server " + ext.name
       + "; the VERTEX tool names mentioned elsewhere (read_sap_object, read_sap_method, ...) are not available - use " + ext.name + "'s tools instead.\n" : "")
-      + (selected() === ORCHESTRATOR ? "Use " + SAP_GUI + " for SAP GUI screens and transactions, and for debugger discovery, recording and history. Verify the system, client and session before acting. Switch debugging on with the System menu entry that debugs ABAP: read its id with sap_screen and menus=true, and choose it with sap_press. Then send the Enter that opens ABAP Debugger once with sap_press, key 0. That call reports after 30 seconds that it did not finish when the program has stopped in the debugger: this is expected, do not repeat Enter. Use smd_discover next, then the returned debugger session for smd_start and smd_step. Use flow for a call graph or a stack-change recording. Pass the flow_args object returned by smd_start as the arguments to flow. For each subsequent block pass flow_args from the preceding flow summary. The session argument is the numeric session index. It returns up to 10,000 scanned steps per block, with only call stack changes saved. Use F8_STEPS for a line-by-line trace without values. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
+      + (selected() === ORCHESTRATOR && guiChoices().length ? "Use " + SAP_GUI + " for SAP GUI screens and transactions, and for debugger discovery, recording and history. Verify the system, client and session before acting. Switch debugging on with the System menu entry that debugs ABAP: read its id with sap_screen and menus=true, and choose it with sap_press. Then send the Enter that opens ABAP Debugger once with sap_press, key 0. That call reports after 30 seconds that it did not finish when the program has stopped in the debugger: this is expected, do not repeat Enter. Use smd_discover next, then the returned debugger session for smd_start and smd_step. Use flow for a call graph or a stack-change recording. Pass the flow_args object returned by smd_start as the arguments to flow. For each subsequent block pass flow_args from the preceding flow summary. The session argument is the numeric session index. It returns up to 10,000 scanned steps per block, with only call stack changes saved. Use F8_STEPS for a line-by-line trace without values. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
         : offered().length ? "More SAP tools can be added with enable_toolset when the task needs them: " + offered().map(t => t.name + " - " + (t.description || t.tools.join(", ")) + (t.note ? " " + t.note : "")).join("; ") + ".\n" : ""); });
     define("execute", async (name, args) => {
       if (selected() === ORCHESTRATOR) {

@@ -430,9 +430,9 @@
     return core;
   }
 
-  // Rectangular rings leave horizontal labels and uninterrupted routing
-  // channels. A busy ring grows along the axis with more available space.
-  function placeRings(chips, core, aspect, sharedLevel) {
+  // Fill a single grid from the centre out. Sparse logical rings share
+  // physical space, so a chain no longer adds a border per call.
+  function placeRings(chips, core, aspect, sharedLevel, gap, pitch) {
     const rings = new Map();
     for (const c of chips) {
       c.ring = core.rings.get(c.group) ?? Infinity;
@@ -440,54 +440,51 @@
       rings.get(c.ring).push(c);
     }
     const center = rings.get(0)[0];
-    center.row = center.col = 0;
-    let rx = 0, ry = 0;
-    for (const depth of [...rings.keys()].sort((a, b) => a - b)) {
-      if (!depth) continue;
-      const items = rings.get(depth);
-      rx++; ry++;
-      while (4 * (rx + ry) < items.length) {
-        if ((2 * rx + 1) / (2 * ry + 1) < aspect) rx++;
-        else ry++;
+    const priority = c => c.level === sharedLevel ? 2 : c.group.d < center.group.d ? 0 : 1;
+    const layers = [...rings].sort(([a], [b]) => a - b).map(([, items]) =>
+      items.sort((a, b) => priority(a) - priority(b) || a.group.first - b.group.first || a.id - b.id));
+    const area = chips.reduce((sum, c) => sum + c.h + gap, 0);
+    const target = Math.sqrt(area * aspect / pitch);
+    const odd = n => 2 * Math.floor(n / 2) + 1;
+    const min = chips.length > 3 ? 3 : 1;
+    const max = Math.max(min, odd(Math.ceil(chips.length / min)));
+    const clamp = n => Math.min(max, Math.max(min, odd(n)));
+    // Try a bounded set of widths. Score real row heights, including the
+    // routing channels, rather than assuming uniformly sized chips.
+    const widths = new Set([clamp(target - 2), clamp(target), clamp(target + 2), clamp(target * 1.5)]);
+    let best;
+    for (const columns of widths) {
+      const rows = odd(Math.ceil(chips.length / columns));
+      const mid = (rows - 1) / 2, half = (columns - 1) / 2;
+      const slots = [];
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < columns; col++) {
+          const d = ((row - mid) / rows) ** 2 + ((col - half) / columns) ** 2;
+          slots.push({ row, col, d });
+        }
       }
-      // Index the perimeter clockwise from the top left. Sample only
-      // occupied slots so long chains do not allocate a whole matrix.
-      const w = 2 * rx, h = 2 * ry, size = 2 * (w + h);
-      function slot(i) {
-        if (i < w) return [-ry, i - rx];
-        if (i < w + h) return [i - w - ry, rx];
-        if (i < 2 * w + h) return [ry, rx - (i - w - h)];
-        return [ry - (i - 2 * w - h), -rx];
-      }
-      items.sort((a, b) => a.group.first - b.group.first || a.id - b.id);
-      const callers = [], services = [], sinks = [];
-      for (const c of items) {
-        if (c.level === sharedLevel) sinks.push(c);
-        else if (c.group.d < center.group.d) callers.push(c);
-        else services.push(c);
-      }
-      const taken = new Set();
-      function put(c, i) {
-        while (taken.has(i)) i = (i + 1) % size;
-        taken.add(i);
-        [c.row, c.col] = slot(i);
-      }
-      callers.forEach((c, i) => put(c, (rx + size - Math.floor(callers.length / 2) + i) % size));
-      sinks.forEach((c, i) => put(c, (w + h + sinks.length - 1 - i) % size));
-      if (services.length) {
-        const reserved = [...taken].sort((a, b) => a - b);
-        let skip = 0;
-        const slots = services.map((_, i) => {
-          const freeIndex = Math.floor((i + 0.5) * (size - reserved.length) / services.length);
-          while (skip < reserved.length && reserved[skip] <= freeIndex + skip) skip++;
-          return freeIndex + skip;
+      slots.sort((a, b) => a.d - b.d || b.row - a.row || b.col - a.col);
+      const heights = Array(rows).fill(0), layout = [];
+      let start = 0;
+      for (const layer of layers) {
+        const cells = slots.slice(start, start + layer.length);
+        cells.sort((a, b) => a.row - b.row || a.col - b.col);
+        layer.forEach((c, i) => {
+          const { row, col } = cells[i];
+          heights[row] = Math.max(heights[row], c.h);
+          layout.push({ c, row, col });
         });
-        slots.sort((a, b) => slot(a)[0] - slot(b)[0] || slot(a)[1] - slot(b)[1]);
-        services.forEach((c, i) => put(c, slots[i]));
+        start += layer.length;
       }
+      const span = list => list.reduce((sum, h) => sum + (h ? h + gap : 0), 0);
+      const above = span(heights.slice(0, mid)), below = span(heights.slice(mid + 1));
+      const height = 2 * Math.max(above, below) + heights[mid] + gap;
+      const score = Math.max(columns * pitch / aspect, height);
+      if (!best || score < best.score || (score === best.score && columns * height < best.columns * best.height))
+        best = { columns, heights, layout, height, score, pad: Math.max(0, below - above) };
     }
-    for (const c of chips) { c.row += ry; c.col += rx; }
-    return { columns: 2 * rx + 1, rows: 2 * ry + 1 };
+    for (const { c, row, col } of best.layout) Object.assign(c, { row, col });
+    return best;
   }
 
   // The board never moves a chip during playback or changes the 3D layout.
@@ -495,41 +492,39 @@
     const chip = 248, pitch = chip + 62, gap = 44;
     const { cells, sharedLevel } = callGrid(model);
     const core = boardCore(model);
+    // Keep the original discovery order for playback and Constellations.
+    const rank = { PUBLIC: 0, PROTECTED: 1, PRIVATE: 2 };
     const chips = model.groups.map((group, i) => ({
+      methods: group.ms.slice().sort((a, b) => (rank[a.access] ?? 3) - (rank[b.access] ?? 3)),
       group, h: 42 + 21 * group.ms.length, id: i + 1, level: cells.get(group).row,
     }));
-    const aspect = (width || 1200) / (height || 720) * 130 / pitch;
-    let columns, rowCount;
+    const aspect = (width || 1200) / (height || 720);
+    let columns, heights, total = 0, pad = 0;
     if (core) {
-      const bounds = placeRings(chips, core, aspect, sharedLevel);
-      columns = bounds.columns;
-      rowCount = bounds.rows;
+      ({ columns, heights, height: total, pad } = placeRings(chips, core, aspect, sharedLevel, gap, pitch));
     } else {
       // No branching routine: pack consecutive entries without inventing a core.
-      columns = Math.max(1, Math.min(chips.length, Math.round(Math.sqrt(chips.length * aspect))));
-      rowCount = Math.ceil(chips.length / columns);
+      columns = Math.max(1, Math.min(chips.length, Math.round(Math.sqrt(chips.length * aspect * 130 / pitch))));
+      heights = Array(Math.ceil(chips.length / columns)).fill(0);
       chips.slice().sort((a, b) => a.level - b.level || a.group.first - b.group.first)
-        .forEach((c, i) => { c.row = Math.floor(i / columns); c.col = i % columns; });
+        .forEach((c, i) => {
+          c.row = Math.floor(i / columns);
+          c.col = i % columns;
+          heights[c.row] = Math.max(heights[c.row], c.h);
+        });
     }
-    const heights = Array(rowCount).fill(0), tops = [];
-    for (const c of chips) {
-      heights[c.row] = Math.max(heights[c.row], c.h);
-      if (core) {
-        const opposite = rowCount - 1 - c.row;
-        heights[opposite] = Math.max(heights[opposite], c.h);
-      }
-    }
-    let total = 0;
+    const tops = [];
     for (const h of heights) {
-      tops.push(total + gap / 2);
-      total += h + gap;
+      tops.push(pad + gap / 2);
+      if (h) pad += h + gap;
     }
+    if (!core) total = pad;
     for (const c of chips) {
       c.x = 31 + c.col * pitch;
       c.y = tops[c.row] + (heights[c.row] - c.h) / 2;
     }
     const rows = new Map();
-    for (const c of chips) c.group.ms.forEach((m, i) => rows.set(m, { chip: c, offset: 44 + 21 * i }));
+    for (const c of chips) c.methods.forEach((m, i) => rows.set(m, { chip: c, offset: 44 + 21 * i }));
     const wires = new Map();
     function contacts(r) {
       if (wires.has(r)) return wires.get(r);
@@ -957,7 +952,7 @@
       for (const c of geometry.chips) {
         if (x < c.x - 9 || x > c.x + geometry.chip + 9 || y < c.y || y > c.y + c.h) continue;
         const row = Math.floor((y - c.y - 33.5) / 21);
-        return c.group.ms[row] || c.group;
+        return c.methods[row] || c.group;
       }
     }
     function boardZoom(f, x = W / 2, y = H / 2) {
@@ -1058,16 +1053,16 @@
         const ink = dark ? "#dceae7" : "#183741";
         cacheKey = key;
         base.resetTransform();
-        base.fillStyle = dark ? "#072720" : "#f1f6fc";
-        base.fillRect(0, 0, baseLayer.width, baseLayer.height);
+        // Let the editor background of the viewport show through.
+        base.clearRect(0, 0, baseLayer.width, baseLayer.height);
         transform(base);
-        base.fillStyle = dark ? "#255044" : "#c8d6e7";
+        base.fillStyle = dark ? "#94a3b840" : "#64748b38";
         if (bk >= 0.3) {
           for (let x = 10; x < width; x += 16)
             for (let y = 10; y < height; y += 16) base.fillRect(x, y, 1.5, 1.5);
         }
         if (links.checked) {
-          base.strokeStyle = dark ? "#45816d99" : "#627e9b75";
+          base.strokeStyle = dark ? "#94a3b87a" : "#627e9b75";
           base.lineWidth = 1 / bk;
           for (const r of selectedRoutes || routes.values()) {
             const p = contacts(r);
@@ -1108,7 +1103,7 @@
           base.font = "12px monospace";
           base.fillStyle = dark ? "#94abae" : "#344f69";
           base.fillText(main ? "CORE" : c.ring === Infinity ? "—" : c.ring ? "R" + c.ring : "D" + a.d, x + chip - 8, y + 20);
-          a.ms.forEach((m, i) => {
+          c.methods.forEach((m, i) => {
             const yy = y + rows.get(m).offset;
             if (m === geometry.core?.method) {
               base.fillStyle = dark ? "#5affdc38" : "#00756322";
@@ -1755,6 +1750,7 @@
         access(model, sources);
         groups.forEach(distribute);
         sizeByLoc(groups, full);
+        if (geometry) geometry = boardLayout(model, W, H);
         invalidate();
       },
       boardMode,

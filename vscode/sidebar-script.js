@@ -258,14 +258,14 @@ let mcpState=null;
 function drawMcp(){
  const sap=contextMode==='sap'||contextMode==='both',controls=document.getElementById('sap-context-controls');
  controls.classList.toggle('no-sap',!sap);
- controls.hidden=!sap&&!mcpState;
+ controls.hidden=!sap&&!mcpState?.withoutSap?.servers.length;
  if(!mcpState)return;
  const shown=sap?mcpState:mcpState.withoutSap,select=document.getElementById('mcp-select'),settings=document.getElementById('mcp-settings');
  select.replaceChildren(...shown.servers.map(name=>new Option(name,name,false,name===shown.selected)));
  if(!shown.selected){const none=new Option('SAP GUI: not used','',true,true);none.disabled=true;select.prepend(none);}
  select.title=shown.selected||(sap?'Select the MCP server for SAP tools':'Select a server that works without the SAP context');
- select.hidden=document.getElementById('mcp-servers').hidden=false;
- settings.hidden=!shown.selected;
+ select.hidden=document.getElementById('mcp-servers').hidden=!shown.servers.length;
+ settings.hidden=!shown.servers.length||!shown.selected;
  orchestratorSelected=shown.selected==='VERTEX Orchestrator';
  settings.title=settings.ariaLabel=orchestratorSelected?'Configure orchestrator Jev model':'Settings of the selected MCP server';
 }

@@ -6,6 +6,25 @@ function pageSources() {
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 
+test("empty MCP choices hide only the picker and its buttons when SAP is on", () => {
+  const script = require("../sidebar-page").html("picker");
+  const elements = {};
+  const getElementById = id => elements[id] ||= { classList: { toggle() {} }, replaceChildren() {}, prepend() {} };
+  const state = { servers: [], selected: "VERTEX", withoutSap: { servers: [], selected: "" } };
+  const sandbox = { document: { getElementById }, Option: function() {}, mcpState: state, contextMode: "folder" };
+  vm.runInNewContext(script.slice(script.indexOf("function drawMcp()"), script.indexOf("function applyContextMode(")), sandbox);
+  sandbox.drawMcp();
+  assert.equal(elements["sap-context-controls"].hidden, true);
+  sandbox.contextMode = "sap";
+  sandbox.drawMcp();
+  assert.equal(elements["sap-context-controls"].hidden, false);
+  const ids = ["mcp-select", "mcp-settings", "mcp-servers"];
+  for (const id of ids) assert.equal(elements[id].hidden, true);
+  state.servers = ["VERTEX", "VERTEX Orchestrator"];
+  sandbox.drawMcp();
+  for (const id of ids) assert.equal(elements[id].hidden, false);
+});
+
 test("current topic refresh finishes with empty history and follows dependencies", () => {
   const folder = path.join(__dirname, "..");
   const sandbox = { module: { exports: {} }, require, __dirname: folder };

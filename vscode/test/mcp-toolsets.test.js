@@ -3,12 +3,34 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 
+test("non-Windows hosts hide local GUI and restore ADT choices without rewriting settings", () => {
+  for (const platform of ["darwin", "linux"]) {
+    const gui = { name: "GUI<->ABAP Script", command: "sap-gui-mcp.exe" };
+    const settings = { mcpServer: "VERTEX Orchestrator", mcpServers: [{ name: "ARC-1", command: "arc" }] };
+    const vscode = { workspace: { getConfiguration: () => ({ get: key => settings[key], inspect: () => ({ defaultValue: [gui] }) }) } };
+    let chosen = { error: "No system" };
+    const manager = require("../mcp-external").create({ platform, vscode, active: () => chosen });
+    const tools = manager.wrap({ schemas: [] });
+    assert.deepEqual(manager.choices(), []);
+    assert.equal(tools.guiView(), null);
+    chosen = { system: { name: "ALC" } };
+    assert.deepEqual(manager.choices(), ["VERTEX", "ARC-1", "VERTEX Orchestrator"]);
+    assert.equal(manager.selected(), "VERTEX Orchestrator");
+    assert.deepEqual(manager.withoutSap().servers, []);
+    assert.equal(tools.guiView({ explicit: true }), null);
+    settings.mcpServers.push(gui);
+    settings.mcpServer = gui.name;
+    assert.equal(manager.selected(), "VERTEX");
+    assert.equal(settings.mcpServer, gui.name);
+  }
+});
+
 test("without an ADT system the picker offers GUI<->ABAP Script and the orchestrator and restores the saved choice when ADT returns", async () => {
   const entries = [{ name: "ARC-1", command: "arc1" }, { name: "GUI<->ABAP Script", command: "sap-gui-mcp.exe" }, { name: "SAP ADT", url: "http://localhost/mcp" }];
   const settings = { mcpServers: entries, mcpServer: "ARC-1" };
   let chosen = { error: "No SAP systems configured" };
   const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
-  const manager = require("../mcp-external").create({ vscode, active: () => chosen, password: async () => "", storage: null });
+  const manager = require("../mcp-external").create({ platform: "win32", vscode, active: () => chosen, password: async () => "", storage: null });
   try {
     assert.deepEqual(manager.choices(), ["GUI<->ABAP Script", "VERTEX Orchestrator"]);
     assert.equal(manager.selected(), "GUI<->ABAP Script");
@@ -25,7 +47,7 @@ test("without an ADT system the picker offers GUI<->ABAP Script and the orchestr
 test("without an ADT system the SAP GUI server and the orchestrator are what can be picked, whatever was saved or switched off", () => {
   const settings = { mcpServers: ["ARC-1", "GUI<->ABAP Script"].map(name => ({ name, command: "x" })) };
   const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
-  const manager = require("../mcp-external").create({ vscode, active: () => ({ error: "No SAP systems configured" }), password: async () => "", storage: null });
+  const manager = require("../mcp-external").create({ platform: "win32", vscode, active: () => ({ error: "No SAP systems configured" }), password: async () => "", storage: null });
   const tools = manager.wrap({ schemas: [], execute() {} });
   for (const saved of ["VERTEX", "ARC-1", "VERTEX Orchestrator", "GUI<->ABAP Script"]) for (const on of [true, false]) {
     settings.mcpServer = saved;
@@ -43,7 +65,7 @@ test("without an ADT system the SAP GUI server and the orchestrator are what can
 test("only the SAP GUI server and the orchestrator have a view for a request without the SAP context", () => {
   const settings = { mcpServers: ["ARC-1", "mcp-abap-adt", "vibing-steampunk", "SAP ADT", "GUI<->ABAP Script"].map(name => ({ name, command: "x" })) };
   const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
-  const manager = require("../mcp-external").create({ vscode, active: () => ({ system: { name: "A4H" } }), password: async () => "", storage: null });
+  const manager = require("../mcp-external").create({ platform: "win32", vscode, active: () => ({ system: { name: "A4H" } }), password: async () => "", storage: null });
   const tools = manager.wrap({ schemas: [{ name: "read_sap_object" }], instructions: "OWN", execute() {} });
   const having = manager.choices().filter(name => { settings.mcpServer = name; return tools.guiView({ explicit: true }); });
   assert.deepEqual(having, ["GUI<->ABAP Script", "VERTEX Orchestrator"]);
@@ -312,7 +334,7 @@ test("a server needs installing only while npx has not got its package at that v
   const before = process.env.npm_config_cache;
   process.env.npm_config_cache = cache;
   try {
-    const mcp = require("../mcp-external").create({ vscode, active: () => ({}), password: async () => "", storage: null });
+    const mcp = require("../mcp-external").create({ platform: "win32", vscode, active: () => ({}), password: async () => "", storage: null });
     assert.deepEqual(mcp.startInfo("GUI<->ABAP Script"), { name:"GUI<->ABAP Script", installing:false, animate:false });
     assert.equal(mcp.startInfo("ARC-1").animate, true);
     assert.equal(mcp.needsInstall("ARC-1"), true, "no npx cache at all");
@@ -346,7 +368,7 @@ test("started servers stay up together: switching away and back, or enabling a t
       "adt.mcpServer.port": fake.port, "adt.mcpServer.token": "t0k"
     };
     const vscode = { workspace: { getConfiguration: section => ({ get: (key, fallback) => settings[section + "." + key] ?? fallback }) } };
-    const mcp = require("../mcp-external").create({ vscode, active: () => ({ error: "not used" }), password: async () => "", storage: null });
+    const mcp = require("../mcp-external").create({ vscode, active: () => ({ system: { name: "ALC" } }), password: async () => "", storage: null });
     const first = await mcp.prepare();
     settings["vertex.chat.mcpServer"] = "VERTEX";
     assert.equal(await mcp.prepare(), null);

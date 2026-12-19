@@ -1,4 +1,24 @@
+## SAP GUI for Java screen probe
+
+Tested the standalone probe in `probe/gui-java` with SAP GUI for Java 8.10 rev 10 on macOS. A global script read the ABAP Debugger window through SAP Scripting. The VS Code MCP client retrieved the same 380 controls of 22 types through a local stdio sap_screen call, with no skipped nodes or truncation. This verifies one manual snapshot of the control tree. This probe does not register a live chat server.
+
+A separate editor experiment on the same Java client found that the debugger script shell returned empty text and exposed no setText. The SAP scripting wrapper exposed SapAbapEditor through mScriptObject.getObject(). Replacing the template in its EditorPane document on the event dispatch thread and reading it back matched all 25,581 lines of the standalone Smart Debugger after newline normalization. IsModified returned true. The UI then remained unresponsive for several minutes in StyleManager and macOS accessibility notifications. The document change alone does not confirm a server save. This version-specific experiment is outside the read-only MCP probe.
+
+A follow-up run of ZVERTEX_DEBUG_LAB used the saved Z_SMART_DEBUGGER_MCP script. The Java MCP panel appeared under wnd[0]/dialogshell. Two toolbar F8 calls produced 1 and 172 positions. Returning from the report list with F3 released the final snapshot read. The VERTEX history importer and reader verified 173 positions, 141 variable changes, five table records and an untruncated ended snapshot. The replay contained the same final amount as the report. Only partial report source was present. See `probe/gui-java/README.md` for the verified steps and manual actions.
+
+## Prepare VSIX 0.9.154
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
+## VS Code MCP picker
+
+VS Code filters local GUI<->ABAP Script entries after merging defaults and keeps explicit HTTP endpoints. Empty GUI choices suppress the non-Windows GUI view and picker without changing the saved preference. Tests cover platform selection, ADT transitions and sidebar visibility.
+
 ## Smart Debugger Flow
+
+Board evaluates up to four grid widths against actual chip heights and the viewport. It fills cells from the centre outward by call distance, balances the space above and below the core, and keeps horizontal wire channels. A 21-class regression covers nine levels, 133 routines, two aspect ratios and wire clearance.
+
+Board sorts a copy of each method list for rendering, pointer selection and wire endpoints. Late visibility updates rebuild the layout. Transparent canvas layers expose the editor theme.
 
 The visibility pass redistributes methods across the full surface when no private method is shown. Internal links use a quadratic curve with an interior control point. Recursive loops turn inward. A circular canvas clip contains pulse effects and lightning.
 

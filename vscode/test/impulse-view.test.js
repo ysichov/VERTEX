@@ -518,3 +518,51 @@ test("Public methods occupy both hemispheres without a private boundary", () => 
   assert.equal(group.membrane, false);
   assert.ok(group.ms[0].vec[1] < 0 && group.ms[1].vec[1] > 0);
 });
+
+test("Board groups methods by visibility without reordering playback or Constellations", () => {
+  const names = ["HIDDEN", "RUN", "UNKNOWN", "CHECK", "INIT", "SAVE"];
+  const model = build(names.map(n => row(frame("ZCL_TEST", n))), false, null, customer);
+  access(model, ["CLASS zcl_test DEFINITION. PUBLIC SECTION. METHODS: init, run. PROTECTED SECTION. METHODS check. PRIVATE SECTION. METHODS: save, hidden. ENDCLASS."]);
+  const board = boardLayout(model);
+  const chip = board.chips[0];
+  assert.deepEqual(chip.methods.map(m => m.m), ["RUN", "INIT", "CHECK", "HIDDEN", "SAVE", "UNKNOWN"]);
+  assert.deepEqual(chip.group.ms.map(m => m.m), names);
+  chip.methods.forEach((m, i) => assert.equal(board.rows.get(m).offset, 44 + i * 21));
+});
+
+test("Sparse outer levels share a compact board with clear routing channels", () => {
+  const sizes = [14,3,12,8,14,3,5,2,4,12,2,7,3,5,5,2,7,4,4,14,3];
+  const method = (i, j = 0) => frame("ZCLASS" + i, "M" + j);
+  const timeline = [];
+  sizes.forEach((size, i) => {
+    if (i) timeline.push(row(method(i), method(i <= 12 ? 0 : i - 1)));
+    for (let j = 1; j < size; j++) timeline.push(row(method(i, j), method(i)));
+  });
+  const model = build(timeline, false, null, customer);
+  for (const [width, height] of [[716, 798], [1600, 650]]) {
+    const board = boardLayout(model, width, height);
+    assert.equal(board.rows.size, 133);
+    assert.equal(Math.max(...board.chips.map(c => c.ring)), 9);
+    assert.ok(board.chip * Math.min(width / board.width, height / board.height) >= 100);
+    const center = board.rows.get(board.core.method).chip;
+    assert.equal(center.x + board.chip / 2, board.width / 2);
+    assert.equal(center.y + center.h / 2, board.height / 2);
+    for (const c of board.chips) {
+      assert.ok(c.x >= 0 && c.x + board.chip <= board.width && c.y >= 0 && c.y + c.h <= board.height);
+      for (const other of board.chips) {
+        if (other === c || c.col !== other.col) continue;
+        assert.ok(c.y + c.h <= other.y || other.y + other.h <= c.y);
+      }
+    }
+    for (const route of model.routes.values()) {
+      const { inner, path } = board.contacts(route);
+      if (inner) continue;
+      for (let i = 1; i < path.length; i++) {
+        const p = path[i - 1], q = path[i];
+        for (const c of board.chips)
+          assert.ok(Math.max(p.x, q.x) <= c.x || Math.min(p.x, q.x) >= c.x + board.chip ||
+            Math.max(p.y, q.y) <= c.y || Math.min(p.y, q.y) >= c.y + c.h);
+      }
+    }
+  }
+});

@@ -1,4 +1,16 @@
+## VSIX 0.9.154
+
+The VS Code extension version is 0.9.154. The VSIX is built on a separate request.
+
+## VS Code MCP picker
+
+On macOS and Linux, VS Code hides the Windows SAP GUI executable and hides the MCP picker and its buttons when no server is available. VERTEX Orchestrator remains available for ADT.
+
 ## Smart Debugger Flow
+
+Board packs sparse call levels into the same grid around the core. Long call chains leave less empty space and chips appear larger at fit zoom.
+
+Board groups methods by visibility and uses the editor background.
 
 Constellations shows a membrane only for groups with visible private methods. Internal calls and recursive loops stay inside the sphere.
 
