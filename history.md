@@ -1,3 +1,9 @@
+## GUI<->ABAP Script on macOS
+
+On macOS, **GUI<->ABAP Script** now works with SAP GUI for Java. Choose it in the SAP tools dropdown and ask, for example, "Run all scenarios of ZMY_REPORT and find out why the totals differ". The chat opens the report in its own SAP GUI window, records the run with Smart Debugger, and the recording opens in **SAP & Transpiler Logs**, as on Windows. Nothing needs to be downloaded: VERTEX starts its bridge in the running SAP GUI by itself.
+
+When a debugged report writes a list, the recording now leaves the list with Back and keeps its text, so the debugger does not wait for you. VERTEX Orchestrator can use GUI<->ABAP Script beside another SAP GUI server on macOS too, also outside the SAP context.
+
 ## VSIX 0.9.154
 
 The VS Code extension version is 0.9.154. The VSIX is built on a separate request.

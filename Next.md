@@ -3,6 +3,8 @@
 What is not done yet, in the order it is likely to be picked up. The work that landed is in
 [history.md](history.md); how it was built, stage by stage, is in [dev_history.md](dev_history.md).
 
+- The last statement of a debugged run (Smart-Debugger repository): checked on E19 with F8 past the end of ZVERTEX_DEBUG_LAB - the window stays on the last step with its message, and closing it ends the session. Every root that asks the debugger (`run_script`, stack, breakpoint and return-guard methods) now returns at once after the end, and the variable-tree buttons redraw from the recording; that build is not loaded in SAP yet. Not checked: F5 past the end, Backup, Save ACE JSON / Save TXT after the end.
+- GUI<->ABAP Script on macOS: grids, trees, `flow` and breakpoints by line are ported but not checked on SAP GUI for Java; the bridge depends on SAP GUI internals and is tested with 8.10 rev 10 only. Transaction tools of Hochfrequenz/sapgui.mcp (SE16, ST22, SM37, a batch script) are not ported; if wanted, port them into both servers.
 - Source for SAP GUI MCP replay. A whole report run reads its sources through ADT, or takes them along from Smart Debugger when the system is not configured. Open: single F8 blocks still show only the lines around the stop; an include ADT cannot read is reported but not requested from Smart Debugger; the source version is not recorded or compared, and nothing is cached between runs.
 - Authorization on the ABAP side. The table resource lets any authenticated user read any
   transparent table; `S_TABU_DIS` / `S_TABU_NAM` are not checked anywhere yet. `SE16N` resolves

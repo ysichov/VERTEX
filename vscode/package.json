@@ -495,7 +495,7 @@
             },
             {
               "name": "GUI<->ABAP Script",
-              "description": "Operate SAP GUI for Windows: screens, transactions and reports, recorded with Smart Debugger.",
+              "description": "Operate SAP GUI for Windows, or SAP GUI for Java on macOS: screens, transactions and reports, recorded with Smart Debugger.",
               "command": "${sapGuiMcpPath}"
             },
             {
@@ -796,7 +796,7 @@
         "vertex.chat.sapGuiMcpPath": {
           "type": "string",
           "default": "sap-gui-mcp.exe",
-          "description": "Path to sap-gui-mcp.exe, the server of GUI<->ABAP Script."
+          "description": "Path to sap-gui-mcp.exe, the server of GUI<->ABAP Script on Windows. On macOS VERTEX uses its own server for SAP GUI for Java."
         },
         "vertex.chat.sapGuiMcpScript": {
           "type": "string",

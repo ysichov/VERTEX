@@ -30,7 +30,7 @@ VERTEX can work as an AI coding agent for an ordinary local Git repository: Pyth
 
 **Quick start:** open a local Git folder → open the VERTEX panel → choose a provider/model in **LLM Providers** → ask for a change → review the diff → **Apply**.
 
-**Quick start in SAP GUI (VS Code on Windows):** the agent runs a report in your SAP GUI, records it with Smart Debugger and explains the result with steps you can replay. See [Quick start: an AI agent in SAP GUI](vscode/README.md#quick-start-an-ai-agent-in-sap-gui).
+**Quick start in SAP GUI (VS Code on Windows with SAP GUI for Windows, or on macOS with SAP GUI for Java):** the agent runs a report in your SAP GUI, records it with Smart Debugger and explains the result with steps you can replay. See [Quick start: an AI agent in SAP GUI](vscode/README.md#quick-start-an-ai-agent-in-sap-gui).
 
 **Git** (VS Code): Git History of the folder, review of a commit or of uncommitted changes as a file tree with diffs (Open and line numbers jump to the file), **ASK AI** with ready prompts (technical review, business review against pasted requirements, documentation, test plan, release notes), commit with an AI-drafted message, branches, push and GitHub pull requests. See [the VS Code documentation](vscode/README.md#code-agent-and-git).
 

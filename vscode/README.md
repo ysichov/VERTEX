@@ -948,7 +948,7 @@ used in the chat, or after **Read tools** in the MCP Servers window.
 
 ### Quick start: an AI agent in SAP GUI
 
-On Windows, with SAP GUI installed. Once:
+On Windows, with SAP GUI for Windows installed. Once:
 
 1. Download [`sap-gui-mcp.exe`](https://github.com/ysichov/SAP-GUI-MCP/raw/main/sap-gui-mcp.exe) from [SAP-GUI-MCP](https://github.com/ysichov/SAP-GUI-MCP) (64-bit Windows, .NET Framework 4.8).
 2. To record reports or control the debugger, [save the script `Z_SMART_DEBUGGER_MCP`](https://github.com/ysichov/Smart-Debugger#set-up) in the SAP system. If it is saved there under another name, set that name in `vertex.chat.sapGuiMcpScript`.
@@ -957,6 +957,14 @@ On Windows, with SAP GUI installed. Once:
 
 Then ask for what you need, for example: "Open SU01 and show the parameters of user DEMO", or have a report checked as described below. With several systems open, name the system and client.
 
+On macOS, with SAP GUI for Java (tested with 8.10). Nothing needs to be downloaded: VERTEX brings its own server for SAP GUI for Java. Once:
+
+1. Save the script `Z_SMART_DEBUGGER_MCP` in the SAP system, as in step 2 above.
+2. Allow scripting in the SAP system (`sapgui/user_scripting` = `TRUE`) and under **SAP GUI Preferences → Accessibility & Scripting → Scripting**. Log on in SAP GUI.
+3. Choose a provider and model in **LLM Providers**, then choose **GUI<->ABAP Script** in the SAP tools dropdown.
+
+At its first SAP GUI call VERTEX starts a small bridge inside the running SAP GUI with SAP GUI's own Java, as **Scripts → Scripting → Play** would; no dialog appears. It listens only on this computer, with a token readable by your user alone, and stays until SAP GUI quits. If it cannot be started, the error names a script file to play once from **Scripts → Scripting**.
+
 ### Check a report in SAP GUI
 
 1. Choose **GUI<->ABAP Script** and leave at least one SAP GUI window of the system free.
@@ -964,7 +972,7 @@ Then ask for what you need, for example: "Open SU01 and show the parameters of u
 3. The chat opens the report from SE38 in its own window, reads the selection screen, fills it and runs the report once for each case. Ask for breakpoints by line if recording should start later than the first statement.
 4. The answer cites the recorded steps. Click a citation, or open the run in **SAP & Transpiler Logs**, to replay it in VERTEX Smart Debugger.
 
-The report really runs, including its database changes. With the updated SAP-GUI-MCP server, each recorded block renews the 130-second progress timeout. VERTEX waits up to one hour per report call. Check the recording for incomplete data before drawing conclusions. Code is read through ADT when the SAP system is configured in VERTEX under its system ID; otherwise Smart Debugger supplies it. A report without a selection screen cannot be recorded this way. Recordings are kept in `%LOCALAPPDATA%\SAP-GUI-MCP\runs` and can contain business data and source code.
+The report really runs, including its database changes. With the updated SAP-GUI-MCP server, each recorded block renews the 130-second progress timeout. VERTEX waits up to one hour per report call. Check the recording for incomplete data before drawing conclusions. Code is read through ADT when the SAP system is configured in VERTEX under its system ID; otherwise Smart Debugger supplies it. A report without a selection screen cannot be recorded this way. When the report writes a list, the recording leaves it with Back so the program can finish; the list is part of the answer. Recordings are kept in `%LOCALAPPDATA%\SAP-GUI-MCP\runs` on Windows and `~/Library/Application Support/SAP-GUI-MCP/runs` on macOS, and can contain business data and source code.
 
 To continue a program you have already stopped in the ABAP debugger, ask the chat to use it. If several debuggers are open, choose by system, client or window title. Each recorded F8 block also appears in **SAP & Transpiler Logs**.
 

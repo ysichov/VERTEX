@@ -3,8 +3,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 
-test("non-Windows hosts hide local GUI and restore ADT choices without rewriting settings", () => {
-  for (const platform of ["darwin", "linux"]) {
+test("hosts without SAP GUI scripting hide local GUI and restore ADT choices without rewriting settings", () => {
+  for (const platform of ["linux"]) {
     const gui = { name: "GUI<->ABAP Script", command: "sap-gui-mcp.exe" };
     const settings = { mcpServer: "VERTEX Orchestrator", mcpServers: [{ name: "ARC-1", command: "arc" }] };
     const vscode = { workspace: { getConfiguration: () => ({ get: key => settings[key], inspect: () => ({ defaultValue: [gui] }) }) } };
@@ -23,6 +23,28 @@ test("non-Windows hosts hide local GUI and restore ADT choices without rewriting
     assert.equal(manager.selected(), "VERTEX");
     assert.equal(settings.mcpServer, gui.name);
   }
+});
+
+test("on macOS GUI<->ABAP Script is offered and runs VERTEX's own SAP GUI for Java server", async () => {
+  const gui = { name: "GUI<->ABAP Script", command: "${sapGuiMcpPath}" };
+  const settings = { mcpServer: "GUI<->ABAP Script", mcpServers: [{ name: "ARC-1", command: "arc" }], sapGuiMcpScript: "Z_MY_SCRIPT" };
+  const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback, inspect: () => ({ defaultValue: [gui] }) }) } };
+  let chosen = { error: "No system" };
+  const manager = require("../mcp-external").create({ platform: "darwin", vscode, active: () => chosen, password: async () => "", storage: null, adtSystems: () => [] });
+  const tools = manager.wrap({ schemas: [], instructions: "", execute: async () => "" });
+  try {
+    assert.deepEqual(manager.choices(), ["GUI<->ABAP Script", "VERTEX Orchestrator"]);
+    assert.equal(manager.selected(), "GUI<->ABAP Script");
+    assert.ok(tools.guiView({ explicit: true }), "a request outside the SAP context can use it");
+    chosen = { system: { name: "E19" } };
+    assert.deepEqual(manager.choices(), ["VERTEX", "ARC-1", "GUI<->ABAP Script", "VERTEX Orchestrator"]);
+    await manager.prepare();
+    const names = tools.schemas.map(tool => tool.name);
+    for (const name of ["sap_run_report", "smd_history", "smd_source", "sap_sessions", "sap_screen", "sap_fill", "sap_press", "smd_discover", "smd_start", "smd_step", "flow"])
+      assert.ok(names.includes(name), name);
+    assert.match(tools.schemas.find(tool => tool.name === "smd_start").description, /Z_MY_SCRIPT/, "the configured debugger script name reaches the server");
+    assert.doesNotMatch(tools.instructions, /for Windows/);
+  } finally { manager.stop(); }
 });
 
 test("without an ADT system the picker offers GUI<->ABAP Script and the orchestrator and restores the saved choice when ADT returns", async () => {
@@ -76,7 +98,7 @@ test("only the SAP GUI server and the orchestrator have a view for a request wit
   assert.deepEqual(manager.withoutSap(), { servers: having, selected: "VERTEX Orchestrator" });
 });
 
-test("an entry marked sapGui works without SAP and beside the SAP GUI server in the orchestrator", async () => {
+for (const platform of ["win32", "darwin"]) test("an entry marked sapGui works without SAP and beside the SAP GUI server in the orchestrator on " + platform, async () => {
   const schema = name => ({ name, inputSchema: { type: "object", properties: {} } });
   const ours = await fakeServer(["sap_sessions", "sap_transaction"].map(schema), null, undefined, false);
   const other = await fakeServer(["sap_transaction", "sap_screenshot"].map(schema), null, undefined, false);
@@ -84,7 +106,7 @@ test("an entry marked sapGui works without SAP and beside the SAP GUI server in 
   const settings = { mcpServer: "VERTEX Orchestrator", mcpServers: [entry("GUI<->ABAP Script", ours), entry("SAP GUI (Other)", other, { sapGui: true }), { name: "ARC-1", command: "x" }] };
   const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }) } };
   let chosen = { system: { name: "A4H" } };
-  const mcp = require("../mcp-external").create({ vscode, active: () => chosen, password: async () => "", storage: null });
+  const mcp = require("../mcp-external").create({ platform, vscode, active: () => chosen, password: async () => "", storage: null });
   try {
     const tools = mcp.wrap({ schemas: [{ name: "read_sap_object" }], instructions: "OWN", execute: async () => "own" });
     assert.deepEqual(mcp.withoutSap().servers, ["GUI<->ABAP Script", "SAP GUI (Other)", "VERTEX Orchestrator"]);
@@ -407,7 +429,7 @@ test("calls to an external SAP server are corrected or refused before they are m
   await check("SAPWrite", { action: "create", package: "$TMP" }, { conversation: { user: "создай в тмп", answer: "" } });
 });
 
-test("GUI<->ABAP Script starts its server with the configured debugger script name and restarts it after a change", { skip: process.platform !== "win32" }, async () => {
+test("GUI<->ABAP Script starts its server with the configured debugger script name and restarts it after a change", { skip: !["win32", "darwin"].includes(process.platform) }, async () => {
   const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-gui-script-")), script = path.join(folder, "server.js");
   fs.writeFileSync(script, `
@@ -429,7 +451,7 @@ test("GUI<->ABAP Script starts its server with the configured debugger script na
   } finally { manager.stop(); fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
-test("GUI<->ABAP Script runs reports, reads their code through ADT when the GUI's system is configured, and otherwise takes the sources along", { skip: process.platform !== "win32" }, async () => {
+test("GUI<->ABAP Script runs reports, reads their code through ADT when the GUI's system is configured, and otherwise takes the sources along", { skip: !["win32", "darwin"].includes(process.platform) }, async () => {
   const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-gui-mcp-")), script = path.join(folder, "server.js");
   fs.writeFileSync(script, `

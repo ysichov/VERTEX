@@ -12,8 +12,10 @@ const crypto = require("crypto");
 const { landscape, landscapeFiles } = require("./system-setup");
 
 const VERTEX = "VERTEX";
-/* The SAP GUI server, sap-gui-mcp.exe: screens, transactions, recorded report runs and the ABAP debugger. */
+/* The SAP GUI server: screens, transactions, recorded report runs and the ABAP debugger. On Windows it is
+   sap-gui-mcp.exe for SAP GUI for Windows; on macOS VERTEX's own sap-gui-java/server.js for SAP GUI for Java. */
 const SAP_GUI = "GUI<->ABAP Script";
+const JAVA_SERVER = path.join(__dirname, "sap-gui-java", "server.js");
 /* Jev selects a task-specific subset of VERTEX and ARC-1 tools before execution. */
 const ORCHESTRATOR = "VERTEX Orchestrator";
 
@@ -326,16 +328,18 @@ function create({ platform = process.platform, vscode, active, password, storage
   };
   // A setting that is not a list names no servers; picking one then fails loudly in prepare().
   const guiMode = name => name === SAP_GUI;
+  // Where GUI<->ABAP Script runs on this computer: SAP GUI for Windows, or SAP GUI for Java on macOS.
+  const guiHost = platform === "win32" || platform === "darwin";
   const servers = () => {
     const settings = config();
     const configured = settings.get("mcpServers");
     const list = (Array.isArray(configured) ? configured : []).filter(s => s && s.name && (s.command || s.url) && s.name !== VERTEX && s.name !== ORCHESTRATOR);
     const defaults = settings.inspect?.("mcpServers")?.defaultValue || [];
     return list.concat(defaults.filter(s => guiMode(s.name) && !list.some(entry => entry.name === s.name)))
-      .filter(s => !guiMode(s.name) || s.url || platform === "win32");
+      .filter(s => !guiMode(s.name) || s.url || guiHost);
   };
   const guiOnly = () => {
-    if (platform === "win32" && !servers().some(server => guiMode(server.name))) return false;
+    if (guiHost && !servers().some(server => guiMode(server.name))) return false;
     try { const chosen = active(); return !chosen || !!chosen.error || !chosen.system; }
     catch (_) { return true; }
   };
@@ -360,7 +364,7 @@ function create({ platform = process.platform, vscode, active, password, storage
   const guiChoices = () => servers().map(s => s.name).filter(name => guiMode(name) && serverOn(name));
   const selected = () => {
     const saved = String(config().get("mcpServer", VERTEX) || VERTEX);
-    const unavailable = platform !== "win32" && !servers().some(server => guiMode(server.name));
+    const unavailable = !guiHost && !servers().some(server => guiMode(server.name));
     if (!guiOnly()) return unavailable && guiMode(saved) ? VERTEX : saved;
     if (unavailable) return VERTEX;
     // Switched off, it stays selected and its start says that it is switched off.
@@ -373,7 +377,7 @@ function create({ platform = process.platform, vscode, active, password, storage
      server needs SAP, so the panel does not show a server the request will not use. */
   const withoutSap = () => {
     const offered = [...guiChoices(), ...otherGui().map(s => s.name)], saved = String(config().get("mcpServer", VERTEX) || VERTEX);
-    if (offered.length || platform === "win32") offered.push(ORCHESTRATOR);
+    if (offered.length || guiHost) offered.push(ORCHESTRATOR);
     return { servers: offered, selected: offered.includes(saved) ? saved : "" };
   };
   const choices = () => guiOnly() ? withoutSap().servers : [VERTEX, ...servers().map(s => s.name).filter(serverOn), ORCHESTRATOR];
@@ -447,10 +451,14 @@ function create({ platform = process.platform, vscode, active, password, storage
       } };
     }
     if (guiMode(name)) {
-      if (process.platform !== "win32") throw new Error(name + " requires SAP GUI for Windows.");
-      const resolved = { ...entry, command: fill(entry.command, { sapGuiMcpPath: config().get("sapGuiMcpPath", "sap-gui-mcp.exe") }),
-        env: { SMD_MCP_SCRIPT: config().get("sapGuiMcpScript", "Z_SMART_DEBUGGER_MCP"), ...entry.env },
-        pathSetting: "vertex.chat.sapGuiMcpPath" };
+      if (!guiHost) throw new Error(name + " requires SAP GUI for Windows, or SAP GUI for Java on macOS.");
+      const script = { SMD_MCP_SCRIPT: config().get("sapGuiMcpScript", "Z_SMART_DEBUGGER_MCP") };
+      // On macOS the default entry runs VERTEX's own server with the Node.js inside VS Code; an entry with its own command keeps it.
+      const java = platform === "darwin" && String(entry.command || "").includes("${sapGuiMcpPath}");
+      const resolved = java
+        ? { ...entry, command: process.execPath, args: [JAVA_SERVER], env: { ...script, ELECTRON_RUN_AS_NODE: "1", ...entry.env } }
+        : { ...entry, command: fill(entry.command, { sapGuiMcpPath: config().get("sapGuiMcpPath", "sap-gui-mcp.exe") }),
+          env: { ...script, ...entry.env }, pathSetting: "vertex.chat.sapGuiMcpPath" };
       return { key: JSON.stringify(resolved), async start() {
         const env = { ...process.env, ...resolved.env };
         if (!commandExists(resolved.command, env)) throw missingCommand(resolved);
@@ -830,7 +838,7 @@ function create({ platform = process.platform, vscode, active, password, storage
       const off = ext ? ext.allTools.filter(t => !toolOn(ext.name, t.name)).map(t => t.name) : [];
       const offNote = off.length ? "\n\nThe user switched off these tools of " + ext.name + "; do not plan with them: " + off.join(", ") + "." : "";
       if (guiMode(selected())) {
-        return "Work in the user's open SAP GUI for Windows sessions. Call sap_sessions and verify which session the task refers to; the VERTEX system picker does not route these calls. "
+        return "Work in the user's open SAP GUI sessions. Call sap_sessions and verify which session the task refers to; the VERTEX system picker does not route these calls. "
           + "For any screen or transaction use sap_transaction, sap_screen, sap_fill and sap_press; read an ALV grid with sap_grid and open a row with sap_open_row. For a classic list, pass an id from list_items as sap_press.button. In SE24, choose the Execute Method icon on the same row as the method name. Field, button, tab, menu, list item and grid ids come from the last screen returned; do not guess them. Before saving, posting or deleting in SAP say what will change and ask, unless the user has already told you to do exactly that. "
           + "To run a report, to check what it does or to find a defect in it, use sap_run_report. It starts the report from SE38 in its own window, fills the selection screen and records the run to its end. Call it with screen_only first. Which runs the question needs is yours to decide from the request and the selection screen: when the user asks for all scenarios, variants or cases, run the report once for each of them yourself, one run after another, without asking in between. Ask only for values you cannot derive. The report really runs in SAP: before running one that changes data, say so and ask. After each run read its history with smd_history before you draw conclusions: follow a wrong value with variable, then compare the same place in the runs. A run marked incomplete or with values_truncated proves nothing about what is missing. Read the code where source_code of the answer says: through ADT when the system is available there, otherwise with smd_source. Line numbers of a class method's include (...CM001) count from its METHOD statement, as read_sap_method does. Cite recorded steps as [session <first 8 characters of run_id> step <n>]; the citation opens the recorded run. "
           + "To continue a program the user has already stopped in the ABAP debugger, call smd_discover first. If exactly one debugger matches the requested system and client, use its returned connection and session for smd_start, smd_state and smd_step. If several match, ask which one using their system, client and window title. If none match, report any skipped sessions and ask the user to pause in the ABAP Debugger. Prefer F8 when investigating a defect. Analyze the F8 stop summary, final values and recorded history before issuing further commands. If the trace is large or only partially displayed, use the stop summary and recording path. F5 advances the program and cannot reread that history. After a step timeout, do not retry the step or switch sessions. Use smd_discover once. If the prior debugger is absent and no sessions were skipped, report that it closed and that the final program outcome was not captured. Check the returned stop state before stepping again." + offNote;
