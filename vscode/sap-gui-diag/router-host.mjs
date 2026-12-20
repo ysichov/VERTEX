@@ -20,9 +20,10 @@ import { join } from "node:path";
 import { startRouter } from "../vendor/sap-ui-automation-diag/sapgui-diag/router.js";
 import { DiagDecoder } from "../vendor/sap-ui-automation-diag/diag/decoder.js";
 import { RequestKeeper, InjectError } from "../vendor/sap-ui-automation-diag/diag/inject.js";
-import { routerFiles, diagPort } from "./files.mjs";
+import { routerFiles, diagPort, codeVersion } from "./files.mjs";
 
 const port = diagPort(process.env.VERTEX_DIAG_PORT);
+const version = codeVersion();
 const files = routerFiles(port);
 const idleMs = Math.max(0, Number(process.env.VERTEX_DIAG_IDLE ?? 30)) * 60_000;
 const token = randomBytes(24).toString("hex");
@@ -62,7 +63,7 @@ function connection(target) {
   };
 }
 
-/** What a session shows, for the MCP server: its window, and the fields and table cells by name. */
+/** What a session shows, for the MCP server: its window, and the fields by name. */
 function describe(c, mode, s) {
   const w = s.windows[s.windows.length - 1] ?? s.windows[0];
   const main = s.windows[0];
@@ -75,6 +76,8 @@ function describe(c, mode, s) {
     popup: s.windows.length > 1 ? { title: w.title, program: w.program, dynpro: w.dynpro } : undefined,
     message: s.message?.text ?? "", fields,
     ready: c.keeper.ready().includes(mode),
+    // Whether SAP has answered the session's last request, and when it last sent the session a screen (ms).
+    waiting: c.keeper.modes.get(mode)?.waiting ?? false, shown_at: c.keeper.modes.get(mode)?.shownAt ?? 0,
   };
 }
 
@@ -88,7 +91,7 @@ function answer(socket, r) { socket.end(JSON.stringify(r) + "\n"); }
 
 function handle(socket, req) {
   if (!req || req.token !== token) return answer(socket, { ok: false, error: "Wrong VERTEX DIAG router token." });
-  if (req.op === "status") return answer(socket, { ok: true, pid: process.pid, port, connections: [...conns.values()].map((c) => ({ id: c.id, target: c.target, since: c.since })) });
+  if (req.op === "status") return answer(socket, { ok: true, pid: process.pid, port, version, connections: [...conns.values()].map((c) => ({ id: c.id, target: c.target, since: c.since })) });
   if (req.op === "sessions") return answer(socket, { ok: true, sessions: sessions() });
   if (req.op === "stop") { answer(socket, { ok: true, stopped: true }); setImmediate(() => close("stopped on request")); return; }
   if (req.op === "send") {
@@ -104,7 +107,10 @@ function handle(socket, req) {
       log(`sent on connection ${c.id}, session ${req.mode}: ${req.okcode}${withField ? ` with ${req.text.length} characters in ${req.field}` : ""}`);
       return answer(socket, { ok: true, sent: frame.length });
     } catch (e) {
-      if (e instanceof InjectError) return answer(socket, { ok: false, error: e.message });
+      if (e instanceof InjectError) {
+        log(`not sent on connection ${c.id}, session ${req.mode}: ${e.message}${e.detail ? "\n" + e.detail : ""}`);
+        return answer(socket, { ok: false, error: e.message });
+      }
       throw e;
     }
   }
@@ -141,11 +147,12 @@ try {
   relay = await startRouter({ port, host: "127.0.0.1", onConnection: (target) => connection(target), log });
 } catch (e) {
   log(`port ${port} could not be opened: ${e.message}`);
+  process.stderr.write(`Port ${port} could not be opened: ${e.message}\n`);
   process.exit(1);
 }
 control.listen(pipe, () => {
-  writeFileSync(files.token, JSON.stringify({ token, path: pipe, pid: process.pid, port }), { mode: 0o600 });
-  log(`listening on 127.0.0.1:${port}, pid ${process.pid}`);
+  writeFileSync(files.token, JSON.stringify({ token, path: pipe, pid: process.pid, port, version }), { mode: 0o600 });
+  log(`listening on 127.0.0.1:${port}, pid ${process.pid}, version ${version}`);
   armIdle();
 });
 process.on("SIGTERM", () => close("SIGTERM"));

@@ -87,16 +87,24 @@ function load(file) {
   return unpackMcpStacks(readProtected(file));
 }
 
+/* The list entry of each recording file, kept while the file's size and times stay the same: a recording is read
+   whole (tens of MB in all), and the list is asked for at every restored conversation. */
+const listCache = new Map();
 function list(folder) {
   if (!fs.existsSync(folder)) return [];
   return fs.readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith(".vertex-debug.json"))
     .map(entry => {
       const file = path.join(folder, entry.name);
       try {
+        const stat = fs.statSync(file), signature = stat.size + ":" + stat.mtimeMs + ":" + stat.ctimeMs;
+        const kept = listCache.get(file);
+        if (kept && kept.signature === signature) return { ...kept.item };
         const record = readProtected(file);
-        return { file, session_id: record.session_id, name: String(record.meta.name || "Unknown"), type: String(record.meta.type || ""),
-          created: String(record.meta.created || fs.statSync(file).mtime.toISOString()), steps: record.timeline.length };
-      } catch (_) { return null; }
+        const item = { file, session_id: record.session_id, name: String(record.meta.name || "Unknown"), type: String(record.meta.type || ""),
+          created: String(record.meta.created || stat.mtime.toISOString()), steps: record.timeline.length };
+        listCache.set(file, { signature, item });
+        return { ...item };
+      } catch (_) { listCache.delete(file); return null; }
     }).filter(Boolean).sort((a, b) => b.created.localeCompare(a.created));
 }
 

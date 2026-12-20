@@ -1,6 +1,10 @@
+## Faster conversation restore
+
+Continuing a saved conversation no longer re-reads every SAP debug recording each time: after the first time, only new or changed recordings are read. For now each restore also writes the time of its steps to the Output channel **VERTEX Restore timing**; send it if restoring still takes long.
+
 ## SAP GUI DIAG: the debugger without GUI scripting
 
-The new server **SAP GUI DIAG** (Windows) runs Smart Debugger in the ABAP debugger of SAP GUI for Windows even where GUI scripting is switched off. SAP GUI logs on through VERTEX's own DIAG router on this computer: add a SAP Logon entry with `/H/127.0.0.1/S/3296` at the start of its SAProuter string (the port is `vertex.chat.sapGuiDiagPort`). In the paused debugger, load `Z_SMART_DEBUGGER_DIAG` in the Script Wrapper (New Tool, Special Tools, Script Wrapper, Load). The chat can then step with F5, F6, F7, record a block with F8, continue with FAST and run to a line. Breakpoints by line, F8_STEPS and flow are not available on this server.
+The new server **SAP GUI DIAG** (Windows) runs Smart Debugger in the ABAP debugger of SAP GUI for Windows even where GUI scripting is switched off. SAP GUI logs on through VERTEX's own DIAG router on this computer: add a SAP Logon entry with `/H/127.0.0.1/S/3296` at the start of its SAProuter string (the port is `vertex.chat.sapGuiDiagPort`). In the paused debugger, load `Z_SMART_DEBUGGER_DIAG` in the Script Wrapper (New Tool, Special Tools, Script Wrapper, Load). The chat can then step with F5, F6, F7 (several F5 steps in one go, answered once at the end), record a block with F8, continue with FAST and run to a line; the recordings appear in SAP & Transpiler Logs. Start does not have to be pressed by hand. When a step ends the program, the chat says so at once instead of waiting. Breakpoints by line, F8_STEPS and flow are not available on this server.
 
 ## GUI<->ABAP Script on macOS
 

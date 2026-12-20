@@ -36,14 +36,15 @@ const TOOLS = () => [
     inputSchema: schema({ connection: CONNECTION, session: SESSION }, "connection", "session") },
   { name: "smd_state", description: "Read the Smart Debugger state of a debugger attached with smd_start: revision, status, reason and stack. Moves nothing.",
     inputSchema: schema({ connection: CONNECTION, session: SESSION }, "connection", "session") },
-  { name: "smd_step", description: "Advance " + SCRIPT + ". F5, F6, F7 step into, over, out. F8 records a block with values and stops at a breakpoint, the last statement of an event block, or the step limit. FAST continues to the next breakpoint. RUN_TO resumes to program, include and line. revision is the one of the last state read. Check the returned STATUS and STACK. F8_STEPS, SET_BREAKPOINT and flow are not available over DIAG.",
+  { name: "smd_step", description: "Advance " + SCRIPT + ". F5, F6, F7 step into, over, out. For several steps into, give F5 with steps (up to 1000): they run in SAP in one call, each recorded with its values, and the answer comes once, when they are done or something stopped them before (REASON step when all were taken). F8 records a block with values and stops at a breakpoint, the last statement of an event block, or the step limit. FAST continues to the next breakpoint. RUN_TO resumes to program, include and line. revision is the one of the last state read. Check the returned STATUS, REASON, MESSAGE and STACK. REASON event_end is the last statement of an event block: the next step may end the program and close the debugger, so stop there and report unless the user asked to run on. F8_STEPS, SET_BREAKPOINT and flow are not available over DIAG.",
     inputSchema: schema({ connection: CONNECTION, session: SESSION, revision: { type: "integer", minimum: 1 }, action: { type: "string", enum: ACTIONS },
+      steps: { type: "integer", minimum: 1, maximum: 1000, description: "F5 only: the number of steps into." },
       program: { type: "string" }, include: { type: "string" }, line: { type: "integer", minimum: 1 } }, "connection", "session", "revision", "action") },
 ];
 
 const ARGUMENTS = {
   smd_discover: [], smd_start: ["connection", "session"], smd_state: ["connection", "session"],
-  smd_step: ["connection", "session", "revision", "action", "program", "include", "line"],
+  smd_step: ["connection", "session", "revision", "action", "steps", "program", "include", "line"],
 };
 
 const invalid = (message) => Object.assign(new Error(message), { invalid: true });
@@ -52,6 +53,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function createServer({ router = routerClient(), write = (line) => process.stdout.write(line + "\n"), stateDir = join(tmpdir(), "vertex-diag") } = {}) {
   /** The state file of a session: SAP GUI writes it, this server reads it. */
   const stateFile = (connection, session) => join(stateDir, `state-${connection}-${session}.json`);
+  const sessionId = (connection, session) => `diag/${connection}/${session}`;
   /** Sessions attached with smd_start. */
   const attached = new Set();
 
@@ -71,6 +73,21 @@ export function createServer({ router = routerClient(), write = (line) => proces
     return s;
   }
 
+  /** Fails at once when, after the command, SAP showed a screen in another session of the connection or in this one
+      a screen not the debugger's, while the debugger has not answered: the program ended, or it waits on its own
+      screen, and the script cannot write a state before that changes. */
+  async function leftDebugger(connection, session, sentAt, text) {
+    const all = (await router.sessions()).filter((x) => x.connection === connection);
+    const own = all.find((x) => x.session === session);
+    const command = text.split(" ")[0];
+    if (own && own.shown_at > sentAt && own.program !== DEBUGGER)
+      throw new Error(`After ${command} session ${session} shows ${own.title || own.program} ${own.dynpro}, not the debugger: the program ended and closed the debugger. Do not repeat the command.`);
+    if (own && !own.waiting) return;
+    const other = all.find((x) => x.session !== session && x.shown_at > sentAt);
+    if (other)
+      throw new Error(`After ${command} the debugger has not answered and session ${other.session} shows ${other.title || other.program} ${other.dynpro}: the program ended, or it waits on that screen. Do not repeat the command; look at SAP GUI.`);
+  }
+
   /** Sends one command and waits for the state file of a newer revision than before. */
   async function command(connection, session, text, waitMs) {
     const file = stateFile(connection, session);
@@ -78,12 +95,15 @@ export function createServer({ router = routerClient(), write = (line) => proces
     const sentAt = Date.now();
     await router.send(connection, session, START, FIELD, text);
     const until = sentAt + waitMs;
+    let checkedAt = sentAt;
     while (Date.now() < until) {
       await sleep(300);
       const now = readState(file);
-      if (!now || now.at < sentAt - 1000) continue;
-      if (before && Number(now.state.REVISION) <= Number(before.state.REVISION) && now.at === before.at) continue;
-      return now.state;
+      if (now && now.at >= sentAt - 1000 && !(before && Number(now.state.REVISION) <= Number(before.state.REVISION) && now.at === before.at)) return now.state;
+      if (Date.now() - checkedAt >= 1000) {
+        checkedAt = Date.now();
+        await leftDebugger(connection, session, sentAt, text);
+      }
     }
     throw new Error(`No state from ${SCRIPT} within ${waitMs / 1000} s after ${text.split(" ")[0]}. The program may still run, or it ended and closed the debugger. Call smd_discover once; do not repeat the command.`);
   }
@@ -93,7 +113,7 @@ export function createServer({ router = routerClient(), write = (line) => proces
     for (const key of Object.keys(args)) if (!ARGUMENTS[name].includes(key)) throw invalid("Unknown argument " + key);
     if (name === "smd_discover") {
       const all = await router.sessions();
-      const found = all.filter((s) => s.program === DEBUGGER).map((s) => ({ connection: s.connection, session: s.session, system: s.system, client: s.client, user: s.user, title: s.title,
+      const found = all.filter((s) => s.program === DEBUGGER).map((s) => ({ id: sessionId(s.connection, s.session), connection: s.connection, session: s.session, system: s.system, client: s.client, user: s.user, title: s.title,
         script_loaded: s.fields[FIELD_ID] === "COMMAND", attached: attached.has(`${s.connection}:${s.session}`), ...(s.popup ? { popup: s.popup.title } : {}) }));
       return { debuggers: found, sessions_read: all.length, router_port: router.port };
     }
@@ -106,20 +126,24 @@ export function createServer({ router = routerClient(), write = (line) => proces
       if (!Number.isInteger(args.revision)) throw invalid("Expected revision");
       if (args.action === "RUN_TO" && !(args.program && args.include && Number.isInteger(args.line))) throw invalid("RUN_TO requires program, include and line");
       if (args.action !== "RUN_TO" && (args.program || args.include || args.line)) throw invalid("program, include and line belong to RUN_TO");
+      if (args.steps !== undefined && (args.action !== "F5" || !Number.isInteger(args.steps) || args.steps < 1 || args.steps > 1000)) throw invalid("steps is a number from 1 to 1000 and belongs to F5");
     }
-    await debuggerSession(connection, session);
+    const s = await debuggerSession(connection, session);
+    // The answer as the SAP GUI server gives it: VERTEX keeps a recording of it by session.
+    const block = (state) => ({ session: sessionId(connection, session), system: s.system, client: s.client, state });
     if (name === "smd_start") {
       mkdirSync(stateDir, { recursive: true });
       const state = await command(connection, session, `STATEFILE ${stateFile(connection, session)}`, STATE_MS);
       attached.add(key);
-      return state;
+      return block(state);
     }
     if (!attached.has(key)) throw new Error("Call smd_start for this session first.");
-    if (name === "smd_state") return command(connection, session, "STATE", STATE_MS);
+    if (name === "smd_state") return block(await command(connection, session, "STATE", STATE_MS));
     const last = readState(stateFile(connection, session));
     if (!last || Number(last.state.REVISION) !== args.revision) throw new Error(`Stale revision ${args.revision}: the last state is revision ${last ? last.state.REVISION : "unknown"}. Read smd_state again.`);
-    const text = args.action === "RUN_TO" ? `RUN_TO ${args.program} ${args.include} ${args.line}` : args.action;
-    return command(connection, session, text, STEP_MS);
+    const text = args.action === "RUN_TO" ? `RUN_TO ${args.program} ${args.include} ${args.line}`
+      : args.steps !== undefined ? `F5 ${args.steps}` : args.action;
+    return block(await command(connection, session, text, STEP_MS));
   }
 
   async function handle(request) {
@@ -161,7 +185,10 @@ export function createServer({ router = routerClient(), write = (line) => proces
 export { TOOLS };
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) {
-  const server = createServer();
+  const router = routerClient();
+  // The router starts with the server, not at the first tool call: SAP GUI logs on through it before any.
+  router.status().catch((e) => process.stderr.write(e.message + "\n"));
+  const server = createServer({ router });
   const input = createInterface({ input: process.stdin });
   // VERTEX sends SAP GUI calls one after another; a second one meanwhile waits for the router as any other.
   input.on("line", (text) => { server.line(text); });

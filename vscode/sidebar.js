@@ -14,6 +14,22 @@ const ACTIONS = Object.freeze({
   system: "vertex.switchSystem"
 });
 
+/* Temporary: the time of each step of restoring a conversation, in the Output channel "VERTEX Restore timing",
+   to find where a slow restore spends it. */
+let restoreChannel;
+function restoreTimer(vscode, label) {
+  const start = Date.now();
+  let last = start;
+  const lines = [];
+  return {
+    step(name) { const now = Date.now(); lines.push(name + ": " + (now - last) + " ms"); last = now; },
+    done() {
+      if (!restoreChannel) restoreChannel = vscode.window.createOutputChannel("VERTEX Restore timing");
+      restoreChannel.appendLine(new Date().toISOString() + " " + label + ": " + (Date.now() - start) + " ms - " + lines.join(", "));
+    }
+  };
+}
+
 function register(vscode, context, active, ask, systems, toolContext, clients = { set: async () => {}, onChange: () => ({ dispose() {} }) }, chatMcp = null) {
   let currentView, ready = false, nextRequest = 0, pendingChat = null, continuing = false;
   let reviewSurface = null;
@@ -44,9 +60,11 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
   // Continue a conversation from Session Logs: a new conversation in the panel whose history is the logged questions
   // and answers; it keeps logging under the same conversation id, so its files stay together.
   context.subscriptions.push(vscode.commands.registerCommand("vertex.continueConversation", async found => {
+    const timing = found?.timing;
     if (pendingChat || continuing || reviewSurface?.running) throw new Error("Stop or finish the current request before continuing another conversation.");
     if (!found || !Array.isArray(found.turns) || !found.turns.length) throw new Error("No questions to continue from.");
     if (!await ask.confirmDiscardChanges()) return;
+    timing?.step("confirm discard");
     continuing = true;
     try {
     if (!currentView || !ready) {
@@ -54,23 +72,30 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
       for (let waited = 0; (!currentView || !ready) && waited < 5000; waited += 100) await new Promise(resolve => setTimeout(resolve, 100));
       if (!currentView || !ready) throw new Error("The VERTEX panel did not open; open it and try again.");
     }
+    timing?.step("open panel");
     require("./session-log").reset(found.conversation || undefined, found.branch);
     await vscode.commands.executeCommand("vertex.resetTranspilerRunNumbers");
+    timing?.step("reset session and transpiler numbers");
     const selectedTopic=found.topicId
          ? found.turns.find(turn=>turn.topic?.id===found.topicId)?.topic
          : found.turns.at(-1)?.topic;
     const count = ask.restoreConversation(found.turns,{topic:selectedTopic});
+    timing?.step("restore into ask");
     if(selectedTopic)await vscode.workspace.getConfiguration("vertex.ai").update("context.routeTopics",true,vscode.ConfigurationTarget.Global);
+    timing?.step("route topics setting");
     const restoredTopics=ask.topics?.()||[],restoredLabels=new Map(restoredTopics.map(topic=>[topic.id,topic.label]));
     reviewAsk = null;
     await closeReview();
+    timing?.step("close review");
     const view = currentView;
     contextPanel?.dispose();
     await view.webview.postMessage({ cleared: true });
+    timing?.step("clear page");
     const localDateKey=time=>{const date=new Date(time);return Number.isFinite(date.getTime())?date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0"):"";};
     const questionTime=time=>{const date=new Date(time);if(!Number.isFinite(date.getTime()))return "";const hhmm=String(date.getHours()).padStart(2,"0")+":"+String(date.getMinutes()).padStart(2,"0");if(localDateKey(time)===localDateKey(Date.now()))return hhmm;return String(date.getDate()).padStart(2,"0")+"."+String(date.getMonth()+1).padStart(2,"0")+"."+String(date.getFullYear()).slice(-2)+" "+hhmm;};
     const first = found.turns.find(turn => turn.time), when = first ? questionTime(first.time) : "";
     const runs = (await vscode.commands.executeCommand("vertex.knownEvidenceSessions")) || [];
+    timing?.step("recordings list");
 
     for (const turn of found.turns) {
       await view.webview.postMessage({ ...(turn.topic?{topic:{...turn.topic,label:restoredLabels.get(turn.topic.id)||turn.topic.label}}:{}), chat: "You: " + (turn.displayQuestion || turn.question)
@@ -82,7 +107,9 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
     }
     // Continue on a topic's last question: the whole conversation comes back, and the next question continues that topic.
     await view.webview.postMessage({ historyContinued: true, viewTopic: selectedTopic?.id || "all",...(selectedTopic?{routeTopics:true}:{}),topicList:restoredTopics });
+    timing?.step("post turns");
     await showReview();
+    timing?.step("show review");
     view.show(true);
     return count;
     } finally { continuing = false; }
@@ -437,8 +464,14 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
             if (pendingChat) throw new Error("Stop or finish the current request first.");
             const logs = require("./log-report");
             const id = String(message.id || "");
+            const timing = restoreTimer(vscode, "restore " + id);
             const report = logs.readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""), { conversationSessionId: id });
-            await vscode.commands.executeCommand("vertex.continueConversation", logs.conversationTurns(report, id));
+            timing.step("read log");
+            const found = logs.conversationTurns(report, id);
+            timing.step("turns");
+            Object.defineProperty(found, "timing", { value: timing });
+            try { await vscode.commands.executeCommand("vertex.continueConversation", found); }
+            finally { timing.done(); }
           } catch (error) { await view.webview.postMessage({ historyError: error.message }); }
           return;
         }

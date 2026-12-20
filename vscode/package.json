@@ -807,6 +807,11 @@
           "maximum": 65535,
           "description": "Port of VERTEX's DIAG router for the SAP GUI DIAG server. Route a SAP Logon entry through it: put /H/127.0.0.1/S/<port> at the start of its SAProuter string."
         },
+        "vertex.chat.sapGuiDiagRestart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Restart the DIAG router of SAP GUI DIAG without asking when it runs code of another VERTEX version, even when SAP GUI is logged on through it (those sessions are logged off). Off: VERTEX asks first."
+        },
         "vertex.chat.sapGuiMcpPath": {
           "type": "string",
           "default": "sap-gui-mcp.exe",

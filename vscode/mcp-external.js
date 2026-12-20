@@ -331,7 +331,8 @@ function create({ platform = process.platform, vscode, active, password, storage
     return asked.length > 0 && asked.every(option => storedAccess(serverName, option.setting));
   };
   // A setting that is not a list names no servers; picking one then fails loudly in prepare().
-  const guiMode = name => name === SAP_GUI;
+  // SAP GUI DIAG works in SAP GUI windows as GUI<->ABAP Script does, and needs no SAP system in VERTEX either.
+  const guiMode = name => name === SAP_GUI || name === SAP_GUI_DIAG;
   // Where GUI<->ABAP Script runs on this computer: SAP GUI for Windows, or SAP GUI for Java on macOS.
   const guiHost = platform === "win32" || platform === "darwin";
   const servers = () => {
@@ -373,7 +374,7 @@ function create({ platform = process.platform, vscode, active, password, storage
     if (!guiOnly()) return unavailable && guiMode(saved) ? VERTEX : saved;
     if (unavailable) return VERTEX;
     // Switched off, it stays selected and its start says that it is switched off.
-    return saved === ORCHESTRATOR ? saved : SAP_GUI;
+    return saved === ORCHESTRATOR || saved === SAP_GUI_DIAG && servers().some(server => server.name === saved) ? saved : SAP_GUI;
   };
   // What the VERTEX panel offers, in its order: VERTEX first, the orchestrator last.
   /* Further SAP GUI servers: entries marked sapGui. They start with the active system, so none without one. */
@@ -458,7 +459,8 @@ function create({ platform = process.platform, vscode, active, password, storage
     if (name === SAP_GUI_DIAG && !entry.url && String(entry.command || "").includes("${vertexDiagServer}")) {
       // VERTEX's own server, run with the Node.js inside VS Code; it starts the DIAG router when none runs.
       const resolved = { ...entry, command: process.execPath, args: [DIAG_SERVER],
-        env: { ELECTRON_RUN_AS_NODE: "1", VERTEX_DIAG_PORT: String(config().get("sapGuiDiagPort", 3296)), ...entry.env } };
+        env: { ELECTRON_RUN_AS_NODE: "1", VERTEX_DIAG_PORT: String(config().get("sapGuiDiagPort", 3296)),
+          VERTEX_DIAG_RESTART: String(config().get("sapGuiDiagRestart", false) === true), ...entry.env } };
       return { key: JSON.stringify(resolved), async start() {
         // A step that records a whole block may take minutes.
         const client = startClient(resolved, { ...process.env, ...resolved.env }, 300000);
@@ -553,6 +555,18 @@ function create({ platform = process.platform, vscode, active, password, storage
   function isRunning(name) {
     const run = runs.get(name);
     return !!(run && run.client && run.client.alive());
+  }
+
+  /* VERTEX's DIAG router, when SAP GUI DIAG is the chosen server on Windows: started with VERTEX and when the server
+     is chosen, not at the first tool call, since SAP GUI logs on through it before the chat asks anything. Resolves
+     to null when it is not wanted here; a router that cannot be started rejects with the reason. */
+  async function diagRouter(options = {}) {
+    if (platform !== "win32" || selected() !== SAP_GUI_DIAG || !serverOn(SAP_GUI_DIAG)) return null;
+    const entry = servers().find(s => s.name === SAP_GUI_DIAG);
+    if (!entry || entry.url || !String(entry.command || "").includes("${vertexDiagServer}")) return null;
+    const { routerClient } = await import(require("url").pathToFileURL(path.join(__dirname, "sap-gui-diag", "router-client.mjs")).href);
+    return routerClient({ ...process.env, VERTEX_DIAG_PORT: String(config().get("sapGuiDiagPort", 3296)),
+      VERTEX_DIAG_RESTART: String(config().get("sapGuiDiagRestart", false) === true) }).status({ replace: options.replace === true });
   }
 
   async function prepare(options = {}) {
@@ -1011,7 +1025,7 @@ function create({ platform = process.platform, vscode, active, password, storage
   }
 
   return { VERTEX, ORCHESTRATOR, choices, withoutSap, needsInstall, startInfo, checkUpdates, update, refresh, overview, servers, selected, prepare, runTool, readVersion, wrap, stop, toolsets, settingsQuery, saveSwitches, writeOptions, setWriteOption, accessRemembered, isRunning,
-    select: name => config().update("mcpServer", name, vscode.ConfigurationTarget.Global) };
+    diagRouter, select: name => config().update("mcpServer", name, vscode.ConfigurationTarget.Global) };
 }
 
 module.exports = { checkedArgs, create, startClient, startHttpClient, VERTEX, ORCHESTRATOR, ACCESS, ABAP_ADT_ACCESS, fill, npmSpec, llmQueryResult };

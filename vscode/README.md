@@ -972,7 +972,7 @@ Where GUI scripting is switched off (Windows), the **SAP GUI DIAG** server can s
 3. Start the program in the debugger, open **New Tool → Special Tools → Script Wrapper**, **Load** `Z_SMART_DEBUGGER_DIAG`.
 4. Choose **SAP GUI DIAG** in the SAP tools dropdown and ask, for example: "Step through and tell me where lv_total changes".
 
-It steps with F5, F6 and F7, records a block with F8, continues with FAST and runs to a line. Breakpoints by line, F8_STEPS, reports and screens are not available on this server. Each answer is written by SAP GUI to `%TEMP%\vertex-diag`; it can contain business data.
+It steps with F5, F6 and F7, records a block with F8, continues with FAST and runs to a line. Breakpoints by line, F8_STEPS, reports and screens are not available on this server. Each answer is written by SAP GUI to `%TEMP%\vertex-diag`; it can contain business data. The router keeps running when VS Code closes, so SAP GUI stays logged on; after an update that changes it, VERTEX replaces it, and asks first when SAP GUI is logged on through it. Turn on `vertex.chat.sapGuiDiagRestart` to have it replaced without asking.
 
 ### Check a report in SAP GUI
 

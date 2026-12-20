@@ -10,17 +10,19 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-sap-gui-diag-"));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 /* The router and the script in miniature: a send writes the state file as Z_SMART_DEBUGGER_DIAG does. */
-function fakeRouter({ fields = { "G_INPUT_PARAMETER-ID": "COMMAND", "G_INPUT_PARAMETER-VALUE": "" }, program = "RSTPDAMAIN", line = 20, write = true } = {}) {
+function fakeRouter({ fields = { "G_INPUT_PARAMETER-ID": "COMMAND", "G_INPUT_PARAMETER-VALUE": "" }, program = "RSTPDAMAIN", line = 20, write = true, endsOn = "" } = {}) {
   const sent = [];
-  let revision = 1, file = null, at = line;
+  let revision = 1, file = null, at = line, waiting = false, mainAt = 0;
   return {
     sent, port: 3296,
     sessions: async () => [
-      { connection: 0, session: 0, program: "SAPLSMTR_NAVIGATION", title: "SAP Easy Access", fields: {} },
-      { connection: 0, session: 1, program, title: "ABAP Debugger(1)", system: "ALC", client: "100", user: "U", fields }],
+      { connection: 0, session: 0, program: "SAPLSMTR_NAVIGATION", title: "SAP Easy Access", fields: {}, waiting: false, shown_at: mainAt },
+      { connection: 0, session: 1, program, title: "ABAP Debugger(1)", system: "ALC", client: "100", user: "U", fields, waiting, shown_at: 0 }],
     send: async (connection, session, okcode, field, text) => {
       sent.push({ connection, session, okcode, field, text });
       const [action, ...rest] = text.split(" ");
+      // The program ends: the debugger never answers, and SAP shows the program's own screen in session 0.
+      if (action === endsOn) { waiting = true; mainAt = Date.now() + 1; return { ok: true, sent: 300 }; }
       if (action === "STATEFILE") file = rest.join(" ");
       if (action === "F5") at = 30;
       revision++;
@@ -45,6 +47,7 @@ test("discover lists debugger sessions only, and whether the script is loaded", 
   const answer = JSON.parse(text(await server.handle({ method: "tools/call", params: { name: "smd_discover", arguments: {} } })));
   assert.equal(answer.debuggers.length, 1);
   assert.equal(answer.debuggers[0].session, 1);
+  assert.equal(answer.debuggers[0].id, "diag/0/1");
   assert.equal(answer.debuggers[0].script_loaded, true);
 });
 
@@ -53,13 +56,16 @@ test("start switches the state file on and steps send the command through Start"
   const router = fakeRouter();
   const server = createServer({ router, stateDir: path.join(dir, "d2") });
   const start = JSON.parse(text(await server.handle({ method: "tools/call", params: { name: "smd_start", arguments: { connection: 0, session: 1 } } })));
-  assert.equal(start.REVISION, 2);
+  // As the SAP GUI server answers: VERTEX keeps a recording by session.
+  assert.equal(start.session, "diag/0/1");
+  assert.equal(start.state.REVISION, 2);
   assert.match(router.sent[0].text, /^STATEFILE .*state-0-1\.json$/);
   assert.equal(router.sent[0].okcode, "=_TOOL_WRP1_START");
   assert.equal(router.sent[0].field, "G_INPUT_PARAMETER-VALUE");
   const step = JSON.parse(text(await server.handle({ method: "tools/call", params: { name: "smd_step", arguments: { connection: 0, session: 1, revision: 2, action: "F5" } } })));
-  assert.equal(step.REVISION, 3);
-  assert.equal(step.STACK[0].LINE, 30);
+  assert.equal(step.session, "diag/0/1");
+  assert.equal(step.state.REVISION, 3);
+  assert.equal(step.state.STACK[0].LINE, 30);
   const stale = await server.handle({ method: "tools/call", params: { name: "smd_step", arguments: { connection: 0, session: 1, revision: 2, action: "F5" } } });
   assert.equal(stale.isError, true);
   assert.match(text(stale), /Stale revision 2/);
@@ -99,4 +105,28 @@ test("unknown arguments are invalid parameters, not tool errors", async () => {
   const { createServer } = await load();
   const server = createServer({ router: fakeRouter(), stateDir: path.join(dir, "d8") });
   await assert.rejects(server.handle({ method: "tools/call", params: { name: "smd_state", arguments: { connection: 0, session: 1, extra: 1 } } }), /Unknown argument/);
+});
+
+test("a step that ends the program fails at once instead of waiting for a state", async () => {
+  const { createServer } = await load();
+  const router = fakeRouter({ endsOn: "F8" });
+  const server = createServer({ router, stateDir: path.join(dir, "d9") });
+  await server.handle({ method: "tools/call", params: { name: "smd_start", arguments: { connection: 0, session: 1 } } });
+  const started = Date.now();
+  const r = await server.handle({ method: "tools/call", params: { name: "smd_step", arguments: { connection: 0, session: 1, revision: 2, action: "F8" } } });
+  assert.equal(r.isError, true);
+  assert.match(text(r), /debugger has not answered and session 0 shows SAP Easy Access/);
+  assert.ok(Date.now() - started < 5000);
+});
+
+test("F5 with steps goes as one command, and steps belong to F5 only", async () => {
+  const { createServer } = await load();
+  const router = fakeRouter();
+  const server = createServer({ router, stateDir: path.join(dir, "d10") });
+  await server.handle({ method: "tools/call", params: { name: "smd_start", arguments: { connection: 0, session: 1 } } });
+  const step = await server.handle({ method: "tools/call", params: { name: "smd_step", arguments: { connection: 0, session: 1, revision: 2, action: "F5", steps: 10 } } });
+  assert.equal(step.isError, false);
+  assert.equal(router.sent.at(-1).text, "F5 10");
+  await assert.rejects(server.handle({ method: "tools/call", params: { name: "smd_step", arguments: { connection: 0, session: 1, revision: 3, action: "F8", steps: 10 } } }), /belongs to F5/);
+  assert.equal(router.sent.length, 2);
 });

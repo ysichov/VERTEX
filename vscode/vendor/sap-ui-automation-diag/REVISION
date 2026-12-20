@@ -3,4 +3,7 @@ Compiled JavaScript of src/diag/{budget,classic,controls,decoder,lzh,rfc,screen,
 and src/sapgui-diag/router.ts, unchanged except router.ts: Tap.sender, through which the relay lets its tap send
 bytes to SAP as SAP GUI's.
 diag/inject.js is VERTEX's own addition (src/diag/inject.ts in the local clone): a request of SAP GUI's made from
-SAP GUI's last request and SAP's last screen, with a function code and the text of a field named by the screen.
+SAP GUI's last request and the fields SAP sent since its screen was shown (SAP sends only what changed), with a
+function code and the text of a field named by the screen; it also reads the DIAG items inside SAP's RFC call
+GUICORE_BLOB_DIAG_PARSER and leaves out the template's control data (<DATAMANAGER>). This file is newer than the
+clone's inject.ts.

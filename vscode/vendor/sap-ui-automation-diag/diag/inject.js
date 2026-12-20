@@ -39,14 +39,34 @@
  */
 import { Budget } from "./budget.js";
 import { lzhCompress } from "./lzh.js";
-import { hasId, ID, ITEM, MESSAGE_HEADER, NiFramer, parseMessage } from "./wire.js";
+import { parseRfc } from "./rfc.js";
+import { hasId, ID, ITEM, MESSAGE_HEADER, NiFramer, parseItems, parseMessage } from "./wire.js";
 export class InjectError extends Error {
 }
 const is = (it, id, sid) => hasId(it.type) && it.id === id && it.sid === sid;
 const trimmed = (b) => b.toString("latin1").replace(/\0.*$/s, "").trim();
 const copy = (it) => ({ ...it, value: Buffer.from(it.value) });
 /** Element types of an element record (byte 4). */
-const EL = { name: 114, inputField: 130 };
+const EL = { name: 114, tooltip: 120, inputField: 130 };
+/** SAP's element lists: 09/02, and 09/10 for a tabstrip's tabs and the elements of its page (the debugger's tools sit
+    on one). Their records are alike; tab records name tabs, not fields. */
+const elementList = (it) => is(it, ID.screen, 0x02) || is(it, ID.screen, 0x10);
+/** The input fields of an element list with their names, as the decoder reads it: a name record names the last element
+    before it, with tooltips in between skipped. */
+function namedInputs(recs) {
+    const out = [];
+    let last;
+    for (const r of recs) {
+        if (r[4] === EL.name) {
+            if (last && last[4] === EL.inputField && last.length >= FIELD_TEXT + 1)
+                out.push({ name: trimmed(r.subarray(13)), record: last });
+            last = undefined;
+        }
+        else if (r[4] !== EL.tooltip)
+            last = r;
+    }
+    return out;
+}
 /** The first byte of the text in an input field record: length 2, flags, element type, row, column, attributes, 6 more. */
 const FIELD_TEXT = 19;
 /** The records of an element list (09/02): each starts with its length. */
@@ -71,19 +91,65 @@ export function findField(shown, name) {
             chain.push(it);
         else if (chain && is(it, ID.window, 0x06))
             chain.push(it);
-        else if (chain && is(it, ID.screen, 0x02)) {
-            const recs = records(it.value);
-            for (let i = 0; i + 1 < recs.length; i++) {
-                const r = recs[i];
-                const next = recs[i + 1];
-                if (r[4] !== EL.inputField || next[4] !== EL.name || r.length < FIELD_TEXT + 1)
-                    continue;
-                if (trimmed(next.subarray(13)) === name)
-                    return { chain: chain.map(copy), record: Buffer.from(r) };
-            }
+        else if (chain && elementList(it)) {
+            for (const f of namedInputs(records(it.value)))
+                if (f.name === name)
+                    return { chain: chain.map(copy), record: Buffer.from(f.record) };
         }
     }
     return undefined;
+}
+/** Every input field of SAP's message, by name: the chain of areas (less their names) and its field record. */
+export function allFields(shown) {
+    const out = new Map();
+    let chain;
+    for (const it of shown) {
+        if (is(it, ID.area, 0x01))
+            chain = [it];
+        else if (chain && hasId(it.type) && it.id === ID.area && it.sid !== 0x06)
+            chain.push(it);
+        else if (chain && is(it, ID.window, 0x06))
+            chain.push(it);
+        else if (chain && elementList(it)) {
+            for (const f of namedInputs(records(it.value)))
+                out.set(f.name, { chain: chain.map(copy), record: Buffer.from(f.record) });
+        }
+    }
+    return out;
+}
+/** The shape of items for a log: type, id/sid, length and their leading bytes in hex; field records show only their
+   headers (row, column, kind), never their text. */
+export function describeItems(items) {
+    const hex = (b, n) => Buffer.from(b.subarray(0, n)).toString("hex");
+    return items.map((it) => {
+        const v = it.value ?? Buffer.alloc(0);
+        const head = hasId(it.type) ? `${it.type.toString(16)}:${it.id.toString(16)}/${it.sid.toString(16)}` : it.type.toString(16);
+        if (is(it, ID.screen, 0x02))
+            return `${head}[${v.length}] records ${records(v).map((r) => hex(r, FIELD_TEXT)).join(" ")}`;
+        return `${head}[${v.length}] ${hex(v, 24)}`;
+    }).join("\n");
+}
+/** Every named element of SAP's message, for the log: name, the type of the element it names, and whether it sat in an
+    area chain (an input field outside one cannot be sent). */
+function namedElements(items) {
+    const out = [];
+    let chain = false;
+    for (const it of items) {
+        if (is(it, ID.area, 0x01))
+            chain = true;
+        else if (elementList(it)) {
+            let last;
+            for (const r of records(it.value)) {
+                if (r[4] === EL.name) {
+                    out.push(`${trimmed(r.subarray(13))}(${last ? last[4] : "-"}${chain ? "" : ", no area"})`);
+                    last = undefined;
+                }
+                else if (r[4] !== EL.tooltip)
+                    last = r;
+            }
+        }
+    }
+    return out;
 }
 export class RequestKeeper {
     framers = [new NiFramer(), new NiFramer()];
@@ -100,21 +166,45 @@ export class RequestKeeper {
     push(dir, chunk) {
         for (const payload of this.framers[dir].push(chunk)) {
             const msg = parseMessage(payload, new Budget());
-            if (!msg || msg.broken || msg.problem || msg.header.length < MESSAGE_HEADER)
+            if (!msg || msg.header.length < MESSAGE_HEADER)
+                continue;
+            // SAP's message is read as far as it can be, as the decoder reads it; SAP GUI's request, the template, only whole.
+            if (dir === 0 && (msg.broken || msg.problem))
                 continue;
             const m = this.mode(msg.header[0] ?? 0);
             if (dir === 1) {
+                if (msg.problem)
+                    m.problems = [...(m.problems ?? []), `${msg.problem} (${msg.items.length} items read)`].slice(-6);
+                // Parts of a screen can come inside an RFC call, GUICORE_BLOB_DIAG_PARSER, whose STREAM holds DIAG items
+                // (the debugger's tools do): read as the decoder reads them.
+                const inner = this.rfcItems(m, msg.items);
                 // The counter comes with a screen: the answer is in (an RFC call to SAP GUI's controls before it is not).
                 const counter = msg.items.find((it) => is(it, ID.user, 0x26));
-                if (!counter)
+                if (!counter) {
+                    if (inner.length && m.fields)
+                        this.keep(m, inner);
                     continue;
+                }
                 m.counter = Buffer.from(counter.value);
                 m.waiting = false;
+                m.shownAt = Date.now();
                 m.shown = msg.items.map(copy);
+                // The last few messages of SAP's, for the log when a field is not found in them.
+                m.recent = [...(m.recent ?? []), m.shown].slice(-6);
                 const program = msg.items.find((it) => is(it, ID.session, 0x0f));
                 const dynpro = msg.items.find((it) => is(it, ID.session, 0x0e));
-                if (program && dynpro)
-                    m.screen = `${trimmed(program.value)} ${trimmed(dynpro.value)}`;
+                const screen = program && dynpro ? `${trimmed(program.value)} ${trimmed(dynpro.value)}` : m.screen;
+                // SAP sends only the parts of a screen that changed, also after a popup over it closed: what it sent
+                // of a screen is kept per screen, as the decoder keeps it per window, and a part sent again replaces
+                // it. Whether a field is shown now is the decoder's to say (the MCP server checks it).
+                m.byScreen ??= new Map();
+                let kept = m.byScreen.get(screen);
+                if (!kept)
+                    m.byScreen.set(screen, kept = { fields: new Map(), names: new Set() });
+                m.fields = kept.fields;
+                m.names = kept.names;
+                m.screen = screen;
+                this.keep(m, [...msg.items, ...inner]);
                 continue;
             }
             // An RFC answer of SAP GUI's control framework is no request of the user's.
@@ -127,6 +217,38 @@ export class RequestKeeper {
                 m.template = { header: Buffer.from(msg.header), items: msg.items.map(copy), lzhHead, screen: m.screen };
             }
         }
+    }
+    /** What SAP sent of the screen: its input fields and named elements, kept for the requests. */
+    keep(m, items) {
+        for (const n of namedElements(items))
+            m.names.add(n);
+        for (const [name, field] of allFields(items))
+            m.fields.set(name, field);
+    }
+    /** The DIAG items in SAP's RFC calls GUICORE_BLOB_DIAG_PARSER of this message; a call in parts (04, then 06) is
+        joined across messages. */
+    rfcItems(m, items) {
+        const out = [];
+        for (const it of items) {
+            if (!hasId(it.type) || it.id !== ID.rfc)
+                continue;
+            m.rfcParts ??= [];
+            if (it.sid === 0x04) {
+                m.rfcParts.push(Buffer.from(it.value));
+                continue;
+            }
+            const payload = Buffer.concat([...m.rfcParts, it.value]);
+            m.rfcParts = [];
+            if ((it.sid !== 0x00 && it.sid !== 0x06) || !payload.length)
+                continue;
+            const call = parseRfc(payload, new Budget());
+            const stream = call.function === "GUICORE_BLOB_DIAG_PARSER" ? call.params.get("STREAM") : undefined;
+            if (call.problem)
+                m.problems = [...(m.problems ?? []), `${call.function || "RFC call"}: ${call.problem}`].slice(-6);
+            if (stream)
+                out.push(...parseItems(stream, new Budget()).items.map(copy));
+        }
+        return out;
     }
     /** The sessions a request can be sent to now. */
     ready() {
@@ -146,12 +268,20 @@ export class RequestKeeper {
             throw new InjectError(`session ${mode} shows ${m.screen ?? "another screen"}, SAP GUI's last request was on ${t.screen}: nothing sent`);
         let group = [];
         if (field) {
-            const found = findField(m.shown, field.name);
-            if (!found)
-                throw new InjectError(`session ${mode}: no input field ${field.name} on SAP's last screen`);
-            const record = Buffer.concat([found.record.subarray(0, FIELD_TEXT), Buffer.from(field.text, "utf8"), Buffer.from([0])]);
-            record.writeUInt16BE(record.length, 0);
-            group = [...found.chain, { type: ITEM.short, id: ID.screen, sid: 0x02, value: record }];
+            const found = m.fields?.get(field.name);
+            if (!found) {
+                const error = new InjectError(`session ${mode}: SAP has not sent input field ${field.name} since ${m.screen ?? "the screen"} was shown`);
+                error.detail = `fields known: ${[...(m.fields?.keys() ?? [])].join(", ") || "none"}\n`
+                    + `named elements since the screen (element type): ${[...(m.names ?? [])].join(", ") || "none"}\n`
+                    + `SAP's messages read only in part: ${(m.problems ?? []).join("; ") || "none"}\n`
+                    + (m.recent ?? []).map((items, i) => `SAP's message ${i + 1} of the last ${m.recent.length}:\n${describeItems(items)}`).join("\n");
+                throw error;
+            }
+            else {
+                const record = Buffer.concat([found.record.subarray(0, FIELD_TEXT), Buffer.from(field.text, "utf8"), Buffer.from([0])]);
+                record.writeUInt16BE(record.length, 0);
+                group = [...found.chain, { type: ITEM.short, id: ID.screen, sid: 0x02, value: record }];
+            }
         }
         // The template without its fields: a field is the run from area item 0a/01 to the element list 09/02 that ends it.
         const kept = [];
@@ -166,6 +296,10 @@ export class RequestKeeper {
         for (const it of t.items) {
             if (is(it, ID.user, 0x24) || is(it, 0x0f, 0x01))
                 continue;
+            // The data SAP GUI's controls sent with that action (<DATAMANAGER>): the template's own action, not this
+            // one's. A request of the wrapper's Start carries none; one of its Load does, and SAP refused it repeated.
+            if (it.type === ITEM.xml)
+                continue;
             if (is(it, ID.area, 0x01)) {
                 if (run)
                     kept.push(...run);
@@ -173,7 +307,7 @@ export class RequestKeeper {
                 continue;
             }
             if (run) {
-                if (is(it, ID.screen, 0x02)) {
+                if (is(it, ID.screen, 0x02) || is(it, ID.screen, 0x09)) {
                     place();
                     run = undefined;
                     continue;

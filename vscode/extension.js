@@ -974,6 +974,23 @@ function activate(context) {
   if (sapContext() && chatMcp.servers().some(server => server.name === chatMcp.selected())) {
     chatMcp.prepare().catch(error => vscode.window.showErrorMessage("VERTEX: MCP server " + chatMcp.selected() + " did not start: " + error.message));
   }
+  // VERTEX's DIAG router starts whatever the context: SAP GUI logs on through it before the chat asks anything.
+  /* A router left by an older VERTEX is replaced by itself when no SAP GUI goes through it; when one does, replacing
+     it logs those sessions off, so you are asked first. */
+  const startDiagRouter = (replace = false) => chatMcp.diagRouter({ replace }).catch(async error => {
+    if (error.outdated && !replace) {
+      const restart = "Restart router";
+      const choice = await vscode.window.showWarningMessage("VERTEX: the DIAG router of SAP GUI DIAG is from another VERTEX version, and " + error.connections
+        + " SAP GUI connection(s) go through it. Restarting it logs them off; SAP GUI DIAG cannot be used until it is restarted.", restart);
+      if (choice === restart) return startDiagRouter(true);
+      return;
+    }
+    vscode.window.showErrorMessage("VERTEX: the DIAG router of SAP GUI DIAG did not start: " + error.message);
+  });
+  startDiagRouter();
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
+    if (event.affectsConfiguration("vertex.chat.mcpServer") || event.affectsConfiguration("vertex.chat.sapGuiDiagPort") || event.affectsConfiguration("vertex.chat.sapGuiDiagRestart") || event.affectsConfiguration("vertex.chat.mcpConfig")) startDiagRouter();
+  }));
   const chatTools = chatMcp.wrap(ownChatTools);
   const toolsContextState = require("./tools-context-state").create();
   // What the VERTEX Smart Debugger panel shows - the record, and the flow of the analysis - for the chat to be given with a question.
