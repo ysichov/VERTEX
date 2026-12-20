@@ -320,8 +320,10 @@ async function models(options) {
     const login = detail.match(/codemie profile login --url (https?:\/\/[^\s<>"']+)/);
     const command = login ? login[0] : "codemie profile login";
     const next = " Run in a terminal: " + command + "\nAfter signing in, refresh the model list in LLM Providers.";
-    if (!result.timedOut && /no SSO credentials|authentication required|not authenticated|credentials.*expired/i.test(detail)) {
-      throw new Error("CodeMie authentication is required." + (options.profile ? " Profile: " + options.profile + "." : "") + next);
+    // The CLI may report a Keycloak login page as a JSON parse error, with a truncated HTML snippet.
+    const keycloakLogin = /Failed to fetch models from SSO API:[^\r\n]*Unexpected token '<',[^\r\n]*<!--\s*Keycl(?:oak\b|")/i.test(detail);
+    if (!result.timedOut && (keycloakLogin || /no SSO credentials|authentication required|not authenticated|credentials.*expired/i.test(detail))) {
+      throw new Error("You are not signed in to CodeMie." + (options.profile ? " Profile: " + options.profile + "." : "") + next);
     }
     if (result.timedOut || result.code !== 0) {
       throw new Error("CodeMie did not list its models: "

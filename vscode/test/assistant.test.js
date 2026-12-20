@@ -931,7 +931,7 @@ test("CodeMie empty catalog reports profile login rather than a default model, t
   });
   const opts = { assistant: "codemie", executable: process.platform === "win32" ? "C:\\cli\\codemie-claude.js" : "/cli/codemie-claude", profile: "work", spawn };
   await assert.rejects(assistant.models(opts), error => {
-    assert.match(error.message, /authentication is required/);
+    assert.match(error.message, /You are not signed in to CodeMie/);
     assert.match(error.message, /codemie profile login --url https:\/\/codemie.lab.epam.com\/code-assistant-api/);
     assert.match(error.message, /Profile: work/); assert.doesNotMatch(error.message, /CodeMie default/);return true;
   });
@@ -940,6 +940,19 @@ test("CodeMie empty catalog reports profile login rather than a default model, t
   assert.deepEqual((await assistant.models(opts)).map(m => m.id), ["", "real-model"]);
 });
 
+for (const [host, implementation] of [["VS Code", assistant], ["Eclipse", eclipseModule.exports]]) {
+  test(host + " CodeMie model list reports a Keycloak login page as a sign-in error", async () => {
+    const spawn = spawner(call => {
+      assert.deepEqual(call.args.slice(-2), ["models", "list"]);
+      call.child.stderr.emit("data", `Failed to fetch models: Failed to fetch models from SSO API: Unexpected token '<', "<!-- Keycl"... is not valid JSON`);
+      call.child.emit("close", 1);
+    });
+    await assert.rejects(implementation.models({ assistant: "codemie", executable: "/cli/codemie-claude", profile: "work", spawn }), {
+      message: "You are not signed in to CodeMie. Profile: work. Run in a terminal: codemie profile login\nAfter signing in, refresh the model list in LLM Providers."
+    });
+  });
+}
+
 test("CodeMie empty authorized catalog and network failures do not claim missing authentication", async () => {
   for (const failure of [false, true]) {
     const spawn = spawner(call => {
@@ -947,7 +960,7 @@ test("CodeMie empty authorized catalog and network failures do not claim missing
       else {call.child.stdout.emit("data", "Authenticated successfully");call.child.emit("close", 0);}
     });
     await assert.rejects(assistant.models({ assistant: "codemie", executable: "/cli/codemie-claude", spawn }), error => {
-      assert.doesNotMatch(error.message, /authentication is required|CodeMie default/);
+      assert.doesNotMatch(error.message, /not signed in|CodeMie default/);
       assert.match(error.message, failure ? /Network connection refused/ : /no usable models/);return true;
     });
     assert.equal(spawn.calls.length, failure ? 1 : 2);

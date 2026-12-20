@@ -1,3 +1,7 @@
+## CodeMie model-list sign-in errors
+
+The VS Code and Eclipse assistant launchers reuse their existing CodeMie sign-in guidance when `models list` reports a JSON parse error containing the Keycloak HTML marker (which Node may truncate to `<!-- Keycl`). Other catalog and network failures retain their normal diagnostics. Four focused tests passed with mocked CLI output, including both launchers reproducing the reported parse error; no live SSO or host UI check was run.
+
 ## CREATE OBJECT in the call graph
 
 `call-graph.js` `calls(p, s)` read `NEW x( )` (through `callsIn`), `PERFORM`, `CALL FUNCTION` and `CALL METHOD`, but had no branch for `CREATE OBJECT`: the statement has no call parenthesis, so the constructor never became a call, and the Calls tree stopped at it (reported on a program creating `<obj>-alv_viewer` from a row of another class's table). The old ACE did this in `zcl_ace_parse_calls` (`WHEN 'CREATE OBJECT'`): the class after `TYPE`, else the declared type of the variable from its `t_vars`, else the attribute of the owner. The port keeps that order, but takes the type from abaplint's syntax check instead of a variable table.

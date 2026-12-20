@@ -1,3 +1,7 @@
+## CodeMie sign-in message
+
+When CodeMie returns a sign-in page instead of the model list, VERTEX now says you are not signed in and shows the `codemie profile login` command instead of a JSON error.
+
 ## Calls follow CREATE OBJECT
 
 The Calls tree and diagram (Analysis → Methods in VERTEX Smart Debugger, Calls in the Tools window) now go into the constructor called by `CREATE OBJECT`, as they already did for `NEW`. The class is the one after `TYPE`, otherwise the declared type of the target, including a component of a field symbol whose row comes from another class's table (`CREATE OBJECT <obj>-viewer`). That class is read for the purpose even when no call reaches it. When the class cannot be determined, the call is shown as an unresolved link to `?[target]->CONSTRUCTOR` instead of being left out.
