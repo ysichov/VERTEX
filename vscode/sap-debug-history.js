@@ -215,7 +215,9 @@ function flowTimeline(block, prior, toFrame, firstStep) {
   return timeline;
 }
 
-function importMcpBlock(folder, block, created = new Date().toISOString(), { useAdt = false } = {}) {
+/* The sources of a replay are those Smart Debugger sent with its blocks, read in the debugged session at the time:
+   the code that ran, without ADT. */
+function importMcpBlock(folder, block, created = new Date().toISOString()) {
   const { state } = block;
   if (state?.PROTOCOL !== "smd-mcp/1" || (block.stack_flow ? !(block.initial_stack || state.FLOW_BASE)?.length : !state.MCP_TRACE?.length))
     throw new Error("No Smart Debugger trace to replay.");
@@ -278,7 +280,7 @@ function importMcpBlock(folder, block, created = new Date().toISOString(), { use
       }) };
   });
   const sources = { ...previous?.sources };
-  for (const snapshot of useAdt ? [] : [block.initial_state, state]) {
+  for (const snapshot of [block.initial_state, state]) {
     if (!snapshot?.SOURCE?.length || !Number.isInteger(snapshot.SOURCE_START) || snapshot.SOURCE_START < 1 || snapshot.SOURCE_START > 100000) continue;
     const frame = snapshot.STACK?.[0] || (snapshot === state ? last : null);
     if (!frame) continue;
@@ -289,7 +291,7 @@ function importMcpBlock(folder, block, created = new Date().toISOString(), { use
     lines.splice(snapshot.SOURCE_START - 1, snapshot.SOURCE.length, ...snapshot.SOURCE);
     sources[url] = lines.join("\n");
   }
-  if (!useAdt) for (const item of state.TRACE_SOURCES || []) {
+  for (const item of state.TRACE_SOURCES || []) {
     if (item.INCLUDE && item.LINES?.length)
       sources["vertex-source:/mcp/" + encodeURIComponent(item.INCLUDE)] = item.LINES.join("\n");
   }
@@ -301,30 +303,16 @@ function importMcpBlock(folder, block, created = new Date().toISOString(), { use
   return checkpoint(folder, record);
 }
 
-async function hydrateMcpSources(folder, file, block, readSource) {
-  const previous = load(file);
-  const attempted = previous.meta.adtSources || {};
-  const positions = [...(block.initial_stack || block.state.FLOW_BASE || []), ...(block.state.MCP_TRACE || []),
-    ...(block.state.FLOW_CHANGES || []).flatMap(change => change.PUSHED)];
-  const includes = new Map(positions.filter(frame => frame.INCLUDE && !frame.INCLUDE.startsWith("<"))
-    .map(frame => ["vertex-source:/mcp/" + encodeURIComponent(frame.INCLUDE), frame]));
-  const cache = new Map(), sources = {}, status = {};
-  const pending = [...includes].filter(([key]) => !Object.hasOwn(attempted, key));
-  for (let index = 0; index < pending.length; index += 4) {
-    await Promise.all(pending.slice(index, index + 4).map(async ([key, frame]) => {
-      try {
-        const text = await readAdtSource({ program: frame.PROGRAM, include: frame.INCLUDE, event: frame.EVENTNAME }, readSource, cache);
-        if (typeof text !== "string" || !text.trim()) throw new Error("ADT returned no source.");
-        sources[key] = text;
-        status[key] = true;
-      } catch (_) { status[key] = false; }
-    }));
+/* The includes a replay steps through without a source to show: Smart Debugger did not send them, or the recording
+   was made before it sent them. */
+function missingSources(record) {
+  const missing = new Set();
+  for (const { at, stack } of record.timeline) {
+    const frame = stack?.[0];
+    if (!at?.url || frame?.url !== at.url || !frame.include || frame.include.startsWith("<")) continue;
+    if (!String(record.sources[at.url] || "").trim()) missing.add(frame.include);
   }
-  if (pending.length) {
-    const current = load(file);
-    checkpoint(folder, { ...current, meta: { ...current.meta, adtSources: { ...current.meta.adtSources, ...status } },
-      sources: { ...current.sources, ...sources } });
-  }
+  return [...missing];
 }
 
-module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun, hydrateMcpSources, replayFrame, readAdtSource };
+module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun, missingSources, replayFrame, readAdtSource };

@@ -944,12 +944,8 @@ function activate(context) {
       const history = require("./sap-debug-history");
       const folder = String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
         || path.join(context.globalStorageUri.fsPath, "sap-debug-runs");
-      const adtSystem = block.system && block.client && systems().find(system => system.name.toUpperCase() === block.system.toUpperCase());
-      const useAdt = !!adtSystem;
-      const file = history.importMcpBlock(folder, block, undefined, { useAdt });
+      const file = history.importMcpBlock(folder, block);
       if (sapDebugRunsPanel) void sapDebugRunsPanel.webview.postMessage({ type: "recordingsChanged" });
-      if (useAdt)
-        await history.hydrateMcpSources(folder, file, block, url => pinTo(adtSystem.name, () => sapCode.sourceAt(url), block.client));
       return file;
     },
     // A report recorded through SAP GUI becomes one replay; its sources come through ADT when the system is configured here.
@@ -1304,6 +1300,8 @@ function activate(context) {
       // The reader's place in a VERTEX source, for the variables it shows before the program runs: the object and the line the
       // cursor is on, whichever VERTEX tab is in front. A change is sent once the cursor has rested a moment.
       let cursorTimer;
+      // A recording through SAP GUI DIAG this window started: Stop asks it to end after its current block.
+      let diagRun = null;
       const sendCursor = () => {
         if (dockedDebugSource?.storedDebugRecord) return;
         const local = require("./local-analysis"), editor = vscode.window.activeTextEditor, object = editor && (dockedDebugSource?.local
@@ -1483,6 +1481,57 @@ function activate(context) {
             }
             return;
           }
+          if (message.call === "diag") {
+            // Recording through SAP GUI DIAG from this window, without a model: the debugger, the profile file, a run.
+            const request = JSON.parse(String((message.args || [])[0] || "{}"));
+            const recorder = require("./diag-recorder");
+            const call = (tool, args) => chatMcp.debuggerTool(recorder.SERVER, tool, args);
+            const folder = String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
+              || path.join(context.globalStorageUri.fsPath, "sap-debug-runs");
+            if (request.action === "discover") {
+              await replyTo(JSON.stringify(await recorder.discover(call, request.debugger)));
+            } else if (request.action === "stop") {
+              if (diagRun) diagRun.stop = true;
+              await replyTo(JSON.stringify({ stopping: !!diagRun }));
+            } else if (request.action === "saveProfile") {
+              const target = await vscode.window.showSaveDialog({ title: "Save the Smart Debugger recording profile", saveLabel: "Save",
+                filters: { "Smart Debugger profile": ["json"] } });
+              if (target) await fs.promises.writeFile(target.fsPath, JSON.stringify(request.profile, null, 2) + "\n", "utf8");
+              await replyTo(JSON.stringify({ file: target ? target.fsPath : null }));
+            } else if (request.action === "openProfile") {
+              const picked = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: "Open", title: "Open a Smart Debugger recording profile",
+                filters: { "Smart Debugger profile": ["json"], "All files": ["*"] } });
+              if (!picked?.length) { await replyTo(JSON.stringify({ profile: null })); return; }
+              let profile;
+              try { profile = JSON.parse(await fs.promises.readFile(picked[0].fsPath, "utf8")); }
+              catch (error) { throw new Error(picked[0].fsPath + " is not JSON: " + error.message); }
+              if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error(picked[0].fsPath + " holds no profile object.");
+              await replyTo(JSON.stringify({ profile, file: picked[0].fsPath }));
+            } else if (request.action === "openRecording") {
+              const file = path.resolve(String(request.file || ""));
+              if (path.dirname(file) !== path.resolve(folder) || !file.endsWith(".vertex-debug.json"))
+                throw new Error("This recording is outside the configured log folder.");
+              const history = require("./sap-debug-history"), record = history.load(file);
+              const missing = history.missingSources(record);
+              if (missing.length) vscode.window.showWarningMessage("VERTEX: this recording holds no source for " + missing.join(", ")
+                + ". Smart Debugger sends it while recording; the steps there show no code.");
+              await replyTo("{}");
+              await openVisualDebug(false, { object_name: record.meta.name, object_type: record.meta.type,
+                storedDebugRecord: record, replayStep: 1, autoRun: false });
+            } else if (request.action === "record") {
+              if (diagRun) throw new Error("A recording through SAP GUI DIAG is already running.");
+              const found = await recorder.discover(call, request.debugger);
+              if (!found.debugger) throw new Error("Several debuggers have Z_SMART_DEBUGGER_DIAG loaded: choose one.");
+              const run = diagRun = { stop: false };
+              await replyTo(JSON.stringify({ started: true, debugger: found.debugger }));
+              const post = payload => view.webview.postMessage({ type: "diag", payload: JSON.stringify(payload) });
+              recorder.record(call, { connection: found.debugger.connection, session: found.debugger.session, mode: request.mode, profile: request.profile },
+                { progress: event => void post({ progress: event }), stopped: () => run.stop })
+                .then(result => post({ done: result }), error => post({ error: error.message, replay: error.replay || null }))
+                .finally(() => { if (diagRun === run) diagRun = null; });
+            } else throw new Error("Unknown SAP GUI DIAG request " + request.action + ".");
+            return;
+          }
           if (message.call === "debug" && (message.args || [])[0] === "copy") {
             // The step log to the clipboard, through VS Code rather than the page.
             await vscode.env.clipboard.writeText(String(JSON.parse((message.args || [])[1] || "{}").text || ""));
@@ -1571,7 +1620,7 @@ function activate(context) {
           }
           // Only a request the page waits on is answered: an answer to one it does not wait on (reveal, backward, clear...)
           // would be taken for the answer to its next request, and every answer after it would be one off.
-          if (["debug", "source", "asset"].includes(message.call)) await replyTo("ERROR:" + error.message);
+          if (["debug", "source", "asset", "diag"].includes(message.call)) await replyTo("ERROR:" + error.message);
           else vscode.window.showErrorMessage("VERTEX Smart Debugger: " + error.message);
         }
       });
@@ -2040,6 +2089,10 @@ function activate(context) {
                         (result.unread[0] || "Source no longer aligns with the recording: " + result.changed.join(", ")));
                   }
                 }
+                const missing = history.missingSources(record);
+                if (missing.length)
+                  vscode.window.showWarningMessage("VERTEX: this recording holds no source for " + missing.join(", ")
+                    + ". Smart Debugger sends it while recording; the steps there show no code.");
                 Object.assign(initial, {name:record.meta.name, type:record.meta.type, savedRecord:record});
               }
               const replayHtml = require("./tools-window").debugHtml(initial, ++generation);

@@ -130,19 +130,31 @@ function models(options) {
 }
 
 async function ask(options) {
-  let answer = "", thought = "";
+  let answer = "", thought = "", note = "", notes = 0, sessionId = "";
+  // A thought block ends where the agent does anything else; it goes to the log as one
+  // thinking note, the way Codex's reasoning items do.
+  const flushNote = () => {
+    if (note && typeof options.onStep === "function") {
+      options.onStep({ kind: "note", id: sessionId + ":thought:" + (++notes), note: "thinking", text: note });
+    }
+    note = "";
+  };
   const update = message => {
     const text = message?.content?.text || "";
+    if (message?.sessionUpdate === "agent_thought_chunk") {
+      thought += text;
+      note += text;
+      options.onProgress?.({ thinking: thought });
+      return;
+    }
+    flushNote();
     if (message?.sessionUpdate === "agent_message_chunk") {
       answer += text;
       if (options.proseAnswer || !options.schema) options.onProgress?.({ streaming: true, answer });
-    } else if (message?.sessionUpdate === "agent_thought_chunk") {
-      thought += text;
-      options.onProgress?.({ thinking: thought });
     }
   };
   return withSession({ ...options, update }, async (call, session, capabilities) => {
-    const { sessionId } = session;
+    ({ sessionId } = session);
     if (options.model && options.model !== session.models?.currentModelId) {
       await call("session/set_model", { sessionId, modelId: options.model });
     }
@@ -154,10 +166,16 @@ async function ask(options) {
       options.instructions, options.prompt,
       schema && ("Return one JSON object, with no code fences or extra text, matching this schema:\n" + JSON.stringify(schema))
     ].filter(Boolean).join("\n\n");
-    const result = await call("session/prompt", { sessionId, prompt: [
-      { type: "text", text: prompt },
-      ...images.map(image => ({ type: "image", mimeType: image.media_type, data: image.data }))
-    ] });
+    let result;
+    try {
+      result = await call("session/prompt", { sessionId, prompt: [
+        { type: "text", text: prompt },
+        ...images.map(image => ({ type: "image", mimeType: image.media_type, data: image.data }))
+      ] });
+    } finally {
+      // Also when the request is stopped or fails mid-thought: the panel showed that thinking.
+      flushNote();
+    }
     if (!answer.trim()) throw new Error("Antigravity ended without an answer" + (result?.stopReason ? " (" + result.stopReason + ")" : "") + ".");
     const model = options.model || session.models?.currentModelId || "Antigravity";
     const text = answer.trim();

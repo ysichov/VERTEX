@@ -581,6 +581,113 @@ function create({ platform = process.platform, vscode, active, password, storage
 
   /* One tool of one server, run as the user asked for it in the Tools window - not through the chat: the server is
      started if it is not up, and the server's own answer is handed back untouched for the page to show. */
+  /* What a SAP GUI debugger answer means for the replays, whoever asked - the chat or VERTEX Smart Debugger: the
+     blocks of one recording are appended to one replay. ANSWER is the text for the chat, undefined when the answer
+     goes to it as it came; STATE is the Smart Debugger state, SUMMARY that of a recorded block. */
+  const legacyDebugRecordings = new WeakMap();
+  const debuggerSessions = new WeakMap();
+  async function debuggerAnswer(run, name, args, text, { orchestrator = false } = {}) {
+    if (guiMode(run.name) && name === "smd_discover") {
+      try { debuggerSessions.set(run, new Map(JSON.parse(text).debuggers.map(session => [session.id, session]))); }
+      catch (_) { /* The original response is still returned. */ }
+    }
+    const stackFlow = name === "flow";
+    const recordingStep = stackFlow || name === "smd_step" && ["F5", "F6", "F7", "F8", "F8_STEPS", "FAST", "RUN_TO"].includes(args.action);
+    if (guiMode(run.name) && (name === "smd_start" || recordingStep)) {
+      let block;
+      try { block = JSON.parse(text); } catch (_) { /* Keep the original response. */ }
+      const state = block?.state;
+      if (state?.PROTOCOL === "smd-mcp/1" && !block.recording_id) {
+        let sessions = legacyDebugRecordings.get(run);
+        if (!sessions) legacyDebugRecordings.set(run, sessions = new Map());
+        const key = block.session || `${args.connection}/${args.session}`;
+        let recording = sessions.get(key);
+        if (!recording || state.REVISION < recording.revision || name === "smd_start" && state.REVISION === 1) {
+          recording = { id: crypto.randomUUID(), program: state.STACK?.[0]?.PROGRAM || state.MCP_TRACE?.[0]?.PROGRAM };
+          sessions.set(key, recording);
+        }
+        if (name === "smd_start") recording.initialState = state;
+        if (recordingStep && recording.initialState) {
+          block.initial_state = recording.initialState;
+          block.initial_stack = recording.initialState.STACK;
+          delete recording.initialState;
+        }
+        recording.revision = state.REVISION;
+        block.recording_id = recording.id;
+        block.program = recording.program;
+        if (state.STATUS === "ended") sessions.delete(key);
+      }
+      const flowArgs = state?.PROTOCOL === "smd-mcp/1" && state.STATUS === "stopped"
+        && state.FLOW_SUPPORTED && Number.isInteger(state.REVISION) && state.REVISION >= 1
+        ? { connection: args.connection, session: args.session, revision: state.REVISION }
+        : undefined;
+      if (name === "smd_start" && orchestrator && flowArgs) {
+        return { answer: JSON.stringify({ ...JSON.parse(text), flow_args: flowArgs }), state };
+      }
+      if (recordingStep && state?.PROTOCOL === "smd-mcp/1") {
+        if (stackFlow) {
+          block.stack_flow = true;
+          const summary = {
+            status: state.STATUS, reason: state.REASON, revision: state.REVISION,
+            flow_args: orchestrator ? flowArgs : undefined,
+            stepsScanned: state.FLOW_STEPS, stackChanges: state.FLOW_CHANGES?.length || 0,
+            location: state.STACK?.[0], recording: block.recording, recordingId: block.recording_id
+          };
+          if (importDebugBlock && state.STATUS !== "error") {
+            try { summary.replay = await importDebugBlock(block); }
+            catch (error) { summary.replayError = error.message; }
+          }
+          return { answer: "Flow block summary: " + JSON.stringify(summary), state, summary };
+        }
+        const identity = debuggerSessions.get(run)?.get(block.session);
+        block.system ||= identity?.system;
+        block.client ||= identity?.client;
+        block.steps_only = args.action === "F8_STEPS";
+        if (!state.MCP_TRACE?.length && state.STATUS === "stopped" && state.STACK?.[0]
+          && state.REVISION > args.revision
+          && (args.action === "FAST" && state.REASON === "continue" || args.action === "RUN_TO" && state.REASON === "run_to"
+            || ["F5","F6","F7"].includes(args.action) && ["step","breakpoint"].includes(state.REASON))) {
+          // A movement without a trace can only contribute its observed landing position.
+          block = { ...block, state: { ...state, MCP_TRACE: [state.STACK[0]] } };
+        }
+        const summary = {
+          status: state.STATUS, reason: state.REASON, revision: state.REVISION,
+          positions: block.state.MCP_TRACE?.length, location: state.STACK?.[0],
+          variables: state.VARIABLES?.slice(0, 40).map(({ NAME, VALUE }) =>
+            ({ name: NAME, value: typeof VALUE === "string" ? VALUE.slice(0, 256) : VALUE })),
+          recording: block.recording, recordingId: block.recording_id, historyTruncated: state.HISTORY_TRUNCATED
+        };
+        if (args.action === "F8_STEPS") {
+          summary.maxStackDepth = (state.MCP_TRACE || []).reduce((depth, frame) => Math.max(depth, frame.STACKLEVEL || 0), 0);
+          delete summary.variables;
+        }
+        if (importDebugBlock && block.state.MCP_TRACE?.length) {
+          try { summary.replay = await importDebugBlock(block); }
+          catch (error) { summary.replayError = error.message; }
+        }
+        if (args.action === "F8_STEPS") return { answer: "Rec steps block summary: " + JSON.stringify(summary), state, summary };
+        if (args.action === "F8") return { answer: "F8 stop summary (variable previews): " + JSON.stringify(summary) + "\nFull F8 response:\n" + text, state, summary };
+        return { answer: JSON.stringify({ ...JSON.parse(text), recording_id: block.recording_id,
+          ...(summary.replay ? { replay: summary.replay } : {}),
+          ...(summary.replayError ? { replayError: summary.replayError } : {}) }), state, summary };
+      }
+    }
+    return {};
+  }
+
+  /* A SAP GUI debugger tool called by VERTEX itself, without a model: VERTEX Smart Debugger records through it. The
+     answer is the server's, parsed, with the recorded block's summary (its replay file among it). */
+  async function debuggerTool(name, tool, args) {
+    if (!guiMode(name)) throw new Error("VERTEX: " + name + " is not a SAP GUI server.");
+    const run = await ensure(name);
+    if (!run.tools.some(t => t.name === tool)) throw new Error("MCP server " + name + " has no tool " + tool + ". Update it.");
+    const result = await run.client.call(tool, args);
+    const text = (result?.content || []).map(c => c.type === "text" ? c.text : JSON.stringify(c)).join("\n");
+    if (result?.isError) throw new Error(text || tool + " failed.");
+    const { state, summary } = await debuggerAnswer(run, tool, args, text);
+    return { ...JSON.parse(text), ...(state ? { state } : {}), ...(summary ? { summary } : {}) };
+  }
+
   async function runTool(name, tool, args) {
     const started = await ensure(String(name || ""));
     if (!started.tools.some(t => t.name === tool)) throw new Error("MCP server " + name + " has no tool " + tool + ".");
@@ -688,104 +795,17 @@ function create({ platform = process.platform, vscode, active, password, storage
         return isRequest(parent) ? parent : "";
       } catch (_) { return ""; }   // not readable: SAP decides
     };
-    const legacyDebugRecordings = new WeakMap();
-    const debuggerSessions = new WeakMap();
     async function callExternal(run, name, given) {
       if (guiMode(run.name) && name === "sap_run_report") return runReport(run, given || {});
       const tool = run.tools.find(t => t.name === name);
       const chosen = guiMode(run.name) ? null : active();
       const { args, note } = await checkedArgs(tool, given, { system: chosen?.error ? "" : String(chosen?.system?.name || ""), parentOf, conversation });
-      if (guiMode(run.name) && name === "smd_step" && args.action === "F8_STEPS" && tool.inputSchema?.properties?.include_sources) {
-        const session = debuggerSessions.get(run)?.get(`/app/con[${args.connection}]/ses[${args.session}]`);
-        if (session) args.include_sources = !adtSystems().some(name => name.toUpperCase() === session.system.toUpperCase());
-      }
       const result = await run.client.call(name, queryArgs(tool, args));
       const text = (result?.content || []).map(c => c.type === "text" ? c.text : JSON.stringify(c)).join("\n");
       if (result?.isError) throw new Error((text || name + " failed.") + (note ? "\n" + note : ""));
-      if (guiMode(run.name) && name === "smd_discover") {
-        try { debuggerSessions.set(run, new Map(JSON.parse(text).debuggers.map(session => [session.id, session]))); }
-        catch (_) { /* The original response is still returned. */ }
-      }
-      const stackFlow = name === "flow";
-      const recordingStep = stackFlow || name === "smd_step" && ["F5", "F6", "F7", "F8", "F8_STEPS", "FAST", "RUN_TO"].includes(args.action);
-      if (guiMode(run.name) && (name === "smd_start" || recordingStep)) {
-        let block;
-        try { block = JSON.parse(text); } catch (_) { /* Keep the original response. */ }
-        const state = block?.state;
-        if (state?.PROTOCOL === "smd-mcp/1" && !block.recording_id) {
-          let sessions = legacyDebugRecordings.get(run);
-          if (!sessions) legacyDebugRecordings.set(run, sessions = new Map());
-          const key = block.session || `${args.connection}/${args.session}`;
-          let recording = sessions.get(key);
-          if (!recording || state.REVISION < recording.revision || name === "smd_start" && state.REVISION === 1) {
-            recording = { id: crypto.randomUUID(), program: state.STACK?.[0]?.PROGRAM || state.MCP_TRACE?.[0]?.PROGRAM };
-            sessions.set(key, recording);
-          }
-          if (name === "smd_start") recording.initialState = state;
-          if (recordingStep && recording.initialState) {
-            block.initial_state = recording.initialState;
-            block.initial_stack = recording.initialState.STACK;
-            delete recording.initialState;
-          }
-          recording.revision = state.REVISION;
-          block.recording_id = recording.id;
-          block.program = recording.program;
-          if (state.STATUS === "ended") sessions.delete(key);
-        }
-        const flowArgs = state?.PROTOCOL === "smd-mcp/1" && state.STATUS === "stopped"
-          && state.FLOW_SUPPORTED && Number.isInteger(state.REVISION) && state.REVISION >= 1
-          ? { connection: args.connection, session: args.session, revision: state.REVISION }
-          : undefined;
-        if (name === "smd_start" && selected() === ORCHESTRATOR && flowArgs) {
-          return JSON.stringify({ ...JSON.parse(text), flow_args: flowArgs });
-        }
-        if (recordingStep && state?.PROTOCOL === "smd-mcp/1") {
-          if (stackFlow) {
-            block.stack_flow = true;
-            const summary = {
-              status: state.STATUS, reason: state.REASON, revision: state.REVISION,
-              flow_args: selected() === ORCHESTRATOR ? flowArgs : undefined,
-              stepsScanned: state.FLOW_STEPS, stackChanges: state.FLOW_CHANGES?.length || 0,
-              location: state.STACK?.[0], recording: block.recording, recordingId: block.recording_id
-            };
-            if (importDebugBlock && state.STATUS !== "error") {
-              try { summary.replay = await importDebugBlock(block); }
-              catch (error) { summary.replayError = error.message; }
-            }
-            return "Flow block summary: " + JSON.stringify(summary);
-          }
-          const identity = debuggerSessions.get(run)?.get(block.session);
-          block.system ||= identity?.system;
-          block.client ||= identity?.client;
-          block.steps_only = args.action === "F8_STEPS";
-          if (!state.MCP_TRACE?.length && state.STATUS === "stopped" && state.STACK?.[0]
-            && state.REVISION > args.revision
-            && (args.action === "FAST" && state.REASON === "continue" || args.action === "RUN_TO" && state.REASON === "run_to"
-              || ["F5","F6","F7"].includes(args.action) && ["step","breakpoint"].includes(state.REASON))) {
-            // A movement without a trace can only contribute its observed landing position.
-            block = { ...block, state: { ...state, MCP_TRACE: [state.STACK[0]] } };
-          }
-          const summary = {
-            status: state.STATUS, reason: state.REASON, revision: state.REVISION,
-            positions: block.state.MCP_TRACE?.length, location: state.STACK?.[0],
-            variables: state.VARIABLES?.slice(0, 40).map(({ NAME, VALUE }) =>
-              ({ name: NAME, value: typeof VALUE === "string" ? VALUE.slice(0, 256) : VALUE })),
-            recording: block.recording, recordingId: block.recording_id, historyTruncated: state.HISTORY_TRUNCATED
-          };
-          if (args.action === "F8_STEPS") {
-            summary.maxStackDepth = (state.MCP_TRACE || []).reduce((depth, frame) => Math.max(depth, frame.STACKLEVEL || 0), 0);
-            delete summary.variables;
-          }
-          if (importDebugBlock && block.state.MCP_TRACE?.length) {
-            try { summary.replay = await importDebugBlock(block); }
-            catch (error) { summary.replayError = error.message; }
-          }
-          if (args.action === "F8_STEPS") return "Rec steps block summary: " + JSON.stringify(summary);
-          if (args.action === "F8") return "F8 stop summary (variable previews): " + JSON.stringify(summary) + "\nFull F8 response:\n" + text;
-          return JSON.stringify({ ...JSON.parse(text), recording_id: block.recording_id,
-            ...(summary.replay ? { replay: summary.replay } : {}),
-            ...(summary.replayError ? { replayError: summary.replayError } : {}) });
-        }
+      if (guiMode(run.name)) {
+        const { answer } = await debuggerAnswer(run, name, args, text, { orchestrator: selected() === ORCHESTRATOR });
+        if (answer !== undefined) return answer;
       }
       const answer = llmQueryResult(text, rowLimit());
       return note && typeof answer === "string" ? answer + "\n" + note : answer;
@@ -1024,7 +1044,7 @@ function create({ platform = process.platform, vscode, active, password, storage
     await config().update(setting, value, vscode.ConfigurationTarget.Global);
   }
 
-  return { VERTEX, ORCHESTRATOR, choices, withoutSap, needsInstall, startInfo, checkUpdates, update, refresh, overview, servers, selected, prepare, runTool, readVersion, wrap, stop, toolsets, settingsQuery, saveSwitches, writeOptions, setWriteOption, accessRemembered, isRunning,
+  return { VERTEX, ORCHESTRATOR, choices, withoutSap, needsInstall, startInfo, checkUpdates, update, refresh, overview, servers, selected, prepare, runTool, readVersion, debuggerTool, wrap, stop, toolsets, settingsQuery, saveSwitches, writeOptions, setWriteOption, accessRemembered, isRunning,
     diagRouter, select: name => config().update("mcpServer", name, vscode.ConfigurationTarget.Global) };
 }
 

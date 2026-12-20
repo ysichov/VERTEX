@@ -193,6 +193,18 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 /* Out of #right, the tabs need their own: a button's style would show a hidden one again. */
 #panes [hidden]{display:none!important}
 /* One section at a time, over the whole height. */
+#spaceBody{flex:1 1 auto;min-height:0;display:flex;gap:6px}
+#diagPanel{flex:0 0 360px;min-width:0;overflow:auto;display:flex;flex-direction:column;gap:4px;border:1px solid var(--vscode-panel-border);background:var(--vscode-sideBar-background,var(--vscode-editor-background));padding:4px}
+#diagPanel[hidden]{display:none}
+#diagPanel h3{display:flex;gap:6px;align-items:center;margin:2px 0}
+#diagPanel .diagopts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#diagPanel input[type=number]{width:4em}
+#diagObjects{max-height:40vh;overflow:auto}
+#diagObjects .row{cursor:default}
+#diagObjects .row.part{padding-left:26px}
+#diagObjects .row.current{background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground)}
+#diagJson{font-family:var(--vscode-editor-font-family,monospace);font-size:var(--vscode-editor-font-size,12px);color:inherit;background:var(--vscode-input-background,Field);border:1px solid var(--vscode-input-border,var(--vscode-panel-border,GrayText));resize:vertical}
+#diagPanel button.primary{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
 #spaceViewport{flex:1 1 auto;min-height:0;overflow:auto;border:1px solid var(--vscode-panel-border);background:var(--vscode-editor-background);cursor:grab}
 #spaceDiagram{display:inline-block;padding:12px;user-select:none}
 #spaceDiagram svg g.node{cursor:pointer}
@@ -491,6 +503,7 @@ body.source-hidden #right{flex:1;min-width:0}
         <label class="fdepth"><input id="spaceZoom" type="range" min="1" max="300" value="100" aria-label="Diagram zoom"><output id="spaceZoomValue" for="spaceZoom">100%</output></label>
         <button id="spaceAutoFit" class="vertex-toggle on" aria-pressed="true" title="Fit automatically as the call diagram or pane changes size">Auto fit</button>
         <button id="spaceFit" title="Fit the diagram to the window">Fit</button>
+        <button id="spaceDiag" class="vertex-toggle" aria-pressed="false" hidden title="Choose what Smart Debugger records, from the objects of this diagram, and record through SAP GUI DIAG">DIAG recording</button>
         <span class="grow"></span><button id="spaceFull" title="The whole window (Esc to leave)">&#10530;</button>
       </h3>
       <h3 id="spacePlayer" class="grp" hidden>
@@ -503,7 +516,30 @@ body.source-hidden #right{flex:1;min-width:0}
         <select id="spaceSpeed" aria-label="Calls per second"><option value="1">1/s</option><option value="2">2/s</option><option value="3" selected>3/s</option><option value="5">5/s</option><option value="10">10/s</option></select>
       </h3>
       <h3 id="spaceStatus">Analyze flow path in Breakpoints or record a run</h3>
-      <div id="spaceViewport" aria-label="Calls. Drag to pan, Ctrl-scroll to zoom."><div id="spaceDiagram"></div></div>
+      <div id="spaceBody"><div id="spaceViewport" aria-label="Calls. Drag to pan, Ctrl-scroll to zoom."><div id="spaceDiagram"></div></div>
+      <aside id="diagPanel" hidden aria-label="Recording through SAP GUI DIAG">
+        <h3><span>What is recorded</span><span class="grow"></span><button id="diagOpen" title="Open a profile saved before">Open…</button><button id="diagSave" title="Save this profile to a file">Save…</button></h3>
+        <div id="diagObjects" class="list"></div>
+        <div class="diagopts">
+          <label title="Levels below the starting one that are recorded; 0 is all">Depth <input type="number" id="diagDepth" min="0" step="1" value="0"></label>
+          <label title="Calls with DESTINATION are stepped over"><input type="checkbox" id="diagRfc"> Step over RFC</label>
+        </div>
+        <div class="diagopts">
+          <button id="diagBse" title="Read only the values of the BSE slice of the value chosen in Variables">Values from BSE</button>
+          <button id="diagValuesClear" title="Read every value again">All values</button>
+          <span id="diagValues" class="dim"></span>
+        </div>
+        <textarea id="diagJson" spellcheck="false" rows="7" aria-label="Profile JSON"></textarea>
+        <div class="diagopts"><button id="diagRebuild" hidden title="Write the profile again from the checkboxes, dropping the edits made by hand">Rebuild from the list</button><span id="diagWarn" class="dim"></span></div>
+        <h3><span>Run in SAP GUI</span></h3>
+        <div class="diagopts"><button id="diagFind" title="Look for the ABAP Debugger with Z_SMART_DEBUGGER_DIAG in SAP GUI connections through the VERTEX DIAG router">Find debugger</button><select id="diagDebugger" hidden aria-label="Debugger"></select></div>
+        <div class="diagopts">
+          <span class="vertex-segment-toggle" role="group" aria-label="Trial run"><button data-diag-trial="FLOW" class="active" aria-pressed="true" title="Calls and returns only">Calls</button><button data-diag-trial="F8_STEPS" aria-pressed="false" title="Every line, without values">Lines</button></span>
+          <button id="diagTrial" title="Record without values and without the profile, to see what runs">Trial run</button>
+        </div>
+        <div class="diagopts"><button id="diagRecord" class="primary" title="Record with values, by this profile">Record</button><button id="diagStop" disabled title="End the recording after the block it is in">Stop</button><button id="diagOpenRec" hidden>Open recording</button></div>
+        <div id="diagStatus" class="dim" role="status"></div>
+      </aside></div>
       <small>Drag to rotate · Shift + drag to pan · Scroll to zoom · Click for next visit</small>
     </section>
     <div id="flowpane" hidden><div id="flowbar"><button id="fvalues" class="vertex-toggle on" hidden title="Show the value a recorded run holds for each name of Formula and Expression, in brackets after it. The values come from a run recorded with Steps &amp; values (a transpiler run always has them); before a run there are none to show">With values</button><span id="fexpressionmodes" class="vertex-segment-toggle" role="group" aria-label="Flow source" hidden><button id="fanalysis" class="active" title="Show the statically analysed path">Static</button><button id="frecorded" title="Show the path and formulas from the recorded run">History</button></span><button id="foptimized" class="vertex-toggle" hidden title="Optimized Expression, for Analyze and for Recorded: each value by its name, opened under where - for a recorded run its last step, where, and the same as one rule of the first value and the rates. Off: the derivation written out as one line">Optimized</button><span id="fstepnav" class="vertex-segment-toggle" role="group" aria-label="Formula steps" hidden><button id="fprevstep" title="The previous step of the run at which a value of this formula was made">&#9664;</button><button id="fnextstep" title="The next step of the run at which a value of this formula was made">&#9654;</button></span><button id="fclasses" class="active">Classes</button><button id="fmethods">Methods</button><button id="flogic" title="Branches, loops, calls and control transfers">Logic</button><button id="fsteps" hidden title="The recorded run as statements: one node per statement, however many times it ran">Statements</button><span id="fdepthbox" hidden><span class="vertex-segment-toggle" id="fexpand" role="group" aria-label="Branches"><button class="active" data-open="collapse">Collapse all</button><button data-open="expand">Expand all</button></span><label class="fdepth" title="How deep the statements are shown - the program is 0, a class 1, a routine 2">Depth <input type="range" id="fdepth" min="1" max="1" value="1" step="1" aria-label="Depth"><output id="fdepthvalue" class="dim">all</output></label></span><span class="grow"></span><button id="ffull" title="The whole window (Esc to leave)">&#10530;</button></div><div id="bse-workspace" class="bse-workspace"></div></div>
@@ -2328,6 +2364,7 @@ function seekStaticCall(index){
 function visitCall(index){
   if(spaceSteps){pauseStaticCalls();seekStaticCall(index);}
   else replay(index);
+  diagFocus(index);
 }
 $("spacePrev").onclick=function(){visitCall(spaceAt-1);};
 $("spaceNext").onclick=function(){visitCall(spaceAt+1);};
@@ -2367,6 +2404,7 @@ function drawSpace(){
     $("spacePlayer").hidden=!steps;
     if(steps)seekStaticCall(spaceAt);
     else spaceView.update(flow&&flow.timeline||[],replayAt,showSapStandard,slicePoints);
+    diagDraw();
   }).catch(failed);
 }
 function initializeFlowMermaid(){
@@ -2392,6 +2430,218 @@ $("spaceLens").addEventListener("click",function(){
   if(svg&&window.vertexLens)window.vertexLens.install(svg,true);
 });
 $("spaceFit").onclick=function(){if(spaceView)spaceView.fit();};
+/* ---------- DIAG recording: what Smart Debugger records, and a run through SAP GUI DIAG ---------- */
+/* The object of a frame as a Smart Debugger profile names it: a class pool gives the class, SAPL<group> the function
+   group, any other program itself. */
+function diagObject(program){
+  var p=String(program||"").toUpperCase();
+  if(p.length===32&&p.slice(30)==="CP")return p.slice(0,30).replace(/=+$/,"");
+  if(/^SAPL./.test(p))return p.slice(4);
+  return p.replace(/=+C[PIOU]$/,"");
+}
+/* The objects the frames ran in, each with the includes inside it: a method of a global class and a function module
+   have one of their own, so a profile can leave out that one routine; the routines of a program share its includes. */
+function diagTree(frames){
+  var objects=new Map();
+  frames.forEach(function(f){
+    var key=diagObject(f.program);if(!key)return;
+    var o=objects.get(key);
+    if(!o){o={key:key,customer:customer(f.program)||customer(key),count:0,first:f.index,parts:new Map()};objects.set(key,o);}
+    o.count++;
+    var include=String(f.include||"").toUpperCase();
+    if(include&&include!==String(f.program||"").toUpperCase()){
+      var part=o.parts.get(include);
+      if(!part){part={key:include,units:[],count:0,first:f.index};o.parts.set(include,part);}
+      part.count++;
+      if(f.unit&&part.units.indexOf(String(f.unit))<0)part.units.push(String(f.unit));
+    }
+  });
+  return Array.from(objects.values()).map(function(o){return Object.assign({},o,{parts:Array.from(o.parts.values())});})
+    .sort(function(a,b){return (b.customer-a.customer)||(a.key<b.key?-1:a.key>b.key?1:0);});
+}
+/* Whether an object or include is recorded: as the reader checked it, else customer code is and SAP standard is not. */
+function diagChecked(checks,key,object){return Object.prototype.hasOwnProperty.call(checks,key)?!!checks[key]:object.customer;}
+/* The profile the list makes: an object whose includes are all checked is recorded whole, otherwise the includes that
+   are; depth, RFC and the values to read as they are set. A profile with nothing to record is empty, and Smart
+   Debugger then records everything - said by the caller, not hidden here. */
+function diagProfile(tree,checks,depth,skipRfc,values){
+  var record=[];
+  tree.forEach(function(o){
+    if(!o.parts.length){if(diagChecked(checks,o.key,o))record.push(o.key);return;}
+    var chosen=o.parts.filter(function(p){return diagChecked(checks,p.key,o);});
+    if(chosen.length===o.parts.length)record.push(o.key);
+    else chosen.forEach(function(p){record.push(p.key);});
+  });
+  var profile={};
+  if(record.length)profile.record=record;
+  if(depth>0)profile.depth=depth;
+  if(skipRfc)profile.skip_rfc=true;
+  if(values&&values.length)profile.variables=values;
+  return profile;
+}
+/* The values of the BSE slice: each name the slice is about, where its place is. */
+function diagSliceValues(points,chosen){
+  var seen={},out=[];
+  Object.keys(points||{}).forEach(function(k){
+    var p=points[k],owner=diagObject(p.name),names=(p.names&&p.names.length?p.names:[]).concat(chosen?[chosen]:[]);
+    names.forEach(function(n){
+      var name=String(n).toUpperCase(),program=owner?owner+"*":"",id=program+"|"+name;
+      if(!name||seen[id])return;seen[id]=1;out.push(program?{program:program,name:name}:{name:name});
+    });
+  });
+  return out;
+}
+/* ---------- DIAG recording: end of the model ---------- */
+var diagState=Object.assign({checks:{},depth:0,skipRfc:false,values:[],json:null,trial:"FLOW",debugger:"",replay:""},
+  (typeof vertexDiagState==="function"&&vertexDiagState())||{}),diagCurrentTree=[],diagRunning=false;
+function diagKeep(){if(typeof vertexDiagState==="function")vertexDiagState(diagState);}
+function diagFrames(){
+  var list=spaceSteps?spaceSteps.map(function(s,i){var f=s.stack&&s.stack[0];return f&&Object.assign({index:i},f);})
+    :(flow.timeline||[]).map(function(t,i){var f=t.stack&&t.stack[0];return f&&Object.assign({index:i},f);});
+  return list.filter(Boolean);
+}
+function diagCurrentProfile(){
+  if(diagState.json!=null){
+    var parsed;
+    try{parsed=JSON.parse(diagState.json);}catch(e){throw new Error("The profile is not JSON: "+e.message);}
+    if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("The profile must be one JSON object.");
+    return parsed;
+  }
+  return diagProfile(diagCurrentTree,diagState.checks,diagState.depth,diagState.skipRfc,diagState.values);
+}
+function diagDraw(){
+  if($("diagPanel").hidden)return;
+  diagCurrentTree=diagTree(diagFrames()).filter(function(o){return o.customer||showSapStandard;});
+  var box=$("diagObjects");box.textContent="";
+  if(!diagCurrentTree.length){var none=document.createElement("div");none.className="dim";
+    none.textContent=spaceSteps?"No calls in this analysis.":"No recorded run: make a trial run, or analyze a flow path for Static.";box.appendChild(none);}
+  diagCurrentTree.forEach(function(o){
+    var parts=o.parts,on=parts.filter(function(p){return diagChecked(diagState.checks,p.key,o);}).length;
+    var row=diagRow(o.key,o.key,o.count,o.first,parts.length?on===parts.length:diagChecked(diagState.checks,o.key,o),parts.length&&on>0&&on<parts.length,false);
+    row.querySelector("input").onchange=function(){
+      var value=this.checked;
+      if(parts.length)parts.forEach(function(p){diagState.checks[p.key]=value;});else diagState.checks[o.key]=value;
+      diagChanged();
+    };
+    box.appendChild(row);
+    parts.forEach(function(p){
+      var child=diagRow(p.key,p.units.join(", ")||p.key,p.count,p.first,diagChecked(diagState.checks,p.key,o),false,true);
+      child.title=p.key;
+      child.querySelector("input").onchange=function(){diagState.checks[p.key]=this.checked;diagChanged();};
+      box.appendChild(child);
+    });
+  });
+  $("diagDepth").value=String(diagState.depth||0);
+  $("diagRfc").checked=!!diagState.skipRfc;
+  $("diagValues").textContent=diagState.values.length?diagState.values.length+" values: "+diagState.values.map(function(v){return v.name;}).join(", "):"Every value is read.";
+  diagShowProfile();
+}
+function diagRow(key,label,count,first,checked,mixed,part){
+  var row=document.createElement("div");row.className="row"+(part?" part":"");row.dataset.diagKey=key;
+  var box=document.createElement("input");box.type="checkbox";box.checked=!!checked;box.indeterminate=!!mixed;
+  box.setAttribute("aria-label","Record "+label);
+  var name=document.createElement("button");name.className="link";name.textContent=label;
+  name.title="Go to its first "+(spaceSteps?"call":"step");
+  name.onclick=function(){if(first!=null)visitCall(first);};
+  var n=document.createElement("span");n.className="dim";n.textContent=String(count);
+  row.appendChild(box);row.appendChild(name);row.appendChild(n);
+  return row;
+}
+function diagShowProfile(){
+  var text;
+  if(diagState.json!=null)text=diagState.json;
+  else text=JSON.stringify(diagProfile(diagCurrentTree,diagState.checks,diagState.depth,diagState.skipRfc,diagState.values),null,2);
+  if(document.activeElement!==$("diagJson"))$("diagJson").value=text;
+  $("diagRebuild").hidden=diagState.json==null;
+  var warn="";
+  try{var p=diagCurrentProfile();if(!p.record||!p.record.length)warn="Nothing is chosen to record: Smart Debugger then records everything.";}
+  catch(e){warn=e.message;}
+  if(diagState.json!=null&&!warn)warn="Edited by hand: the checkboxes do not change it until Rebuild.";
+  $("diagWarn").textContent=warn;
+}
+function diagChanged(){diagKeep();diagDraw();}
+/* A diagram node chosen: its object or include is shown in the list. */
+function diagFocus(index){
+  if($("diagPanel").hidden)return;
+  var f=diagFrames().filter(function(x){return x.index===index;})[0];if(!f)return;
+  var include=String(f.include||"").toUpperCase(),key=diagObject(f.program);
+  document.querySelectorAll("#diagObjects .row").forEach(function(r){r.classList.remove("current");});
+  var row=document.querySelector('#diagObjects .row[data-diag-key="'+CSS.escape(include)+'"]')||document.querySelector('#diagObjects .row[data-diag-key="'+CSS.escape(key)+'"]');
+  if(row){row.classList.add("current");row.scrollIntoView({block:"nearest"});}
+}
+function diagRunUi(running){
+  diagRunning=running;
+  ["diagRecord","diagTrial","diagFind","diagOpen"].forEach(function(id){$(id).disabled=running;});
+  $("diagStop").disabled=!running;
+}
+function diagStatus(text){$("diagStatus").textContent=text||"";}
+function diagAsk(request){return ask(function(){sdeDiag(request);});}
+function diagPick(found){
+  var select=$("diagDebugger"),ready=(found.debuggers||[]).filter(function(d){return d.script_loaded;});
+  select.textContent="";
+  ready.forEach(function(d){var o=document.createElement("option");o.value=d.id;o.textContent=d.id+" "+(d.system||"")+"/"+(d.client||"")+" "+(d.user||"");select.appendChild(o);});
+  select.hidden=ready.length<2;
+  var chosen=found.debugger||ready.filter(function(d){return d.id===diagState.debugger;})[0]||null;
+  diagState.debugger=chosen?chosen.id:"";if(chosen)select.value=chosen.id;diagKeep();
+  diagStatus(chosen?"Debugger "+chosen.id+", "+(chosen.system||"")+"/"+(chosen.client||"")+" "+(chosen.user||"")+".":"Several debuggers have Z_SMART_DEBUGGER_DIAG loaded: choose one.");
+}
+function diagStart(mode,profile){
+  notice("");
+  diagRunUi(true);$("diagOpenRec").hidden=true;
+  diagStatus((mode==="F8"?"Recording":"Trial run")+": starting…");
+  diagAsk({action:"record",mode:mode,profile:profile,debugger:diagState.debugger||undefined})
+    .then(function(answer){diagState.debugger=answer.debugger.id;diagKeep();diagStatus("Recording in "+answer.debugger.id+"…");})
+    .catch(function(e){diagRunUi(false);diagStatus("");failed(e);});
+}
+/* What the host says of a running recording: each block, then how it ended. */
+function sdeDiagEvent(raw){
+  var event;try{event=JSON.parse(raw);}catch(e){return;}
+  if(event.progress){var p=event.progress;
+    diagStatus("Block "+p.blocks+": "+p.positions+" positions, "+(p.reason||p.status)+(p.message?" - "+p.message:""));return;}
+  diagRunUi(false);
+  if(event.error){diagState.replay=event.replay||"";diagKeep();$("diagOpenRec").hidden=!event.replay;
+    diagStatus(event.replay?"The recording stopped with an error; the blocks before it are in Open recording.":"The recording failed.");notice(event.error);return;}
+  var d=event.done,why={ended:"the program ended",stopped:"stopped",breakpoint:"a breakpoint",event_end:"the last statement of an event block: the next step may end the program; Record goes on",
+    trace_target:"the trace target",rfc_stalled:"an RFC call that did not return"}[d.reason]||d.reason||d.status;
+  diagStatus(d.blocks+" blocks, "+d.positions+" positions; ended at "+why+(d.message?" - "+d.message:"")+".");
+  diagState.replay=d.replay||"";diagKeep();
+  $("diagOpenRec").hidden=!d.replay;
+  if(d.replay&&d.status==="ended")diagAsk({action:"openRecording",file:d.replay}).catch(failed);
+}
+$("spaceDiag").hidden=!!(INITIAL&&(INITIAL.local||INITIAL.recordingsReplay))||typeof sdeDiag!=="function";
+$("spaceDiag").onclick=function(){
+  var on=this.classList.toggle("on");this.setAttribute("aria-pressed",String(on));
+  $("diagPanel").hidden=!on;diagDraw();if(spaceView)spaceView.fit();
+};
+$("diagDepth").onchange=function(){var n=Number(this.value);diagState.depth=Number.isInteger(n)&&n>0?n:0;diagChanged();};
+$("diagRfc").onchange=function(){diagState.skipRfc=this.checked;diagChanged();};
+$("diagBse").onclick=function(){
+  if(!chosenValue){notice("Choose a value in Variables first: BSE is the slice that leads to it.");return;}
+  fetchSlice().then(function(){
+    var values=diagSliceValues(slicePoints,chosenValue&&chosenValue.name);
+    if(!values.length){notice("The BSE slice of "+chosenValue.name+" names no values.");return;}
+    diagState.values=values;diagChanged();
+  }).catch(failed);
+};
+$("diagValuesClear").onclick=function(){diagState.values=[];diagChanged();};
+$("diagJson").oninput=function(){diagState.json=this.value;diagKeep();diagShowProfile();};
+$("diagRebuild").onclick=function(){diagState.json=null;diagChanged();};
+$("diagOpen").onclick=function(){diagAsk({action:"openProfile"}).then(function(a){
+  if(!a.profile)return;diagState.json=JSON.stringify(a.profile,null,2);diagChanged();diagStatus("Profile "+a.file+".");}).catch(failed);};
+$("diagSave").onclick=function(){var profile;try{profile=diagCurrentProfile();}catch(e){failed(e);return;}
+  diagAsk({action:"saveProfile",profile:profile}).then(function(a){if(a.file)diagStatus("Saved to "+a.file+".");}).catch(failed);};
+$("diagFind").onclick=function(){notice("");diagStatus("Looking for the debugger…");
+  diagAsk({action:"discover",debugger:diagState.debugger||undefined}).then(diagPick).catch(function(e){diagStatus("");failed(e);});};
+$("diagDebugger").onchange=function(){diagState.debugger=this.value;diagKeep();};
+document.querySelectorAll("[data-diag-trial]").forEach(function(b){
+  b.classList.toggle("active",b.dataset.diagTrial===diagState.trial);b.setAttribute("aria-pressed",String(b.dataset.diagTrial===diagState.trial));
+  b.onclick=function(){diagState.trial=b.dataset.diagTrial;diagKeep();
+    document.querySelectorAll("[data-diag-trial]").forEach(function(x){x.classList.toggle("active",x===b);x.setAttribute("aria-pressed",String(x===b));});};
+});
+$("diagTrial").onclick=function(){diagStart(diagState.trial,null);};
+$("diagRecord").onclick=function(){var profile;try{profile=diagCurrentProfile();}catch(e){failed(e);return;}diagStart("F8",profile);};
+$("diagStop").onclick=function(){diagAsk({action:"stop"}).then(function(){diagStatus("Stopping after this block…");}).catch(failed);};
+$("diagOpenRec").onclick=function(){if(diagState.replay)diagAsk({action:"openRecording",file:diagState.replay}).catch(failed);};
 $("sapStandard").onclick=function(){
   showSapStandard=this.classList.toggle("on");
   this.setAttribute("aria-pressed",String(showSapStandard));

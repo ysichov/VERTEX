@@ -8,7 +8,7 @@
    after every command, as Z_SMART_DEBUGGER_MCP sends it; SAP GUI writes the file. The wrapper's own table
    shows only the rows that fit on the screen, and DIAG carries only those, so it is not read. */
 import { createInterface } from "node:readline";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { routerClient } from "./router-client.mjs";
@@ -19,9 +19,12 @@ const FIELD_ID = "G_INPUT_PARAMETER-ID";
 const START = "=_TOOL_WRP1_START";
 const SCRIPT = "Z_SMART_DEBUGGER_DIAG";
 /** smd_step actions the DIAG script runs, as its commands. */
-const ACTIONS = ["F5", "F6", "F7", "F8", "FAST", "RUN_TO"];
+const ACTIONS = ["F5", "F6", "F7", "F8", "F8_STEPS", "FAST", "RUN_TO"];
 /** Actions of the GUI scripting servers that the DIAG script has no command for. */
-const NOT_HERE = ["F8_STEPS", "SET_BREAKPOINT", "SMD_MCP_V1"];
+const NOT_HERE = ["SET_BREAKPOINT", "SMD_MCP_V1"];
+/** Commands that record a block: their answer carries what VERTEX needs to append it to one replay. */
+const RECORDING = ["F8", "F8_STEPS", "FLOW"];
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STEP_MS = 300_000;
 const STATE_MS = 30_000;
 
@@ -36,15 +39,24 @@ const TOOLS = () => [
     inputSchema: schema({ connection: CONNECTION, session: SESSION }, "connection", "session") },
   { name: "smd_state", description: "Read the Smart Debugger state of a debugger attached with smd_start: revision, status, reason and stack. Moves nothing.",
     inputSchema: schema({ connection: CONNECTION, session: SESSION }, "connection", "session") },
-  { name: "smd_step", description: "Advance " + SCRIPT + ". F5, F6, F7 step into, over, out. For several steps into, give F5 with steps (up to 1000): they run in SAP in one call, each recorded with its values, and the answer comes once, when they are done or something stopped them before (REASON step when all were taken). F8 records a block with values and stops at a breakpoint, the last statement of an event block, or the step limit. FAST continues to the next breakpoint. RUN_TO resumes to program, include and line. revision is the one of the last state read. Check the returned STATUS, REASON, MESSAGE and STACK. REASON event_end is the last statement of an event block: the next step may end the program and close the debugger, so stop there and report unless the user asked to run on. F8_STEPS, SET_BREAKPOINT and flow are not available over DIAG.",
+  { name: "smd_step", description: "Advance " + SCRIPT + ". F5, F6, F7 step into, over, out. For several steps into, give F5 with steps (up to 1000): they run in SAP in one call, each recorded with its values, and the answer comes once, when they are done or something stopped them before (REASON step when all were taken). F8 records a block with values and stops at a breakpoint, the last statement of an event block, or the step limit. F8_STEPS records the same block line by line without values. FAST continues to the next breakpoint. RUN_TO resumes to program, include and line. revision is the one of the last state read. Check the returned STATUS, REASON, MESSAGE and STACK. REASON event_end is the last statement of an event block: the next step may end the program and close the debugger, so stop there and report unless the user asked to run on. SET_BREAKPOINT and the F8_STEPS trace target are not available over DIAG.",
     inputSchema: schema({ connection: CONNECTION, session: SESSION, revision: { type: "integer", minimum: 1 }, action: { type: "string", enum: ACTIONS },
       steps: { type: "integer", minimum: 1, maximum: 1000, description: "F5 only: the number of steps into." },
       program: { type: "string" }, include: { type: "string" }, line: { type: "integer", minimum: 1 } }, "connection", "session", "revision", "action") },
+  { name: "flow", description: "Record one block of call stack changes in the debugger attached with smd_start: calls and returns, without values or line-by-line stops, for a call graph. Stops at a breakpoint, the last statement of an event block, after 10,000 executed steps, or at the end of the program. Read the returned revision and status before continuing.",
+    inputSchema: schema({ connection: CONNECTION, session: SESSION, revision: { type: "integer", minimum: 1 } }, "connection", "session", "revision") },
+  { name: "smd_profile", description: "Set the recording profile of " + SCRIPT + " for the rest of the session, or switch it off with profile null. The profile says what later steps record: record and skip (CP patterns of classes, programs, includes, function groups, function modules), depth (levels below the starting one, 0 is all), skip_rfc, and variables (program, routine, name: the only values read). Moves nothing.",
+    inputSchema: schema({ connection: CONNECTION, session: SESSION, profile: { type: ["object", "null"], additionalProperties: false, properties: {
+      record: { type: "array", items: { type: "string" } }, skip: { type: "array", items: { type: "string" } },
+      depth: { type: "integer", minimum: 0 }, skip_rfc: { type: "boolean" },
+      variables: { type: "array", items: { type: "object", additionalProperties: false, required: ["name"],
+        properties: { program: { type: "string" }, routine: { type: "string" }, name: { type: "string" } } } } } } }, "connection", "session", "profile") },
 ];
 
 const ARGUMENTS = {
   smd_discover: [], smd_start: ["connection", "session"], smd_state: ["connection", "session"],
   smd_step: ["connection", "session", "revision", "action", "steps", "program", "include", "line"],
+  flow: ["connection", "session", "revision"], smd_profile: ["connection", "session", "profile"],
 };
 
 const invalid = (message) => Object.assign(new Error(message), { invalid: true });
@@ -53,6 +65,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function createServer({ router = routerClient(), write = (line) => process.stdout.write(line + "\n"), stateDir = join(tmpdir(), "vertex-diag") } = {}) {
   /** The state file of a session: SAP GUI writes it, this server reads it. */
   const stateFile = (connection, session) => join(stateDir, `state-${connection}-${session}.json`);
+  /** The profile file of a session: this server writes it, the script reads it through SAP GUI. */
+  const profileFile = (connection, session) => join(stateDir, `profile-${connection}-${session}.json`);
   const sessionId = (connection, session) => `diag/${connection}/${session}`;
   /** Sessions attached with smd_start. */
   const attached = new Set();
@@ -120,6 +134,8 @@ export function createServer({ router = routerClient(), write = (line) => proces
     for (const key of ["connection", "session"]) if (!Number.isInteger(args[key]) || args[key] < 0) throw invalid("Expected connection and session");
     const { connection, session } = args;
     const key = `${connection}:${session}`;
+    if (name === "flow" && !Number.isInteger(args.revision)) throw invalid("Expected revision");
+    if (name === "smd_profile" && (args.profile === undefined || Array.isArray(args.profile) || typeof args.profile !== "object")) throw invalid("Expected profile, an object or null");
     if (name === "smd_step") {
       if (NOT_HERE.includes(args.action)) throw new Error(`${args.action} is not available over DIAG: ${SCRIPT} has no command for it.`);
       if (!ACTIONS.includes(args.action)) throw invalid("Invalid step");
@@ -139,11 +155,26 @@ export function createServer({ router = routerClient(), write = (line) => proces
     }
     if (!attached.has(key)) throw new Error("Call smd_start for this session first.");
     if (name === "smd_state") return block(await command(connection, session, "STATE", STATE_MS));
+    if (name === "smd_profile") {
+      if (args.profile === null) return block(await command(connection, session, "PROFILE OFF", STATE_MS));
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(profileFile(connection, session), JSON.stringify(args.profile), "utf8");
+      return block(await command(connection, session, `PROFILE ${profileFile(connection, session)}`, STATE_MS));
+    }
     const last = readState(stateFile(connection, session));
     if (!last || Number(last.state.REVISION) !== args.revision) throw new Error(`Stale revision ${args.revision}: the last state is revision ${last ? last.state.REVISION : "unknown"}. Read smd_state again.`);
-    const text = args.action === "RUN_TO" ? `RUN_TO ${args.program} ${args.include} ${args.line}`
-      : args.steps !== undefined ? `F5 ${args.steps}` : args.action;
-    return block(await command(connection, session, text, STEP_MS));
+    const action = name === "flow" ? "FLOW" : args.action;
+    const text = action === "RUN_TO" ? `RUN_TO ${args.program} ${args.include} ${args.line}`
+      : args.steps !== undefined ? `F5 ${args.steps}` : action;
+    const state = await command(connection, session, text, STEP_MS);
+    if (!RECORDING.includes(action)) return block(state);
+    // As the GUI scripting servers answer a recorded block: the script's recording ID keeps the blocks of a run in
+    // one replay, and the stack before the block is where it starts.
+    const initial = last.state, persistent = GUID.test(String(state.RECORDING_ID || ""));
+    if (action === "FLOW") state.FLOW_BASE = initial.STACK;
+    return { ...block(state), recording_id: persistent ? String(state.RECORDING_ID).toLowerCase() : null,
+      program: Object.hasOwn(state, "RECORDING_PROGRAM") ? state.RECORDING_PROGRAM : null, initial_stack: initial.STACK,
+      initial_state: { STACK: initial.STACK, SOURCE: initial.SOURCE, SOURCE_START: initial.SOURCE_START } };
   }
 
   async function handle(request) {

@@ -53,3 +53,70 @@ test("Antigravity follows ChatGPT and uses the request's VERTEX MCP tools", asyn
   assert.deepEqual(result, { plan: { answer: "43" }, model: "gemini-test" });
   assert.deepEqual([...authorization.values()], ["selected", "cancelled", "cancelled"]);
 });
+
+test("Antigravity thought blocks reach the log as thinking notes, split where the agent acts", async () => {
+  const spawn = () => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+      exitCode: null, signalCode: null, kill() { child.stdin.end(); child.stdout.end(); }
+    });
+    const send = message => child.stdout.write(JSON.stringify(message) + "\n");
+    const update = (sessionUpdate, text) => send({ method: "session/update", params: { update: { sessionUpdate, content: { text } } } });
+    createInterface({ input: child.stdin }).on("line", line => {
+      const message = JSON.parse(line);
+      const reply = result => send({ id: message.id, result });
+      if (message.method === "initialize") reply({ protocolVersion: 1, agentCapabilities: {} });
+      else if (message.method === "session/new") reply({ sessionId: "s1", models: { currentModelId: "gemini-test" } });
+      else if (message.method === "session/prompt") {
+        update("agent_thought_chunk", "Logs are missing; ");
+        update("agent_thought_chunk", "reading the extension.");
+        send({ method: "session/update", params: { update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Read" } } });
+        update("agent_thought_chunk", "Found completeReplay.");
+        update("agent_message_chunk", "Done.");
+        update("agent_thought_chunk", "Nothing else to check.");
+        reply({ stopReason: "end_turn" });
+      }
+    });
+    return child;
+  };
+  const steps = [], progress = [];
+  const result = await assistant.ask({
+    assistant: "antigravity", executable: "fake-agy", spawn, prompt: "Why are the logs missing?", timeout: 5000,
+    onStep: step => steps.push(step), onProgress: update => progress.push(update)
+  });
+  assert.deepEqual(result, { plan: { answer: "Done.", navigation: null }, model: "gemini-test" });
+  assert.deepEqual(steps, [
+    { kind: "note", id: "s1:thought:1", note: "thinking", text: "Logs are missing; reading the extension." },
+    { kind: "note", id: "s1:thought:2", note: "thinking", text: "Found completeReplay." },
+    { kind: "note", id: "s1:thought:3", note: "thinking", text: "Nothing else to check." }
+  ]);
+  assert.equal(progress.filter(update => update.thinking).at(-1).thinking,
+    "Logs are missing; reading the extension.Found completeReplay.Nothing else to check.");
+});
+
+test("A stopped Antigravity request still logs the thought block it was in", async () => {
+  const controller = new AbortController();
+  const spawn = () => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+      exitCode: null, signalCode: null, kill() { child.stdin.end(); child.stdout.end(); }
+    });
+    const send = message => child.stdout.write(JSON.stringify(message) + "\n");
+    const thought = text => send({ method: "session/update", params: { update: { sessionUpdate: "agent_thought_chunk", content: { text } } } });
+    createInterface({ input: child.stdin }).on("line", line => {
+      const message = JSON.parse(line);
+      const reply = result => send({ id: message.id, result });
+      if (message.method === "initialize") reply({ protocolVersion: 1, agentCapabilities: {} });
+      else if (message.method === "session/new") reply({ sessionId: "s2", models: { currentModelId: "gemini-test" } });
+      else if (message.method === "session/prompt") { thought("Reading the "); thought("extension."); }
+    });
+    return child;
+  };
+  const steps = [];
+  await assert.rejects(assistant.ask({
+    assistant: "antigravity", executable: "fake-agy", spawn, prompt: "Why?", timeout: 5000, signal: controller.signal,
+    onStep: step => steps.push(step),
+    onProgress: update => { if (update.thinking === "Reading the extension.") controller.abort(); }
+  }), /stopped/);
+  assert.deepEqual(steps, [{ kind: "note", id: "s2:thought:1", note: "thinking", text: "Reading the extension." }]);
+});

@@ -208,6 +208,38 @@ test("MCP debugging appends manual stops and limit blocks to one replay without 
   } finally {manager.stop();fake.server.close();fs.rmSync(folder,{recursive:true,force:true});}
 });
 
+test("VERTEX Smart Debugger records through the server without a model, into the replay the chat started", async () => {
+  const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
+  const history = require("../sap-debug-history");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(),"vertex-window-mcp-replay-"));
+  const tools = ["smd_start","smd_step"].map(name=>({name,inputSchema:{type:"object",properties:{}}}));
+  const frame = line=>({PROGRAM:"ZSDE2",INCLUDE:"ZSDE2",EVENTNAME:"%_SEL_SCREEN",STACKLEVEL:3,LINE:line});
+  const fake = await fakeServer(tools,({name,arguments:args})=>{
+    const trace = name==="smd_start" ? [] : args.action==="F8_STEPS" ? [frame(112),frame(113)] : [frame(111)];
+    return JSON.stringify({session:"/app/con[0]/ses[2]",state:{PROTOCOL:"smd-mcp/1",
+      REVISION:(args.revision||0)+1,STATUS:"stopped",REASON:args.action==="F8_STEPS"?"limit":"step",
+      STACK:[trace.at(-1)||frame(110)],MCP_TRACE:trace}});
+  });
+  const settings={mcpServer:"VERTEX",mcpServers:[{name:"GUI<->ABAP Script",url:"http://127.0.0.1:"+fake.port+"/mcp",
+    headers:{Authorization:"Bearer t0k"}}]};
+  const vscode={workspace:{getConfiguration:()=>({get:(key,fallback)=>settings[key]??fallback})}};
+  const manager=require("../mcp-external").create({vscode,active:()=>({error:"unused"}),password:async()=>"",storage:null,
+    importDebugBlock:block=>history.importMcpBlock(folder,block)});
+  try {
+    const session={connection:0,session:2};
+    const start=await manager.debuggerTool("GUI<->ABAP Script","smd_start",session);
+    assert.equal(start.state.REVISION,1);
+    const first=await manager.debuggerTool("GUI<->ABAP Script","smd_step",{...session,revision:1,action:"F5"});
+    assert.equal(first.state.REASON,"step");
+    const next=await manager.debuggerTool("GUI<->ABAP Script","smd_step",{...session,revision:2,action:"F8_STEPS"});
+    assert.equal(next.state.REASON,"limit");
+    assert.equal(next.summary.replay,first.summary.replay);
+    assert.deepEqual(history.load(next.summary.replay).timeline.map(step=>step.at.line),[111,112,113]);
+    await assert.rejects(manager.debuggerTool("GUI<->ABAP Script","flow",{...session,revision:3}),/has no tool flow/);
+    await assert.rejects(manager.debuggerTool("ARC-1","smd_start",session),/not a SAP GUI server/);
+  } finally {manager.stop();fake.server.close();fs.rmSync(folder,{recursive:true,force:true});}
+});
+
 test('historical source uses the original SAPRead VERSION_SOURCE tool and exact revision URI',async()=>{
  const tool={name:'SAPRead',inputSchema:{type:'object',properties:{type:{enum:['VERSIONS','VERSION_SOURCE']}}}};
  const fake=await fakeServer([tool],JSON.stringify("REPORT z_old.\nWRITE 'historical'."));

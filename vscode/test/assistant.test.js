@@ -874,6 +874,19 @@ test('Codex requests reasoning summaries and streams only their summary text',as
  assert.deepEqual(notes.map(note=>note.text),['Check the source and build','Verify output']);
 });
 
+test('A Codex run that ends mid-reasoning still logs the reasoning the panel showed',async()=>{
+ const notes=[];const spawn=spawner(call=>{
+  const send=event=>call.child.stdout.emit('data',JSON.stringify(event)+'\n');
+  send({type:'item.completed',item:{id:'r1',type:'reasoning',text:'Check the source'}});
+  send({type:'item.updated',item:{id:'r2',type:'reasoning',text:'Compare the'}});
+  send({type:'item.updated',item:{id:'r2',type:'reasoning',text:'Compare the builds'}});
+  call.child.emit('close',1);
+ });
+ await assert.rejects(assistant.ask(common(spawn,'codex',{onProgress:()=>{},onStep:step=>notes.push(step)})));
+ assert.deepEqual(notes.map(note=>[note.note,note.text]),[['thinking','Check the source'],['thinking','Compare the builds']]);
+ assert.equal(new Set(notes.map(note=>note.id)).size,2);
+});
+
 
 test("macOS GUI MCP environment finds NVM node and npx without replacing PATH choices", () => {
   if (WIN) return;

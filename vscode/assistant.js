@@ -650,6 +650,13 @@ async function ask(options) {
       if (options.assistant === "codex" && codexPending.trim() && onData) onData("\n");
     } finally {
       flushStreamNote();
+      // A stopped or failed Codex run never completes the reasoning it was writing; the panel showed it, so the log keeps it.
+      for (const [id, text] of codexReasons) {
+        if (!loggedCodexReasons.has(id)) {
+          loggedCodexReasons.add(id);
+          options.onStep?.({ kind: "note", id: runId + ":reasoning:" + id, note: "thinking", text });
+        }
+      }
     }
     if (claudeLike(options.assistant) && options.onProviderResponse) {
       let response = resultEvent;

@@ -45,8 +45,10 @@ function debugHtml(initial, generation) {
     window.sdeReveal=frame=>host.postMessage({call:"reveal",args:[JSON.stringify(frame||{})]});
     window.sdeQuietDebugViews=on=>host.postMessage({call:"quietDebug",args:[!!on]});
     window.sdeBackward=point=>host.postMessage({call:"backward",args:[JSON.stringify(point||{})]});
+    window.sdeDiag=request=>host.postMessage({call:"diag",args:[JSON.stringify(request||{})]});
     // The page is written again for every run; what is watched is kept outside it.
     window.vertexWatchState=value=>{const all=vscodeHost.getState()||{};if(value===undefined)return all.watch;vscodeHost.setState({...all,watch:value});};
+    window.vertexDiagState=value=>{const all=vscodeHost.getState()||{};if(value===undefined)return all.diag;vscodeHost.setState({...all,diag:value});};
     window.sdeClear=()=>host.postMessage({call:"clear"});
     document.addEventListener("DOMContentLoaded",()=>{
       const program=document.getElementById("program");
@@ -71,6 +73,7 @@ function debugHtml(initial, generation) {
       if(event.data.type==="originProgress")sdeOriginProgress(event.data.payload);
       if(event.data.type==="cursor"&&typeof sdeCursor==="function")sdeCursor(event.data.payload);
       if(event.data.type==="runFailed"&&typeof sdeRunFailed==="function")sdeRunFailed(event.data.payload);
+      if(event.data.type==="diag"&&typeof sdeDiagEvent==="function")sdeDiagEvent(event.data.payload);
     });
     document.addEventListener("DOMContentLoaded",()=>document.querySelectorAll(
       "#visual,#rec,#zonly,#fclasses,#fmethods,#initials,#globals,#locals,#params,#syst"

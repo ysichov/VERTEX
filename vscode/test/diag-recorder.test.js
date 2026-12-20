@@ -1,0 +1,79 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { discover, record } = require("../diag-recorder");
+
+/* The SAP GUI DIAG server as debuggerTool answers it: each block stops with the next reason of REASONS. */
+function fakeCall(reasons, { debuggers } = {}) {
+  const calls = [];
+  let revision = 1;
+  const call = async (tool, args) => {
+    calls.push({ tool, args });
+    if (tool === "smd_discover") return { debuggers: debuggers || [{ id: "diag/0/1", connection: 0, session: 1, script_loaded: true }] };
+    if (tool === "smd_start") return { state: { STATUS: "stopped", REVISION: revision } };
+    if (tool === "smd_profile") return { state: { STATUS: "stopped", REVISION: ++revision, PROFILE: JSON.stringify(args.profile) } };
+    assert.equal(args.revision, revision, "every block goes on from the revision the last answer gave");
+    const reason = reasons.shift();
+    const state = { STATUS: reason === "ended" ? "ended" : "stopped", REASON: reason, REVISION: ++revision,
+      MCP_TRACE: [{ LINE: 1 }, { LINE: 2 }], FLOW_CHANGES: [{ REMOVED: 0, PUSHED: [] }] };
+    return { state, summary: { replay: "C:/runs/r.vertex-debug.json" } };
+  };
+  return { call, calls };
+}
+
+test("a recording goes on across block limits and stops at the first other reason", async () => {
+  const { call, calls } = fakeCall(["limit", "volume", "breakpoint"]);
+  const heard = [];
+  const profile = { record: ["ZCL_ORDER"], depth: 2 };
+  const result = await record(call, { connection: 0, session: 1, mode: "F8", profile }, { progress: event => heard.push(event.reason) });
+  assert.deepEqual(calls.map(c => c.tool), ["smd_start", "smd_profile", "smd_step", "smd_step", "smd_step"]);
+  assert.deepEqual(calls[1].args, { connection: 0, session: 1, profile });
+  assert.ok(calls.slice(2).every(c => c.args.action === "F8"));
+  assert.deepEqual(heard, ["limit", "volume", "breakpoint"]);
+  assert.deepEqual(result, { status: "stopped", reason: "breakpoint", message: undefined, blocks: 3, positions: 6, replay: "C:/runs/r.vertex-debug.json" });
+});
+
+test("a trial run uses flow or F8_STEPS, and a profile left undefined is not sent", async () => {
+  const flow = fakeCall(["ended"]);
+  const ended = await record(flow.call, { connection: 0, session: 1, mode: "FLOW" });
+  assert.deepEqual(flow.calls.map(c => c.tool), ["smd_start", "flow"]);
+  assert.equal(ended.status, "ended");
+  assert.equal(ended.positions, 1);
+  const steps = fakeCall(["event_end"]);
+  const off = await record(steps.call, { connection: 0, session: 1, mode: "F8_STEPS", profile: null });
+  assert.deepEqual(steps.calls.map(c => c.tool), ["smd_start", "smd_profile", "smd_step"]);
+  assert.equal(steps.calls[1].args.profile, null);
+  assert.equal(steps.calls[2].args.action, "F8_STEPS");
+  assert.equal(off.reason, "event_end");
+  await assert.rejects(record(steps.call, { connection: 0, session: 1, mode: "F9" }), /Unknown recording mode/);
+});
+
+test("Stop ends the run between two blocks, and a block not saved for replay fails loudly", async () => {
+  const { call, calls } = fakeCall(["limit", "limit", "limit"]);
+  let blocks = 0;
+  const result = await record(call, { connection: 0, session: 1, mode: "F8" }, { progress: () => blocks++, stopped: () => blocks === 2 });
+  assert.equal(result.reason, "stopped");
+  assert.equal(calls.filter(c => c.tool === "smd_step").length, 2);
+  const failing = async (tool, args) => tool === "smd_start" ? { state: { STATUS: "stopped", REVISION: 1 } }
+    : { state: { STATUS: "stopped", REASON: "limit", REVISION: args.revision + 1 }, summary: { replayError: "disk full" } };
+  await assert.rejects(record(failing, { connection: 0, session: 1, mode: "F8" }), /not saved for replay: disk full/);
+  // The program ended in a block and closed the debugger: the blocks before it stay openable.
+  let n = 0;
+  const closing = async (tool, args) => {
+    if (tool === "smd_start") return { state: { STATUS: "stopped", REVISION: 1 } };
+    if (++n === 2) throw new Error("the program ended and closed the debugger");
+    return { state: { STATUS: "stopped", REASON: "limit", REVISION: args.revision + 1 }, summary: { replay: "C:/runs/r.vertex-debug.json" } };
+  };
+  await assert.rejects(record(closing, { connection: 0, session: 1, mode: "F8" }), error => error.replay === "C:/runs/r.vertex-debug.json" && error.blocks === 1);
+});
+
+test("discover finds the one debugger with the script, and says what is missing", async () => {
+  assert.equal((await discover(fakeCall([]).call)).debugger.id, "diag/0/1");
+  await assert.rejects(discover(fakeCall([], { debuggers: [] }).call), /No ABAP Debugger was found/);
+  await assert.rejects(discover(fakeCall([], { debuggers: [{ id: "diag/0/1", script_loaded: false }] }).call), /not loaded in the Script Wrapper/);
+  const two = [{ id: "diag/0/1", script_loaded: true }, { id: "diag/1/1", script_loaded: true }];
+  const both = await discover(fakeCall([], { debuggers: two }).call);
+  assert.equal(both.debugger, null, "two debuggers: the reader chooses");
+  assert.equal((await discover(fakeCall([], { debuggers: two }).call, "diag/1/1")).debugger.id, "diag/1/1");
+  await assert.rejects(discover(fakeCall([], { debuggers: two }).call, "diag/2/1"), /no longer open/);
+});
