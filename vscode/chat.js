@@ -953,11 +953,50 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
         toolSchemas.push(...localTools.schemas);
         turn.dispose = () => { localTools.dispose(); if (endpoint) endpoint.dispose(); };
       }
+      const executionLogTools = includeContext("logs") && modelCapabilities?.tools !== false ? [
+        { name: "list_execution_logs",
+          description: "List saved SAP debug recordings and local transpiler run logs (newest first) with date, type, program name, step count, and session_id/run_id.",
+          annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+          inputSchema: { type: "object", additionalProperties: false, properties: {
+            kind: { type: "string", enum: ["sap", "transpiler"], description: "Optional filter by log type." },
+            filter: { type: "string", description: "Optional case-insensitive substring filter on program name, type, date, kind, or ID." },
+            limit: { type: "integer", minimum: 1, maximum: 200, description: "Maximum number of logs to return (default 50)." }
+          } } },
+        { name: "open_execution_log",
+          description: "Open a saved SAP debug recording or local transpiler run log in the VERTEX viewer at the requested step.",
+          annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+          inputSchema: { type: "object", additionalProperties: false, required: ["kind", "id"], properties: {
+            kind: { type: "string", enum: ["sap", "transpiler"], description: "Log type returned by list_execution_logs." },
+            id: { type: "string", description: "Full session_id/run_id or unique prefix returned by list_execution_logs." },
+            step: { type: "integer", minimum: 1, description: "Step number to open (default 1)." }
+          } } }
+      ] : [];
+      if (executionLogTools.length) toolSchemas.push(...executionLogTools);
       if (modelCapabilities?.tools === false) toolSchemas.length = 0;
       let orchestration = null;
       const executeTool = (name, args) => {
         if (superseded()) throw new Error("This request was superseded by a new conversation.");
         if (!toolSchemas.some(tool => tool.name === name)) throw new Error("Tool is unavailable for this request: " + name);
+        if (name === "list_execution_logs") {
+          return Promise.resolve(vscode.commands.executeCommand("vertex.listExecutionLogs", {
+            kind: args?.kind, filter: args?.filter, limit: args?.limit
+          })).then(result => contextProtection.protect(result));
+        }
+        if (name === "open_execution_log") {
+          const kind = args?.kind;
+          const id = String(args?.id || "").trim();
+          const step = Number.isInteger(args?.step) && args.step >= 1 ? args.step : 1;
+          if (!id) throw new Error("Missing execution log id.");
+          if (kind === "sap") {
+            return Promise.resolve(vscode.commands.executeCommand("vertex.openDebugSession", { session_id: id, step }))
+              .then(() => ({ opened: true, kind, session_id: id, step }));
+          }
+          if (kind === "transpiler") {
+            return Promise.resolve(vscode.commands.executeCommand("vertex.openTranspilerRun", { run_id: id, step }))
+              .then(() => ({ opened: true, kind, run_id: id, step }));
+          }
+          throw new Error("Unsupported execution log kind: " + kind);
+        }
         if (localTools && localTools.schemas.some(tool => tool.name === name)) return Promise.resolve(localTools.call(name, args)).then(result => contextProtection.protect(result));
         if(!mayStartTool())throw new Error("Not started: the user supplied new instructions. VERTEX will send them to the model with the results of completed tools.");
         // The API providers run SAP tools here, not through onStep: this step needs its scene and object named too.

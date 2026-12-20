@@ -2095,6 +2095,43 @@ function activate(context) {
         panel.onDidDispose(() => { if (sapDebugRunsPanel === panel) sapDebugRunsPanel = null; });
       } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
     }),
+    vscode.commands.registerCommand("vertex.listExecutionLogs", options => {
+      const folder = String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
+        || path.join(context.globalStorageUri.fsPath, "sap-debug-runs");
+      const history = require("./sap-debug-history");
+      const kind = options?.kind === "sap" || options?.kind === "transpiler" ? options.kind : "";
+      const filter = String(options?.filter || "").trim().toLowerCase();
+      const limit = Math.min(200, Math.max(1, Number.isInteger(options?.limit) ? options.limit : 50));
+      let rows = [];
+      if (!kind || kind === "sap") {
+        rows = rows.concat(history.list(folder).map(run => ({
+          kind: "sap",
+          id: run.session_id,
+          session_id: run.session_id,
+          name: run.name,
+          type: run.type,
+          created: run.created,
+          steps: run.steps
+        })));
+      }
+      if (!kind || kind === "transpiler") {
+        rows = rows.concat(transpilerHistory.list().map(run => ({
+          kind: "transpiler",
+          id: run.run_id,
+          run_id: run.run_id,
+          name: run.name,
+          type: run.type,
+          created: run.created,
+          steps: run.steps
+        })));
+      }
+      rows.sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
+      if (filter) {
+        rows = rows.filter(row => [row.name, row.type, row.created, row.kind, row.id]
+          .some(value => String(value || "").toLowerCase().includes(filter)));
+      }
+      return { total: rows.length, shown: Math.min(rows.length, limit), logs: rows.slice(0, limit) };
+    }),
     vscode.commands.registerCommand("vertex.knownEvidenceSessions", () => {
       const folder = String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
         || path.join(context.globalStorageUri.fsPath, "sap-debug-runs");
