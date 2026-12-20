@@ -17,13 +17,18 @@ AT SELECTION-SCREEN.
 ENDCLASS.
 CLASS zcl_appl IMPLEMENTATION.
 ENDCLASS.`,
- ZCL_VIEWER:`CLASS zcl_viewer DEFINITION PUBLIC.
+ ZCL_VIEWER:`CLASS zcl_viewer DEFINITION PUBLIC INHERITING FROM zcl_base.
   PUBLIC SECTION.
     METHODS constructor IMPORTING i_name TYPE string.
 ENDCLASS.
 CLASS zcl_viewer IMPLEMENTATION.
   METHOD constructor.
   ENDMETHOD.
+ENDCLASS.`,
+ // A loaded class whose superclass is not loaded has no definition for abaplint: the superclass is read too.
+ ZCL_BASE:`CLASS zcl_base DEFINITION PUBLIC.
+ENDCLASS.
+CLASS zcl_base IMPLEMENTATION.
 ENDCLASS.`,
  ZCL_OTHER:`CLASS zcl_other DEFINITION PUBLIC.
   PUBLIC SECTION.
@@ -42,7 +47,7 @@ test('CREATE OBJECT calls the constructor of the class its target is typed to, t
  const read=[];
  const result=await request(api(read),'/sap/bc/adt/vertex/flow/ZPROG?mode=calls&type=PROG&all=X&depth=2');
  // ZCL_APPL is only read for the row type: at depth 2 no call of the program reaches it.
- assert.ok(read.includes('ZCL_APPL'),read.join());
+ assert.ok(read.includes('ZCL_APPL')&&read.includes('ZCL_BASE'),read.join());
  assert.match(result.mermaid,/"ZCL_VIEWER->CONSTRUCTOR"/);
  assert.ok(!result.mermaid.includes('ZCL_APPL->CONSTRUCTOR'),'the table\'s class is not the one built');
 });

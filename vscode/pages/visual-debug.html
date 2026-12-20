@@ -2464,7 +2464,24 @@ function diagChecked(checks,key,object){return Object.prototype.hasOwnProperty.c
 /* The profile the list makes: an object whose includes are all checked is recorded whole, otherwise the includes that
    are; depth, RFC and the values to read as they are set. A profile with nothing to record is empty, and Smart
    Debugger then records everything - said by the caller, not hidden here. */
-function diagProfile(tree,checks,depth,skipRfc,values){
+/* What a node of the Analysis tree switches off in a recording (the profile's skip), as Smart Debugger matches it: a class
+   by its name, a routine as CLASS=>METHOD or PROGRAM=>FORM, a function module by its name. A method's row also carries
+   its class. The program's own events are where the run starts, never left out. */
+function diagSkipMasks(node,program){
+  program=String(program||"").toUpperCase();
+  if(!node||node.id==="bseroot")return [];
+  var owner=String(node.owner||"").toUpperCase();
+  if(node.type==="class")return owner&&owner!==program?[{mask:owner,kind:"class"}]:[];
+  if(node.type!=="method")return [];
+  var location=String(node.location||""),cut=location.indexOf("→");if(cut<0)return [];
+  var klass=location.slice(0,cut).toUpperCase(),method=location.slice(cut+1).toUpperCase();
+  if(node.colorType==="event"||!method||method==="GLOBAL")return [];
+  if(node.colorType==="func")return [{mask:method,kind:"method"}];
+  var out=klass!==program?[{mask:klass,kind:"class"}]:[];
+  out.push({mask:klass+"=>"+method,kind:"method",of:klass!==program?klass:""});
+  return out;
+}
+function diagProfile(tree,checks,depth,skipRfc,values,skip){
   var record=[];
   tree.forEach(function(o){
     if(!o.parts.length){if(diagChecked(checks,o.key,o))record.push(o.key);return;}
@@ -2472,8 +2489,9 @@ function diagProfile(tree,checks,depth,skipRfc,values){
     if(chosen.length===o.parts.length)record.push(o.key);
     else chosen.forEach(function(p){record.push(p.key);});
   });
-  var profile={};
+  var profile={},off=Object.keys(skip||{}).filter(function(mask){return skip[mask];}).sort();
   if(record.length)profile.record=record;
+  if(off.length)profile.skip=off;
   if(depth>0)profile.depth=depth;
   if(skipRfc)profile.skip_rfc=true;
   if(values&&values.length)profile.variables=values;
@@ -2492,7 +2510,7 @@ function diagSliceValues(points,chosen){
   return out;
 }
 /* ---------- DIAG recording: end of the model ---------- */
-var diagState=Object.assign({checks:{},depth:0,skipRfc:false,values:[],json:null,trial:"FLOW",debugger:"",replay:""},
+var diagState=Object.assign({checks:{},skip:{},depth:0,skipRfc:false,values:[],json:null,trial:"FLOW",debugger:"",replay:""},
   (typeof vertexDiagState==="function"&&vertexDiagState())||{}),diagCurrentTree=[],diagRunning=false;
 function diagKeep(){if(typeof vertexDiagState==="function")vertexDiagState(diagState);}
 function diagFrames(){
@@ -2507,7 +2525,7 @@ function diagCurrentProfile(){
     if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("The profile must be one JSON object.");
     return parsed;
   }
-  return diagProfile(diagCurrentTree,diagState.checks,diagState.depth,diagState.skipRfc,diagState.values);
+  return diagProfile(diagCurrentTree,diagState.checks,diagState.depth,diagState.skipRfc,diagState.values,diagState.skip);
 }
 function diagDraw(){
   if($("diagPanel").hidden)return;
@@ -2550,11 +2568,11 @@ function diagRow(key,label,count,first,checked,mixed,part){
 function diagShowProfile(){
   var text;
   if(diagState.json!=null)text=diagState.json;
-  else text=JSON.stringify(diagProfile(diagCurrentTree,diagState.checks,diagState.depth,diagState.skipRfc,diagState.values),null,2);
+  else text=JSON.stringify(diagProfile(diagCurrentTree,diagState.checks,diagState.depth,diagState.skipRfc,diagState.values,diagState.skip),null,2);
   if(document.activeElement!==$("diagJson"))$("diagJson").value=text;
   $("diagRebuild").hidden=diagState.json==null;
   var warn="";
-  try{var p=diagCurrentProfile();if(!p.record||!p.record.length)warn="Nothing is chosen to record: Smart Debugger then records everything.";}
+  try{var p=diagCurrentProfile();if((!p.record||!p.record.length)&&(!p.skip||!p.skip.length))warn="Nothing is chosen to record: Smart Debugger then records everything.";}
   catch(e){warn=e.message;}
   if(diagState.json!=null&&!warn)warn="Edited by hand: the checkboxes do not change it until Rebuild.";
   $("diagWarn").textContent=warn;
@@ -2609,6 +2627,10 @@ function sdeDiagEvent(raw){
   if(d.replay&&d.status==="ended")diagAsk({action:"openRecording",file:d.replay}).catch(failed);
 }
 $("spaceDiag").hidden=!!(INITIAL&&(INITIAL.local||INITIAL.recordingsReplay))||typeof sdeDiag!=="function";
+/* The Analysis tree (vertex-flow.js) switches classes and routines off for a recording: each switch is a mask of the
+   profile's skip, kept with the rest of the profile. Only where a recording can be made from here. */
+if(!$("spaceDiag").hidden)window.vertexFlowSkip={masks:diagSkipMasks,off:function(mask){return !!diagState.skip[mask];},
+  set:function(mask,on){if(on)delete diagState.skip[mask];else diagState.skip[mask]=true;diagKeep();diagDraw();}};
 $("spaceDiag").onclick=function(){
   var on=this.classList.toggle("on");this.setAttribute("aria-pressed",String(on));
   $("diagPanel").hidden=!on;diagDraw();if(spaceView)spaceView.fit();

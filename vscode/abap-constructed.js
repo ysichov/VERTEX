@@ -3,8 +3,9 @@
    order old ACE took (zcl_ace_parse_calls, CREATE OBJECT): the class after TYPE, else the declared reference type of
    the target. The target's type is abaplint's, so a component of a field symbol whose row comes from another class's
    table (CREATE OBJECT <obj>-viewer) is typed as SAP types it, once that class's source is loaded.
-   Per statement: { target, owner } - the class, or for TYPE (dynamic) none; { target, missing } - the target's type
-   ends at a class whose source is not loaded (its name: load it and ask again); { target } - not typed. Sources with
+   Per statement: { target, owner } - the class, or for TYPE (dynamic) none; { target, voided } - the target's type
+   ends at a class whose source is not loaded (its name: load it and ask again); { target, missing } - no class named,
+   and these superclasses of loaded classes are not loaded (load them and ask again); { target } - not typed. Sources with
    no abapGit name here (a function module) are not read: their CREATE OBJECT is { target } with no class. */
 const { fileName } = require("./abapgit-names");
 const upper = s => String(s || "").toUpperCase();
@@ -33,6 +34,14 @@ function constructed(sources) {
       registry.addFile(new lint.MemoryFile(name, String(source.text || "")));
     }
     registry.parse();
+  }
+  function superclassesMissing() {
+    const found = new Set();
+    for (const object of registry.getObjectsByType("CLAS")) {
+      const parent = upper(object.getClassDefinition?.()?.superClassName);
+      if (parent && !registry.getObject("CLAS", parent)) found.add(parent);
+    }
+    return [...found];
   }
   // Every CREATE OBJECT of the object the source belongs to, by file and the offset of its first token.
   function run(source) {
@@ -64,7 +73,10 @@ function constructed(sources) {
           const start = target.getFirstToken().getStart();
           const ref = constructors.get(at(file.getFilename(), start.getRow(), start.getCol()));
           if (ref?.resolved) made.owner = upper(ref.resolved.getName());
-          else if (ref?.extra?.ooName) made.missing = upper(ref.extra.ooName);
+          else if (ref?.extra?.ooName) made.voided = upper(ref.extra.ooName);
+          // A loaded class whose superclass is not loaded has no definition for abaplint, so the reference names no
+          // class at all: the superclasses missing from the sources are what is to be read before asking again.
+          else made.missing = superclassesMissing();
         }
         result.set(file.getFilename() + ":" + offset, made);
       }

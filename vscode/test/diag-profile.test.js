@@ -58,3 +58,25 @@ test("Values from BSE reads the names of the slice where its places are", () => 
   assert.deepEqual(JSON.parse(JSON.stringify(diagSliceValues(points, "LV_TABLE"))), [
     { program: "ZCL_SDE_TABLE_VIEWER*", name: "LS_ROW" }, { program: "ZCL_SDE_TABLE_VIEWER*", name: "LV_TABLE" }, { program: "ZSDE2*", name: "LV_TABLE" }]);
 });
+
+test("the Analysis tree switches classes and routines off as the profile's skip, the program's events never", () => {
+  const { diagSkipMasks, diagProfile, diagTree } = model();
+  const masks = node => JSON.parse(JSON.stringify(diagSkipMasks(node, "ZSDE2")));
+  assert.deepEqual(masks({ id: "bseroot", type: "program", owner: "ZSDE2" }), []);
+  assert.deepEqual(masks({ id: "f1", type: "class", owner: "ZCL_SDE_APPL" }), [{ mask: "ZCL_SDE_APPL", kind: "class" }]);
+  assert.deepEqual(masks({ id: "f2", type: "method", location: "ZCL_SDE_APPL→INIT_LANG", colorType: "method" }),
+    [{ mask: "ZCL_SDE_APPL", kind: "class" }, { mask: "ZCL_SDE_APPL=>INIT_LANG", kind: "method", of: "ZCL_SDE_APPL" }]);
+  assert.deepEqual(masks({ id: "f3", type: "method", location: "ZSDE2→AT SELECTION-SCREEN", colorType: "event" }), [], "an event is where the run starts");
+  assert.deepEqual(masks({ id: "f4", type: "method", location: "ZSDE2→SEARCH_CDS", colorType: "form" }), [{ mask: "ZSDE2=>SEARCH_CDS", kind: "method", of: "" }]);
+  assert.deepEqual(masks({ id: "f5", type: "method", location: "ZSDE_FG→Z_SDE_READ", colorType: "func" }), [{ mask: "Z_SDE_READ", kind: "method" }]);
+  const profile = diagProfile(diagTree(frames), {}, 0, false, [], { "ZCL_SDE_PLUGINS": true, "ZCL_SDE_APPL=>EXIT": true, "ZCL_SDE_SQL": false });
+  assert.deepEqual(JSON.parse(JSON.stringify(profile)).skip, ["ZCL_SDE_APPL=>EXIT", "ZCL_SDE_PLUGINS"], "switched back on is not skipped");
+});
+
+test("the tree carries the switches only where the host gives vertexFlowSkip, and a method of a class switched off stays off", () => {
+  const flow = fs.readFileSync(path.join(__dirname, "../../org.vertex.abap.ui/resources/vertex-flow.js"), "utf8");
+  assert.match(flow, /const skip=window\.vertexFlowSkip;if\(skip\)\{/);
+  assert.match(flow, /box\.disabled=!!box\.dataset\.of&&skip\.off\(box\.dataset\.of\)/);
+  const page = fs.readFileSync(path.join(__dirname, "../pages/visual-debug.html"), "utf8");
+  assert.match(page, /if\(!\$\("spaceDiag"\)\.hidden\)window\.vertexFlowSkip=\{masks:diagSkipMasks/);
+});

@@ -27,11 +27,12 @@ function create(index,units=index.procedures){
   else if(t[0]==='CALL'&&t[1]==='METHOD'&&!found.length){const at=t.findIndex(v=>v==='->'||v==='=>');if(at>1)classic={method:t[at+1],owner:t[at]==='=>'?t[at-1]:'',receiver:t[at-1],arrow:t[at]};else if(/^[\w~]+$/.test(t[2]||''))classic={method:t[2],owner:'',receiver:''};}
   else if(s.parserKind==='CreateObject'){
    /* CREATE OBJECT calls the constructor of the class it builds, as abaplint types it (abap-constructed). A target typed
-      up to a customer class not loaded yet names it in missing, for the walk to load; a standard class is not loaded
-      and stands as the class. With no class the call stays unresolved: no loaded constructor is a target of it. */
+      up to a customer class not loaded yet, or a class whose superclass is not loaded, puts those in missing, for the
+      walk to load; a standard class is not loaded and stands as the class. With no class the call stays unresolved: no
+      loaded constructor is a target of it. */
    const made=constructedBy()(p.source,s);
-   const owner=made.owner||(made.missing&&!model.customerObject(made.missing)?made.missing:'');
-   classic={method:'CONSTRUCTOR',owner,receiver:made.target||'',arrow:'->',created:true,missing:!owner&&made.missing?[made.missing]:[]};
+   const owner=made.owner||(made.voided&&!model.customerObject(made.voided)?made.voided:'');
+   classic={method:'CONSTRUCTOR',owner,receiver:made.target||'',arrow:'->',created:true,missing:owner?[]:made.voided?[made.voided]:made.missing||[]};
   }
   if(classic)found.unshift(classic);
   return found.map(call=>{

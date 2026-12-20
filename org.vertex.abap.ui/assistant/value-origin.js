@@ -6548,11 +6548,12 @@ function create(index,units=index.procedures){
   else if(t[0]==='CALL'&&t[1]==='METHOD'&&!found.length){const at=t.findIndex(v=>v==='->'||v==='=>');if(at>1)classic={method:t[at+1],owner:t[at]==='=>'?t[at-1]:'',receiver:t[at-1],arrow:t[at]};else if(/^[\w~]+$/.test(t[2]||''))classic={method:t[2],owner:'',receiver:''};}
   else if(s.parserKind==='CreateObject'){
    /* CREATE OBJECT calls the constructor of the class it builds, as abaplint types it (abap-constructed). A target typed
-      up to a customer class not loaded yet names it in missing, for the walk to load; a standard class is not loaded
-      and stands as the class. With no class the call stays unresolved: no loaded constructor is a target of it. */
+      up to a customer class not loaded yet, or a class whose superclass is not loaded, puts those in missing, for the
+      walk to load; a standard class is not loaded and stands as the class. With no class the call stays unresolved: no
+      loaded constructor is a target of it. */
    const made=constructedBy()(p.source,s);
-   const owner=made.owner||(made.missing&&!model.customerObject(made.missing)?made.missing:'');
-   classic={method:'CONSTRUCTOR',owner,receiver:made.target||'',arrow:'->',created:true,missing:!owner&&made.missing?[made.missing]:[]};
+   const owner=made.owner||(made.voided&&!model.customerObject(made.voided)?made.voided:'');
+   classic={method:'CONSTRUCTOR',owner,receiver:made.target||'',arrow:'->',created:true,missing:owner?[]:made.voided?[made.voided]:made.missing||[]};
   }
   if(classic)found.unshift(classic);
   return found.map(call=>{
@@ -6600,8 +6601,9 @@ var require=__vertexRequire;
    order old ACE took (zcl_ace_parse_calls, CREATE OBJECT): the class after TYPE, else the declared reference type of
    the target. The target's type is abaplint's, so a component of a field symbol whose row comes from another class's
    table (CREATE OBJECT <obj>-viewer) is typed as SAP types it, once that class's source is loaded.
-   Per statement: { target, owner } - the class, or for TYPE (dynamic) none; { target, missing } - the target's type
-   ends at a class whose source is not loaded (its name: load it and ask again); { target } - not typed. Sources with
+   Per statement: { target, owner } - the class, or for TYPE (dynamic) none; { target, voided } - the target's type
+   ends at a class whose source is not loaded (its name: load it and ask again); { target, missing } - no class named,
+   and these superclasses of loaded classes are not loaded (load them and ask again); { target } - not typed. Sources with
    no abapGit name here (a function module) are not read: their CREATE OBJECT is { target } with no class. */
 const { fileName } = __vertexRequire(27);
 const upper = s => String(s || "").toUpperCase();
@@ -6630,6 +6632,14 @@ function constructed(sources) {
       registry.addFile(new lint.MemoryFile(name, String(source.text || "")));
     }
     registry.parse();
+  }
+  function superclassesMissing() {
+    const found = new Set();
+    for (const object of registry.getObjectsByType("CLAS")) {
+      const parent = upper(object.getClassDefinition?.()?.superClassName);
+      if (parent && !registry.getObject("CLAS", parent)) found.add(parent);
+    }
+    return [...found];
   }
   // Every CREATE OBJECT of the object the source belongs to, by file and the offset of its first token.
   function run(source) {
@@ -6661,7 +6671,10 @@ function constructed(sources) {
           const start = target.getFirstToken().getStart();
           const ref = constructors.get(at(file.getFilename(), start.getRow(), start.getCol()));
           if (ref?.resolved) made.owner = upper(ref.resolved.getName());
-          else if (ref?.extra?.ooName) made.missing = upper(ref.extra.ooName);
+          else if (ref?.extra?.ooName) made.voided = upper(ref.extra.ooName);
+          // A loaded class whose superclass is not loaded has no definition for abaplint, so the reference names no
+          // class at all: the superclasses missing from the sources are what is to be read before asking again.
+          else made.missing = superclassesMissing();
         }
         result.set(file.getFilename() + ":" + offset, made);
       }
