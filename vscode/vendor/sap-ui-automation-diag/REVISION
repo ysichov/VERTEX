@@ -1,0 +1,6 @@
+sap-ui-automation 0.8.1 (https://github.com/DidroAI/sap-ui-mcp), MIT, commit 36ca90c.
+Compiled JavaScript of src/diag/{budget,classic,controls,decoder,lzh,rfc,screen,text,wire}.ts, src/core/vkeys.ts
+and src/sapgui-diag/router.ts, unchanged except router.ts: Tap.sender, through which the relay lets its tap send
+bytes to SAP as SAP GUI's.
+diag/inject.js is VERTEX's own addition (src/diag/inject.ts in the local clone): a request of SAP GUI's made from
+SAP GUI's last request and SAP's last screen, with a function code and the text of a field named by the screen.

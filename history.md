@@ -1,3 +1,7 @@
+## SAP GUI DIAG: the debugger without GUI scripting
+
+The new server **SAP GUI DIAG** (Windows) runs Smart Debugger in the ABAP debugger of SAP GUI for Windows even where GUI scripting is switched off. SAP GUI logs on through VERTEX's own DIAG router on this computer: add a SAP Logon entry with `/H/127.0.0.1/S/3296` at the start of its SAProuter string (the port is `vertex.chat.sapGuiDiagPort`). In the paused debugger, load `Z_SMART_DEBUGGER_DIAG` in the Script Wrapper (New Tool, Special Tools, Script Wrapper, Load). The chat can then step with F5, F6, F7, record a block with F8, continue with FAST and run to a line. Breakpoints by line, F8_STEPS and flow are not available on this server.
+
 ## GUI<->ABAP Script on macOS
 
 On macOS, **GUI<->ABAP Script** now works with SAP GUI for Java. Choose it in the SAP tools dropdown and ask, for example, "Run all scenarios of ZMY_REPORT and find out why the totals differ". The chat opens the report in its own SAP GUI window, records the run with Smart Debugger, and the recording opens in **SAP & Transpiler Logs**, as on Windows. Nothing needs to be downloaded: VERTEX starts its bridge in the running SAP GUI by itself.

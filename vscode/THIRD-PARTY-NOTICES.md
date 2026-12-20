@@ -952,6 +952,14 @@ The vendored DDIC subset is from `open-abap/open-abap-core`, revision
 `5af9e69469ca5515f0306373d2a1f4ed92d14b78`, under MIT. Its licence text is
 `vendor/open-abap-core/LICENSE`; provenance is in `vendor/open-abap-core/REVISION`.
 
+## Vendored sap-ui-automation DIAG reader
+
+The DIAG decoder and relay used by the SAP GUI DIAG server are compiled files of
+`sap-ui-automation` 0.8.1 (`DidroAI/sap-ui-mcp`, commit `36ca90c`), under MIT,
+with a `sender` hook added to the relay and VERTEX's own `diag/inject.js`. Its
+licence text is `vendor/sap-ui-automation-diag/LICENSE`; provenance is in
+`vendor/sap-ui-automation-diag/REVISION`.
+
 ## Additional licence texts
 
 `licenses/abaplint-MIT.txt` contains the MIT licence for abaplint; it is retained

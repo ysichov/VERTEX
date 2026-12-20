@@ -965,6 +965,15 @@ On macOS, with SAP GUI for Java (tested with 8.10). Nothing needs to be download
 
 At its first SAP GUI call VERTEX starts a small bridge inside the running SAP GUI with SAP GUI's own Java, as **Scripts → Scripting → Play** would; no dialog appears. It listens only on this computer, with a token readable by your user alone, and stays until SAP GUI quits. If it cannot be started, the error names a script file to play once from **Scripts → Scripting**.
 
+Where GUI scripting is switched off (Windows), the **SAP GUI DIAG** server can still control the ABAP debugger. Once:
+
+1. Save `Z_SMART_DEBUGGER_DIAG` from [Smart Debugger](https://github.com/ysichov/Smart-Debugger) in the SAP system.
+2. In SAP Logon, copy the system's entry and put `/H/127.0.0.1/S/3296` at the start of its SAProuter string (`3296` is `vertex.chat.sapGuiDiagPort`). Log on through this entry. VERTEX starts its DIAG router on this computer when the server first starts; the router relays SAP GUI's connection and listens on 127.0.0.1 only.
+3. Start the program in the debugger, open **New Tool → Special Tools → Script Wrapper**, **Load** `Z_SMART_DEBUGGER_DIAG`.
+4. Choose **SAP GUI DIAG** in the SAP tools dropdown and ask, for example: "Step through and tell me where lv_total changes".
+
+It steps with F5, F6 and F7, records a block with F8, continues with FAST and runs to a line. Breakpoints by line, F8_STEPS, reports and screens are not available on this server. Each answer is written by SAP GUI to `%TEMP%\vertex-diag`; it can contain business data.
+
 ### Check a report in SAP GUI
 
 1. Choose **GUI<->ABAP Script** and leave at least one SAP GUI window of the system free.

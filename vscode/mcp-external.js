@@ -16,6 +16,10 @@ const VERTEX = "VERTEX";
    sap-gui-mcp.exe for SAP GUI for Windows; on macOS VERTEX's own sap-gui-java/server.js for SAP GUI for Java. */
 const SAP_GUI = "GUI<->ABAP Script";
 const JAVA_SERVER = path.join(__dirname, "sap-gui-java", "server.js");
+/* Smart Debugger over DIAG: SAP GUI for Windows without GUI scripting, through VERTEX's own DIAG router
+   (sap-gui-diag/router-host.mjs). Its server is VERTEX's sap-gui-diag/server.mjs; it works in SAP GUI windows (sapGui). */
+const SAP_GUI_DIAG = "SAP GUI DIAG";
+const DIAG_SERVER = path.join(__dirname, "sap-gui-diag", "server.mjs");
 /* Jev selects a task-specific subset of VERTEX and ARC-1 tools before execution. */
 const ORCHESTRATOR = "VERTEX Orchestrator";
 
@@ -335,8 +339,9 @@ function create({ platform = process.platform, vscode, active, password, storage
     const configured = settings.get("mcpServers");
     const list = (Array.isArray(configured) ? configured : []).filter(s => s && s.name && (s.command || s.url) && s.name !== VERTEX && s.name !== ORCHESTRATOR);
     const defaults = settings.inspect?.("mcpServers")?.defaultValue || [];
-    return list.concat(defaults.filter(s => guiMode(s.name) && !list.some(entry => entry.name === s.name)))
-      .filter(s => !guiMode(s.name) || s.url || guiHost);
+    return list.concat(defaults.filter(s => (guiMode(s.name) || s.name === SAP_GUI_DIAG) && !list.some(entry => entry.name === s.name)))
+      .filter(s => !guiMode(s.name) || s.url || guiHost)
+      .filter(s => s.name !== SAP_GUI_DIAG || platform === "win32");
   };
   const guiOnly = () => {
     if (guiHost && !servers().some(server => guiMode(server.name))) return false;
@@ -448,6 +453,16 @@ function create({ platform = process.platform, vscode, active, password, storage
       return { key: JSON.stringify([resolved]), async start() {
         const client = startHttpClient(resolved, 120000);
         return { client, ...(await client.open()) };
+      } };
+    }
+    if (name === SAP_GUI_DIAG && !entry.url && String(entry.command || "").includes("${vertexDiagServer}")) {
+      // VERTEX's own server, run with the Node.js inside VS Code; it starts the DIAG router when none runs.
+      const resolved = { ...entry, command: process.execPath, args: [DIAG_SERVER],
+        env: { ELECTRON_RUN_AS_NODE: "1", VERTEX_DIAG_PORT: String(config().get("sapGuiDiagPort", 3296)), ...entry.env } };
+      return { key: JSON.stringify(resolved), async start() {
+        // A step that records a whole block may take minutes.
+        const client = startClient(resolved, { ...process.env, ...resolved.env }, 300000);
+        try { return { client, ...(await client.open()) }; } catch (error) { client.stop(); throw error; }
       } };
     }
     if (guiMode(name)) {

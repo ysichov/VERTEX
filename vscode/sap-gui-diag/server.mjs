@@ -1,0 +1,169 @@
+/* The stdio MCP server of Smart Debugger over DIAG: SAP GUI for Windows without GUI scripting, through
+   VERTEX's DIAG router (router-host.mjs). Its debugger tools have the names and arguments of sap-gui-mcp.exe
+   and sap-gui-java/server.js, so VERTEX uses the three alike. Run with Node.js: node server.mjs.
+
+   The debugger runs the script Z_SMART_DEBUGGER_DIAG in the Script Wrapper tool. A command goes to it as a
+   request for SAP GUI that the router makes: the text in the wrapper's field COMMAND and its Start button
+   (=_TOOL_WRP1_START). The answer comes back as a file: STATEFILE makes the script write its whole snapshot
+   after every command, as Z_SMART_DEBUGGER_MCP sends it; SAP GUI writes the file. The wrapper's own table
+   shows only the rows that fit on the screen, and DIAG carries only those, so it is not read. */
+import { createInterface } from "node:readline";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { routerClient } from "./router-client.mjs";
+
+const DEBUGGER = "RSTPDAMAIN";
+const FIELD = "G_INPUT_PARAMETER-VALUE";
+const FIELD_ID = "G_INPUT_PARAMETER-ID";
+const START = "=_TOOL_WRP1_START";
+const SCRIPT = "Z_SMART_DEBUGGER_DIAG";
+/** smd_step actions the DIAG script runs, as its commands. */
+const ACTIONS = ["F5", "F6", "F7", "F8", "FAST", "RUN_TO"];
+/** Actions of the GUI scripting servers that the DIAG script has no command for. */
+const NOT_HERE = ["F8_STEPS", "SET_BREAKPOINT", "SMD_MCP_V1"];
+const STEP_MS = 300_000;
+const STATE_MS = 30_000;
+
+const schema = (properties, ...required) => ({ type: "object", additionalProperties: false, required, properties });
+const CONNECTION = { type: "integer", minimum: 0, description: "Connection from smd_discover." };
+const SESSION = { type: "integer", minimum: 0, description: "Session from smd_discover." };
+
+const TOOLS = () => [
+  { name: "smd_discover", description: "Find open ABAP Debugger sessions of SAP GUI connections through the VERTEX DIAG router, without starting a script or stepping. Use the returned connection and session for smd_start, smd_state and smd_step. script_loaded says whether " + SCRIPT + " runs in the debugger's Script Wrapper.",
+    inputSchema: schema({}) },
+  { name: "smd_start", description: "Attach to " + SCRIPT + " loaded in the Script Wrapper of a paused ABAP Debugger and read its state. Does not issue a step or continue. The script must be loaded by hand: Desktop, New Tool, Special Tools, Script Wrapper, Load.",
+    inputSchema: schema({ connection: CONNECTION, session: SESSION }, "connection", "session") },
+  { name: "smd_state", description: "Read the Smart Debugger state of a debugger attached with smd_start: revision, status, reason and stack. Moves nothing.",
+    inputSchema: schema({ connection: CONNECTION, session: SESSION }, "connection", "session") },
+  { name: "smd_step", description: "Advance " + SCRIPT + ". F5, F6, F7 step into, over, out. F8 records a block with values and stops at a breakpoint, the last statement of an event block, or the step limit. FAST continues to the next breakpoint. RUN_TO resumes to program, include and line. revision is the one of the last state read. Check the returned STATUS and STACK. F8_STEPS, SET_BREAKPOINT and flow are not available over DIAG.",
+    inputSchema: schema({ connection: CONNECTION, session: SESSION, revision: { type: "integer", minimum: 1 }, action: { type: "string", enum: ACTIONS },
+      program: { type: "string" }, include: { type: "string" }, line: { type: "integer", minimum: 1 } }, "connection", "session", "revision", "action") },
+];
+
+const ARGUMENTS = {
+  smd_discover: [], smd_start: ["connection", "session"], smd_state: ["connection", "session"],
+  smd_step: ["connection", "session", "revision", "action", "program", "include", "line"],
+};
+
+const invalid = (message) => Object.assign(new Error(message), { invalid: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function createServer({ router = routerClient(), write = (line) => process.stdout.write(line + "\n"), stateDir = join(tmpdir(), "vertex-diag") } = {}) {
+  /** The state file of a session: SAP GUI writes it, this server reads it. */
+  const stateFile = (connection, session) => join(stateDir, `state-${connection}-${session}.json`);
+  /** Sessions attached with smd_start. */
+  const attached = new Set();
+
+  function readState(file) {
+    try {
+      const at = statSync(file).mtimeMs;
+      return { at, state: JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) };
+    } catch { return undefined; }
+  }
+
+  async function debuggerSession(connection, session) {
+    const s = (await router.sessions()).find((x) => x.connection === connection && x.session === session);
+    if (!s) throw new Error(`No session ${session} on connection ${connection} through the VERTEX DIAG router. Call smd_discover.`);
+    if (s.program !== DEBUGGER) throw new Error(`Session ${session} on connection ${connection} shows ${s.title || s.program}, not the ABAP Debugger.`);
+    if (s.popup) throw new Error(`A popup is open in the debugger: ${s.popup.title}. Close it in SAP GUI first.`);
+    if (s.fields[FIELD_ID] !== "COMMAND" || !Object.hasOwn(s.fields, FIELD)) throw new Error(`${SCRIPT} is not loaded in the debugger's Script Wrapper. Load it by hand: Desktop, New Tool, Special Tools, Script Wrapper, Load.`);
+    return s;
+  }
+
+  /** Sends one command and waits for the state file of a newer revision than before. */
+  async function command(connection, session, text, waitMs) {
+    const file = stateFile(connection, session);
+    const before = readState(file);
+    const sentAt = Date.now();
+    await router.send(connection, session, START, FIELD, text);
+    const until = sentAt + waitMs;
+    while (Date.now() < until) {
+      await sleep(300);
+      const now = readState(file);
+      if (!now || now.at < sentAt - 1000) continue;
+      if (before && Number(now.state.REVISION) <= Number(before.state.REVISION) && now.at === before.at) continue;
+      return now.state;
+    }
+    throw new Error(`No state from ${SCRIPT} within ${waitMs / 1000} s after ${text.split(" ")[0]}. The program may still run, or it ended and closed the debugger. Call smd_discover once; do not repeat the command.`);
+  }
+
+  async function call(name, args) {
+    if (!Object.hasOwn(ARGUMENTS, name)) throw invalid("Unknown tool");
+    for (const key of Object.keys(args)) if (!ARGUMENTS[name].includes(key)) throw invalid("Unknown argument " + key);
+    if (name === "smd_discover") {
+      const all = await router.sessions();
+      const found = all.filter((s) => s.program === DEBUGGER).map((s) => ({ connection: s.connection, session: s.session, system: s.system, client: s.client, user: s.user, title: s.title,
+        script_loaded: s.fields[FIELD_ID] === "COMMAND", attached: attached.has(`${s.connection}:${s.session}`), ...(s.popup ? { popup: s.popup.title } : {}) }));
+      return { debuggers: found, sessions_read: all.length, router_port: router.port };
+    }
+    for (const key of ["connection", "session"]) if (!Number.isInteger(args[key]) || args[key] < 0) throw invalid("Expected connection and session");
+    const { connection, session } = args;
+    const key = `${connection}:${session}`;
+    if (name === "smd_step") {
+      if (NOT_HERE.includes(args.action)) throw new Error(`${args.action} is not available over DIAG: ${SCRIPT} has no command for it.`);
+      if (!ACTIONS.includes(args.action)) throw invalid("Invalid step");
+      if (!Number.isInteger(args.revision)) throw invalid("Expected revision");
+      if (args.action === "RUN_TO" && !(args.program && args.include && Number.isInteger(args.line))) throw invalid("RUN_TO requires program, include and line");
+      if (args.action !== "RUN_TO" && (args.program || args.include || args.line)) throw invalid("program, include and line belong to RUN_TO");
+    }
+    await debuggerSession(connection, session);
+    if (name === "smd_start") {
+      mkdirSync(stateDir, { recursive: true });
+      const state = await command(connection, session, `STATEFILE ${stateFile(connection, session)}`, STATE_MS);
+      attached.add(key);
+      return state;
+    }
+    if (!attached.has(key)) throw new Error("Call smd_start for this session first.");
+    if (name === "smd_state") return command(connection, session, "STATE", STATE_MS);
+    const last = readState(stateFile(connection, session));
+    if (!last || Number(last.state.REVISION) !== args.revision) throw new Error(`Stale revision ${args.revision}: the last state is revision ${last ? last.state.REVISION : "unknown"}. Read smd_state again.`);
+    const text = args.action === "RUN_TO" ? `RUN_TO ${args.program} ${args.include} ${args.line}` : args.action;
+    return command(connection, session, text, STEP_MS);
+  }
+
+  async function handle(request) {
+    const { method, params = {} } = request;
+    if (method === "initialize") {
+      const asked = params.protocolVersion;
+      return { protocolVersion: ["2024-11-05", "2025-03-26", "2025-06-18"].includes(asked) ? asked : "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "sap-gui-diag", version: "0.1.0" } };
+    }
+    if (method === "ping") return {};
+    if (method === "tools/list") return { tools: TOOLS() };
+    if (method === "tools/call") {
+      try {
+        const answer = await call(params.name, params.arguments || {});
+        return { isError: false, content: [{ type: "text", text: typeof answer === "string" ? answer : JSON.stringify(answer) }] };
+      } catch (error) {
+        if (error.invalid) throw error;
+        return { isError: true, content: [{ type: "text", text: error.message }] };
+      }
+    }
+    return undefined;
+  }
+
+  async function line(text) {
+    let request;
+    try { request = JSON.parse(text); } catch { return write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })); }
+    if (!request || request.jsonrpc !== "2.0" || typeof request.method !== "string") return write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } }));
+    if (request.id === undefined) return;
+    try {
+      const result = await handle(request);
+      write(JSON.stringify(result === undefined ? { jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Method not found" } } : { jsonrpc: "2.0", id: request.id, result }));
+    } catch (error) {
+      write(JSON.stringify({ jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Invalid parameters: " + error.message } }));
+    }
+  }
+
+  return { line, handle, call };
+}
+
+export { TOOLS };
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) {
+  const server = createServer();
+  const input = createInterface({ input: process.stdin });
+  // VERTEX sends SAP GUI calls one after another; a second one meanwhile waits for the router as any other.
+  input.on("line", (text) => { server.line(text); });
+  input.on("close", () => process.exit(0));
+}
