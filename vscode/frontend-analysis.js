@@ -300,13 +300,31 @@ async function request(api, resource, progress, cancelled = () => false) {
           check();
           const original=executionCalls, records=original.calls(p,s);
           for(const record of records){
+            const first=record.call, same=r=>r.call.method===first.method&&r.call.receiver===first.receiver&&r.call.kind===first.kind&&(first.created?!!r.call.created:r.call.owner===first.owner);
+            /* A CREATE OBJECT whose target's type stops at a class not loaded (call-graph missing): that class is read
+               whatever the depth - it types the call, it is no level of it - and the call is asked again, until it has
+               its class or names one that cannot be read. */
+            for(let missing=record.missing||[];missing.length;){
+              const next=missing.filter(owner=>customerObject(owner)&&!seen.has(owner));
+              if(!next.length)break;
+              for(const owner of next){
+                if(seen.size>=100){warnings.push('Call source closure limited to 100 objects.');break;}
+                seen.add(owner);try{await load(owner,'CLAS');}catch(e){check();warnings.push(owner+': '+e.message);}
+              }
+              if(indexedCount===sources.length)break;
+              refreshCalls();
+              const again=executionCalls.calls(p,s).find(same);
+              if(!again)break;
+              Object.assign(record,{call:again.call,owners:again.owners,targets:again.targets,missing:again.missing});
+              missing=again.missing||[];
+            }
             const c=record.call;
             for(const owner of record.owners)if(level+1<depth&&owner&&customerObject(owner)&&!seen.has(owner)){
               if(seen.size>=100){warnings.push('Call source closure limited to 100 objects.');}
               else{seen.add(owner);try{await load(owner,c.kind==='FORM'?'PROG':c.kind==='FUNCTION'?'FUNC':'CLAS');}catch(e){check();warnings.push(owner+': '+e.message);}}
             }
             if(indexedCount!==sources.length)refreshCalls();
-            const refreshed=executionCalls!==original && executionCalls.calls(p,s).find(r=>r.call.method===c.method&&r.call.owner===c.owner&&r.call.receiver===c.receiver&&r.call.kind===c.kind);
+            const refreshed=executionCalls!==original && executionCalls.calls(p,s).find(same);
             record.targets=refreshed?.targets||record.targets;
             walkedCalls.push({caller:p.id,owner:record.owners[0]||'',receiver:c.receiver,method:c.method,kind:c.kind,targets:record.targets.map(q=>q.id),boundary:level+1===depth});
           }
@@ -398,7 +416,8 @@ async function request(api, resource, progress, cancelled = () => false) {
         const matches=c.targets.map(target=>byId.get(target)).filter(Boolean);
         // NEW also works without an explicit constructor. Keep source discovery
         // in the walker, but draw only executable constructor implementations.
-        if(c.method==='CONSTRUCTOR'&&!matches.length)continue;
+        // A CREATE OBJECT whose class could not be typed has no owner: it is drawn unresolved, not left out.
+        if(c.method==='CONSTRUCTOR'&&!matches.length&&owner)continue;
         matches.forEach(place);
         const targets = matches.length ? matches.map(q=>({label:routineLabel(q),style:style(q)})) : [{label:c.kind==='FUNCTION'?(all?'FUNCTION:'+c.method:c.method):c.kind==='FORM'?(all?'FORM '+c.method:owner||p.source.objectName):all?(owner || '?[' + c.receiver + ']') + '->' + c.method:owner || '?['+c.receiver+']',style:c.kind==='FUNCTION'?(all?'func':'event'):c.kind==='FORM'?(all?'form':'event'):['CONSTRUCTOR','CLASS_CONSTRUCTOR'].includes(c.method)&&all?'constr':'method'}];
         for (const target of targets) link(id(label,style(p)),id(target.label,target.style),matches.length||c.boundary&&owner?' --> ':' -. unresolved .-> ');

@@ -25,8 +25,7 @@ function normalizeLegacyNotEqual(source) {
   for (const at of places.reverse()) fixed = fixed.slice(0, at) + "<>" + fixed.slice(at + 2);
   return fixed;
 }
-// The class includes a run needs; test classes are not run.
-const CLASS_PARTS = { definitions: "locals_def", implementations: "locals_imp", macros: "macros" };
+const { CLASS_PARTS, fileName } = require("./abapgit-names");
 
 /* The objects a source names, with the kind the name stands for there. A name after TYPE alone may be a class or a
    DDIC type, and is left to the transpiler, which reports what it cannot resolve. */
@@ -284,16 +283,6 @@ async function collect(read, root, { progress = () => {}, cancelled = () => fals
     || called.has(source.include)) : loaded;
 }
 
-/* abapGit's file name of an object: lower case, a namespace's slashes as #. A function group's part is
-   <group>.fugr.<part>.abap. */
-function fileName(name, type, include = "main") {
-  const base = name.toLowerCase().replace(/\//g, "#");
-  if (type === "TYPE") return base + ".type.abap";
-  if (type === "FUGR") return base + ".fugr." + include.toLowerCase().replace(/\//g, "#") + ".abap";
-  if (type === "CLAS") return base + ".clas." + (include === "main" ? "" : CLASS_PARTS[include] + ".") + "abap";
-  if (type === "INTF") return base + ".intf.abap";
-  return base + ".prog.abap";
-}
 
 /* Where a source read from SAP stands in the folder of a run: a program or include in sap, as SAP holds it; a class
    part or an interface in src. A step in that file is a step in the SAP object it was read from. */

@@ -29,12 +29,12 @@ var require=__vertexRequire;
 "use strict";
 // What the Eclipse Value origin page calls as window.vertexOrigin: the VS Code analysis and its page, unchanged.
 // value-origin-bundle.js builds it with every module these require, so nothing here lists them.
-const origin = __vertexRequire(1), ace = __vertexRequire(26), points = __vertexRequire(27),
-  view = __vertexRequire(28), open = __vertexRequire(32), pipeline = __vertexRequire(33);
+const origin = __vertexRequire(1), ace = __vertexRequire(28), points = __vertexRequire(29),
+  view = __vertexRequire(30), open = __vertexRequire(34), pipeline = __vertexRequire(35);
 module.exports = { analyze: origin.analyze, collect: pipeline.collect,
   variableAt: origin.variableAt, callsIn: origin.callsIn, variablePaths: origin.variablePaths,
   // Forward's stops at breakpoints and Backward's walk to the callers, as VS Code runs them.
-  flowScope: view.flowScope, stopAtBreakpoints: view.stopAtBreakpoints, backward: __vertexRequire(35),
+  flowScope: view.flowScope, stopAtBreakpoints: view.stopAtBreakpoints, backward: __vertexRequire(37),
   classifyStatement: __vertexRequire(4).classifyStatement,
   literalAt: origin.literalAt, locateTarget: ace.locateTarget, pathRows: points.pathRows,
   siteRows: points.siteRows, html: view.html, sourceLineIn: open.sourceLineIn, methodLine: open.methodLine };
@@ -6535,6 +6535,9 @@ function create(index,units=index.procedures){
   if(!table.has(key))table.set(key,[]);
   table.get(key).push(q);
  }
+ // The syntax check behind CREATE OBJECT runs once per graph, on the first one met, over every source of the index.
+ let constructedClass;
+ const constructedBy=()=>constructedClass??=__vertexRequire(26).constructed([...new Set(index.procedures.map(q=>q.source))]);
  function calls(p,s){
   const found=model.callsIn(s.tokens),t=s.tokens.map(t=>upper(t.value));
   let classic;
@@ -6543,8 +6546,17 @@ function create(index,units=index.procedures){
   if(t[0]==='PERFORM'&&/^[\w/]+$/.test(t[1]||'')){const at=t.indexOf('PROGRAM'),tk=s.tokens,short=t[2]==='('&&t[4]===')'&&tk[2].offset===tk[1].endOffset&&/^[\w/]+$/.test(t[3]||'');classic={method:t[1],owner:at>=0?t[at+1]:short?t[3]:'',receiver:'',kind:'FORM'};}
   else if(t[0]==='CALL'&&t[1]==='FUNCTION'&&/^'[^']+'$/.test(t[2]||''))classic={method:t[2].slice(1,-1),owner:'',receiver:'',kind:'FUNCTION'};
   else if(t[0]==='CALL'&&t[1]==='METHOD'&&!found.length){const at=t.findIndex(v=>v==='->'||v==='=>');if(at>1)classic={method:t[at+1],owner:t[at]==='=>'?t[at-1]:'',receiver:t[at-1],arrow:t[at]};else if(/^[\w~]+$/.test(t[2]||''))classic={method:t[2],owner:'',receiver:''};}
+  else if(s.parserKind==='CreateObject'){
+   /* CREATE OBJECT calls the constructor of the class it builds, as abaplint types it (abap-constructed). A target typed
+      up to a customer class not loaded yet names it in missing, for the walk to load; a standard class is not loaded
+      and stands as the class. With no class the call stays unresolved: no loaded constructor is a target of it. */
+   const made=constructedBy()(p.source,s);
+   const owner=made.owner||(made.missing&&!model.customerObject(made.missing)?made.missing:'');
+   classic={method:'CONSTRUCTOR',owner,receiver:made.target||'',arrow:'->',created:true,missing:!owner&&made.missing?[made.missing]:[]};
+  }
   if(classic)found.unshift(classic);
   return found.map(call=>{
+   if(call.created&&!call.owner)return {call,owners:[],targets:[],missing:call.missing};
    const owners=call.kind==='FORM'?[call.owner||p.source.objectName]:call.kind==='FUNCTION'?[call.method]:resolve.owners(call,p,s.offset).filter(Boolean);
    const targets=call.kind==='FORM'?forms.get(owners[0]+':'+call.method)||[]
      :call.kind==='FUNCTION'?functions.get(call.method)||[]
@@ -6579,6 +6591,109 @@ async function walk(entries,options){
  return visited;
 }
 module.exports={create,walk};
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+/* The class a CREATE OBJECT builds, as abaplint's syntax check types it over the sources an analysis has loaded - the
+   order old ACE took (zcl_ace_parse_calls, CREATE OBJECT): the class after TYPE, else the declared reference type of
+   the target. The target's type is abaplint's, so a component of a field symbol whose row comes from another class's
+   table (CREATE OBJECT <obj>-viewer) is typed as SAP types it, once that class's source is loaded.
+   Per statement: { target, owner } - the class, or for TYPE (dynamic) none; { target, missing } - the target's type
+   ends at a class whose source is not loaded (its name: load it and ask again); { target } - not typed. Sources with
+   no abapGit name here (a function module) are not read: their CREATE OBJECT is { target } with no class. */
+const { fileName } = __vertexRequire(27);
+const upper = s => String(s || "").toUpperCase();
+const PARTS = { "": "main", definitions: "definitions", implementations: "implementations", macros: "macros" };
+function sourceFile(source) {
+  const type = source.objectType, object = upper(source.objectName);
+  if (type === "PROG") return fileName(source.programInclude || object, "PROG");
+  if (type === "INTF") return fileName(object, "INTF");
+  if (type !== "CLAS") return null;
+  const name = upper(source.name), part = name === object ? "" : name.startsWith(object + ".") ? name.slice(object.length + 1).toLowerCase() : null;
+  return part !== null && PARTS[part] ? fileName(object, "CLAS", PARTS[part]) : null;
+}
+function constructed(sources) {
+  let registry, files, runs;
+  function build() {
+    const lint = (function () { if (!window.vertexAbaplint) { throw new Error('abaplint did not load into this window.'); } return window.vertexAbaplint; }());
+    // An unknown type is void, as reach-path reads it: a class not loaded names itself instead of failing the statement.
+    const config = lint.Config.getDefault().get();
+    config.syntax.errorNamespace = "^(?!)";
+    registry = new lint.Registry(new lint.Config(JSON.stringify(config)));
+    files = new Map(); runs = new Map();
+    for (const source of sources) {
+      const name = sourceFile(source);
+      if (!name || files.has(name)) continue;
+      files.set(name, source);
+      registry.addFile(new lint.MemoryFile(name, String(source.text || "")));
+    }
+    registry.parse();
+  }
+  // Every CREATE OBJECT of the object the source belongs to, by file and the offset of its first token.
+  function run(source) {
+    const lint = (function () { if (!window.vertexAbaplint) { throw new Error('abaplint did not load into this window.'); } return window.vertexAbaplint; }());
+    const type = source.objectType === "PROG" ? "PROG" : source.objectType, key = type + ":" + upper(source.objectName);
+    if (runs.has(key)) return runs.get(key);
+    const result = new Map();
+    runs.set(key, result);
+    const object = registry.getObject(type, upper(source.objectName));
+    if (!object) return result;
+    const refs = [], walk = node => { node.getData().references.forEach(ref => refs.push(ref)); node.getChildren().forEach(walk); };
+    walk(new lint.SyntaxLogic(registry, object).run().spaghetti.getTop());
+    const at = (file, row, col) => file + ":" + row + ":" + col;
+    const constructors = new Map(refs.filter(ref => ref.referenceType === lint.ReferenceType.ConstructorReference && ref.position)
+      .map(ref => [at(ref.position.getFilename(), ref.position.getStart().getRow(), ref.position.getStart().getCol()), ref]));
+    for (const file of object.getABAPFiles()) {
+      const own = files.get(file.getFilename());
+      if (!own) continue;
+      const text = String(own.text || ""), starts = [0];
+      for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
+      for (const node of file.getStatements()) {
+        if (!(node.get() instanceof lint.Statements.CreateObject)) continue;
+        const first = node.getFirstToken(), offset = starts[first.getRow() - 1] + first.getCol() - 1;
+        const target = node.findDirectExpression(lint.Expressions.Target);
+        const made = { target: upper(target?.concatTokens()) };
+        const typed = node.findExpressionAfterToken("TYPE");
+        if (typed && typed.get() instanceof lint.Expressions.ClassName) made.owner = upper(typed.getFirstToken().getStr());
+        else if (!typed && target) {
+          const start = target.getFirstToken().getStart();
+          const ref = constructors.get(at(file.getFilename(), start.getRow(), start.getCol()));
+          if (ref?.resolved) made.owner = upper(ref.resolved.getName());
+          else if (ref?.extra?.ooName) made.missing = upper(ref.extra.ooName);
+        }
+        result.set(file.getFilename() + ":" + offset, made);
+      }
+    }
+    return result;
+  }
+  return (source, statement) => {
+    const name = sourceFile(source);
+    if (!name) return { target: "" };
+    if (!registry) build();
+    return run(source).get(name + ":" + statement.offset) || { target: "" };
+  };
+}
+module.exports = { constructed, sourceFile };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+// The class includes a run needs; test classes are not run.
+const CLASS_PARTS = { definitions: "locals_def", implementations: "locals_imp", macros: "macros" };
+/* abapGit's file name of an object: lower case, a namespace's slashes as #. A function group's part is
+   <group>.fugr.<part>.abap. abaplint reads an object's kind and part from this name. */
+function fileName(name, type, include = "main") {
+  const base = name.toLowerCase().replace(/\//g, "#");
+  if (type === "TYPE") return base + ".type.abap";
+  if (type === "FUGR") return base + ".fugr." + include.toLowerCase().replace(/\//g, "#") + ".abap";
+  if (type === "CLAS") return base + ".clas." + (include === "main" ? "" : CLASS_PARTS[include] + ".") + "abap";
+  if (type === "INTF") return base + ".intf.abap";
+  return base + ".prog.abap";
+}
+module.exports = { CLASS_PARTS, fileName };
 
 },
 function(module,exports,__vertexRequire){
@@ -6865,10 +6980,10 @@ function(module,exports,__vertexRequire){
 var require=__vertexRequire;
 "use strict";
 const { analyze, variableAt, literalAt, callsIn, variablePaths } = __vertexRequire(1);
-const { pathRows, siteRows } = __vertexRequire(27);
-const { formula, scopeStacks } = __vertexRequire(29);
-const { symbolic, formulaPane, expressionPane } = __vertexRequire(30);
-const { escapeHtml: escape } = __vertexRequire(31);
+const { pathRows, siteRows } = __vertexRequire(29);
+const { formula, scopeStacks } = __vertexRequire(31);
+const { symbolic, formulaPane, expressionPane } = __vertexRequire(32);
+const { escapeHtml: escape } = __vertexRequire(33);
 // ACE method includes start at line 1, whereas the editable class document
 // contains every method.  openSource translates the include position to that
 // document; never replace its answer with the include-local line.
@@ -7841,7 +7956,7 @@ var require=__vertexRequire;
 /* The Formula pane of the analysis as HTML, and the symbolic writing of an expression it uses: one drawing for Value origin
    and for the debugger's flow path. `sourceOf(node)` names the source a </> button opens - the analysis's own source id
    in Value origin, the debugger's "origin:<source>|<routine>" marker there. */
-const { escapeHtml: escape } = __vertexRequire(31);
+const { escapeHtml: escape } = __vertexRequire(33);
 
 function symbolic(graph) {
   const bseById = new Map((graph.nodes || []).map(node => [node.id, node])), dataDefinitions = new Map();
@@ -8119,7 +8234,7 @@ var require=__vertexRequire;
    own way - VS Code through its ADT client, Eclipse through the ABAP project's session - so each hands in only how to
    read an object (load) and a part of a class (loadPart). How much is read is not theirs to choose: the two once
    diverged, Eclipse reading every customer object the source named while VS Code read only what the slice needed. */
-const { collectDemandSources } = __vertexRequire(34);
+const { collectDemandSources } = __vertexRequire(36);
 
 const MAX_SOURCES = 240;
 

@@ -1,3 +1,7 @@
+## Calls follow CREATE OBJECT
+
+The Calls tree and diagram (Analysis → Methods in VERTEX Smart Debugger, Calls in the Tools window) now go into the constructor called by `CREATE OBJECT`, as they already did for `NEW`. The class is the one after `TYPE`, otherwise the declared type of the target, including a component of a field symbol whose row comes from another class's table (`CREATE OBJECT <obj>-viewer`). That class is read for the purpose even when no call reaches it. When the class cannot be determined, the call is shown as an unresolved link to `?[target]->CONSTRUCTOR` instead of being left out.
+
 ## Faster conversation restore
 
 Continuing a saved conversation no longer re-reads every SAP debug recording each time: after the first time, only new or changed recordings are read. For now each restore also writes the time of its steps to the Output channel **VERTEX Restore timing**; send it if restoring still takes long.

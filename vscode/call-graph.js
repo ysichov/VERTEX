@@ -14,6 +14,9 @@ function create(index,units=index.procedures){
   if(!table.has(key))table.set(key,[]);
   table.get(key).push(q);
  }
+ // The syntax check behind CREATE OBJECT runs once per graph, on the first one met, over every source of the index.
+ let constructedClass;
+ const constructedBy=()=>constructedClass??=require('./abap-constructed').constructed([...new Set(index.procedures.map(q=>q.source))]);
  function calls(p,s){
   const found=model.callsIn(s.tokens),t=s.tokens.map(t=>upper(t.value));
   let classic;
@@ -22,8 +25,17 @@ function create(index,units=index.procedures){
   if(t[0]==='PERFORM'&&/^[\w/]+$/.test(t[1]||'')){const at=t.indexOf('PROGRAM'),tk=s.tokens,short=t[2]==='('&&t[4]===')'&&tk[2].offset===tk[1].endOffset&&/^[\w/]+$/.test(t[3]||'');classic={method:t[1],owner:at>=0?t[at+1]:short?t[3]:'',receiver:'',kind:'FORM'};}
   else if(t[0]==='CALL'&&t[1]==='FUNCTION'&&/^'[^']+'$/.test(t[2]||''))classic={method:t[2].slice(1,-1),owner:'',receiver:'',kind:'FUNCTION'};
   else if(t[0]==='CALL'&&t[1]==='METHOD'&&!found.length){const at=t.findIndex(v=>v==='->'||v==='=>');if(at>1)classic={method:t[at+1],owner:t[at]==='=>'?t[at-1]:'',receiver:t[at-1],arrow:t[at]};else if(/^[\w~]+$/.test(t[2]||''))classic={method:t[2],owner:'',receiver:''};}
+  else if(s.parserKind==='CreateObject'){
+   /* CREATE OBJECT calls the constructor of the class it builds, as abaplint types it (abap-constructed). A target typed
+      up to a customer class not loaded yet names it in missing, for the walk to load; a standard class is not loaded
+      and stands as the class. With no class the call stays unresolved: no loaded constructor is a target of it. */
+   const made=constructedBy()(p.source,s);
+   const owner=made.owner||(made.missing&&!model.customerObject(made.missing)?made.missing:'');
+   classic={method:'CONSTRUCTOR',owner,receiver:made.target||'',arrow:'->',created:true,missing:!owner&&made.missing?[made.missing]:[]};
+  }
   if(classic)found.unshift(classic);
   return found.map(call=>{
+   if(call.created&&!call.owner)return {call,owners:[],targets:[],missing:call.missing};
    const owners=call.kind==='FORM'?[call.owner||p.source.objectName]:call.kind==='FUNCTION'?[call.method]:resolve.owners(call,p,s.offset).filter(Boolean);
    const targets=call.kind==='FORM'?forms.get(owners[0]+':'+call.method)||[]
      :call.kind==='FUNCTION'?functions.get(call.method)||[]

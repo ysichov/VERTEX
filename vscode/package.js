@@ -48,6 +48,8 @@ const required = [
     "extension/value-origin-demand.js",
     "extension/frontend-analysis.js",
     "extension/call-graph.js",
+    "extension/abap-constructed.js",
+    "extension/abapgit-names.js",
     "extension/ace-scheme.js",
     "extension/reach-path.js",
     "extension/abap-folding.js",

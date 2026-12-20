@@ -190,7 +190,7 @@ async function request(api, resource, progress, cancelled = () => false) {
   if (!match) {
     // SelecTor's table, join and pivot, for a host that sends every analysis here (Eclipse's bundle).
     if (/^\/sap\/bc\/adt\/vertex\/(table|fields|join)\//.test(url.pathname)) {
-      return await __vertexRequire(1543).request(api, resource) ?? await __vertexRequire(1544).request(api, resource);
+      return await __vertexRequire(1545).request(api, resource) ?? await __vertexRequire(1546).request(api, resource);
     }
     if (/^\/sap\/bc\/adt\/vertex\/backward\//.test(url.pathname)) return backward(api, resource, progress, cancelled);
     const navigator = /^\/sap\/bc\/adt\/vertex\/navigator\/([^/]+)$/.exec(url.pathname);
@@ -200,8 +200,8 @@ async function request(api, resource, progress, cancelled = () => false) {
     }
     // Versions, the review of a request and the finding of requests, for the same host: read over ADT here too.
     if (/^\/sap\/bc\/adt\/vertex\/(versions|review)\//.test(url.pathname) || url.pathname === '/sap/bc/adt/vertex/requests') {
-      return await __vertexRequire(1545).request(api, resource)
-        ?? await __vertexRequire(1551).request(api, resource, progress, api.reviewIo ? await api.reviewIo() : undefined);
+      return await __vertexRequire(1547).request(api, resource)
+        ?? await __vertexRequire(1553).request(api, resource, progress, api.reviewIo ? await api.reviewIo() : undefined);
     }
     return null;
   }
@@ -327,13 +327,31 @@ async function request(api, resource, progress, cancelled = () => false) {
           check();
           const original=executionCalls, records=original.calls(p,s);
           for(const record of records){
+            const first=record.call, same=r=>r.call.method===first.method&&r.call.receiver===first.receiver&&r.call.kind===first.kind&&(first.created?!!r.call.created:r.call.owner===first.owner);
+            /* A CREATE OBJECT whose target's type stops at a class not loaded (call-graph missing): that class is read
+               whatever the depth - it types the call, it is no level of it - and the call is asked again, until it has
+               its class or names one that cannot be read. */
+            for(let missing=record.missing||[];missing.length;){
+              const next=missing.filter(owner=>customerObject(owner)&&!seen.has(owner));
+              if(!next.length)break;
+              for(const owner of next){
+                if(seen.size>=100){warnings.push('Call source closure limited to 100 objects.');break;}
+                seen.add(owner);try{await load(owner,'CLAS');}catch(e){check();warnings.push(owner+': '+e.message);}
+              }
+              if(indexedCount===sources.length)break;
+              refreshCalls();
+              const again=executionCalls.calls(p,s).find(same);
+              if(!again)break;
+              Object.assign(record,{call:again.call,owners:again.owners,targets:again.targets,missing:again.missing});
+              missing=again.missing||[];
+            }
             const c=record.call;
             for(const owner of record.owners)if(level+1<depth&&owner&&customerObject(owner)&&!seen.has(owner)){
               if(seen.size>=100){warnings.push('Call source closure limited to 100 objects.');}
               else{seen.add(owner);try{await load(owner,c.kind==='FORM'?'PROG':c.kind==='FUNCTION'?'FUNC':'CLAS');}catch(e){check();warnings.push(owner+': '+e.message);}}
             }
             if(indexedCount!==sources.length)refreshCalls();
-            const refreshed=executionCalls!==original && executionCalls.calls(p,s).find(r=>r.call.method===c.method&&r.call.owner===c.owner&&r.call.receiver===c.receiver&&r.call.kind===c.kind);
+            const refreshed=executionCalls!==original && executionCalls.calls(p,s).find(same);
             record.targets=refreshed?.targets||record.targets;
             walkedCalls.push({caller:p.id,owner:record.owners[0]||'',receiver:c.receiver,method:c.method,kind:c.kind,targets:record.targets.map(q=>q.id),boundary:level+1===depth});
           }
@@ -425,7 +443,8 @@ async function request(api, resource, progress, cancelled = () => false) {
         const matches=c.targets.map(target=>byId.get(target)).filter(Boolean);
         // NEW also works without an explicit constructor. Keep source discovery
         // in the walker, but draw only executable constructor implementations.
-        if(c.method==='CONSTRUCTOR'&&!matches.length)continue;
+        // A CREATE OBJECT whose class could not be typed has no owner: it is drawn unresolved, not left out.
+        if(c.method==='CONSTRUCTOR'&&!matches.length&&owner)continue;
         matches.forEach(place);
         const targets = matches.length ? matches.map(q=>({label:routineLabel(q),style:style(q)})) : [{label:c.kind==='FUNCTION'?(all?'FUNCTION:'+c.method:c.method):c.kind==='FORM'?(all?'FORM '+c.method:owner||p.source.objectName):all?(owner || '?[' + c.receiver + ']') + '->' + c.method:owner || '?['+c.receiver+']',style:c.kind==='FUNCTION'?(all?'func':'event'):c.kind==='FORM'?(all?'form':'event'):['CONSTRUCTOR','CLASS_CONSTRUCTOR'].includes(c.method)&&all?'constr':'method'}];
         for (const target of targets) link(id(label,style(p)),id(target.label,target.style),matches.length||c.boundary&&owner?' --> ':' -. unresolved .-> ');
@@ -437,23 +456,23 @@ async function request(api, resource, progress, cancelled = () => false) {
       // Depth was enforced before reading targets. Recomputing it on the
       // aggregated Classes graph loses routine levels and can drop real calls.
       for(const e of links)edges.push(e.text);
-      const palette=__vertexRequire(1554).palette;
+      const palette=__vertexRequire(1556).palette;
       const colors=Object.entries(palette).map(([kind,[fill,stroke]])=>'classDef '+kind+' fill:'+fill+',stroke:'+stroke);
       return { ...base, mode, depth:callDepth, steps: ids.size, places, mermaid: 'flowchart TD\n' + [...nodes, ...new Set(edges),...colors].join('\n') };
     }
     if (chosen.length !== 1) throw new Error('Pick one method to draw its logic diagram.');
     // Logic's depth: the levels inside the routine shown, deeper blocks folded; 1 when the page names none.
     const logicDepth = Number.isFinite(requestedDepth) && requestedDepth > 0 ? Math.min(99, Math.floor(requestedDepth)) : 1;
-    const drawn = __vertexRequire(1555).scheme(chosen[0], url.searchParams.get('expand') || '', false, logicDepth);
+    const drawn = __vertexRequire(1557).scheme(chosen[0], url.searchParams.get('expand') || '', false, logicDepth);
     // Reachability: the path to each drawn line inside its METHOD or FORM (reach-path.js), for the page to light up on a click.
     const reach = ['METHOD', 'FORM'].includes(chosen[0].unitType)
-      ? __vertexRequire(1557).reachLines(chosen[0].source.aceStatements, Object.values(drawn.nodeLines)) : null;
+      ? __vertexRequire(1559).reachLines(chosen[0].source.aceStatements, Object.values(drawn.nodeLines)) : null;
     // The source the routine is written in: its include when a program keeps it in one - where a node click opens.
     const written = chosen[0].source.programInclude ? { name: chosen[0].source.programInclude, type: api.local ? 'PROG' : 'INCL' } : null;
     return { ...base, mode, unit: wanted || name, unit_type: chosen[0].unitType, ...drawn, reach, ...(written ? { writtenIn: written } : {}),
-      logicMermaid:__vertexRequire(1555).scheme(chosen[0], url.searchParams.get('expand') || '',true,logicDepth).mermaid,
+      logicMermaid:__vertexRequire(1557).scheme(chosen[0], url.searchParams.get('expand') || '',true,logicDepth).mermaid,
       // Logic's Code view: the routine's lines as written, folded to the same depth.
-      code:__vertexRequire(1555).codeView(chosen[0], url.searchParams.get('expand') || '', logicDepth) };
+      code:__vertexRequire(1557).codeView(chosen[0], url.searchParams.get('expand') || '', logicDepth) };
   } finally { clearInterval(pulse);if(parser)await parser.close(); }
 }
 // The object an ADT source address belongs to, and the address of its source: what where-used names is a place in a
@@ -485,7 +504,7 @@ async function backward(api, resource, progress = () => {}, cancelled = () => fa
   if (!/^\/sap\/bc\/adt\//.test(start.url)) throw new Error('Backward Usage Analysis needs the ADT source of the object.');
   const breakpoints = String(params.get('breakpoints') || '').split(',').filter(Boolean).map(Number);
   const { parseSource } = __vertexRequire(23);
-  const { customerObject } = __vertexRequire(1560);
+  const { customerObject } = __vertexRequire(1562);
   const sources = new Map();
   const sourceOf = (url, name, type) => {
     if (!sources.has(url)) {
@@ -510,13 +529,13 @@ async function backward(api, resource, progress = () => {}, cancelled = () => fa
     return { places, skipped };
   };
   const first = await sourceOf(start.url, start.name, start.type);
-  const result = await __vertexRequire(1561).analyze({ source: first, line: Number(params.get('line')) || 1, variable: upper(params.get('variable')) }, {
+  const result = await __vertexRequire(1563).analyze({ source: first, line: Number(params.get('line')) || 1, variable: upper(params.get('variable')) }, {
     callers: routine => whereUsed(routine.source, routine.line, routine.column),
     uses: attribute => whereUsed(attribute.source, attribute.line, attribute.column),
     breakpointAt: (id, line) => id === start.url && breakpoints.includes(line),
     ask: points => api.askBreakpoint(points)
   });
-  return { backward: result, page: __vertexRequire(1561).page(result) };
+  return { backward: result, page: __vertexRequire(1563).page(result) };
 }
 
 // A reviewer's action or the save of a review built from ADT, for a host that sends every request here (Eclipse's
@@ -526,14 +545,14 @@ async function write(api, resource, body, progress) {
   // Run Select: the SELECT at the cursor of the editor's text, decided as VS Code decides it (select-query.run).
   if (new URL(resource, 'https://sap.invalid').pathname === '/sap/bc/adt/vertex/runselect') {
     const command = JSON.parse(String(body));
-    return __vertexRequire(1562).run(api, String(command.text), Number(command.offset), command.values);
+    return __vertexRequire(1564).run(api, String(command.text), Number(command.offset), command.values);
   }
   if (new URL(resource, 'https://sap.invalid').pathname === '/sap/bc/adt/vertex/reach') {
     const command = JSON.parse(String(body));
-    return __vertexRequire(1557).build(String(command.text), Number(command.offset), Number(command.line), command);
+    return __vertexRequire(1559).build(String(command.text), Number(command.offset), Number(command.line), command);
   }
   if (!/^\/sap\/bc\/adt\/vertex\/review\//.test(new URL(resource, 'https://sap.invalid').pathname)) { return null; }
-  return __vertexRequire(1551).write(api, resource, body, api.reviewIo ? await api.reviewIo() : undefined, progress);
+  return __vertexRequire(1553).write(api, resource, body, api.reviewIo ? await api.reviewIo() : undefined, progress);
 }
 
 module.exports = { request, write, backward, sourceAddress, declarations, metric, analysisUnits, invalidate };
@@ -103967,6 +103986,9 @@ function create(index,units=index.procedures){
   if(!table.has(key))table.set(key,[]);
   table.get(key).push(q);
  }
+ // The syntax check behind CREATE OBJECT runs once per graph, on the first one met, over every source of the index.
+ let constructedClass;
+ const constructedBy=()=>constructedClass??=__vertexRequire(1543).constructed([...new Set(index.procedures.map(q=>q.source))]);
  function calls(p,s){
   const found=model.callsIn(s.tokens),t=s.tokens.map(t=>upper(t.value));
   let classic;
@@ -103975,8 +103997,17 @@ function create(index,units=index.procedures){
   if(t[0]==='PERFORM'&&/^[\w/]+$/.test(t[1]||'')){const at=t.indexOf('PROGRAM'),tk=s.tokens,short=t[2]==='('&&t[4]===')'&&tk[2].offset===tk[1].endOffset&&/^[\w/]+$/.test(t[3]||'');classic={method:t[1],owner:at>=0?t[at+1]:short?t[3]:'',receiver:'',kind:'FORM'};}
   else if(t[0]==='CALL'&&t[1]==='FUNCTION'&&/^'[^']+'$/.test(t[2]||''))classic={method:t[2].slice(1,-1),owner:'',receiver:'',kind:'FUNCTION'};
   else if(t[0]==='CALL'&&t[1]==='METHOD'&&!found.length){const at=t.findIndex(v=>v==='->'||v==='=>');if(at>1)classic={method:t[at+1],owner:t[at]==='=>'?t[at-1]:'',receiver:t[at-1],arrow:t[at]};else if(/^[\w~]+$/.test(t[2]||''))classic={method:t[2],owner:'',receiver:''};}
+  else if(s.parserKind==='CreateObject'){
+   /* CREATE OBJECT calls the constructor of the class it builds, as abaplint types it (abap-constructed). A target typed
+      up to a customer class not loaded yet names it in missing, for the walk to load; a standard class is not loaded
+      and stands as the class. With no class the call stays unresolved: no loaded constructor is a target of it. */
+   const made=constructedBy()(p.source,s);
+   const owner=made.owner||(made.missing&&!model.customerObject(made.missing)?made.missing:'');
+   classic={method:'CONSTRUCTOR',owner,receiver:made.target||'',arrow:'->',created:true,missing:!owner&&made.missing?[made.missing]:[]};
+  }
   if(classic)found.unshift(classic);
   return found.map(call=>{
+   if(call.created&&!call.owner)return {call,owners:[],targets:[],missing:call.missing};
    const owners=call.kind==='FORM'?[call.owner||p.source.objectName]:call.kind==='FUNCTION'?[call.method]:resolve.owners(call,p,s.offset).filter(Boolean);
    const targets=call.kind==='FORM'?forms.get(owners[0]+':'+call.method)||[]
      :call.kind==='FUNCTION'?functions.get(call.method)||[]
@@ -104011,6 +104042,109 @@ async function walk(entries,options){
  return visited;
 }
 module.exports={create,walk};
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+/* The class a CREATE OBJECT builds, as abaplint's syntax check types it over the sources an analysis has loaded - the
+   order old ACE took (zcl_ace_parse_calls, CREATE OBJECT): the class after TYPE, else the declared reference type of
+   the target. The target's type is abaplint's, so a component of a field symbol whose row comes from another class's
+   table (CREATE OBJECT <obj>-viewer) is typed as SAP types it, once that class's source is loaded.
+   Per statement: { target, owner } - the class, or for TYPE (dynamic) none; { target, missing } - the target's type
+   ends at a class whose source is not loaded (its name: load it and ask again); { target } - not typed. Sources with
+   no abapGit name here (a function module) are not read: their CREATE OBJECT is { target } with no class. */
+const { fileName } = __vertexRequire(1544);
+const upper = s => String(s || "").toUpperCase();
+const PARTS = { "": "main", definitions: "definitions", implementations: "implementations", macros: "macros" };
+function sourceFile(source) {
+  const type = source.objectType, object = upper(source.objectName);
+  if (type === "PROG") return fileName(source.programInclude || object, "PROG");
+  if (type === "INTF") return fileName(object, "INTF");
+  if (type !== "CLAS") return null;
+  const name = upper(source.name), part = name === object ? "" : name.startsWith(object + ".") ? name.slice(object.length + 1).toLowerCase() : null;
+  return part !== null && PARTS[part] ? fileName(object, "CLAS", PARTS[part]) : null;
+}
+function constructed(sources) {
+  let registry, files, runs;
+  function build() {
+    const lint = __vertexRequire(24);
+    // An unknown type is void, as reach-path reads it: a class not loaded names itself instead of failing the statement.
+    const config = lint.Config.getDefault().get();
+    config.syntax.errorNamespace = "^(?!)";
+    registry = new lint.Registry(new lint.Config(JSON.stringify(config)));
+    files = new Map(); runs = new Map();
+    for (const source of sources) {
+      const name = sourceFile(source);
+      if (!name || files.has(name)) continue;
+      files.set(name, source);
+      registry.addFile(new lint.MemoryFile(name, String(source.text || "")));
+    }
+    registry.parse();
+  }
+  // Every CREATE OBJECT of the object the source belongs to, by file and the offset of its first token.
+  function run(source) {
+    const lint = __vertexRequire(24);
+    const type = source.objectType === "PROG" ? "PROG" : source.objectType, key = type + ":" + upper(source.objectName);
+    if (runs.has(key)) return runs.get(key);
+    const result = new Map();
+    runs.set(key, result);
+    const object = registry.getObject(type, upper(source.objectName));
+    if (!object) return result;
+    const refs = [], walk = node => { node.getData().references.forEach(ref => refs.push(ref)); node.getChildren().forEach(walk); };
+    walk(new lint.SyntaxLogic(registry, object).run().spaghetti.getTop());
+    const at = (file, row, col) => file + ":" + row + ":" + col;
+    const constructors = new Map(refs.filter(ref => ref.referenceType === lint.ReferenceType.ConstructorReference && ref.position)
+      .map(ref => [at(ref.position.getFilename(), ref.position.getStart().getRow(), ref.position.getStart().getCol()), ref]));
+    for (const file of object.getABAPFiles()) {
+      const own = files.get(file.getFilename());
+      if (!own) continue;
+      const text = String(own.text || ""), starts = [0];
+      for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
+      for (const node of file.getStatements()) {
+        if (!(node.get() instanceof lint.Statements.CreateObject)) continue;
+        const first = node.getFirstToken(), offset = starts[first.getRow() - 1] + first.getCol() - 1;
+        const target = node.findDirectExpression(lint.Expressions.Target);
+        const made = { target: upper(target?.concatTokens()) };
+        const typed = node.findExpressionAfterToken("TYPE");
+        if (typed && typed.get() instanceof lint.Expressions.ClassName) made.owner = upper(typed.getFirstToken().getStr());
+        else if (!typed && target) {
+          const start = target.getFirstToken().getStart();
+          const ref = constructors.get(at(file.getFilename(), start.getRow(), start.getCol()));
+          if (ref?.resolved) made.owner = upper(ref.resolved.getName());
+          else if (ref?.extra?.ooName) made.missing = upper(ref.extra.ooName);
+        }
+        result.set(file.getFilename() + ":" + offset, made);
+      }
+    }
+    return result;
+  }
+  return (source, statement) => {
+    const name = sourceFile(source);
+    if (!name) return { target: "" };
+    if (!registry) build();
+    return run(source).get(name + ":" + statement.offset) || { target: "" };
+  };
+}
+module.exports = { constructed, sourceFile };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+// The class includes a run needs; test classes are not run.
+const CLASS_PARTS = { definitions: "locals_def", implementations: "locals_imp", macros: "macros" };
+/* abapGit's file name of an object: lower case, a namespace's slashes as #. A function group's part is
+   <group>.fugr.<part>.abap. abaplint reads an object's kind and part from this name. */
+function fileName(name, type, include = "main") {
+  const base = name.toLowerCase().replace(/\//g, "#");
+  if (type === "TYPE") return base + ".type.abap";
+  if (type === "FUGR") return base + ".fugr." + include.toLowerCase().replace(/\//g, "#") + ".abap";
+  if (type === "CLAS") return base + ".clas." + (include === "main" ? "" : CLASS_PARTS[include] + ".") + "abap";
+  if (type === "INTF") return base + ".intf.abap";
+  return base + ".prog.abap";
+}
+module.exports = { CLASS_PARTS, fileName };
 
 },
 function(module,exports,__vertexRequire){
@@ -104236,7 +104370,7 @@ var require=__vertexRequire;
 // Unlike the ABAP builder, a table the dictionary does not offer can still be taken, as ZCL_VX_TOOLS's own "add
 // table" does: it joins on the key fields it shares with the base, or on the ON the caller gives.
 
-const { quote, inLists, fieldsOf, language, value, typedRows, whereClause, NUMBERS, OPTIONS, NAME } = __vertexRequire(1543);
+const { quote, inLists, fieldsOf, language, value, typedRows, whereClause, NUMBERS, OPTIONS, NAME } = __vertexRequire(1545);
 
 const MAX_TABLES = 10, MAX_FILTERS = 20, MAX_FIELDS = 200, MAX_OFFERED = 60;
 const CHARLIKE = ["CHAR", "NUMC", "DATS", "TIMS", "CLNT", "CUKY", "UNIT", "LANG"];
@@ -104559,7 +104693,7 @@ var require=__vertexRequire;
 
 const ACTIVE = "99998";
 const NAME = /^[A-Z0-9_/$]{1,40}$/;
-const { inLists, quote: sqlText } = __vertexRequire(1543);
+const { inLists, quote: sqlText } = __vertexRequire(1545);
 
 const objectUrl = (type, name) => (type === "INCL" ? "/sap/bc/adt/programs/includes/" : "/sap/bc/adt/programs/programs/")
   + encodeURIComponent(name.toLowerCase());
@@ -104598,9 +104732,9 @@ function spacingKey(line) {
 
 async function diff(oldLines, newLines, ignore, api) {
   // Review ignores spacing and case outside literals without hiding changed literal contents.
-  if (ignore === "indentation") return __vertexRequire(1546).diffLines(oldLines, newLines, spacingKey);
+  if (ignore === "indentation") return __vertexRequire(1548).diffLines(oldLines, newLines, spacingKey);
   if (api && api.diffLines) { return api.diffLines(oldLines, newLines, Boolean(ignore)); }
-  return __vertexRequire(1546).diffLines(oldLines, newLines, ignore ? line => normal(line, true) : undefined);
+  return __vertexRequire(1548).diffLines(oldLines, newLines, ignore ? line => normal(line, true) : undefined);
 }
 
 const lines = text => String(text == null ? "" : text).replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
@@ -104990,7 +105124,7 @@ async function requestsOf(api, params, io) {
   if (numbers.length) {
     heads = await inLists(api, "SELECT trkorr, trfunction, trstatus, as4user, as4date, as4time FROM e070 WHERE trkorr", numbers, 10000);
     // The description in the session's language when there is one, any other otherwise.
-    const spras = await __vertexRequire(1543).language(api);
+    const spras = await __vertexRequire(1545).language(api);
     for (const row of await inLists(api, "SELECT trkorr, langu, as4text FROM e07t WHERE trkorr", numbers, 10000)) {
       if (!texts.has(row.TRKORR) || row.LANGU === spras) { texts.set(row.TRKORR, row.AS4TEXT); }
     }
@@ -105002,7 +105136,7 @@ async function requestsOf(api, params, io) {
     owner_name: names.get(h.AS4USER) || "", type: KINDS[h.TRFUNCTION] || h.TRFUNCTION, status: STATES[h.TRSTATUS] || h.TRSTATUS,
     date: String(h.AS4DATE), time: String(h.AS4TIME) }));
   requests.sort((x, y) => (y.date + y.time + y.request).localeCompare(x.date + x.time + x.request));
-  const review_status_error = await __vertexRequire(1547).mark(api, requests, io);
+  const review_status_error = await __vertexRequire(1549).mark(api, requests, io);
   return { user, released: released === "true", requests, review_status_error };
 }
 
@@ -105023,7 +105157,7 @@ async function requestOverview(api, name, tasks) {
   let kinds = null, kindsError = "";
   try { kinds = await objectKinds(api); } catch (error) { kindsError = String(error && error.message || error); }
   const objects = new Map();
-  const { generatedObject } = __vertexRequire(1548);
+  const { generatedObject } = __vertexRequire(1550);
   rows.filter(reviewableKey).forEach(k => {
     const object = String(k.OBJECT), objName = String(k.OBJ_NAME);
     let label = objName.trim(), owner = "";
@@ -105293,7 +105427,7 @@ module.exports = { diffLines };
 function(module,exports,__vertexRequire){
 var require=__vertexRequire;
 "use strict";
-const { inLists } = __vertexRequire(1543);
+const { inLists } = __vertexRequire(1545);
 
 // Presence only: do not read payloads or build/check reviews when finding requests.
 async function mark(api, requests, io) {
@@ -105329,8 +105463,8 @@ var require=__vertexRequire;
 // For each part the request touched, the pair of versions is chosen by AVE's rule (see pairOf). A class part (a section, a method) is cut out of the versions of
 // its class. The diff is the line diff of the Versions window; blocks are cut by AVE's own walk.
 
-const versions = __vertexRequire(1545);
-const aveDiff = __vertexRequire(1549);
+const versions = __vertexRequire(1547);
+const aveDiff = __vertexRequire(1551);
 
 // ZCL_VX_REVIEW_STATS=>FROM_DIFF: in each run of changes a deleted line pairs with the first unpaired inserted one it
 // has common characters with - a modified line; the rest are inserted or deleted; a run of blank lines counts for nothing.
@@ -105610,8 +105744,8 @@ function blockAuthor(adds, map, def) {
   return top || def;
 }
 
-const { inLists, quote: sqlText } = __vertexRequire(1543);
-const { hunkRanges } = __vertexRequire(1550);
+const { inLists, quote: sqlText } = __vertexRequire(1545);
+const { hunkRanges } = __vertexRequire(1552);
 
 const { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey } = versions;
 
@@ -106520,7 +106654,7 @@ var require=__vertexRequire;
 // block keys are numbered by that walk and a different one would put verdicts on the wrong blocks.
 
 const NAME = /^[A-Z0-9_/$]{1,20}$/;
-const { quote: sqlText } = __vertexRequire(1543);
+const { quote: sqlText } = __vertexRequire(1545);
 
 // /ui2/cl_json writes a TIMESTAMPL as a number of 21 digits, more than a double holds; the page writes the stamp back
 // to say which state it built on, so stamps are kept as the text they were written as.
@@ -106552,7 +106686,7 @@ function reportObjects(stats) {
   return keyed.map(k => k.s).filter(s => Number(s.INS_COUNT) || Number(s.DEL_COUNT) || Number(s.MOD_COUNT));
 }
 
-const { hunkRanges, stmtOpen } = __vertexRequire(1550);
+const { hunkRanges, stmtOpen } = __vertexRequire(1552);
 
 // Whether the system has the table, and REMOTE in it - AVE's has_review_table / has_remote_field.
 async function hasTable(api) {
@@ -106564,7 +106698,7 @@ async function hasTable(api) {
    system, the pair the review was cut from is read again as text (ZCL_VX_ADT_RES_DDIC) and diffed, and the saved blocks -
    their verdicts and comments - are laid on it in order. Without it the body says what is missing. */
 async function dictionaryDiff(api, body, part, ptype) {
-  const versions = __vertexRequire(1545);
+  const versions = __vertexRequire(1547);
   if (typeof api.ddicVersions !== "function" || !await api.ddicVersions()) { body.ddic_needs = versions.NEEDS_BACKEND; return; }
   const textOf = number => /^0*$/.test(number) ? [] : api.ddicVersion(ptype, part, number === "99998" ? "" : number);
   const ops = await versions.diff(await textOf(body.versno_old || ""), await textOf(body.versno_new || "99998"), false, api);
@@ -106797,7 +106931,7 @@ async function request(api, resource, progress, io, cancelled) {
      read. A line that starts with PARTIAL_MARK carries it; any other line is what the build is doing. */
   const partial = progress && !part ? payloadSoFar => progress(PARTIAL_MARK + JSON.stringify(Object.assign(
     { request: trkorr.toLowerCase(), live: true, partial: true, saved: true, table }, summarize(payloadSoFar)))) : undefined;
-  if (live) { payload = await __vertexRequire(1548).build(api, trkorr, progress, params.get("fresh") === "1", params.get("blame") === "1", keep, partial); }
+  if (live) { payload = await __vertexRequire(1550).build(api, trkorr, progress, params.get("fresh") === "1", params.get("blame") === "1", keep, partial); }
   /* A saved review is checked against the request as it is now; the page offers to build it again when it is not.
      A check that fails says so - it is not taken for "up to date". It reads every part's versions, so it runs only when
      asked: check=1 adds it to the summary, check=only answers with it alone - the page shows the saved review at once
@@ -106805,7 +106939,7 @@ async function request(api, resource, progress, io, cancelled) {
   const check = params.get("check");
   let stale = null;
   if (payload && !live && !remote && !part && check) {
-    try { stale = await __vertexRequire(1548).staleness(api, trkorr, payload, progress, keep, cancelled); }
+    try { stale = await __vertexRequire(1550).staleness(api, trkorr, payload, progress, keep, cancelled); }
     catch (error) { stale = { error: String(error && error.message || error) }; }
   }
   /* Nothing saved and nothing built: the request's overview stands under Build review, as AVE's report shows its objects
@@ -106813,7 +106947,7 @@ async function request(api, resource, progress, io, cancelled) {
   let overview = null;
   if (!payload && !remote && !part && !check) {
     const tasks = (await api.query("SELECT trkorr FROM e070 WHERE strkorr = " + sqlText(trkorr), 1000)).values.map(r => r.TRKORR);
-    overview = await __vertexRequire(1545).requestOverview(api, trkorr, tasks);
+    overview = await __vertexRequire(1547).requestOverview(api, trkorr, tasks);
   }
   if (check === "only") { return { stale_check: true, request: trkorr.toLowerCase(), saved_at: payload ? up(payload.LAST_SAVED_AT) : "", stale }; }
   /* A whole class, as AVE's "Class:" link opens it: each of its parts in the review's order, with its own blocks - a
@@ -106858,7 +106992,7 @@ async function request(api, resource, progress, io, cancelled) {
     if (!payload) throw new Error("No saved review is available for " + trkorr + ".");
     if (params.get("saved_at") && params.get("saved_at") !== up(payload.LAST_SAVED_AT))
       throw new Error("The saved review changed since it was shown. Read it again before asking about it.");
-    return { review_context: __vertexRequire(1552).format(payload, summarize(payload)) };
+    return { review_context: __vertexRequire(1554).format(payload, summarize(payload)) };
   }
   return summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies, stale, overview);
 }
@@ -106874,7 +107008,7 @@ function summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies,
     missing: payload ? list(payload.MISSING || (payload.VERTEX_BUILD || {}).MISSING) : [],
     // AVE's Code Review diagnostics: the build's own when built now, else this session's last build of the request.
     build_log: payload && Array.isArray(payload.DIAG) ? payload.DIAG
-      : payload && payload.VERTEX_BUILD ? list(payload.VERTEX_BUILD.LOG) : __vertexRequire(1548).lastLog(trkorr),
+      : payload && payload.VERTEX_BUILD ? list(payload.VERTEX_BUILD.LOG) : __vertexRequire(1550).lastLog(trkorr),
     storage: storage(io, stored), copies, stale, overview, overview_kinds_error: overview && overview.kinds_error || "" };
 }
 
@@ -106904,7 +107038,7 @@ async function write(api, resource, body, io, progress, cancelled) {
   const trkorr = decodeURIComponent(match[1]).toUpperCase();
   if (!NAME.test(trkorr)) { throw new Error(trkorr + " is not a transport request."); }
   const remote = String(params.get("remote") || "").toUpperCase();
-  const state = __vertexRequire(1553);
+  const state = __vertexRequire(1555);
   let cmd;
   try { cmd = JSON.parse(String(body || "{}")); } catch (error) { throw new Error("The command for " + trkorr + " is not JSON."); }
   const action = up(cmd.action).toUpperCase(), key = up(cmd.hunk_key), note = up(cmd.note);
@@ -106928,7 +107062,7 @@ async function write(api, resource, body, io, progress, cancelled) {
     if (stored) { throw new Error("A review of " + trkorr + " is already saved (" + stored.from + "). Read it again."); }
     if (remote) { throw new Error("A review against another system is built by AVE; only the plain review is built from ADT."); }
     existing = {};
-    built = await __vertexRequire(1548).build(api, trkorr, progress, false, params.get("blame") === "1",
+    built = await __vertexRequire(1550).build(api, trkorr, progress, false, params.get("blame") === "1",
       params.get("generated") === "1", partialTo(progress, trkorr));
     current = state.applySaved(built, who.user);
   } else if (action === "R") {
@@ -106940,7 +107074,7 @@ async function write(api, resource, body, io, progress, cancelled) {
     }
     // Only the record of earlier saves is kept; the stamp the store compares against is the old one.
     existing = { HISTORY: old.HISTORY, LAST_SAVED_AT: old.LAST_SAVED_AT };
-    const live = __vertexRequire(1548);
+    const live = __vertexRequire(1550);
     const selectedKeys = Array.isArray(cmd.objects) ? cmd.objects.map(k => {
       const bits = String(k).split("~");
       return bits[0].toUpperCase() + "~" + bits.slice(1).join("~").trim().toUpperCase();
@@ -107361,7 +107495,361 @@ function build(sf,mode){
   nodes.forEach(function(n){if(!n.branch||!/^WHEN[\s.]/i.test(n.text))return;var into=diagramEdges.filter(function(e){return e.to===n.id;});if(!into.length)return;n.diagramHidden=true;var out=diagramEdges.filter(function(e){return e.from===n.id;});diagramEdges=diagramEdges.filter(function(e){return e.to!==n.id&&e.from!==n.id;});into.forEach(function(e){out.forEach(function(o){diagramEdges.push({from:e.from,to:o.to,label:e.label||o.label});});});});
   return {nodes:[],edges:[],formula:{nodes:[],edges:[]},bseFlow:{nodes:nodes,edges:edges,palette:palette,diagramEdges:diagramEdges,grouped:mode==="steps"||mode==="logic"},originTitle:"",maxStack:deepest,maxLevel:0,bseFlowHtml:"",sequence:sequence,ids:idOf,said:said};
 }
-var api={build:build,palette:palette,routineColor:routineColor};
+// Use the same bounded call sites as Flow → Methods. Expand each body once
+// and keep every incoming call, including repeated calls and recursion.
+// These paths are local to the two visualizations, never debugger stops.
+function staticCalls(path) {
+  const graph = build(path, "methods").bseFlow;
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  const sites = new Map(), paths = new Map(), steps = [], lengths = new Map();
+  for (const row of path.rows) {
+    const key = row.scope + "|" + row.line;
+    if (!sites.has(key)) sites.set(key, row);
+    if (row.loc) lengths.set(row.scope, row.loc);
+  }
+  for (const edge of graph.edges) {
+    const node = nodes.get(edge.to);
+    if (node?.type !== "method") continue;
+    const caller = nodes.get(edge.from), parents = paths.get(edge.from) || [];
+    const site = sites.get(caller.location + "|" + edge.label);
+    const unit = node.location.slice(node.location.indexOf("→") + 1);
+    const kind = { event: "EVENT", form: "FORM", func: "FUNCTION" }[node.colorType] || "METHOD";
+    const frame = { program: node.owner, unit, unitType: kind, line: node.line, bse: node.bse };
+    if (lengths.has(node.location)) frame.loc = lengths.get(node.location);
+    const stack = [frame, ...parents];
+    if (!paths.has(node.id)) paths.set(node.id, stack);
+    steps.push({ stack, site, staticCall: true });
+  }
+  return steps;
+}
+
+// A recorded stack is leaf-first. Reuse one block per routine across callers.
+function stackLevel(frame, index, stack) {
+  return frame.level > 0 ? Number(frame.level) : stack.length - index;
+}
+
+function callSpace(timeline, poolName, isStandard = () => false, showStandard = true, maxDepth = Infinity, slicePoints = null) {
+  const byName = new Map(), links = new Map(), paths = [];
+  let previous = [];
+  timeline.forEach((step, index) => {
+    const path = [], edges = [];
+    let same = true;
+    const frames = (step.stack || []).filter((frame, index, stack) => stackLevel(frame, index, stack) <= maxDepth)
+      .map(frame => ({ frame, standard: isStandard(frame) }))
+      .reverse()
+      .filter((entry, depth, callers) => showStandard || !entry.standard || !callers[depth - 1]?.standard);
+    frames.forEach(({frame, standard}, depth) => {
+      const owner = poolName(frame.program) || frame.include || "?";
+      const unit = String(frame.unit || owner).replace(/^(METHOD|FORM|FUNCTION|EVENT|MODULE)\s+/i, "");
+      const key = JSON.stringify([owner, unit]);
+      if (!byName.has(key)) {
+        const node = {owner, unit, visits: [], depth, standard};
+        byName.set(key, node);
+      }
+      const node = byName.get(key);
+      if (step.staticCall && frame.bse) node.bse = true;
+      if (slicePoints && [owner, frame.program, frame.include].some(name =>
+        name && Object.hasOwn(slicePoints, String(name).toUpperCase() + ":" + frame.line))) node.bse = true;
+      same = same && node === previous[depth] && !(step.staticCall && depth === frames.length - 1);
+      if (!same) node.visits.push(index);
+      if (depth) {
+        const from = path[depth - 1];
+        if (!links.has(from)) links.set(from, new Map());
+        const targets = links.get(from);
+        if (!targets.has(node)) targets.set(node, {from, to:node, first:index});
+        edges.push(targets.get(node));
+      }
+      path.push(node);
+    });
+    paths.push({path, edges});
+    previous = path;
+  });
+  return {nodes:Array.from(byName.values()), edges:Array.from(links.values()).flatMap(m => Array.from(m.values())), paths};
+}
+
+function callDiagram(model, at, direction = "LR") {
+  const nodes = model.nodes.filter(node => node.visits[0] <= at);
+  const ids = new Map(nodes.map((node, index) => [node, index]));
+  const edges = model.edges.filter(edge => edge.first <= at);
+  const label = value => String(value).replace(/[^\p{L}\p{N} _./:-]/gu, char => "#" + char.codePointAt(0) + ";");
+  const lines = [direction === "TD" ? "flowchart TD" : "flowchart LR"];
+  for (const [index, node] of nodes.entries()) {
+    lines.push(`call${index}["${label(node.owner)} · ${label(node.unit)}"]:::call${index}`);
+  }
+  const edgeIds = edges.map(edge => [ids.get(edge.from), ids.get(edge.to)]);
+  for (const [from, to] of edgeIds) {
+    lines.push(`call${from} --> call${to}`);
+  }
+  return {nodes, edges, edgeIds, text:lines.join("\n")};
+}
+
+function space(viewport, host, status, poolName, replay, isStandard, depthInput, depthOutput, render, onError, controls = {}) {
+  let model, source, showStandard, maxDepth, slice, at, zoom = 1, drag;
+  let direction = "LR";
+  let autoFit = !!controls.autoFit;
+  let diagram, drawn, rendering = false, sequence = 0;
+  function setZoom(value) {
+    zoom = value;
+    const percent = Math.round(zoom * 100);
+    if (controls.zoom) controls.zoom.value = percent;
+    if (controls.zoomValue) controls.zoomValue.value = percent ? percent + "%" : "<1%";
+    const svg = host.querySelector("svg");
+    if (!svg) return;
+    const box = svg.viewBox.baseVal;
+    if (!box.width || !box.height) return;
+    svg.style.width = box.width * zoom + "px";
+    svg.style.height = box.height * zoom + "px";
+  }
+  function fit() {
+    const svg = host.querySelector("svg");
+    if (!svg || !viewport.clientWidth || !viewport.clientHeight) return;
+    if (drawn) svg.setAttribute("viewBox", (autoFit && drawn.visibleBox || drawn.fullBox).join(" "));
+    const box = svg.viewBox.baseVal;
+    if (!box.width || !box.height) return;
+    setZoom(Math.min(1, Math.max(1, viewport.clientWidth - 24) / box.width,
+      Math.max(1, viewport.clientHeight - 24) / box.height));
+    viewport.scrollLeft = viewport.scrollTop = 0;
+  }
+  function setAutoFit(enabled) {
+    autoFit = enabled;
+    controls.autoFit?.classList.toggle("on", enabled);
+    controls.autoFit?.setAttribute("aria-pressed", String(enabled));
+    if (enabled) fit();
+    else if (drawn) {
+      host.querySelector("svg").setAttribute("viewBox", drawn.fullBox.join(" "));
+      setZoom(zoom);
+    }
+  }
+  if (controls.autoFit) {
+    controls.autoFit.onclick = () => setAutoFit(!autoFit);
+    new ResizeObserver(() => { if (autoFit) fit(); }).observe(viewport);
+  }
+  function highlight() {
+    if (!drawn) return;
+    const current = model.paths[at] || {path:[], edges:[]};
+    const leaf = current.path.at(-1);
+    const activeNodes = new Set(current.path), activeEdges = new Set(current.edges);
+    let visibilityChanged = drawn.position === undefined;
+    function show(element, first) {
+      if (element && (drawn.position === undefined || (first <= at) !== (first <= drawn.position))) {
+        element.style.visibility = first <= at ? "" : "hidden";
+        visibilityChanged = true;
+      }
+    }
+    drawn.nodes.forEach((node, index) => {
+      const element = drawn.nodeElements[index];
+      show(element, node.visits[0]);
+      element?.classList.toggle("vx-call-active", activeNodes.has(node));
+      element?.classList.toggle("vx-call-current", node === leaf);
+    });
+    drawn.edges.forEach((edge, index) => {
+      const element = drawn.edgeElements[index];
+      show(element, edge.first);
+      element?.classList.toggle("vx-call-active", activeEdges.has(edge));
+    });
+    drawn.position = at;
+    if (visibilityChanged) {
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (const {first, points} of drawn.bounds) {
+        if (first > at) continue;
+        for (const {x, y} of points) {
+          left = Math.min(left, x); top = Math.min(top, y);
+          right = Math.max(right, x); bottom = Math.max(bottom, y);
+        }
+      }
+      const padding = 8;
+      drawn.visibleBox = Number.isFinite(left)
+        ? [left - padding, top - padding, right - left + 2 * padding, bottom - top + 2 * padding]
+        : null;
+      if (autoFit) fit();
+    }
+  }
+  async function draw() {
+    if (rendering || diagram.text === drawn?.text) return;
+    const next = diagram, renderingModel = model, renderingDirection = direction;
+    if (!next.nodes.length) {
+      host.replaceChildren();
+      drawn = null;
+      return;
+    }
+    rendering = true;
+    try {
+      const {svg} = await render("vertex-recorded-calls-" + ++sequence, next.text);
+      if (renderingModel !== model || renderingDirection !== direction) return;
+      host.innerHTML = svg;
+      const root = host.querySelector("svg");
+      root.style.maxWidth = "none";
+      const {x, y, width, height} = root.viewBox.baseVal;
+      drawn = {...next,
+        fullBox:[x || 0, y || 0, width, height],
+        nodeElements:next.nodes.map((_, index) => root.querySelector("g.node.call" + index)),
+        edgeElements:next.edgeIds.map(([from, to]) => root.querySelector(
+          `.flowchart-link.LS-call${from}.LE-call${to}, [data-id="L_call${from}_call${to}_0"], #L_call${from}_call${to}_0`))
+      };
+      drawn.nodeElements.forEach((element, index) => {
+        if (!element) return;
+        for (const label of element.querySelectorAll("text, tspan")) {
+          if (label.childElementCount) continue;
+          label.textContent = label.textContent.replace(/&#(\d+);/g,
+            (_, codePoint) => String.fromCodePoint(Number(codePoint)));
+        }
+        element.classList.toggle("vx-call-standard", drawn.nodes[index].standard);
+        element.classList.toggle("vx-call-bse", !!drawn.nodes[index].bse);
+        element.setAttribute("role", "button");
+        element.setAttribute("tabindex", "0");
+        const jump = () => {
+          const visits = drawn.nodes[index].visits;
+          replay(visits.find(position => position > at) ?? visits[0]);
+        };
+        element.onclick = jump;
+        element.onkeydown = event => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          jump();
+        };
+      });
+      const inverse = root.getCTM?.()?.inverse();
+      const boundsOf = (element, first) => {
+        if (!element || !inverse) return null;
+        const matrix = inverse.multiply(element.getCTM());
+        const {x, y, width, height} = element.getBBox();
+        const points = [[x,y], [x+width,y], [x,y+height], [x+width,y+height]]
+          .map(([px,py]) => ({x:matrix.a*px+matrix.c*py+matrix.e, y:matrix.b*px+matrix.d*py+matrix.f}));
+        return {first, points};
+      };
+      drawn.bounds = [
+        ...drawn.nodeElements.map((element, index) => boundsOf(element, next.nodes[index].visits[0])),
+        ...drawn.edgeElements.map((element, index) => boundsOf(element, next.edges[index].first))
+      ].filter(Boolean);
+      if (!autoFit) setZoom(zoom);
+      highlight();
+      controls.installLens?.(root);
+    } catch (error) {
+      if (next.text === diagram.text) onError(error);
+    } finally {
+      rendering = false;
+      if (next.text !== diagram.text || renderingModel !== model || renderingDirection !== direction) void draw();
+    }
+  }
+  viewport.addEventListener("wheel", event => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    setAutoFit(false);
+    setZoom(Math.max(.1, Math.min(3, zoom * Math.exp(-event.deltaY * .001))));
+  }, {passive:false});
+  viewport.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || event.target.closest("g.node")) return;
+    drag = {x:event.clientX, y:event.clientY, left:viewport.scrollLeft, top:viewport.scrollTop};
+    viewport.setPointerCapture(event.pointerId);
+  });
+  viewport.addEventListener("pointermove", event => {
+    if (!drag) return;
+    viewport.scrollLeft = drag.left + drag.x - event.clientX;
+    viewport.scrollTop = drag.top + drag.y - event.clientY;
+  });
+  viewport.addEventListener("lostpointercapture", () => { drag = null; });
+  function update(timeline, index, includeStandard = true, slicePoints = slice) {
+    const recordingChanged = source !== timeline || model.paths.length !== timeline.length;
+    if (recordingChanged) {
+      const showAll = depthInput.value === depthInput.max;
+      let deepest = 1;
+      for (const step of timeline) {
+        (step.stack || []).forEach((frame, i, stack) => {
+          deepest = Math.max(deepest, stackLevel(frame, i, stack));
+        });
+      }
+      depthInput.max = deepest;
+      depthInput.disabled = deepest <= 1;
+      if (showAll || Number(depthInput.value) > deepest) depthInput.value = depthInput.max;
+    }
+    const depth = Math.max(1, Math.floor(Number(depthInput.value)));
+    const limit = !depthInput.value || depth >= Number(depthInput.max) ? Infinity : depth;
+    depthOutput.value = Number.isFinite(limit) ? String(limit) : "all";
+    const changed = recordingChanged || showStandard !== includeStandard || maxDepth !== limit || slice !== slicePoints;
+    if (changed) {
+      model = callSpace(timeline, poolName, isStandard, includeStandard, limit, slicePoints);
+      slice = slicePoints;
+      source = timeline;
+      showStandard = includeStandard;
+      maxDepth = limit;
+    }
+    const position = index ?? timeline.length - 1;
+    if (!changed && position === at) return;
+    at = position;
+    const leaf = model.paths[at]?.path.at(-1);
+    const stack = timeline[at]?.stack || [];
+    const recordedDepth = stack.reduce((deepest, frame, index) =>
+      Math.max(deepest, stackLevel(frame, index, stack)), 0);
+    const analysis = timeline[at]?.staticCall;
+    status.textContent = (analysis ? "Static · " : "") + (leaf ? leaf.owner + " · " + leaf.unit : analysis ? "No visible calls at this step" : "No recorded calls at this step")
+      + (recordedDepth ? " · Stack depth " + recordedDepth : "");
+    if (changed) {
+      diagram = callDiagram(model, Infinity, direction);
+      host.replaceChildren();
+      drawn = null;
+    }
+    if (diagram.text === drawn?.text) highlight();
+    else {
+      void draw();
+    }
+  }
+  depthInput.oninput = () => update(source, at, showStandard);
+  depthInput.onchange = () => {
+    depthInput.value = Number.isFinite(maxDepth) ? maxDepth : depthInput.max;
+  };
+  if (controls.zoom) controls.zoom.oninput = () => {
+    const selectedZoom = Number(controls.zoom.value) / 100;
+    setAutoFit(false);
+    setZoom(selectedZoom);
+  };
+  function setDirection(value) {
+    if (direction === value || !model) return;
+    direction = value;
+    diagram = callDiagram(model, Infinity, direction);
+    void draw();
+  }
+  return {fit, update, setDirection};
+}
+
+function filterCalls(graph, isVisible) {
+  const nodes = graph.nodes.filter(isVisible);
+  if (nodes.length === graph.nodes.length) return graph;
+  const visible = new Set(nodes.map(node => node.id));
+  const root = graph.nodes.find(node => node.id === "bseroot");
+  if (root && nodes.length && !visible.has(root.id)) {
+    nodes.unshift({id:root.id, text:"Customer code", type:"program", stack:0, bse:true});
+    visible.add(root.id);
+  }
+  function reconnect(edges) {
+    const outgoing = new Map();
+    for (const edge of edges) {
+      if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
+      outgoing.get(edge.from).push(edge);
+    }
+    const result = [];
+    for (const {id} of nodes) {
+      const seen = new Set([id]);
+      const direct = outgoing.get(id) || [];
+      const queue = direct.filter(edge => !visible.has(edge.to));
+      for (const edge of direct) {
+        if (!visible.has(edge.to)) continue;
+        result.push(edge);
+        seen.add(edge.to);
+      }
+      for (const edge of queue) {
+        if (seen.has(edge.to)) continue;
+        seen.add(edge.to);
+        if (visible.has(edge.to)) result.push({...edge, from:id});
+        else queue.push(...(outgoing.get(edge.to) || []));
+      }
+    }
+    return result;
+  }
+  return {...graph, nodes, edges:reconnect(graph.edges),
+    ...(graph.diagramEdges && {diagramEdges:reconnect(graph.diagramEdges)})};
+}
+
+var api={staticCalls:staticCalls,space:space,callSpace:callSpace,callDiagram:callDiagram,filterCalls:filterCalls,build:build,palette:palette,routineColor:routineColor};
 if(typeof module!=="undefined"&&module.exports){module.exports=api;}else{root.vertexFlowGraph=api;}
 })(typeof window!=="undefined"?window:this);
 
@@ -107371,7 +107859,7 @@ var require=__vertexRequire;
 "use strict";
 // Port of zcl_vx_ace_code_html=>analyze/build_scheme/ops_node/flush_pending.
 // The parser supplies statements and calls; diagram rules remain those of ACE.
-const {conditionLabel}=__vertexRequire(1556);
+const {conditionLabel}=__vertexRequire(1558);
 const {procedureEnds,isProcedureEnd,blockEnds:closers,classifyStatement}=__vertexRequire(3);
 const {callsIn}=__vertexRequire(1);
 function label(value,limit=80) {
@@ -107851,7 +108339,7 @@ function valueSources(text, fileName, statements, result) {
   return { variables: [...variables.values()], marks, before };
 }
 
-const { escapeHtml: escape } = __vertexRequire(1558);
+const { escapeHtml: escape } = __vertexRequire(1560);
 const words = { true: 'true', false: 'false', case: '', context: '', end: '', target: '', entered: 'entered', raises: 'raises an exception', catches: 'catches it',
   avoid: 'must not be taken', skip: 'must not be entered', when: 'if taken:' };
 
@@ -107970,7 +108458,7 @@ function register(vscode, context) {
       id: uri, name: document.fileName, objectType: /\.clas\.|\/CLAS\//i.test(uri) ? 'CLAS' : 'PROG',
       relative: vscode.workspace.getConfiguration('vertex').get('pathToLine.methodRelativeLines', false),
       nonce: (new Proxy({}, {get:()=>()=>{throw new Error("Node crypto is unavailable in browser analysis");}})).randomBytes(18).toString('hex'), cspSource: panel.webview.cspSource || '',
-      controls: __vertexRequire(1559).fill((new Proxy({}, {get:()=>()=>{throw new Error("Node fs is unavailable in browser analysis");}})).readFileSync((new Proxy({}, {get:()=>()=>{throw new Error("Node path is unavailable in browser analysis");}})).join(__dirname, 'resources', 'vertex-controls.css'), 'utf8')) });
+      controls: __vertexRequire(1561).fill((new Proxy({}, {get:()=>()=>{throw new Error("Node fs is unavailable in browser analysis");}})).readFileSync((new Proxy({}, {get:()=>()=>{throw new Error("Node path is unavailable in browser analysis");}})).join(__dirname, 'resources', 'vertex-controls.css'), 'utf8')) });
     if (shown.warnings.length) vscode.window.showWarningMessage('VERTEX: the parser did not understand some statements; the path may miss conditions there: ' + shown.warnings.join('; '));
     if (shown.sourcesError) vscode.window.showWarningMessage('VERTEX: abaplint could not find where the condition values come from: ' + shown.sourcesError);
     return shown;
@@ -108422,9 +108910,9 @@ var require=__vertexRequire;
 // Any other clause that reads a program value, and anything dynamic, is refused too: the statement is run as written
 // or not at all.
 
-const { escapeHtml } = __vertexRequire(1558);
+const { escapeHtml } = __vertexRequire(1560);
 // Every value of a WHERE goes into the statement quoted, as SelecTor's own table service puts a selection line there.
-const { quote } = __vertexRequire(1543);
+const { quote } = __vertexRequire(1545);
 
 const DEFAULT_ROWS = 100;
 
@@ -108902,19 +109390,19 @@ var require=__vertexRequire;
 'use strict';
 // Adapter only: parsing, source closure, BSE, FLOW and formulas are the VS Code modules.
 const {parseSource} = __vertexRequire(23);
-const origin = __vertexRequire(1560);
-const points = __vertexRequire(1564);
-const {collect} = __vertexRequire(1565);
-const {formula} = __vertexRequire(1567);
-const panes = __vertexRequire(1568);
+const origin = __vertexRequire(1562);
+const points = __vertexRequire(1566);
+const {collect} = __vertexRequire(1567);
+const {formula} = __vertexRequire(1569);
+const panes = __vertexRequire(1570);
 let lastSources = [], lastGraph = null;
 const upper = value => String(value || '').toUpperCase();
 
 async function request(api, request, progress = () => {}) {
-  if (request.selectPreview) return __vertexRequire(1562).preview(api, request.selectPreview);
+  if (request.selectPreview) return __vertexRequire(1564).preview(api, request.selectPreview);
   // Formula and Expression of a recorded run, and the analysed path as that run took it: the same readings VS Code uses.
-  if (request.recordFormula) return __vertexRequire(1569).build(request.recordFormula);
-  if (request.pathFormula) return __vertexRequire(1570).pathFormula(lastGraph, request.pathFormula.executed);
+  if (request.recordFormula) return __vertexRequire(1571).build(request.recordFormula);
+  if (request.pathFormula) return __vertexRequire(1572).pathFormula(lastGraph, request.pathFormula.executed);
   if (request.open) {
     const source = lastSources.find(s => s.id === request.open.source);
     if (!source) throw new Error('Run the analysis again: this source is no longer in its result.');
@@ -109190,7 +109678,7 @@ var require=__vertexRequire;
    own way - VS Code through its ADT client, Eclipse through the ABAP project's session - so each hands in only how to
    read an object (load) and a part of a class (loadPart). How much is read is not theirs to choose: the two once
    diverged, Eclipse reading every customer object the source named while VS Code read only what the slice needed. */
-const { collectDemandSources } = __vertexRequire(1566);
+const { collectDemandSources } = __vertexRequire(1568);
 
 const MAX_SOURCES = 240;
 
@@ -109751,7 +110239,7 @@ var require=__vertexRequire;
 /* The Formula pane of the analysis as HTML, and the symbolic writing of an expression it uses: one drawing for Value origin
    and for the debugger's flow path. `sourceOf(node)` names the source a </> button opens - the analysis's own source id
    in Value origin, the debugger's "origin:<source>|<routine>" marker there. */
-const { escapeHtml: escape } = __vertexRequire(1558);
+const { escapeHtml: escape } = __vertexRequire(1560);
 
 function symbolic(graph) {
   const bseById = new Map((graph.nodes || []).map(node => [node.id, node])), dataDefinitions = new Map();
@@ -109988,7 +110476,7 @@ var require=__vertexRequire;
    field chains of its sources, and each of those is derived the same way, back through the record. The result has the
    shape of the analysis's formula - nodes and edges for the diagram, a tree for the panes - so the view draws either. */
 
-const { escape, selectPreview } = __vertexRequire(1568);
+const { escape, selectPreview } = __vertexRequire(1570);
 
 const upper = value => String(value || "").toUpperCase();
 const signature = value => value === undefined ? undefined : JSON.stringify(value);
@@ -110732,8 +111220,8 @@ var require=__vertexRequire;
    hold - or a SELECT that ran and found nothing, sy-subrc not 0 (red). Definitions of one value that ran - every
    modifier of a pipeline - are steps in the order the run made them, given to the formula as its pipeline.
    executed: [{ object, line, subrc }] in the order the record holds them; subrc is SY-SUBRC read after a SELECT. */
-const { formula } = __vertexRequire(1567);
-const paneHtml = __vertexRequire(1568);
+const { formula } = __vertexRequire(1569);
+const paneHtml = __vertexRequire(1570);
 
 function pathFormula(graph, executed, sourceOf = node => "origin:" + node.source + "|" + (node.location || "")) {
   if (!graph) throw new Error("No path was analysed: use Analyze flow path first.");
@@ -110755,4 +111243,4 @@ function pathFormula(graph, executed, sourceOf = node => "origin:" + node.source
 
 module.exports = { pathFormula };
 
-}],cache={};function load(id){if(!cache[id]){var m={exports:{}};cache[id]=m;try{modules[id](m,m.exports,load);}catch(error){delete cache[id];throw error;}}return cache[id].exports;}window.vertexFrontend=load(0);window.vertexDebugAnalysis=load(1563);})();
+}],cache={};function load(id){if(!cache[id]){var m={exports:{}};cache[id]=m;try{modules[id](m,m.exports,load);}catch(error){delete cache[id];throw error;}}return cache[id].exports;}window.vertexFrontend=load(0);window.vertexDebugAnalysis=load(1565);})();
