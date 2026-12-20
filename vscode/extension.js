@@ -2027,7 +2027,7 @@ function activate(context) {
                   local:true, transpilerReplay:{url:run.main, trace:run.records, output:run.output, ended:true}});
               } else {
                 const record = history.load(item.file);
-                if (record.meta.recording === "Smart Debugger JSON" && !record.meta.offline) {
+                if (!record.meta.offline) {
                   const selected = active().system;
                   if (selected && selected.name.toUpperCase() === String(record.meta.system).toUpperCase()
                       && String(selected.client) === String(record.meta.client)) {

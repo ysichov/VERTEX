@@ -202,8 +202,8 @@ async function completeReplay(record, readSource) {
     const lines = String(record.sources[url] || "").split(/\r?\n/);
     if (lines.some((line, i) => line.trim() && !frames.has(i + 1))) continue;
     for (const [LINE, frame] of frames) {
-      const CODE = lines[LINE - 1];
-      if (CODE) STEPS.push({ LINE, CODE, PROGRAM: frame.program, INCLUDE: frame.include, EVENTNAME: frame.unit });
+      const CODE = lines[LINE - 1] || "";
+      STEPS.push({ LINE, CODE, PROGRAM: frame.program, INCLUDE: frame.include, EVENTNAME: frame.unit });
     }
   }
   if (!STEPS.length) return;
