@@ -1,10 +1,52 @@
+## Event handlers in the Analysis tree
+
+Methods that a program registers with `SET HANDLER` (a double click in an ALV grid, a toolbar button, a click in an HTML page) now appear in **Analysis → Methods** in a branch of their own, **Event handlers**, with everything they call below them. No statement calls them, so before they were only counted as "Not drawn". When a DIAG recording can be made, the branch has one checkbox for all handlers, and each handler has its own. The classes that only handlers use are now read too.
+
+## Leave events out of a recording
+
+In VERTEX Smart Debugger, **Analysis → Methods** now has a checkbox for each event of a report (INITIALIZATION, AT SELECTION-SCREEN and so on) when a DIAG recording can be made. Clear it and the event runs without being recorded, together with everything it calls. The last statement of the event is still recorded. This needs the current Z_SMART_DEBUGGER_DIAG from Smart Debugger; VERTEX refuses to record with an older one. The interactive Smart Debugger refuses such a profile.
+
+`AT SELECTION-SCREEN ON VALUE-REQUEST FOR …` and `ON HELP-REQUEST FOR …` are now events of their own in **Analysis**. Before, their code was shown under the event written above them.
+
+## INCLUDEs in the Analysis tree
+
+The static analysis in VERTEX Smart Debugger and Forward Usage Analysis now read the INCLUDEs of a report, nested ones too. Their events, forms and local classes appear in **Analysis**, and a click opens the include at the right line. SAP standard includes are not read. If a customer include cannot be read, Smart Debugger names it above the tree. Local classes are no longer hidden as SAP standard code in **Analysis**.
+
+## Analyze an object without a breakpoint
+
+**Analysis** in VERTEX Smart Debugger has a new button, **Analyze object**. It analyzes the whole open report, class or function module from its source, with no breakpoint and no run. Breakpoints that are set do not cut this flow. **Analyze flow path** on a breakpoint still starts from that line.
+
+## Reports and function modules in the Analysis tree
+
+In VERTEX Smart Debugger, a path analyzed from a breakpoint with no value chosen now goes into the function modules it calls (`CALL FUNCTION 'Z…'`), the reports it starts (`SUBMIT`) and the forms of other programs (`PERFORM … IN PROGRAM`). **Analysis → Classes** shows them next to the classes. **Analysis → Methods** shows the function modules, and the events and forms of those programs. When recording is available they have the same checkboxes, so they can be left out of it. As with classes, only customer objects are read. Forward Usage Analysis follows these calls too.
+
 ## CodeMie sign-in message
 
 When CodeMie returns a sign-in page instead of the model list, VERTEX now says you are not signed in and shows the `codemie profile login` command instead of a JSON error.
 
+## Smart Debugger: leave large tables out
+
+Smart Debugger's **Settings** has a new number, **Table rows**. A table variable with more rows than this is not read or recorded, so big tables cost nothing on each step. `0` leaves out every table, and empty (the default) reads them all. The recording profile takes the same limit as `table_rows`, set by **Table rows** in VERTEX's DIAG panel, so the MCP and DIAG scripts leave large tables out too.
+
+## One recording profile for every Smart Debugger script
+
+The profile VERTEX builds from a recorded run, or from static analysis, is saved to a file, and every Smart Debugger script loads that file. In the interactive Smart Debugger, the fastest recorder, press **Profile** and choose the file. The MCP script takes the file name in its request field, and the DIAG script takes `PROFILE <file>`. A recording opened from **SAP & Transpiler Logs** now has **DIAG recording** as well, to build and save the profile from that run. The interactive script reads every value, so it refuses a profile with `variables` or `skip_rfc`.
+
+## Faster DIAG recording through wide tables
+
+A DIAG recording that stood in a loop over a wide table (a field catalog) recorded one step per block: 600 steps took about ten minutes. Each block now records until the values it adds fill it, and table rows are written about ten times smaller. Both changes need the current Z_SMART_DEBUGGER_DIAG from Smart Debugger. With an older script, VERTEX says so instead of reading its rows.
+
+## Switch classes and methods off before recording
+
+In VERTEX Smart Debugger, the static Analysis → Methods tree has checkboxes when a DIAG recording can be made from the window. Each class row has one, and each method row has two: one for its class and one for the method itself. Clear a box to leave that class or method out of the recording. It goes into the profile as `skip` (a class by name, a method as `CLASS=>METHOD`, a form as `PROGRAM=>FORM`, a function module by name). The methods of a cleared class stay off. This way a launch profile is built from static analysis before any trial run. It needs a Smart Debugger whose DIAG and MCP scripts match `CLASS=>METHOD` and `PROGRAM=>FORM`.
+
 ## Calls follow CREATE OBJECT
 
 The Calls tree and diagram (Analysis → Methods in VERTEX Smart Debugger, Calls in the Tools window) now go into the constructor called by `CREATE OBJECT`, as they already did for `NEW`. The class is the one after `TYPE`, otherwise the declared type of the target, including a component of a field symbol whose row comes from another class's table (`CREATE OBJECT <obj>-viewer`). That class is read for the purpose even when no call reaches it. When the class cannot be determined, the call is shown as an unresolved link to `?[target]->CONSTRUCTOR` instead of being left out.
+
+The static path of VERTEX Smart Debugger (a path from a breakpoint) reads that class too, along with its superclass, so the constructor appears there as well. Before, only the Calls tree read it.
+
+In the Analysis → Methods tree a method called twice from the same method (for example `REFRESH` for two grids) is now drawn once under it. The tree is also as compact as Impulse: a method is opened once, where it is first reached, and elsewhere it stands as one line marked ↑ (Shown above). The Impulse view still shows every call.
 
 ## Faster conversation restore
 

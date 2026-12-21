@@ -248,13 +248,14 @@ async function originSources(vscode, document, target, progress = () => {}, canc
   const session = create(vscode, document, object, files);
   const parser = require("./value-origin-linter").createParser(cancelled);
   const parsed = new Map(), warnings = [];
-  async function load(name, type) {
+  async function load(name, type, program = null) {
     if (cancelled()) { throw new Error("Value origin cancelled."); }
     const current = await session.find(name, type);
-    const id = current.uri.toString();
+    // An include is a part of its program: its routines are the program's, its lines are its own file's.
+    const id = current.uri.toString() + (program ? "#" + program : "");
     if (parsed.has(id)) { return [parsed.get(id)]; }
     progress(name);
-    const result = await parser.parse({ id, name, objectName: name, objectType: type, text: current.getText(), ...functionParams(current.uri) });
+    const result = await parser.parse({ id, name, objectName: program || name, objectType: type, ...(program ? { programInclude: name } : {}), text: current.getText(), ...functionParams(current.uri) });
     parsed.set(id, result.source);
     warnings.push(...result.warnings);
     onParsed(result.source);
@@ -266,10 +267,11 @@ async function originSources(vscode, document, target, progress = () => {}, canc
     const offset = own.aceStatements.filter(statement => statement.offset <= position).at(-1)?.offset ?? position;
     const mapped = { ...target, source: own.id, offset };
     const collected = await require("./value-origin-pipeline").collect([own], mapped,
-      { load, loadPart: async () => [], cancelled, progress });
+      { load, loadPart: async () => [],
+        loadInclude: async (program, include) => (await load(include, "PROG", program))[0], cancelled, progress });
     return { ...collected, diagnostics: ["Local ABAP source + abaplint"], warnings: [...warnings, ...collected.warnings],
       target: mapped, sourceFor: uri => parsed.has(uri) ? uri : null,
-      openSource: async (source, node) => ({ document: await session.find(source.objectName, source.objectType), line: node.line }) };
+      openSource: async (source, node) => ({ document: await session.find(source.programInclude || source.objectName, source.objectType), line: node.line }) };
   } finally { await parser.close(); }
 }
 

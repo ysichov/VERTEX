@@ -11,7 +11,7 @@ const containers=new Set(['CLASS','ENDCLASS','INTERFACE','ENDINTERFACE']);
 const sideEffects=new Set('SELECT INSERT UPDATE MODIFY DELETE COMMIT ROLLBACK OPEN FETCH CLOSE AUTHORITY-CHECK EXPORT IMPORT SET'.split(' '));
 const loops=new Set(['LOOP','DO','WHILE']);
 const transfers=new Set(['RETURN','EXIT','CONTINUE','CHECK','RAISE','STOP','LEAVE']);
-const eventPattern=/^(LOAD-OF-PROGRAM|INITIALIZATION|START-OF-SELECTION|END-OF-SELECTION|TOP-OF-PAGE(?:\s+DURING\s+LINE-SELECTION)?|END-OF-PAGE|AT\s+SELECTION-SCREEN(?:\s+OUTPUT|\s+ON\s+[\w-]+(?:\s+[\w-]+)?)?|AT\s+LINE-SELECTION|AT\s+USER-COMMAND|AT\s+PF\d+)\s*\.$/i;
+const eventPattern=/^(LOAD-OF-PROGRAM|INITIALIZATION|START-OF-SELECTION|END-OF-SELECTION|TOP-OF-PAGE(?:\s+DURING\s+LINE-SELECTION)?|END-OF-PAGE|AT\s+SELECTION-SCREEN(?:\s+OUTPUT|\s+ON(?:\s+[\w-]+){1,3})?|AT\s+LINE-SELECTION|AT\s+USER-COMMAND|AT\s+PF\d+)\s*\.$/i;
 function classifyStatement(statement,scanCalls){
   const tokens=statement.tokens||[],text=String(statement.text||'').trim(),word=(text.match(/^([\w-]+)/)?.[1]||tokens[0]?.value||'').toUpperCase();
   const inline=['DATA','FINAL'].includes(word)&&tokens[1]?.value==='(';

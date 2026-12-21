@@ -45,9 +45,11 @@ const TOOLS = () => [
       program: { type: "string" }, include: { type: "string" }, line: { type: "integer", minimum: 1 } }, "connection", "session", "revision", "action") },
   { name: "flow", description: "Record one block of call stack changes in the debugger attached with smd_start: calls and returns, without values or line-by-line stops, for a call graph. Stops at a breakpoint, the last statement of an event block, after 10,000 executed steps, or at the end of the program. Read the returned revision and status before continuing.",
     inputSchema: schema({ connection: CONNECTION, session: SESSION, revision: { type: "integer", minimum: 1 } }, "connection", "session", "revision") },
-  { name: "smd_profile", description: "Set the recording profile of " + SCRIPT + " for the rest of the session, or switch it off with profile null. The profile says what later steps record: record and skip (CP patterns of classes, programs, includes, function groups, function modules), depth (levels below the starting one, 0 is all), skip_rfc, and variables (program, routine, name: the only values read). Moves nothing.",
+  { name: "smd_profile", description: "Set the recording profile of " + SCRIPT + " for the rest of the session, or switch it off with profile null. The profile says what later steps record: record and skip (CP patterns of classes, programs, includes, function groups, function modules), skip_events (event blocks passed with all they call: include, line_from, line_to, name), depth (levels below the starting one, 0 is all), skip_rfc, and variables (program, routine, name: the only values read). Moves nothing.",
     inputSchema: schema({ connection: CONNECTION, session: SESSION, profile: { type: ["object", "null"], additionalProperties: false, properties: {
       record: { type: "array", items: { type: "string" } }, skip: { type: "array", items: { type: "string" } },
+      skip_events: { type: "array", items: { type: "object", additionalProperties: false, required: ["include", "line_from", "line_to"],
+        properties: { name: { type: "string" }, include: { type: "string" }, line_from: { type: "integer", minimum: 1 }, line_to: { type: "integer", minimum: 1 } } } },
       depth: { type: "integer", minimum: 0 }, skip_rfc: { type: "boolean" },
       variables: { type: "array", items: { type: "object", additionalProperties: false, required: ["name"],
         properties: { program: { type: "string" }, routine: { type: "string" }, name: { type: "string" } } } } } } }, "connection", "session", "profile") },

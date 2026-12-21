@@ -62,3 +62,20 @@ test('a CREATE OBJECT whose class cannot be read is drawn unresolved, not droppe
  assert.match(result.mermaid,/-\. unresolved \.->\s*c\d+$/m);
  assert.ok(!/\?\[LO_LOST\][^\n]*-->/.test(result.mermaid));
 });
+
+// Smart Debugger's static path (Analysis → Methods) is the Value origin analysis from a breakpoint: its sources are
+// loaded on demand, and the class a CREATE OBJECT is typed to - with its superclass - must be read there as well.
+test('a breakpoint path loads the class CREATE OBJECT builds and its superclass, and calls the constructor',async()=>{
+ const {createParser}=require('../value-origin-linter'),{collectDemandSources}=require('../value-origin-demand'),{analyze}=require('../value-origin');
+ const parser=createParser();
+ try{
+  const parse=async(name,type)=>(await parser.parse({id:name,name,objectName:name,objectType:type,include:'main',text:objects[name]})).source;
+  const main=await parse('ZPROG','PROG'),read=[];
+  const target={source:'ZPROG',line:3,variable:'',flowPath:true,flowRange:{from:3,to:8}};
+  const result=await collectDemandSources([main],target,async(name,type)=>{read.push(name);if(!objects[name])throw new Error(name+' was not found');return [await parse(name,type)];},async()=>[]);
+  assert.ok(['ZCL_APPL','ZCL_VIEWER','ZCL_BASE'].every(name=>read.includes(name)),read.join());
+  const graph=analyze(result.sources,target);
+  const site=graph.callSites.find(s=>s.source==='ZPROG'&&s.line===4);
+  assert.deepEqual(site&&site.callees,[{owner:'ZCL_VIEWER',name:'CONSTRUCTOR'}]);
+ }finally{await parser.close();}
+});

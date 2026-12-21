@@ -25,9 +25,36 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
   const visited = new Set(sources.map(s => up(s.objectName))), parts = new Set(sources.map(s => s.id));
   const limit = options.maxSources || 240;
   const state = {};
-  let indexed = 0;
+  let indexed = 0, searched = 0;
+  // A program's INCLUDEs are part of it, nested ones too: each is read once per program. One that cannot be read is said.
+  const includes = new Set(), unreadIncludes = [];
+  const readIncludes = async () => {
+    for (; searched < sources.length; searched++) {
+      const source = sources[searched];
+      if (source.objectType !== 'PROG') continue;
+      for (const statement of (source.aceStatements || []).filter(s => s.parserKind === 'Include')) {
+        const include = up(statement.tokens[1]?.value), key = up(source.objectName) + ':' + include;
+        // Standard includes (<ICON>, a type pool's) are not read, as standard classes are not.
+        if (!include || includes.has(key) || !customerObject(include)) continue;
+        includes.add(key);
+        if (options.cancelled?.()) throw new Error('Value origin cancelled.');
+        let failed = sources.length >= limit ? 'source limit reached' : '';
+        if (!failed) {
+          try {
+            const read = await options.loadInclude(source.objectName, include);
+            sources.push(read); parts.add(read.id);
+          } catch (error) {
+            if (options.cancelled?.()) throw error;
+            failed = error.message;
+          }
+        }
+        if (failed) { unreadIncludes.push(include); warnings.push(include + ' (INCLUDE in ' + source.objectName + '): ' + failed); }
+      }
+    }
+  };
   for (;;) {
     if (options.cancelled?.()) throw new Error('Value origin cancelled.');
+    if (options.loadInclude && !target.declarationTypes) await readIncludes();
     const index = buildIndex(sources.slice(indexed), state), graph = analyze(sources, target, { index });
     indexed = sources.length;
     const owners = new Set(), implementations = new Set(), procedures = new Map(), locations = new Map();
@@ -58,11 +85,35 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
     // slice cannot discover its callees. Walk calls from the requested entry
     // range instead, then read dependencies in those reached routine bodies.
     if (target.flowPath) {
-      const entry = index.procedures.filter(p => p.source.id === target.source &&
+      // The includes written into the range are part of it, whole.
+      const own = sources.find(s => s.id === target.source), written = new Set();
+      for (const queue = [[own, target.flowRange]]; queue.length;) {
+        const [source, range] = queue.shift();
+        for (const statement of source?.aceStatements || []) {
+          if (statement.parserKind !== 'Include' || range && (statement.line < range.from || statement.line > range.to)) continue;
+          const include = sources.find(s => s.programInclude && up(s.objectName) === up(own.objectName) && up(s.programInclude) === up(statement.tokens[1]?.value));
+          if (include && !written.has(include.id)) { written.add(include.id); queue.push([include, null]); }
+        }
+      }
+      const entry = index.procedures.filter(p => written.has(p.source.id) || p.source.id === target.source &&
         p.body.some(s => s.line >= target.flowRange.from && s.line <= target.flowRange.to));
       const executionCalls=callGraph.create(index);
-      await callGraph.walk(entry,{range:target.flowRange,maxDepth:options.maxDepth,cancelled:options.cancelled,
-        calls:(p,s)=>executionCalls.calls(p,s),
+      await callGraph.walk(entry,{range:{...target.flowRange,source:target.source},maxDepth:options.maxDepth,cancelled:options.cancelled,
+        // A CREATE OBJECT names no class in its tokens: the call graph says which class its target is typed through
+        // (and the superclasses abaplint needs to type it) - read them, and the next round resolves the constructor.
+        // What an event will run is part of the flow as well, so a SET HANDLER is gone into like a call.
+        calls:(p,s)=>{const records=executionCalls.calls(p,s).concat(executionCalls.handlers(p,s));
+          for(const record of records)for(const name of record.missing||[])requested.set(up(name),'CLAS');
+          // A function module, a form of another program and a submitted report are objects of their own: read as well.
+          for(const {call,owners,targets} of records)if(!targets.length&&owners[0]){
+            if(call.kind==='FUNCTION')requested.set(up(owners[0]),'FUNC');
+            else if(call.kind==='FORM'&&call.owner)requested.set(up(owners[0]),'PROG');
+          }
+          const report=callGraph.submitted(s);
+          if(!report)return records;
+          requested.set(report,'PROG');
+          return records.concat({call:{kind:'SUBMIT',method:report},owners:[report],
+            targets:index.procedures.filter(q=>q.name==='GLOBAL'&&up(q.source.objectName)===report)});},
         onStatement:(p,s)=>{
         if (!reached.has(p.source.id)) reached.set(p.source.id, new Set());
           reached.get(p.source.id).add(s.line);
@@ -130,7 +181,7 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
         warnings.push(key + ': ' + error.message);
       }
     }
-    if (!added) return { sources, warnings, skipped: [...skipped] };
+    if (!added) return { sources, warnings, skipped: [...skipped], unreadIncludes };
   }
 }
 module.exports = { collectDemandSources };

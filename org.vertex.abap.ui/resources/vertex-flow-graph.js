@@ -10,13 +10,16 @@ function routineColor(method,row){
  if(row&&/^(FORM|MODULE)\b/i.test(row.text||''))return 'form';
  if(row&&/^(FUNCTION)\b/i.test(row.text||''))return 'func';
  if(row&&/^(ENHANCEMENT)\b/i.test(row.text||''))return 'enh';
+ if(row&&row.type==='FUNC')return 'func';
  if(row&&/^(PROG|FUGR)$/.test(row.type))return /^(GLOBAL|START-OF-SELECTION|END-OF-SELECTION|INITIALIZATION|AT |TOP-OF-PAGE|END-OF-PAGE|LOAD-OF-PROGRAM)/.test(method)?'event':row.type==='FUGR'?'func':'form';
  return 'method';
 }
 function build(sf,mode){
-  var sequence=[],stopped=false,rows=sf.rows,b=sf.point,nodes=[],edges=[],scopes={},order=[],sites={},passing={},called={},seq=0;
+  var sequence=[],stopped=false,rows=sf.rows,b=sf.point,nodes=[],edges=[],scopes={},order=[],sites={},passing={},called={},registers={},handled={},seq=0;
   rows.forEach(function(w){if(!scopes[w.scope]){scopes[w.scope]=[];order.push(w.scope);}scopes[w.scope].push(w);});
-  (sf.sites||[]).forEach(function(c){var k=c.name+":"+c.line;sites[k]=(sites[k]||[]).concat(c.callees);passing[k]=(passing[k]||[]).concat(c.parameters||[]);});
+  (sf.sites||[]).forEach(function(c){var k=c.name+":"+c.line;sites[k]=(sites[k]||[]).concat(c.callees);passing[k]=(passing[k]||[]).concat(c.parameters||[]);
+    // A path that ends at a breakpoint is what runs up to it: no event comes in between.
+    if(!sf.stopAt)(c.handlers||[]).forEach(function(h){if(scopes[h]){(registers[k]=registers[k]||[]).push(h);handled[h]=true;}});});
   Object.keys(sites).forEach(function(k){sites[k].forEach(function(c){if(scopes[c])called[c]=true;});});
   var id=function(){return "f"+(seq++);},at=function(scope){var cut=scope.indexOf("→");return {klass:cut>=0?scope.slice(0,cut):scope,method:cut>=0?scope.slice(cut+1):"GLOBAL"};};
   // A node opens as Value origin opens its own: by the analysis's source and the line it counts in, not by the debugger's.
@@ -27,7 +30,7 @@ function build(sf,mode){
   nodes.push({id:"bseroot",key:"root",text:sf.name,location:sf.name,owner:sf.name,source:b.url,line:b.line,stack:0,type:"program",colorType:"event",bse:false});
   // The flow starts where the breakpoints are: the routines of that object no call reaches. What no call of the flow reaches
   // and is not one of them is left out and said (below) - drawn under the program it would say it is called from there.
-  var entries=order.filter(function(x){return !called[x]&&at(x).klass===sf.name;});
+  var entries=order.filter(function(x){return !called[x]&&!handled[x]&&at(x).klass===sf.name;});
   if(!entries.length)entries=order.filter(function(x){return !called[x];}).slice(0,1);
   if(!entries.length)entries=order.slice(0,1);
   var seen={},unit={},firstOf={},klassNode={},pairs={},stubs=[],routineFlows=[];
@@ -69,7 +72,7 @@ function build(sf,mode){
     }
     // A routine owns its statements at the same call depth; only entering a callee increases it.
     if(!unit[scope]){
-      unit[scope]={id:id(),key:"m|"+scope,text:n.klass===sf.name?n.method:n.klass+"=>"+n.method,location:scope,group:scope,owner:n.klass,source:src(first),line:head(first),aceLocation:first.location,stack:depth,type:"method",colorType:routineColor(n.method,first),bse:false};
+      unit[scope]={id:id(),key:"m|"+scope,text:n.klass===sf.name||first.type==="FUNC"?n.method:n.klass+"=>"+n.method,location:scope,group:scope,owner:n.klass,source:src(first),line:head(first),aceLocation:first.location,stack:depth,type:"method",colorType:routineColor(n.method,first),bse:false};
       nodes.push(unit[scope]);
     }
     edges.push({from:parent.id,to:unit[scope].id,label:label});
@@ -112,6 +115,19 @@ function build(sf,mode){
   }
   // Among classes the program's own routines are its root, so what they call stands one call below it.
   entries.forEach(function(x){emit(x,mode==="classes"?{}:{id:"bseroot"},"",mode==="classes"&&at(x).klass===sf.name?0:1);});
+  // Event handlers have a branch of their own: no statement calls them, the framework does when the event comes. Only those
+  // a drawn routine registers, and a handler may register more. Among classes the handler's class hangs on the one that registers it.
+  var branch=null,listed={};
+  for(var more=true;more;){more=false;order.forEach(function(scope){if(!seen[scope])return;scopes[scope].forEach(function(w){
+    (registers[w.name+":"+w.line]||[]).forEach(function(h){
+      if(listed[h])return;listed[h]=more=true;
+      if(mode==="classes"){var klass=at(scope).klass;emit(h,klassNode[klass]?{klass:klass}:{},String(w.line),klassNode[klass]?(klassNode[klass].stack||0)+1:1);return;}
+      if(!branch){branch={id:id(),key:"handlers",text:"Event handlers",location:"",owner:sf.name,source:"",line:0,stack:1,type:"handlers",colorType:"event",bse:false};
+        nodes.push(branch);edges.push({from:"bseroot",to:branch.id,label:""});}
+      emit(h,branch,"",2);
+    });});});}
+  // A handler of the object itself whose SET HANDLER stands in a routine that is not drawn starts the flow like any other uncalled one.
+  order.forEach(function(x){if(handled[x]&&!called[x]&&!seen[x]&&at(x).klass===sf.name)emit(x,mode==="classes"?{}:{id:"bseroot"},"",mode==="classes"?0:1);});
   var unreached=sf.stopAt?[]:order.filter(function(x){return !seen[x];}),said=[];
   var named=function(list){return list.slice(0,3).map(function(x){return x.replace("→","=>");}).join(", ")+(list.length>3?", …":"");};
   if(unreached.length)said.push("Not drawn: "+unreached.length+" routine"+(unreached.length===1?"":"s")+" of the flow that no call the analysis can follow reaches ("+named(unreached)+").");
@@ -121,7 +137,7 @@ function build(sf,mode){
     if(klassNode[n.klass])klassNode[n.klass].bse=true;if(unit[w.scope])unit[w.scope].bse=true;});
   for(var again=true;again;){again=false;edges.forEach(function(e){var from=byId[e.from],to=byId[e.to];if(from&&to&&to.bse&&!from.bse){from.bse=true;again=true;}});}
   var idOf={},deepest=0;nodes.forEach(function(x){idOf[x.key]=x.id;if(x.stack>deepest)deepest=x.stack;});
-  var diagramEdges=edges.filter(function(edge){var target=byId[edge.to];return target&&['method','class','program'].indexOf(target.type)>=0;});routineFlows.forEach(function(flow){if(flow.entry)diagramEdges.push({from:flow.header,to:flow.entry,label:''});diagramEdges=diagramEdges.concat(flow.edges);});
+  var diagramEdges=edges.filter(function(edge){var target=byId[edge.to];return target&&['method','class','program','handlers'].indexOf(target.type)>=0;});routineFlows.forEach(function(flow){if(flow.entry)diagramEdges.push({from:flow.header,to:flow.entry,label:''});diagramEdges=diagramEdges.concat(flow.edges);});
   // A WHEN is said on the line from its CASE, not drawn again as a box: the line takes the box's way on, the box is left out of the diagram (the tree keeps it).
   nodes.forEach(function(n){if(!n.branch||!/^WHEN[\s.]/i.test(n.text))return;var into=diagramEdges.filter(function(e){return e.to===n.id;});if(!into.length)return;n.diagramHidden=true;var out=diagramEdges.filter(function(e){return e.from===n.id;});diagramEdges=diagramEdges.filter(function(e){return e.to!==n.id&&e.from!==n.id;});into.forEach(function(e){out.forEach(function(o){diagramEdges.push({from:e.from,to:o.to,label:e.label||o.label});});});});
   return {nodes:[],edges:[],formula:{nodes:[],edges:[]},bseFlow:{nodes:nodes,edges:edges,palette:palette,diagramEdges:diagramEdges,grouped:mode==="steps"||mode==="logic"},originTitle:"",maxStack:deepest,maxLevel:0,bseFlowHtml:"",sequence:sequence,ids:idOf,said:said};

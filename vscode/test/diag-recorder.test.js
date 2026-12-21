@@ -77,3 +77,14 @@ test("discover finds the one debugger with the script, and says what is missing"
   assert.equal((await discover(fakeCall([], { debuggers: two }).call, "diag/1/1")).debugger.id, "diag/1/1");
   await assert.rejects(discover(fakeCall([], { debuggers: two }).call, "diag/2/1"), /no longer open/);
 });
+
+test("a script that does not know skip_events records nothing: it would record the events unasked", async () => {
+  const profile = { skip_events: [{ name: "INITIALIZATION", include: "ZINC", line_from: 4, line_to: 6 }] };
+  const old = fakeCall([]);
+  await assert.rejects(record(old.call, { connection: 0, session: 1, mode: "F8", profile }), /cannot leave events out/);
+  assert.deepEqual(old.calls.map(c => c.tool), ["smd_start", "smd_profile"]);
+  const now = fakeCall(["ended"]);
+  const call = async (tool, args) => { const answer = await now.call(tool, args);
+    if (tool === "smd_profile") answer.state.PROFILE = "profile: record all; events passed INITIALIZATION ZINC:4-6"; return answer; };
+  assert.equal((await record(call, { connection: 0, session: 1, mode: "F8", profile })).status, "ended");
+});

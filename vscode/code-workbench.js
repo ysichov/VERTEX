@@ -148,7 +148,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     const readSource = repo.api.analysisReader();
     const warnings = [];
     const snapshots = new Map();
-    const load = async (name, type, include = 'main') => {
+    const load = async (name, type, include = 'main', program = null) => {
       if (cancelled()) throw new Error('Value origin cancelled.');
       progress(name);
       let data;
@@ -172,6 +172,8 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
           name: name + (part.include === 'main' ? '' : '.' + part.include), objectName: name,
           objectType: data.object_type, include: part.include, text: name === selected.data.object_name && part.include === selected.data.include
             ? (activeOnly ? part.source : document.getText()) : activeOnly ? part.source : open?.document.getText() ?? part.source };
+        // An include is a part of its program: its routines are the program's, its lines are its own.
+        if (program) Object.assign(source, { id: source.id + '/' + encodeURIComponent(program), objectName: program, objectType: 'PROG', programInclude: name, includeType: 'INCL' });
         const parsed = await originStep(diagnostics, 'abaplint ' + source.name, () => parser.parse(source));
         diagnostics.push(source.name + ': ' + source.text.split('\n').length + ' lines, ' + parsed.source.aceStatements.length + ' statements');
         onParsed(parsed.source);
@@ -192,7 +194,8 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       const offset = own.aceStatements.filter(statement => statement.offset <= position).at(-1)?.offset ?? position;
       const mapped = { ...target, source: own.id, offset };
       const result = await require('./value-origin-pipeline').collect(initial, mapped,
-        { load, loadPart: (name, include) => load(name, 'CLAS', include), cancelled, progress });
+        { load, loadPart: (name, include) => load(name, 'CLAS', include),
+          loadInclude: async (program, include) => (await load(include, 'INCL', 'main', program))[0], cancelled, progress });
       // The analysed source an editor document shows, for a breakpoint set in it: the selected one, or an open VERTEX tab.
       const sourceFor = uri => {
         if (uri === document.uri.toString()) return own.id;
@@ -444,7 +447,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     await revealSource(opened.document, at, false);
     return {};
   }
-  async function readOrigin({ object_name, object_type, line, variable, from: boundFrom, to: boundTo }, progress = () => {}, localDocument = null, localFiles = null) {
+  async function readOrigin({ object_name, object_type, line, variable, from: boundFrom, to: boundTo, whole = false }, progress = () => {}, localDocument = null, localFiles = null) {
     const up = text => String(text || '').toUpperCase();
     const bounded = Number.isInteger(boundFrom);
     // A path from a breakpoint needs no value; the points of a slice do.
@@ -471,7 +474,8 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     report('Building FLOW',object_name);
     const { analyze } = require('./value-origin');
     let graph = analyze(loaded.sources, { ...loaded.target, flowBounds: target.flowBounds && { ...target.flowBounds, source: loaded.target.source } });
-    if (bounded && up(object_type) === 'CLAS') {
+    // The whole class is every method of it: there is no one method to bound.
+    if (bounded && !whole && up(object_type) === 'CLAS') {
       // In a class the point is a line of the class source, and the flow is counted in the include of the method that holds
       // it: the method is found from the analysis's own declarations and ADT's start for it, and the bounds are its lines.
       const routine = (graph.declarations || []).find(item => item.name !== 'GLOBAL' &&
@@ -512,7 +516,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       nodes: graph.nodes, edges: graph.edges, points,
       FLOW: { rows: flow, sites, bounds: graph.flowBounds, calls: graph.calls, executionFlow: graph.executionFlow },
       Formula: formula, Expression: formula.expression }, null, 2);
-    return { analysisLog, variable: target.variable, points, aliases: require('./value-origin-points').aliasesOf(graph), flow, sites, formula: { nodes: formula.nodes, edges: formula.edges, maxLevel: formula.maxLevel }, panes, bounds: target.flowBounds ? { from: target.flowBounds.from, to: target.flowBounds.to } : null, read: { sources: loaded.sources.length, nodes: graph.nodes.length,
+    return { analysisLog, unreadIncludes: loaded.unreadIncludes || [], variable: target.variable, points, aliases: require('./value-origin-points').aliasesOf(graph), flow, sites, formula: { nodes: formula.nodes, edges: formula.edges, maxLevel: formula.maxLevel }, panes, bounds: target.flowBounds ? { from: target.flowBounds.from, to: target.flowBounds.to } : null, read: { sources: loaded.sources.length, nodes: graph.nodes.length,
       flow_rows: rows.length, places: points.length } };
   }
   const navigation = [];
@@ -1963,7 +1967,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
      its sections with their methods, each method leading to its
      implementation; a program is its events, forms, modules and local
      classes. */
-  const EVENT = /^(LOAD-OF-PROGRAM|INITIALIZATION|START-OF-SELECTION|END-OF-SELECTION|TOP-OF-PAGE(?: DURING LINE-SELECTION)?|END-OF-PAGE|AT SELECTION-SCREEN(?: OUTPUT| ON [\w-]+(?: [\w-]+)?)?|AT LINE-SELECTION|AT USER-COMMAND|AT PF\d+)\s*\.?$/i;
+  const EVENT = /^(LOAD-OF-PROGRAM|INITIALIZATION|START-OF-SELECTION|END-OF-SELECTION|TOP-OF-PAGE(?: DURING LINE-SELECTION)?|END-OF-PAGE|AT SELECTION-SCREEN(?: OUTPUT| ON(?: [\w-]+){1,3})?|AT LINE-SELECTION|AT USER-COMMAND|AT PF\d+)\s*\.?$/i;
   function outline(source) {
     const kinds = vscode.SymbolKind || { Class: 4, Method: 5, Interface: 10, Function: 11, Namespace: 2, Event: 23 };
     const lines = source.split(/\r?\n/);

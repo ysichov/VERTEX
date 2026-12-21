@@ -196,6 +196,7 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 #spaceBody{flex:1 1 auto;min-height:0;display:flex;gap:6px}
 #diagPanel{flex:0 0 360px;min-width:0;overflow:auto;display:flex;flex-direction:column;gap:4px;border:1px solid var(--vscode-panel-border);background:var(--vscode-sideBar-background,var(--vscode-editor-background));padding:4px}
 #diagPanel[hidden]{display:none}
+#diagRun{display:flex;flex-direction:column;gap:4px}#diagRun[hidden]{display:none}
 #diagPanel h3{display:flex;gap:6px;align-items:center;margin:2px 0}
 #diagPanel .diagopts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #diagPanel input[type=number]{width:4em}
@@ -522,6 +523,7 @@ body.source-hidden #right{flex:1;min-width:0}
         <div id="diagObjects" class="list"></div>
         <div class="diagopts">
           <label title="Levels below the starting one that are recorded; 0 is all">Depth <input type="number" id="diagDepth" min="0" step="1" value="0"></label>
+          <label title="Tables with more rows are not read; 0 is no tables, empty is every table">Table rows <input type="number" id="diagRows" min="0" step="1" placeholder="all"></label>
           <label title="Calls with DESTINATION are stepped over"><input type="checkbox" id="diagRfc"> Step over RFC</label>
         </div>
         <div class="diagopts">
@@ -531,6 +533,7 @@ body.source-hidden #right{flex:1;min-width:0}
         </div>
         <textarea id="diagJson" spellcheck="false" rows="7" aria-label="Profile JSON"></textarea>
         <div class="diagopts"><button id="diagRebuild" hidden title="Write the profile again from the checkboxes, dropping the edits made by hand">Rebuild from the list</button><span id="diagWarn" class="dim"></span></div>
+        <div id="diagRun">
         <h3><span>Run in SAP GUI</span></h3>
         <div class="diagopts"><button id="diagFind" title="Look for the ABAP Debugger with Z_SMART_DEBUGGER_DIAG in SAP GUI connections through the VERTEX DIAG router">Find debugger</button><select id="diagDebugger" hidden aria-label="Debugger"></select></div>
         <div class="diagopts">
@@ -538,11 +541,12 @@ body.source-hidden #right{flex:1;min-width:0}
           <button id="diagTrial" title="Record without values and without the profile, to see what runs">Trial run</button>
         </div>
         <div class="diagopts"><button id="diagRecord" class="primary" title="Record with values, by this profile">Record</button><button id="diagStop" disabled title="End the recording after the block it is in">Stop</button><button id="diagOpenRec" hidden>Open recording</button></div>
+        </div>
         <div id="diagStatus" class="dim" role="status"></div>
       </aside></div>
       <small>Drag to rotate · Shift + drag to pan · Scroll to zoom · Click for next visit</small>
     </section>
-    <div id="flowpane" hidden><div id="flowbar"><button id="fvalues" class="vertex-toggle on" hidden title="Show the value a recorded run holds for each name of Formula and Expression, in brackets after it. The values come from a run recorded with Steps &amp; values (a transpiler run always has them); before a run there are none to show">With values</button><span id="fexpressionmodes" class="vertex-segment-toggle" role="group" aria-label="Flow source" hidden><button id="fanalysis" class="active" title="Show the statically analysed path">Static</button><button id="frecorded" title="Show the path and formulas from the recorded run">History</button></span><button id="foptimized" class="vertex-toggle" hidden title="Optimized Expression, for Analyze and for Recorded: each value by its name, opened under where - for a recorded run its last step, where, and the same as one rule of the first value and the rates. Off: the derivation written out as one line">Optimized</button><span id="fstepnav" class="vertex-segment-toggle" role="group" aria-label="Formula steps" hidden><button id="fprevstep" title="The previous step of the run at which a value of this formula was made">&#9664;</button><button id="fnextstep" title="The next step of the run at which a value of this formula was made">&#9654;</button></span><button id="fclasses" class="active">Classes</button><button id="fmethods">Methods</button><button id="flogic" title="Branches, loops, calls and control transfers">Logic</button><button id="fsteps" hidden title="The recorded run as statements: one node per statement, however many times it ran">Statements</button><span id="fdepthbox" hidden><span class="vertex-segment-toggle" id="fexpand" role="group" aria-label="Branches"><button class="active" data-open="collapse">Collapse all</button><button data-open="expand">Expand all</button></span><label class="fdepth" title="How deep the statements are shown - the program is 0, a class 1, a routine 2">Depth <input type="range" id="fdepth" min="1" max="1" value="1" step="1" aria-label="Depth"><output id="fdepthvalue" class="dim">all</output></label></span><span class="grow"></span><button id="ffull" title="The whole window (Esc to leave)">&#10530;</button></div><div id="bse-workspace" class="bse-workspace"></div></div>
+    <div id="flowpane" hidden><div id="flowbar"><button id="fwhole" hidden title="Analyze the whole open object from its source: every event, form and method, with what they call. No breakpoint and no run needed">Analyze object</button><button id="fvalues" class="vertex-toggle on" hidden title="Show the value a recorded run holds for each name of Formula and Expression, in brackets after it. The values come from a run recorded with Steps &amp; values (a transpiler run always has them); before a run there are none to show">With values</button><span id="fexpressionmodes" class="vertex-segment-toggle" role="group" aria-label="Flow source" hidden><button id="fanalysis" class="active" title="Show the statically analysed path">Static</button><button id="frecorded" title="Show the path and formulas from the recorded run">History</button></span><button id="foptimized" class="vertex-toggle" hidden title="Optimized Expression, for Analyze and for Recorded: each value by its name, opened under where - for a recorded run its last step, where, and the same as one rule of the first value and the rates. Off: the derivation written out as one line">Optimized</button><span id="fstepnav" class="vertex-segment-toggle" role="group" aria-label="Formula steps" hidden><button id="fprevstep" title="The previous step of the run at which a value of this formula was made">&#9664;</button><button id="fnextstep" title="The next step of the run at which a value of this formula was made">&#9654;</button></span><button id="fclasses" class="active">Classes</button><button id="fmethods">Methods</button><button id="flogic" title="Branches, loops, calls and control transfers">Logic</button><button id="fsteps" hidden title="The recorded run as statements: one node per statement, however many times it ran">Statements</button><span id="fdepthbox" hidden><span class="vertex-segment-toggle" id="fexpand" role="group" aria-label="Branches"><button class="active" data-open="collapse">Collapse all</button><button data-open="expand">Expand all</button></span><label class="fdepth" title="How deep the statements are shown - the program is 0, a class 1, a routine 2">Depth <input type="range" id="fdepth" min="1" max="1" value="1" step="1" aria-label="Depth"><output id="fdepthvalue" class="dim">all</output></label></span><span class="grow"></span><button id="ffull" title="The whole window (Esc to leave)">&#10530;</button></div><div id="bse-workspace" class="bse-workspace"></div></div>
     <section id="logsec" hidden><h3><span>Log</span><span id="logtime" class="dim"></span><span id="stats" title="What the run did: steps, how many of them came from the statement map, the depth it reached and how long it took."></span></h3><div id="logbox" class="list"></div></section>
   </div>
 </main>
@@ -969,13 +973,14 @@ function analyzePath(b){
 function analyzePathNow(b){
   if(typeof sdeOrigin!=="function")return Promise.reject(new Error("This host cannot run the analysis."));
   var type=String(b.objectType||"").toUpperCase();
-  if(type!=="PROG"&&type!=="CLAS")return Promise.reject(new Error("The path is analysed from a point in a program, an include or a class for now."));
+  if(type!=="PROG"&&type!=="CLAS"&&!(b.whole&&type==="FUNC"))return Promise.reject(new Error("The path is analysed from a point in a program, an include or a class for now."));
   // The path ends at the next checked point the flow meets - in this object or below it on the stack, in a routine this
   // one calls - and with none met, at the end of the flow.
-  var others=picture.breakpoints.filter(function(o){return o.id!==b.id&&o.active!==false;});
+  // The whole object has no end but its own: breakpoints do not cut it.
+  var others=b.whole?[]:picture.breakpoints.filter(function(o){return o.id!==b.id&&o.active!==false;});
   var what=chosenValue?chosenValue.name:"";
-  notice("Analysing the flow"+(what?" and the slice of "+what:"")+" from line "+b.line+" of "+b.name+"…");
-  return Promise.all([loadFlowGraph(),askOrigin({object_name:b.name,object_type:type,line:b.line,variable:what,from:b.line},function(progress){notice(progress.stage+(progress.object?' · '+progress.object:'')+' · '+(progress.sources||0)+' sources · '+(progress.steps||0)+' statements parsed · '+progress.seconds+' s');})]).then(function(both){
+  notice("Analysing the flow"+(what?" and the slice of "+what:"")+(b.whole?" of "+b.name:" from line "+b.line+" of "+b.name)+"…");
+  return Promise.all([loadFlowGraph(),askOrigin({object_name:b.name,object_type:type,line:b.line,variable:what,from:b.line,whole:!!b.whole},function(progress){notice(progress.stage+(progress.object?' · '+progress.object:'')+' · '+(progress.sources||0)+' sources · '+(progress.steps||0)+' statements parsed · '+progress.seconds+' s');})]).then(function(both){
     var answer=both[1];
     var rows=(answer&&answer.flow)||[];
     if(!rows.length){delete bpPaths[b.id];drawBreakpoints();
@@ -991,6 +996,7 @@ function analyzePathNow(b){
     flowSourceChoice="analysis";
     pointFocus={object_name:b.name,object_type:type,line:b.line};autoVariables();
     setPane("flowpane");showFlow();drawBreakpoints();publishDebugContext();
+    if(answer.unreadIncludes&&answer.unreadIncludes.length)notice("INCLUDEs not read, so what is in them is missing here: "+answer.unreadIncludes.join(", ")+". Analysis log says why.");
   });
 }
 /* An SAP object's panel shows the breakpoints of that object; All BP shows every one. A local run's host chooses its own
@@ -2151,8 +2157,14 @@ var controlsReady=null;
 // Calls and both Impulse layouts read the same bounded method graph.
 var callCache;
 function activeCallPath(){return staticFlow&&flowSource()==="analysis"?staticFlow:null;}
+/* A local class is customer code when the object it is written in is, whatever its own name. */
+function localOwners(){
+  if(staticFlow.localOwners&&staticFlow.localOwners.rows===staticFlow.rows)return staticFlow.localOwners.names;
+  var names={};(staticFlow.rows||[]).forEach(function(w){if(customer(w.object_name))names[String(w.scope||"").split("\u2192")[0].toUpperCase()]=true;});
+  staticFlow.localOwners={rows:staticFlow.rows,names:names};return names;
+}
 function analysisCustomer(owner){
-  return !isSapStandard(owner)||/^L(CL|IF)_/i.test(owner)&&customer(staticFlow.name);
+  return !isSapStandard(owner)||!!localOwners()[String(owner||"").toUpperCase()]||/^L(CL|IF)_/i.test(owner)&&customer(staticFlow.name);
 }
 function analyzedCalls(path){
   if(!callCache||callCache.path!==path||callCache.rows!==path.rows||callCache.sites!==path.sites||callCache.stop!==path.stopAt){
@@ -2466,7 +2478,7 @@ function diagChecked(checks,key,object){return Object.prototype.hasOwnProperty.c
    Debugger then records everything - said by the caller, not hidden here. */
 /* What a node of the Analysis tree switches off in a recording (the profile's skip), as Smart Debugger matches it: a class
    by its name, a routine as CLASS=>METHOD or PROGRAM=>FORM, a function module by its name. A method's row also carries
-   its class. The program's own events are where the run starts, never left out. */
+   its class. An event block goes by the place of its code instead (diagEventPlaces): its mask is PROGRAM EVENT. */
 function diagSkipMasks(node,program){
   program=String(program||"").toUpperCase();
   if(!node||node.id==="bseroot")return [];
@@ -2475,13 +2487,28 @@ function diagSkipMasks(node,program){
   if(node.type!=="method")return [];
   var location=String(node.location||""),cut=location.indexOf("→");if(cut<0)return [];
   var klass=location.slice(0,cut).toUpperCase(),method=location.slice(cut+1).toUpperCase();
-  if(node.colorType==="event"||!method||method==="GLOBAL")return [];
+  if(!method||method==="GLOBAL")return [];
+  if(node.colorType==="event")return [{mask:klass+" "+method,kind:"event"}];
   if(node.colorType==="func")return [{mask:method,kind:"method"}];
   var out=klass!==program?[{mask:klass,kind:"class"}]:[];
   out.push({mask:klass+"=>"+method,kind:"method",of:klass!==program?klass:""});
   return out;
 }
-function diagProfile(tree,checks,depth,skipRfc,values,skip){
+/* Where the code of each event switched off stands, by mask: a run of the flow's rows in one source and one event is one
+   block, and an event written twice, or going on in an INCLUDE, has several. */
+function diagEventPlaces(rows,skip){
+  var places={},last=null,lastKey="";
+  (rows||[]).forEach(function(row){
+    var scope=String(row.scope||"").toUpperCase(),cut=scope.indexOf("\u2192"),mask=cut<0?"":scope.slice(0,cut)+" "+scope.slice(cut+1);
+    var include=String(row.object_name||"").toUpperCase(),key=mask+"|"+include,end=row.last_line||row.line;
+    if(!mask||!include||!(skip||{})[mask]){last=null;lastKey="";return;}
+    if(last&&key===lastKey&&row.line>=last.line_from){last.line_to=Math.max(last.line_to,end);return;}
+    last={name:scope.slice(cut+1),include:include,line_from:row.line,line_to:end};lastKey=key;
+    (places[mask]=places[mask]||[]).push(last);
+  });
+  return places;
+}
+function diagProfile(tree,checks,depth,skipRfc,values,skip,tableRows,events){
   var record=[];
   tree.forEach(function(o){
     if(!o.parts.length){if(diagChecked(checks,o.key,o))record.push(o.key);return;}
@@ -2489,11 +2516,15 @@ function diagProfile(tree,checks,depth,skipRfc,values,skip){
     if(chosen.length===o.parts.length)record.push(o.key);
     else chosen.forEach(function(p){record.push(p.key);});
   });
-  var profile={},off=Object.keys(skip||{}).filter(function(mask){return skip[mask];}).sort();
+  var profile={},all=Object.keys(skip||{}).filter(function(mask){return skip[mask];}).sort();
+  var off=all.filter(function(mask){return mask.indexOf(" ")<0;}),passed=[];
+  all.forEach(function(mask){if(mask.indexOf(" ")>=0)passed=passed.concat((events||{})[mask]||[]);});
   if(record.length)profile.record=record;
   if(off.length)profile.skip=off;
+  if(passed.length)profile.skip_events=passed;
   if(depth>0)profile.depth=depth;
   if(skipRfc)profile.skip_rfc=true;
+  if(Number.isInteger(tableRows)&&tableRows>=0)profile.table_rows=tableRows;
   if(values&&values.length)profile.variables=values;
   return profile;
 }
@@ -2510,7 +2541,7 @@ function diagSliceValues(points,chosen){
   return out;
 }
 /* ---------- DIAG recording: end of the model ---------- */
-var diagState=Object.assign({checks:{},skip:{},depth:0,skipRfc:false,values:[],json:null,trial:"FLOW",debugger:"",replay:""},
+var diagState=Object.assign({checks:{},skip:{},events:{},depth:0,skipRfc:false,tableRows:null,values:[],json:null,trial:"FLOW",debugger:"",replay:""},
   (typeof vertexDiagState==="function"&&vertexDiagState())||{}),diagCurrentTree=[],diagRunning=false;
 function diagKeep(){if(typeof vertexDiagState==="function")vertexDiagState(diagState);}
 function diagFrames(){
@@ -2525,7 +2556,12 @@ function diagCurrentProfile(){
     if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("The profile must be one JSON object.");
     return parsed;
   }
-  return diagProfile(diagCurrentTree,diagState.checks,diagState.depth,diagState.skipRfc,diagState.values,diagState.skip);
+  return diagBuild();
+}
+/* The places come from the analysis on screen; without one, from the analysis the event was switched off in. */
+function diagBuild(){
+  Object.assign(diagState.events,diagEventPlaces(staticFlow&&staticFlow.rows,diagState.skip));
+  return diagProfile(diagCurrentTree,diagState.checks,diagState.depth,diagState.skipRfc,diagState.values,diagState.skip,diagState.tableRows,diagState.events);
 }
 function diagDraw(){
   if($("diagPanel").hidden)return;
@@ -2551,6 +2587,7 @@ function diagDraw(){
   });
   $("diagDepth").value=String(diagState.depth||0);
   $("diagRfc").checked=!!diagState.skipRfc;
+  $("diagRows").value=Number.isInteger(diagState.tableRows)?String(diagState.tableRows):"";
   $("diagValues").textContent=diagState.values.length?diagState.values.length+" values: "+diagState.values.map(function(v){return v.name;}).join(", "):"Every value is read.";
   diagShowProfile();
 }
@@ -2568,11 +2605,11 @@ function diagRow(key,label,count,first,checked,mixed,part){
 function diagShowProfile(){
   var text;
   if(diagState.json!=null)text=diagState.json;
-  else text=JSON.stringify(diagProfile(diagCurrentTree,diagState.checks,diagState.depth,diagState.skipRfc,diagState.values,diagState.skip),null,2);
+  else text=JSON.stringify(diagBuild(),null,2);
   if(document.activeElement!==$("diagJson"))$("diagJson").value=text;
   $("diagRebuild").hidden=diagState.json==null;
   var warn="";
-  try{var p=diagCurrentProfile();if((!p.record||!p.record.length)&&(!p.skip||!p.skip.length))warn="Nothing is chosen to record: Smart Debugger then records everything.";}
+  try{var p=diagCurrentProfile();if((!p.record||!p.record.length)&&(!p.skip||!p.skip.length)&&(!p.skip_events||!p.skip_events.length))warn="Nothing is chosen to record: Smart Debugger then records everything.";}
   catch(e){warn=e.message;}
   if(diagState.json!=null&&!warn)warn="Edited by hand: the checkboxes do not change it until Rebuild.";
   $("diagWarn").textContent=warn;
@@ -2626,17 +2663,21 @@ function sdeDiagEvent(raw){
   $("diagOpenRec").hidden=!d.replay;
   if(d.replay&&d.status==="ended")diagAsk({action:"openRecording",file:d.replay}).catch(failed);
 }
-$("spaceDiag").hidden=!!(INITIAL&&(INITIAL.local||INITIAL.recordingsReplay))||typeof sdeDiag!=="function";
-/* The Analysis tree (vertex-flow.js) switches classes and routines off for a recording: each switch is a mask of the
+/* A saved recording builds the profile and keeps it in a file, for any Smart Debugger script to load; recording itself is done
+   from the debugger's window. */
+$("spaceDiag").hidden=!!(INITIAL&&INITIAL.local)||typeof sdeDiag!=="function";
+$("diagRun").hidden=!!(INITIAL&&INITIAL.recordingsReplay);
+/* The Analysis tree (vertex-flow.js) switches classes, routines and events off for a recording: each switch is a mask of the
    profile's skip, kept with the rest of the profile. Only where a recording can be made from here. */
 if(!$("spaceDiag").hidden)window.vertexFlowSkip={masks:diagSkipMasks,off:function(mask){return !!diagState.skip[mask];},
-  set:function(mask,on){if(on)delete diagState.skip[mask];else diagState.skip[mask]=true;diagKeep();diagDraw();}};
+  set:function(mask,on){if(on)delete diagState.skip[mask];else diagState.skip[mask]=true;Object.assign(diagState.events,diagEventPlaces(staticFlow&&staticFlow.rows,diagState.skip));diagKeep();diagDraw();}};
 $("spaceDiag").onclick=function(){
   var on=this.classList.toggle("on");this.setAttribute("aria-pressed",String(on));
   $("diagPanel").hidden=!on;diagDraw();if(spaceView)spaceView.fit();
 };
 $("diagDepth").onchange=function(){var n=Number(this.value);diagState.depth=Number.isInteger(n)&&n>0?n:0;diagChanged();};
 $("diagRfc").onchange=function(){diagState.skipRfc=this.checked;diagChanged();};
+$("diagRows").onchange=function(){var n=this.value===""?null:Number(this.value);diagState.tableRows=Number.isInteger(n)&&n>=0?n:null;diagChanged();};
 $("diagBse").onclick=function(){
   if(!chosenValue){notice("Choose a value in Variables first: BSE is the slice that leads to it.");return;}
   fetchSlice().then(function(){
@@ -2746,6 +2787,7 @@ function joinToolbars(){
   // The readings (Classes, Methods, Logic, Statements) are the shared view's own switch, as in Value origin; the
   // window's earlier Classes / Methods buttons and its separate Logic button stay out of the row.
   var end=document.createElement("span");end.className="grow";row.appendChild(end);
+  row.insertBefore($("fwhole"),end);
   row.insertBefore($("fvalues"),end);
   row.insertBefore($("fexpressionmodes"),end);
   row.insertBefore($("foptimized"),end);
@@ -3165,7 +3207,7 @@ function renderFlow(){
   // Nothing recorded yet: say what would fill this, rather than show an empty
   // frame and leave the reader to work it out.
   if(!(flow.timeline||[]).length&&!staticFlow){
-    $("bse-workspace").innerHTML='<div class="empty">Nothing recorded yet. With the record on, Continue steps the program and keeps every stop; the flow appears here.</div>';
+    $("bse-workspace").innerHTML='<div class="empty">Nothing recorded yet. With the record on, Continue steps the program and keeps every stop; the flow appears here.'+($("fwhole").hidden?"":" Without a run, Analyze object shows the flow of the whole object from its source.")+'</div>';
     return;
   }
   // In the shared row they are the shared exclusive toggle: one is active.
@@ -3421,7 +3463,7 @@ var builtMode="";
 function buildReading(mode,quiet,source=flowSource()){
   var g=source==="analysis"?staticFlowGraph(mode,quiet):sharedFlowGraph(mode);
   if(!showSapStandard){
-    g.bseFlow=window.vertexFlowGraph.filterCalls(g.bseFlow,function(node){return !isSapStandard(node.owner);});
+    g.bseFlow=window.vertexFlowGraph.filterCalls(g.bseFlow,function(node){return source==="analysis"?analysisCustomer(node.owner):!isSapStandard(node.owner);});
     sharedNodes=g.bseFlow.nodes;
     g.maxStack=g.bseFlow.nodes.reduce(function(max,node){return Math.max(max,node.stack||0);},0);
   }
@@ -3429,6 +3471,13 @@ function buildReading(mode,quiet,source=flowSource()){
 }
 window.vertexFlowReading=function(mode){var g=buildReading(mode,true);return {bseFlow:g.bseFlow,maxStack:g.maxStack};};
 document.addEventListener("bse:reading",function(e){flowMode=e.detail;if(flowMode==="classes"||flowMode==="methods")flowGrouping=flowMode;if(builtMode!==flowMode){try{buildReading(flowMode,true);}catch(error){failed(error);return;}}markNow();});
+/* The analysis with no breakpoint: the open object from its first line, whole. */
+function analyzeObject(){
+  if(!object.name)return Promise.reject(new Error("No ABAP object is open in this window."));
+  return analyzePath({id:"whole-object",whole:true,name:String(object.name).toUpperCase(),objectType:object.type,url:object.url,line:1});
+}
+$("fwhole").hidden=typeof sdeOrigin!=="function"||!!(INITIAL&&INITIAL.recordingsReplay);
+$("fwhole").onclick=function(){analyzeObject().catch(function(err){notice(err&&err.message||String(err));});};
 $("fclasses").onclick=function(){flowGrouping="classes";flowMode=flowDiagram==="logic"?"logic":flowGrouping;showFlow();};
 
 window.sdeLogicHtml=function(html){

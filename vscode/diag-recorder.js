@@ -49,6 +49,9 @@ async function record(call, { connection, session, mode, profile }, { progress =
   async function blocksOf() {
     let state = (await call("smd_start", at)).state;
     if (profile !== undefined) state = (await call("smd_profile", { ...at, profile })).state;
+    // An older script takes the profile and leaves out what it does not know: the events would be recorded unasked.
+    if (profile?.skip_events?.length && !String(state.PROFILE || "").includes("events passed"))
+      throw new Error("The Z_SMART_DEBUGGER_DIAG loaded in the debugger cannot leave events out of a recording. Load its current version from the Smart-Debugger repository.");
     for (;;) {
       if (state.STATUS !== "stopped") return { status: state.STATUS, reason: state.REASON, message: state.MESSAGE, blocks, positions, replay };
       if (stopped()) return { status: "stopped", reason: "stopped", blocks, positions, replay };

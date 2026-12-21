@@ -1046,13 +1046,26 @@ function analyze(sources, target, options = {}) {
   // and writes must remain visible even when they do not calculate a value.
   const includedLines = new Map();
   for (const point of boundedFlow) if (point.included) { if (!includedLines.has(point.source)) includedLines.set(point.source, new Set()); includedLines.get(point.source).add(point.line); }
-  const fullFlow = sources.flatMap(source => {
+  // A program's INCLUDE stands for the include's statements: they are listed where it stands, under the event open there,
+  // and an event the include opens goes on after it.
+  const includeSources = new Map(sources.filter(source => source.programInclude)
+    .map(source => [U(source.objectName) + ':' + U(source.programInclude), source])), written = new Set();
+  // at: the line of the selected source the statement stands on - for an include's statement, that of its INCLUDE.
+  const flowOf = (source, event = '', at = null) => {
     // A program's statements outside any form or method belong to the event
     // that opened them, and to START-OF-SELECTION when none did - that is
     // where ABAP runs them. The event names the level; it is not a step in it.
     // A class's DEFINITION ... ENDCLASS declares and runs nothing: its sections and METHODS are not steps of the flow.
-    let event = '', definition = false;
-    return localStatements(source).flatMap((statement, statementIndex) => {
+    let definition = false;
+    const rows = localStatements(source).flatMap((statement, statementIndex) => {
+    if (statement.parserKind === 'Include') {
+      const key = U(source.objectName) + ':' + U(statement.tokens[1]?.value), include = includeSources.get(key);
+      if (!include || written.has(key)) return [];
+      written.add(key);
+      const inner = flowOf(include, event, at ?? (source.id === target.source ? statement.line : null));
+      event = inner.event;
+      return inner.rows;
+    }
     const classification=classifyStatement(statement,callsIn),first=classification.word;
     const words=statement.tokens.map(token=>U(token.value));
     if((first==='CLASS'||first==='INTERFACE')&&(words.includes('DEFINITION')||first==='INTERFACE')&&!words.includes('DEFERRED')&&!words.includes('LOAD')){definition=true;return [];}
@@ -1072,22 +1085,29 @@ function analyze(sources, target, options = {}) {
     const onAny = lines => { for (let line = statement.line; line <= lastLine; line++) if (lines.has(line)) return true; return false; };
     const isBse = onAny(includedLines.get(source.id) || new Set())
       || (!(source.aceFlowSteps || []).length && onAny(lookups.get(source.id).calculatedLines));
-    return [{ id: source.id + ':full:' + statement.offset, source: source.id, line: statement.line, statementIndex,
-      control: classification, text: statement.text, changed: statement.text, scope: ((procedure && procedure.name !== 'GLOBAL' && procedure.owner) || source.aceOwner || source.objectName || source.name) + '→' + (procedure && procedure.name !== 'GLOBAL' ? procedure.name : (event || 'START-OF-SELECTION')), included: isBse }];
+    return [{ id: source.id + ':full:' + statement.offset, source: source.id, line: statement.line, lastLine, statementIndex,
+      control: classification, text: statement.text, changed: statement.text, scope: ((procedure && procedure.name !== 'GLOBAL' && procedure.owner) || source.aceOwner || source.objectName || source.name) + '→' + (procedure && procedure.name !== 'GLOBAL' ? procedure.name : (event || 'START-OF-SELECTION')), included: isBse, at: at ?? (source.id === target.source ? statement.line : null) }];
   });
+    return { rows, event };
+  };
+  const fullFlow = sources.filter(source => !source.programInclude).flatMap(source => flowOf(source).rows)
   // Outside the breakpoints a statement is marked, not dropped: a routine the bounded stretch calls may lie in the same
   // source beyond them, and the flow still goes into it. Which rows are drawn is the view's choice.
-  }).map(point => flowBounds && point.source === target.source && (point.line < flowBounds.from || point.line > flowBounds.to)
-    ? { ...point, outside: true } : point);
+    .map(({ at, ...point }) => flowBounds && at !== null && (at < flowBounds.from || at > flowBounds.to)
+      ? { ...point, outside: true } : point);
   const flowLog = nodes.map(node => ({ source: node.source, scope: node.location || node.source, line: node.line, text: node.text,
     included: true, reason: (edgesTo.get(node.id) || []).map(edge => edge.label).join(', ') || 'selected value' }));
   const selectedProgram = sources.find(source => source.id === target.source)?.objectName || sources.find(source => source.id === target.source)?.name || target.source;
   // Every call that a statement makes, with the routines it can reach - not only those the slice walked through. A flow
   // between two breakpoints needs them to nest a call where it happens; the slice only marks what it reaches.
-  const callSites = [];
+  // SET HANDLER is no call: the methods it registers run later, from an event. They are kept apart from the calls.
+  const callSites = [], handlerSites = [];
   const executionCalls = __vertexRequire(25).create(index);
   for (const p of index.procedures) {
     for (const s of p.body) {
+      const handlers = executionCalls.handlers(p, s).flatMap(record => record.targets);
+      if (handlers.length) handlerSites.push({ source: p.source.id, line: s.line,
+        handlers: handlers.map(c => ({ owner: c.owner || c.source.objectName || c.source.name || c.source.id, name: c.name })) });
       for (const record of executionCalls.calls(p,s)) {
         const matches = record.targets;
         if (matches.length) callSites.push({ source: p.source.id, line: s.line,
@@ -1123,7 +1143,7 @@ function analyze(sources, target, options = {}) {
       const components = type && !/^(REF TO|STANDARD|SORTED|HASHED|TABLE)\b/i.test(type) ? componentsOf(type) : null;
       return components ? { ...local, type, components } : { ...local, type };
     }) }));
-  return { root, nodes, edges, callSites, declarations, calls: orderedCalls, flow, boundedFlow, fullFlow, executionFlow, flowBounds, flowLog, scenarios: radioGroups(sources), selectedVariable: U(target.variable), selectedSource: target.source, selectedProgram,
+  return { root, nodes, edges, callSites, handlerSites, declarations, calls: orderedCalls, flow, boundedFlow, fullFlow, executionFlow, flowBounds, flowLog, scenarios: radioGroups(sources), selectedVariable: U(target.variable), selectedSource: target.source, selectedProgram,
     selectedLine: target.line, truncated, mode: 'static', notice: 'Backward source dependencies across calls. Possible dispatch targets and branches are alternatives; loop order, database contents and runtime values are not inferred.' };
 }
 /* NEW x( ... ) and nothing after it: the object made is the value. NEW x( )->m( ) is the value m returns. */
@@ -1216,7 +1236,7 @@ const containers=new Set(['CLASS','ENDCLASS','INTERFACE','ENDINTERFACE']);
 const sideEffects=new Set('SELECT INSERT UPDATE MODIFY DELETE COMMIT ROLLBACK OPEN FETCH CLOSE AUTHORITY-CHECK EXPORT IMPORT SET'.split(' '));
 const loops=new Set(['LOOP','DO','WHILE']);
 const transfers=new Set(['RETURN','EXIT','CONTINUE','CHECK','RAISE','STOP','LEAVE']);
-const eventPattern=/^(LOAD-OF-PROGRAM|INITIALIZATION|START-OF-SELECTION|END-OF-SELECTION|TOP-OF-PAGE(?:\s+DURING\s+LINE-SELECTION)?|END-OF-PAGE|AT\s+SELECTION-SCREEN(?:\s+OUTPUT|\s+ON\s+[\w-]+(?:\s+[\w-]+)?)?|AT\s+LINE-SELECTION|AT\s+USER-COMMAND|AT\s+PF\d+)\s*\.$/i;
+const eventPattern=/^(LOAD-OF-PROGRAM|INITIALIZATION|START-OF-SELECTION|END-OF-SELECTION|TOP-OF-PAGE(?:\s+DURING\s+LINE-SELECTION)?|END-OF-PAGE|AT\s+SELECTION-SCREEN(?:\s+OUTPUT|\s+ON(?:\s+[\w-]+){1,3})?|AT\s+LINE-SELECTION|AT\s+USER-COMMAND|AT\s+PF\d+)\s*\.$/i;
 function classifyStatement(statement,scanCalls){
   const tokens=statement.tokens||[],text=String(statement.text||'').trim(),word=(text.match(/^([\w-]+)/)?.[1]||tokens[0]?.value||'').toUpperCase();
   const inline=['DATA','FINAL'].includes(word)&&tokens[1]?.value==='(';
@@ -6556,6 +6576,35 @@ function create(index,units=index.procedures){
    classic={method:'CONSTRUCTOR',owner,receiver:made.target||'',arrow:'->',created:true,missing:owner?[]:made.voided?[made.voided]:made.missing||[]};
   }
   if(classic)found.unshift(classic);
+  return resolved(p,s,found).filter(({call,targets})=>!builtin(call,targets));
+ }
+ // A handler is often inherited (a popup's ON_CLOSE): looked for up the superclasses. One that is not loaded is in missing.
+ let parents;
+ const parentOf=name=>{
+  if(!parents){
+   parents=new Map();
+   for(const source of new Set(index.procedures.map(q=>q.source)))for(const s of source.aceStatements||[]){
+    if(s.parserKind!=='ClassDefinition')continue;
+    const t=s.tokens.map(x=>upper(x.value)),at=t.indexOf('INHERITING');
+    if(at>0&&t[at+1]==='FROM')parents.set(t[1],t[at+2]);
+   }
+  }
+  return parents.get(name);
+ };
+ const handlers=(p,s)=>resolved(p,s,handlersIn(s)).map(record=>{
+  const missing=[];
+  for(const owner of record.targets.length?[]:record.owners){
+   const met=new Set();
+   for(let name=parentOf(upper(owner));name&&!met.has(name);name=parentOf(name)){
+    met.add(name);
+    const found=resolve({...record.call,owner:name,receiver:''},p,-1,{}).map(q=>byId.get(q.id)||q);
+    if(found.length)return {...record,targets:found};
+    if(!index.procedures.some(q=>upper(q.owner)===name))missing.push(name);
+   }
+  }
+  return {...record,missing};
+ });
+ function resolved(p,s,found){
   return found.map(call=>{
    if(call.created&&!call.owner)return {call,owners:[],targets:[],missing:call.missing};
    const owners=call.kind==='FORM'?[call.owner||p.source.objectName]:call.kind==='FUNCTION'?[call.method]:resolve.owners(call,p,s.offset).filter(Boolean);
@@ -6563,13 +6612,36 @@ function create(index,units=index.procedures){
      :call.kind==='FUNCTION'?functions.get(call.method)||[]
      :resolve(call,p,s.offset,{}).map(q=>byId.get(q.id)||q);
    return {call,owners,targets};
-  }).filter(({call,targets})=>!builtin(call,targets));
+  });
  }
  // lines( ), xsdbool( ), condense( ): ABAP's built-in functions are no calls - unless the routine has a method of that name.
  function builtin(call,targets){
   return !call.kind&&!call.owner&&!call.receiver&&!targets.length&&!!(function () { if (!window.vertexAbaplint) { throw new Error('abaplint did not load into this window.'); } return window.vertexAbaplint; }()).BuiltIn.searchBuiltin(upper(call.method));
  }
- return {calls};
+ return {calls,handlers};
+}
+// SUBMIT prog runs the events of another report. The program, or '' for any other statement and for SUBMIT (name).
+function submitted(s){
+ const t=s.tokens;
+ return upper(t[0]?.value)==='SUBMIT'&&/^[\w/]+$/.test(t[1]?.value||'')?upper(t[1].value):'';
+}
+// SET HANDLER a ref->b class=>c FOR ... names methods an event will run: no call here, the framework makes it later. The
+// methods as calls to resolve; none for any other statement and for one that takes the handlers off (ACTIVATION space).
+function handlersIn(s){
+ if(s.parserKind!=='SetHandler')return [];
+ const t=s.tokens,end=t.findIndex(x=>upper(x.value)==='FOR'),off=t.findIndex(x=>upper(x.value)==='ACTIVATION');
+ if(off>=0&&/^(SPACE|' ?'|ABAP_FALSE)$/.test(upper(t[off+1]?.value)))return [];
+ const names=[];
+ for(const x of t.slice(2,end<0?off<0?undefined:off:end)){
+  const last=names[names.length-1];
+  if(last&&x.offset===last[last.length-1].endOffset)last.push(x);else names.push([x]);
+ }
+ return names.map(parts=>{
+  const text=parts.map(x=>upper(x.value)),at=Math.max(text.lastIndexOf('->'),text.lastIndexOf('=>'));
+  if(at<0)return {method:text.join(''),owner:'',receiver:''};
+  const before=text.slice(0,at).join('');
+  return {method:text.slice(at+1).join(''),owner:text[at]==='=>'?before:'',receiver:before,arrow:text[at]};
+ });
 }
 async function walk(entries,options){
  const limit=options.maxDepth??Infinity,visited=new Set(),queue=entries.map(p=>({p,depth:1,entry:true}));
@@ -6580,7 +6652,7 @@ async function walk(entries,options){
   visited.add(p.id);options.onLevel?.(depth);
   for(const s of p.body){
    if(options.cancelled?.())throw new Error('Analysis cancelled.');
-   if(item.entry&&options.range&&(s.line<options.range.from||s.line>options.range.to))continue;
+   if(item.entry&&options.range&&(!options.range.source||p.source.id===options.range.source)&&(s.line<options.range.from||s.line>options.range.to))continue;
    options.onStatement?.(p,s,item);
    const records=await options.calls(p,s,depth);
    for(const record of records){
@@ -6591,7 +6663,7 @@ async function walk(entries,options){
  }
  return visited;
 }
-module.exports={create,walk};
+module.exports={create,walk,submitted,handlersIn};
 
 },
 function(module,exports,__vertexRequire){
@@ -6787,8 +6859,11 @@ var require=__vertexRequire;
 // ACE's flow rows. A place is a calculation, a SELECT, a call that returns or
 // changes the value, or a parameter handed over - one point per statement.
 const OPERATIONS = new Set(["calculation", "select", "call", "parameter"]);
+const { submitted } = __vertexRequire(25);
 const upper = value => String(value || "").toUpperCase();
 // 'ZCL_CALC_FACADE->RUN' -> 'RUN'; a program's block has no '->'.
+// Where a statement is written, by name: a program's include keeps its own, as its lines are counted there.
+const writtenIn = source => source && (source.programInclude || source.aceOwner || source.objectName || source.name);
 const methodOf = location => String(location || "").includes("->") ? upper(String(location).split("->").pop()) : "";
 
 function pointsOf(graph, sources) {
@@ -6801,7 +6876,7 @@ function pointsOf(graph, sources) {
   for (const node of graph.nodes || []) {
     if (!OPERATIONS.has(node.kind)) { continue; }
     const source = byId.get(node.source);
-    const name = source && (source.aceOwner || source.objectName || source.name);
+    const name = writtenIn(source);
     if (!name) { continue; }
     const key = name + ":" + node.line;
     if (seen.has(key)) { continue; }
@@ -6810,9 +6885,9 @@ function pointsOf(graph, sources) {
     const names = row ? [upper(row.changed), ...(row.dependencies || []).map(upper)]
       .filter((one, at, all) => one && all.indexOf(one) === at) : [];
     const statement = (source.aceStatements || []).find(item => item.line === node.line);
-    points.push({ name, type: (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS",
+    points.push({ name, type: source.includeType || (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS",
       line: node.line, text: (statement && statement.text) || node.text || "", names,
-      method: methodOf(node.location), object_name: source.objectName || "", object_type: source.objectType || "" });
+      method: methodOf(node.location), object_name: source.programInclude || source.objectName || "", object_type: source.includeType || source.objectType || "" });
   }
   return points;
 }
@@ -6853,7 +6928,7 @@ function pathRows(graph, sources) {
   const rows = [];
   for (const row of graph.fullFlow || []) {
     const source = byId.get(row.source);
-    const name = source && (source.aceOwner || source.objectName || source.name);
+    const name = writtenIn(source);
     if (!name) { continue; }
     const scope = String(row.scope || ""), at = scope.indexOf("→");
     const type = (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS";
@@ -6863,10 +6938,10 @@ function pathRows(graph, sources) {
     if (type === "CLAS" && method === "START-OF-SELECTION") { continue; }
     const loc = lengths.get(row.source + "|" + upper(scope));
     rows.push({ name, type, ...(loc ? { loc } : {}),
-      line: row.line, aceLine: row.line, source: row.source, location: scope.replace("→", "->"),
+      line: row.line, last_line: row.lastLine, aceLine: row.line, source: row.source, location: scope.replace("→", "->"),
       control: row.control, text: String(row.text || "").trim(), scope, included: !!row.included, outside: !!row.outside,
       method,
-      object_name: source.objectName || "", object_type: source.objectType || "" });
+      object_name: source.programInclude || source.objectName || "", object_type: source.includeType || source.objectType || "" });
   }
   return rows;
 }
@@ -6877,12 +6952,42 @@ function siteRows(graph, sources) {
   const byId = new Map(sources.map(source => [source.id, source]));
   const rows = [];
   for (const site of graph.callSites || []) {
-    const source = byId.get(site.source), name = source && (source.aceOwner || source.objectName || source.name);
+    const source = byId.get(site.source), name = writtenIn(source);
     if (!name) { continue; }
     rows.push({ name, type: (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS", line: site.line,
-      method: methodOf(site.caller), object_name: source.objectName || "", object_type: source.objectType || "",
+      method: methodOf(site.caller), object_name: source.programInclude || source.objectName || "", object_type: source.includeType || source.objectType || "",
       callees: site.callees.map(callee => upper(callee.owner) + "→" + upper(callee.name)),
       parameters: [...new Map((graph.nodes || []).filter(n => n.kind === 'parameter' && n.source === site.source && n.line === site.line).map(n => [n.text,{ text: n.text, source: n.source, line: n.line }])).values()] });
+  }
+  // SET HANDLER: a place too, with the methods an event will run - no callees of the statement.
+  for (const site of graph.handlerSites || []) {
+    const source = byId.get(site.source), name = writtenIn(source);
+    if (!name) { continue; }
+    rows.push({ name, type: (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS", line: site.line, method: "",
+      object_name: source.programInclude || source.objectName || "", object_type: source.includeType || source.objectType || "",
+      callees: [], handlers: site.handlers.map(item => upper(item.owner) + "→" + upper(item.name)), parameters: [] });
+  }
+  // SUBMIT runs the events of the report: every scope of that program that is no declared routine.
+  const reports = new Map();
+  for (const source of sources) for (const statement of source.aceStatements || []) {
+    const program = submitted(statement);
+    if (program) { reports.set(source.id + "|" + statement.line, program); }
+  }
+  if (!reports.size) { return rows; }
+  const routines = new Set((graph.declarations || []).filter(d => d.name !== "GLOBAL").map(d => d.source + "|" + upper(d.owner + "→" + d.name)));
+  const flow = pathRows(graph, sources), events = new Map();
+  for (const row of flow) {
+    if (row.type !== "PROG" || routines.has(row.source + "|" + upper(row.scope))) { continue; }
+    const program = upper(String(row.scope).split("→")[0]);
+    if (!events.has(program)) { events.set(program, new Set()); }
+    events.get(program).add(upper(row.scope));
+  }
+  for (const row of flow) {
+    const callees = events.get(reports.get(row.source + "|" + row.line));
+    if (callees) {
+      rows.push({ name: row.name, type: row.type, line: row.line, method: row.type === "CLAS" ? row.method : "", object_name: row.object_name,
+        object_type: row.object_type, callees: [...callees], parameters: [] });
+    }
   }
   return rows;
 }
@@ -8245,7 +8350,8 @@ var require=__vertexRequire;
 "use strict";
 /* Which sources a Value origin analysis reads, decided once for both hosts. VS Code and Eclipse each read SAP their
    own way - VS Code through its ADT client, Eclipse through the ABAP project's session - so each hands in only how to
-   read an object (load) and a part of a class (loadPart). How much is read is not theirs to choose: the two once
+   read an object (load), a part of a class (loadPart) and
+   an include as a part of its program (loadInclude: program, include). How much is read is not theirs to choose: the two once
    diverged, Eclipse reading every customer object the source named while VS Code read only what the slice needed. */
 const { collectDemandSources } = __vertexRequire(36);
 
@@ -8253,11 +8359,11 @@ const MAX_SOURCES = 240;
 
 /* initial: the sources of the object the cursor is in; target: the value, located in them.
    Answers { sources, warnings, skipped }. */
-function collect(initial, target, { load, loadPart, cancelled, progress } = {}) {
+function collect(initial, target, { load, loadPart, loadInclude, cancelled, progress } = {}) {
   if (typeof load !== "function" || typeof loadPart !== "function") {
     throw new Error("Value origin needs a reader for objects and for class parts.");
   }
-  return collectDemandSources(initial, target, load, loadPart, { maxSources: MAX_SOURCES, cancelled, progress });
+  return collectDemandSources(initial, target, load, loadPart, { maxSources: MAX_SOURCES, loadInclude, cancelled, progress });
 }
 
 module.exports = { collect, MAX_SOURCES };
@@ -8292,9 +8398,36 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
   const visited = new Set(sources.map(s => up(s.objectName))), parts = new Set(sources.map(s => s.id));
   const limit = options.maxSources || 240;
   const state = {};
-  let indexed = 0;
+  let indexed = 0, searched = 0;
+  // A program's INCLUDEs are part of it, nested ones too: each is read once per program. One that cannot be read is said.
+  const includes = new Set(), unreadIncludes = [];
+  const readIncludes = async () => {
+    for (; searched < sources.length; searched++) {
+      const source = sources[searched];
+      if (source.objectType !== 'PROG') continue;
+      for (const statement of (source.aceStatements || []).filter(s => s.parserKind === 'Include')) {
+        const include = up(statement.tokens[1]?.value), key = up(source.objectName) + ':' + include;
+        // Standard includes (<ICON>, a type pool's) are not read, as standard classes are not.
+        if (!include || includes.has(key) || !customerObject(include)) continue;
+        includes.add(key);
+        if (options.cancelled?.()) throw new Error('Value origin cancelled.');
+        let failed = sources.length >= limit ? 'source limit reached' : '';
+        if (!failed) {
+          try {
+            const read = await options.loadInclude(source.objectName, include);
+            sources.push(read); parts.add(read.id);
+          } catch (error) {
+            if (options.cancelled?.()) throw error;
+            failed = error.message;
+          }
+        }
+        if (failed) { unreadIncludes.push(include); warnings.push(include + ' (INCLUDE in ' + source.objectName + '): ' + failed); }
+      }
+    }
+  };
   for (;;) {
     if (options.cancelled?.()) throw new Error('Value origin cancelled.');
+    if (options.loadInclude && !target.declarationTypes) await readIncludes();
     const index = buildIndex(sources.slice(indexed), state), graph = analyze(sources, target, { index });
     indexed = sources.length;
     const owners = new Set(), implementations = new Set(), procedures = new Map(), locations = new Map();
@@ -8325,11 +8458,35 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
     // slice cannot discover its callees. Walk calls from the requested entry
     // range instead, then read dependencies in those reached routine bodies.
     if (target.flowPath) {
-      const entry = index.procedures.filter(p => p.source.id === target.source &&
+      // The includes written into the range are part of it, whole.
+      const own = sources.find(s => s.id === target.source), written = new Set();
+      for (const queue = [[own, target.flowRange]]; queue.length;) {
+        const [source, range] = queue.shift();
+        for (const statement of source?.aceStatements || []) {
+          if (statement.parserKind !== 'Include' || range && (statement.line < range.from || statement.line > range.to)) continue;
+          const include = sources.find(s => s.programInclude && up(s.objectName) === up(own.objectName) && up(s.programInclude) === up(statement.tokens[1]?.value));
+          if (include && !written.has(include.id)) { written.add(include.id); queue.push([include, null]); }
+        }
+      }
+      const entry = index.procedures.filter(p => written.has(p.source.id) || p.source.id === target.source &&
         p.body.some(s => s.line >= target.flowRange.from && s.line <= target.flowRange.to));
       const executionCalls=callGraph.create(index);
-      await callGraph.walk(entry,{range:target.flowRange,maxDepth:options.maxDepth,cancelled:options.cancelled,
-        calls:(p,s)=>executionCalls.calls(p,s),
+      await callGraph.walk(entry,{range:{...target.flowRange,source:target.source},maxDepth:options.maxDepth,cancelled:options.cancelled,
+        // A CREATE OBJECT names no class in its tokens: the call graph says which class its target is typed through
+        // (and the superclasses abaplint needs to type it) - read them, and the next round resolves the constructor.
+        // What an event will run is part of the flow as well, so a SET HANDLER is gone into like a call.
+        calls:(p,s)=>{const records=executionCalls.calls(p,s).concat(executionCalls.handlers(p,s));
+          for(const record of records)for(const name of record.missing||[])requested.set(up(name),'CLAS');
+          // A function module, a form of another program and a submitted report are objects of their own: read as well.
+          for(const {call,owners,targets} of records)if(!targets.length&&owners[0]){
+            if(call.kind==='FUNCTION')requested.set(up(owners[0]),'FUNC');
+            else if(call.kind==='FORM'&&call.owner)requested.set(up(owners[0]),'PROG');
+          }
+          const report=callGraph.submitted(s);
+          if(!report)return records;
+          requested.set(report,'PROG');
+          return records.concat({call:{kind:'SUBMIT',method:report},owners:[report],
+            targets:index.procedures.filter(q=>q.name==='GLOBAL'&&up(q.source.objectName)===report)});},
         onStatement:(p,s)=>{
         if (!reached.has(p.source.id)) reached.set(p.source.id, new Set());
           reached.get(p.source.id).add(s.line);
@@ -8397,7 +8554,7 @@ async function collectDemandSources(initial, target, load, loadPart, options = {
         warnings.push(key + ': ' + error.message);
       }
     }
-    if (!added) return { sources, warnings, skipped: [...skipped] };
+    if (!added) return { sources, warnings, skipped: [...skipped], unreadIncludes };
   }
 }
 module.exports = { collectDemandSources };

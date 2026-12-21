@@ -17,7 +17,7 @@ async function request(api, request, progress = () => {}) {
   if (request.open) {
     const source = lastSources.find(s => s.id === request.open.source);
     if (!source) throw new Error('Run the analysis again: this source is no longer in its result.');
-    return {reveal:{url:source.id, line:request.open.line}};
+    return {reveal:{url:source.id.split('#')[0], line:request.open.line}};
   }
   const args = request.variables || request, name = upper(args.object_name), type = upper(args.object_type || 'PROG');
   if (!name) throw new Error('An ABAP object is required.');
@@ -39,6 +39,14 @@ async function request(api, request, progress = () => {}) {
     progress({stage:'Sources parsed',object:name,sources:loaded.size,steps});
     return sources;
   }
+  // An include is a part of its program: its routines are the program's, its lines are its own.
+  async function loadInclude(program, include) {
+    progress({stage:'Reading source',object:include,sources:loaded.size,steps});
+    const url = '/sap/bc/adt/programs/includes/' + encodeURIComponent(include.toLowerCase()) + '/source/main';
+    const parsed = parseSource({id:url + '#' + upper(program),name:include,objectName:upper(program),objectType:'PROG',programInclude:include,includeType:'INCL',include:'main',text:await api.sourceAt(url)});
+    warnings.push(...parsed.warnings); steps += parsed.source.aceStatements.length;
+    return parsed.source;
+  }
   const initial = await load(name, type), source = initial[0], lines = source.text.split(/\r?\n/);
   const variable = upper(args.variable), bounded = Number.isInteger(args.from);
   const line = request.variables ? 1 : (variable ? points.lastUse(source.text, variable) : 0) || Number(args.line) || 1;
@@ -50,7 +58,7 @@ async function request(api, request, progress = () => {}) {
     target.flowRange = {from:args.from,to:Number.isInteger(args.to) ? args.to : lines.length};
     target.flowBounds = {source:source.id,...target.flowRange};
   }
-  const closure = await collect(initial,target,{load,loadPart:(name,include) => load(name,'CLAS',include),progress:name => progress({stage:'Reading source',object:name,sources:loaded.size,steps})});
+  const closure = await collect(initial,target,{load,loadPart:(name,include) => load(name,'CLAS',include),loadInclude,progress:name => progress({stage:'Reading source',object:name,sources:loaded.size,steps})});
   const graph = origin.analyze(closure.sources,target); warnings.push(...closure.warnings);
   if (request.variables) {
     const declarations = graph.declarations || [], own = declarations.filter(d => d.source === source.id);
@@ -63,7 +71,7 @@ async function request(api, request, progress = () => {}) {
   lastSources = closure.sources; lastGraph = graph;
   const found = points.pointsOf(graph,closure.sources), flow = points.pathRows(graph,closure.sources), sites = points.siteRows(graph,closure.sources);
   const derived = formula(graph), link = node => 'origin:' + node.source + '|' + (node.location || '');
-  return {variable,points:found,aliases:points.aliasesOf(graph),flow,sites,formula:{nodes:derived.nodes,edges:derived.edges,maxLevel:derived.maxLevel},
+  return {variable,unreadIncludes:closure.unreadIncludes,points:found,aliases:points.aliasesOf(graph),flow,sites,formula:{nodes:derived.nodes,edges:derived.edges,maxLevel:derived.maxLevel},
     panes:{formula:panes.formulaPane(graph,derived,link),expression:panes.expressionPane(derived,link)},
     bounds:bounded ? target.flowRange : null,read:{sources:closure.sources.length,nodes:graph.nodes.length,flow_rows:flow.length,places:found.length},
     analysisLog:JSON.stringify({engine:'ADT + abaplint',request:args,target,warnings,sourceClosure:closure.sources.map(s => ({id:s.id,name:s.name})),nodes:graph.nodes,edges:graph.edges,FLOW:{rows:flow,sites},Formula:derived},null,2)};

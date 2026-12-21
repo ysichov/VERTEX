@@ -755,6 +755,10 @@ test("Analyze flow path: from a point in a program or a class to the next checke
   // a start in a class: asked as a class
   await run({ id: "3", name: "ZCL_X", objectType: "CLAS", line: 31, url: "u" }).catch(error => { context.failed = error.message; });
   assert.equal(context.asked.object_type, "CLAS", "a point in a class is a start too");
+  // Analyze object: no breakpoint is needed, and those set do not cut the flow.
+  await run({ id: "whole-object", whole: true, name: "ZREP", objectType: "PROG", line: 1, url: "u" });
+  assert.deepEqual([context.asked.from, context.asked.whole], [1, true]);
+  assert.equal(vm.runInContext("staticFlow.stopAt", context), null, "the checked point in ZCL_X does not end it");
 });
 
 test("the flow of the analysis is drawn as program, classes, routines and statements with blocks as parents", () => {

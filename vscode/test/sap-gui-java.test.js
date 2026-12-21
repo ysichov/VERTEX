@@ -64,8 +64,8 @@ test("F8 blocks join into numbered steps with changed values and table deltas, r
   const recording = new Recording();
   recording.start({ STACK: [stop(1, 1)] });
   recording.add({ INITIAL_VALUES: [{ STEP: 0, NAME: "LV_A", VALUE: "1" }], CHANGES: [{ STEP: 2, NAME: "LV_A", NEW_VALUE: "2", LOCATION: { INCLUDE: "ZREP", LINE: 2 } }],
-    TABLES: [{ STEP: 1, NAME: "LT", ROWS_JSON: ['[{"NAME":"-ID","VALUE":"1"}]', '[{"NAME":"-ID","VALUE":"2"}]'] }], MCP_TRACE: [stop(2, 1), stop(3, 1)] });
-  recording.add({ INITIAL_VALUES: [], CHANGES: [], TABLES: [{ STEP: 1, NAME: "LT", IS_DELTA: true, DELTA_FROM: 2, DELTA_DEL: 1, ROWS_JSON: ['[{"NAME":"-ID","VALUE":"9"}]'] }],
+    TABLES: [{ STEP: 1, NAME: "LT", ROWS_JSON: ['{"ID":"1"}', '{"ID":"2"}'] }], MCP_TRACE: [stop(2, 1), stop(3, 1)] });
+  recording.add({ INITIAL_VALUES: [], CHANGES: [], TABLES: [{ STEP: 1, NAME: "LT", IS_DELTA: true, DELTA_FROM: 2, DELTA_DEL: 1, ROWS_JSON: ['{"ID":"9"}'] }],
     MCP_TRACE: [stop(4, 1)], HISTORY_TRUNCATED: "X" });
   assert.deepEqual(recording.steps.map(s => s.line), [1, 2, 3, 4]);
   assert.deepEqual(recording.steps[0].changes, [{ name: "LV_A", value: "1" }]);
@@ -121,4 +121,11 @@ test("only a classic list in a window that ran the program when the step began i
   assert.deepEqual(released, { window: report, text: "Amount 11302\n" });
   assert.deepEqual(gui.pressed.filter(call => call[1] === "SendVKey"), [[report + "/wnd[0]", "SendVKey", 3]]);
   assert.equal(await shared.releaseList(debuggerId, new Set([other + "x"])), null, "the user's own windows are left alone");
+});
+
+test("a table row of the compact format: an elementary line, an unreadable field and a nested table; the old cells are refused", () => {
+  assert.equal(Recording.row('"A1"'), "A1");
+  assert.deepEqual(Recording.row('{"ID":"1","NAME":{"#ISSUE":"No scalar representation"},"ITEMS":[{"POS":"10"},"x"]}'),
+    { ID: "1", NAME: "<No scalar representation>", ITEMS: [{ POS: "10" }, "x"] });
+  assert.throws(() => Recording.row('[{"NAME":"-ID","VALUE":"1"}]'), /older Smart Debugger script/);
 });

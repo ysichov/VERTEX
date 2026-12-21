@@ -99,14 +99,20 @@ class Recording {
     list.push({ name, from, deleted, rows: added.map(Recording.row), count: updated.length });
   }
 
-  // A row arrives as cells with names relative to it, such as "-AMOUNT". A row without fields is one unnamed cell.
+  // A row arrives as {"FIELD": value} with names relative to it, an elementary line as its value alone. A field that is a
+  // table holds the array of its rows; what could not be read is {"#ISSUE": why}. The cells with names, types and flags
+  // that the Smart Debugger script wrote before are refused, not read: that script records one step per block.
   static row(json) {
-    const cells = JSON.parse(json);
-    if (cells.length === 1 && !str(cells[0], "NAME")) return str(cells[0], "VALUE");
-    const row = {};
-    // The row itself comes as a cell without a name or a value before its fields.
-    for (const cell of cells.filter(c => str(c, "NAME"))) row[str(cell, "NAME").replace(/^-+/, "")] = str(cell, "ISSUE") ? "<" + str(cell, "ISSUE") + ">" : str(cell, "VALUE");
-    return row;
+    const row = JSON.parse(json);
+    if (Array.isArray(row)) throw new Error("The table rows come in the format of an older Smart Debugger script. Pull the current Z_SMART_DEBUGGER_DIAG from abapGit.");
+    return Recording.cell(row);
+  }
+
+  static cell(value) {
+    if (Array.isArray(value)) return value.map(Recording.cell);
+    if (!value || typeof value !== "object") return value;
+    if (Object.prototype.hasOwnProperty.call(value, "#ISSUE")) return "<" + value["#ISSUE"] + ">";
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, Recording.cell(item)]));
   }
 }
 

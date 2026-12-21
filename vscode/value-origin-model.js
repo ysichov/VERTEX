@@ -935,13 +935,26 @@ function analyze(sources, target, options = {}) {
   // and writes must remain visible even when they do not calculate a value.
   const includedLines = new Map();
   for (const point of boundedFlow) if (point.included) { if (!includedLines.has(point.source)) includedLines.set(point.source, new Set()); includedLines.get(point.source).add(point.line); }
-  const fullFlow = sources.flatMap(source => {
+  // A program's INCLUDE stands for the include's statements: they are listed where it stands, under the event open there,
+  // and an event the include opens goes on after it.
+  const includeSources = new Map(sources.filter(source => source.programInclude)
+    .map(source => [U(source.objectName) + ':' + U(source.programInclude), source])), written = new Set();
+  // at: the line of the selected source the statement stands on - for an include's statement, that of its INCLUDE.
+  const flowOf = (source, event = '', at = null) => {
     // A program's statements outside any form or method belong to the event
     // that opened them, and to START-OF-SELECTION when none did - that is
     // where ABAP runs them. The event names the level; it is not a step in it.
     // A class's DEFINITION ... ENDCLASS declares and runs nothing: its sections and METHODS are not steps of the flow.
-    let event = '', definition = false;
-    return localStatements(source).flatMap((statement, statementIndex) => {
+    let definition = false;
+    const rows = localStatements(source).flatMap((statement, statementIndex) => {
+    if (statement.parserKind === 'Include') {
+      const key = U(source.objectName) + ':' + U(statement.tokens[1]?.value), include = includeSources.get(key);
+      if (!include || written.has(key)) return [];
+      written.add(key);
+      const inner = flowOf(include, event, at ?? (source.id === target.source ? statement.line : null));
+      event = inner.event;
+      return inner.rows;
+    }
     const classification=classifyStatement(statement,callsIn),first=classification.word;
     const words=statement.tokens.map(token=>U(token.value));
     if((first==='CLASS'||first==='INTERFACE')&&(words.includes('DEFINITION')||first==='INTERFACE')&&!words.includes('DEFERRED')&&!words.includes('LOAD')){definition=true;return [];}
@@ -961,22 +974,29 @@ function analyze(sources, target, options = {}) {
     const onAny = lines => { for (let line = statement.line; line <= lastLine; line++) if (lines.has(line)) return true; return false; };
     const isBse = onAny(includedLines.get(source.id) || new Set())
       || (!(source.aceFlowSteps || []).length && onAny(lookups.get(source.id).calculatedLines));
-    return [{ id: source.id + ':full:' + statement.offset, source: source.id, line: statement.line, statementIndex,
-      control: classification, text: statement.text, changed: statement.text, scope: ((procedure && procedure.name !== 'GLOBAL' && procedure.owner) || source.aceOwner || source.objectName || source.name) + '→' + (procedure && procedure.name !== 'GLOBAL' ? procedure.name : (event || 'START-OF-SELECTION')), included: isBse }];
+    return [{ id: source.id + ':full:' + statement.offset, source: source.id, line: statement.line, lastLine, statementIndex,
+      control: classification, text: statement.text, changed: statement.text, scope: ((procedure && procedure.name !== 'GLOBAL' && procedure.owner) || source.aceOwner || source.objectName || source.name) + '→' + (procedure && procedure.name !== 'GLOBAL' ? procedure.name : (event || 'START-OF-SELECTION')), included: isBse, at: at ?? (source.id === target.source ? statement.line : null) }];
   });
+    return { rows, event };
+  };
+  const fullFlow = sources.filter(source => !source.programInclude).flatMap(source => flowOf(source).rows)
   // Outside the breakpoints a statement is marked, not dropped: a routine the bounded stretch calls may lie in the same
   // source beyond them, and the flow still goes into it. Which rows are drawn is the view's choice.
-  }).map(point => flowBounds && point.source === target.source && (point.line < flowBounds.from || point.line > flowBounds.to)
-    ? { ...point, outside: true } : point);
+    .map(({ at, ...point }) => flowBounds && at !== null && (at < flowBounds.from || at > flowBounds.to)
+      ? { ...point, outside: true } : point);
   const flowLog = nodes.map(node => ({ source: node.source, scope: node.location || node.source, line: node.line, text: node.text,
     included: true, reason: (edgesTo.get(node.id) || []).map(edge => edge.label).join(', ') || 'selected value' }));
   const selectedProgram = sources.find(source => source.id === target.source)?.objectName || sources.find(source => source.id === target.source)?.name || target.source;
   // Every call that a statement makes, with the routines it can reach - not only those the slice walked through. A flow
   // between two breakpoints needs them to nest a call where it happens; the slice only marks what it reaches.
-  const callSites = [];
+  // SET HANDLER is no call: the methods it registers run later, from an event. They are kept apart from the calls.
+  const callSites = [], handlerSites = [];
   const executionCalls = require('./call-graph').create(index);
   for (const p of index.procedures) {
     for (const s of p.body) {
+      const handlers = executionCalls.handlers(p, s).flatMap(record => record.targets);
+      if (handlers.length) handlerSites.push({ source: p.source.id, line: s.line,
+        handlers: handlers.map(c => ({ owner: c.owner || c.source.objectName || c.source.name || c.source.id, name: c.name })) });
       for (const record of executionCalls.calls(p,s)) {
         const matches = record.targets;
         if (matches.length) callSites.push({ source: p.source.id, line: s.line,
@@ -1012,7 +1032,7 @@ function analyze(sources, target, options = {}) {
       const components = type && !/^(REF TO|STANDARD|SORTED|HASHED|TABLE)\b/i.test(type) ? componentsOf(type) : null;
       return components ? { ...local, type, components } : { ...local, type };
     }) }));
-  return { root, nodes, edges, callSites, declarations, calls: orderedCalls, flow, boundedFlow, fullFlow, executionFlow, flowBounds, flowLog, scenarios: radioGroups(sources), selectedVariable: U(target.variable), selectedSource: target.source, selectedProgram,
+  return { root, nodes, edges, callSites, handlerSites, declarations, calls: orderedCalls, flow, boundedFlow, fullFlow, executionFlow, flowBounds, flowLog, scenarios: radioGroups(sources), selectedVariable: U(target.variable), selectedSource: target.source, selectedProgram,
     selectedLine: target.line, truncated, mode: 'static', notice: 'Backward source dependencies across calls. Possible dispatch targets and branches are alternatives; loop order, database contents and runtime values are not inferred.' };
 }
 /* NEW x( ... ) and nothing after it: the object made is the value. NEW x( )->m( ) is the value m returns. */

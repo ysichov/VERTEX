@@ -141,3 +141,14 @@ test("a label shows < > & as written in the code, not Mermaid's escape of them",
   assert.ok(script.includes(".replace(/&lt;/g,'<').replace(/&gt;/g,'>')") && script.includes(".replace(/&amp;/g,'&')"));
   assert.ok(script.indexOf(".replace(/&lt;/g,'<')") < script.indexOf("svg.querySelectorAll('.edgeLabel').forEach(label=>"), "before the label backings are measured");
 });
+
+test("the tree draws a callee once under its caller, while the graph keeps every call site for Impulse", () => {
+  const edges = source.slice(source.indexOf("const flowTreeNode="), source.indexOf("branch.dataset.flowNode=id"));
+  assert.ok(edges.includes("all.findIndex(other=>other.from===id&&other.to===edge.to)===at"), "one edge per caller and callee in the tree");
+  const graph = require("node:fs").readFileSync(path.resolve(__dirname, "../../org.vertex.abap.ui/resources/vertex-flow-graph.js"), "utf8");
+  assert.ok(!graph.includes("linked["), "the graph itself is not thinned");
+});
+
+test("a method of the Methods tree is opened once; where it is reached again it stands as one line pointing up", () => {
+  assert.ok(source.includes("const reused=node.type==='unit'||node.type==='method';const again=reused&&flowShown.has(id);if(reused)flowShown.add(id);"));
+});

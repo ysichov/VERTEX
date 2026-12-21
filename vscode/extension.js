@@ -397,6 +397,25 @@ async function fetch(context, requestPath, body, progress, cancelled) {
 // The shared controls stylesheet is an asset like the diagram library: a page
 // given to a webview as a string has no address to load one from, so it asks
 // for what it needs by name. Both files live beside the pages.
+/* The Smart Debugger recording profile in a file: SAVE writes REQUEST.profile where the reader chooses, OPEN reads one back. The
+   Smart Debugger scripts load the same file - the interactive one by its Profile button, DIAG by PROFILE <file>, MCP from
+   the request field. */
+async function profileFile(request) {
+  if (request.action === "saveProfile") {
+    const target = await vscode.window.showSaveDialog({ title: "Save the Smart Debugger recording profile", saveLabel: "Save",
+      filters: { "Smart Debugger profile": ["json"] } });
+    if (target) await fs.promises.writeFile(target.fsPath, JSON.stringify(request.profile, null, 2) + "\n", "utf8");
+    return { file: target ? target.fsPath : null };
+  }
+  const picked = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: "Open", title: "Open a Smart Debugger recording profile",
+    filters: { "Smart Debugger profile": ["json"], "All files": ["*"] } });
+  if (!picked?.length) return { profile: null };
+  let profile;
+  try { profile = JSON.parse(await fs.promises.readFile(picked[0].fsPath, "utf8")); }
+  catch (error) { throw new Error(picked[0].fsPath + " is not JSON: " + error.message); }
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error(picked[0].fsPath + " holds no profile object.");
+  return { profile, file: picked[0].fsPath };
+}
 const ASSETS = { mermaid: "mermaid.min.js", three: "three.min.js", controls: "vertex-controls.css", flow: "vertex-flow.js", lens: "vertex-lens.js", flowGraph: "vertex-flow-graph.js", impulse: "vertex-impulse.js", abapControl: "vertex-abap-control.js" };
 function asset(name) {
   if (!ASSETS[name]) {
@@ -1493,20 +1512,8 @@ function activate(context) {
             } else if (request.action === "stop") {
               if (diagRun) diagRun.stop = true;
               await replyTo(JSON.stringify({ stopping: !!diagRun }));
-            } else if (request.action === "saveProfile") {
-              const target = await vscode.window.showSaveDialog({ title: "Save the Smart Debugger recording profile", saveLabel: "Save",
-                filters: { "Smart Debugger profile": ["json"] } });
-              if (target) await fs.promises.writeFile(target.fsPath, JSON.stringify(request.profile, null, 2) + "\n", "utf8");
-              await replyTo(JSON.stringify({ file: target ? target.fsPath : null }));
-            } else if (request.action === "openProfile") {
-              const picked = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: "Open", title: "Open a Smart Debugger recording profile",
-                filters: { "Smart Debugger profile": ["json"], "All files": ["*"] } });
-              if (!picked?.length) { await replyTo(JSON.stringify({ profile: null })); return; }
-              let profile;
-              try { profile = JSON.parse(await fs.promises.readFile(picked[0].fsPath, "utf8")); }
-              catch (error) { throw new Error(picked[0].fsPath + " is not JSON: " + error.message); }
-              if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error(picked[0].fsPath + " holds no profile object.");
-              await replyTo(JSON.stringify({ profile, file: picked[0].fsPath }));
+            } else if (request.action === "saveProfile" || request.action === "openProfile") {
+              await replyTo(JSON.stringify(await profileFile(request)));
             } else if (request.action === "openRecording") {
               const file = path.resolve(String(request.file || ""));
               if (path.dirname(file) !== path.resolve(folder) || !file.endsWith(".vertex-debug.json"))
@@ -2009,6 +2016,17 @@ function activate(context) {
                 return;
               }
               const reply = (type, payload) => panel.webview.postMessage({type, payload});
+              if (message.call === "diag") {
+                // A saved recording builds a profile and keeps it in a file; recording is done from the debugger's window.
+                const request = JSON.parse(String(message.args?.[0] || "{}"));
+                let payload;
+                try {
+                  if (request.action !== "saveProfile" && request.action !== "openProfile") throw new Error("This is a saved recording: record from VERTEX Smart Debugger.");
+                  payload = JSON.stringify(await profileFile(request));
+                } catch (error) { payload = "ERROR:" + error.message; }
+                if (message.generation === generation && activeReplay) await reply("result", payload);
+                return;
+              }
               if (message.call === "folderClasses") {
                 const names = (message.args?.[0] || []).filter(name => activeReplay.classes.has(name));
                 const found = await require("./tools-window").folderClasses(vscode,names).catch(()=>({}));

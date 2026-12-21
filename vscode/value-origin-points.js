@@ -5,8 +5,11 @@
 // ACE's flow rows. A place is a calculation, a SELECT, a call that returns or
 // changes the value, or a parameter handed over - one point per statement.
 const OPERATIONS = new Set(["calculation", "select", "call", "parameter"]);
+const { submitted } = require("./call-graph");
 const upper = value => String(value || "").toUpperCase();
 // 'ZCL_CALC_FACADE->RUN' -> 'RUN'; a program's block has no '->'.
+// Where a statement is written, by name: a program's include keeps its own, as its lines are counted there.
+const writtenIn = source => source && (source.programInclude || source.aceOwner || source.objectName || source.name);
 const methodOf = location => String(location || "").includes("->") ? upper(String(location).split("->").pop()) : "";
 
 function pointsOf(graph, sources) {
@@ -19,7 +22,7 @@ function pointsOf(graph, sources) {
   for (const node of graph.nodes || []) {
     if (!OPERATIONS.has(node.kind)) { continue; }
     const source = byId.get(node.source);
-    const name = source && (source.aceOwner || source.objectName || source.name);
+    const name = writtenIn(source);
     if (!name) { continue; }
     const key = name + ":" + node.line;
     if (seen.has(key)) { continue; }
@@ -28,9 +31,9 @@ function pointsOf(graph, sources) {
     const names = row ? [upper(row.changed), ...(row.dependencies || []).map(upper)]
       .filter((one, at, all) => one && all.indexOf(one) === at) : [];
     const statement = (source.aceStatements || []).find(item => item.line === node.line);
-    points.push({ name, type: (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS",
+    points.push({ name, type: source.includeType || (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS",
       line: node.line, text: (statement && statement.text) || node.text || "", names,
-      method: methodOf(node.location), object_name: source.objectName || "", object_type: source.objectType || "" });
+      method: methodOf(node.location), object_name: source.programInclude || source.objectName || "", object_type: source.includeType || source.objectType || "" });
   }
   return points;
 }
@@ -71,7 +74,7 @@ function pathRows(graph, sources) {
   const rows = [];
   for (const row of graph.fullFlow || []) {
     const source = byId.get(row.source);
-    const name = source && (source.aceOwner || source.objectName || source.name);
+    const name = writtenIn(source);
     if (!name) { continue; }
     const scope = String(row.scope || ""), at = scope.indexOf("→");
     const type = (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS";
@@ -81,10 +84,10 @@ function pathRows(graph, sources) {
     if (type === "CLAS" && method === "START-OF-SELECTION") { continue; }
     const loc = lengths.get(row.source + "|" + upper(scope));
     rows.push({ name, type, ...(loc ? { loc } : {}),
-      line: row.line, aceLine: row.line, source: row.source, location: scope.replace("→", "->"),
+      line: row.line, last_line: row.lastLine, aceLine: row.line, source: row.source, location: scope.replace("→", "->"),
       control: row.control, text: String(row.text || "").trim(), scope, included: !!row.included, outside: !!row.outside,
       method,
-      object_name: source.objectName || "", object_type: source.objectType || "" });
+      object_name: source.programInclude || source.objectName || "", object_type: source.includeType || source.objectType || "" });
   }
   return rows;
 }
@@ -95,12 +98,42 @@ function siteRows(graph, sources) {
   const byId = new Map(sources.map(source => [source.id, source]));
   const rows = [];
   for (const site of graph.callSites || []) {
-    const source = byId.get(site.source), name = source && (source.aceOwner || source.objectName || source.name);
+    const source = byId.get(site.source), name = writtenIn(source);
     if (!name) { continue; }
     rows.push({ name, type: (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS", line: site.line,
-      method: methodOf(site.caller), object_name: source.objectName || "", object_type: source.objectType || "",
+      method: methodOf(site.caller), object_name: source.programInclude || source.objectName || "", object_type: source.includeType || source.objectType || "",
       callees: site.callees.map(callee => upper(callee.owner) + "→" + upper(callee.name)),
       parameters: [...new Map((graph.nodes || []).filter(n => n.kind === 'parameter' && n.source === site.source && n.line === site.line).map(n => [n.text,{ text: n.text, source: n.source, line: n.line }])).values()] });
+  }
+  // SET HANDLER: a place too, with the methods an event will run - no callees of the statement.
+  for (const site of graph.handlerSites || []) {
+    const source = byId.get(site.source), name = writtenIn(source);
+    if (!name) { continue; }
+    rows.push({ name, type: (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS", line: site.line, method: "",
+      object_name: source.programInclude || source.objectName || "", object_type: source.includeType || source.objectType || "",
+      callees: [], handlers: site.handlers.map(item => upper(item.owner) + "→" + upper(item.name)), parameters: [] });
+  }
+  // SUBMIT runs the events of the report: every scope of that program that is no declared routine.
+  const reports = new Map();
+  for (const source of sources) for (const statement of source.aceStatements || []) {
+    const program = submitted(statement);
+    if (program) { reports.set(source.id + "|" + statement.line, program); }
+  }
+  if (!reports.size) { return rows; }
+  const routines = new Set((graph.declarations || []).filter(d => d.name !== "GLOBAL").map(d => d.source + "|" + upper(d.owner + "→" + d.name)));
+  const flow = pathRows(graph, sources), events = new Map();
+  for (const row of flow) {
+    if (row.type !== "PROG" || routines.has(row.source + "|" + upper(row.scope))) { continue; }
+    const program = upper(String(row.scope).split("→")[0]);
+    if (!events.has(program)) { events.set(program, new Set()); }
+    events.get(program).add(upper(row.scope));
+  }
+  for (const row of flow) {
+    const callees = events.get(reports.get(row.source + "|" + row.line));
+    if (callees) {
+      rows.push({ name: row.name, type: row.type, line: row.line, method: row.type === "CLAS" ? row.method : "", object_name: row.object_name,
+        object_type: row.object_type, callees: [...callees], parameters: [] });
+    }
   }
   return rows;
 }

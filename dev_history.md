@@ -1,6 +1,90 @@
+## Event handlers: a branch from SET HANDLER
+
+`call-graph.js` `handlersIn` reads the methods a `SetHandler` statement registers (parsed tokens; `ACTIVATION space` registers nothing) and resolves them as calls are, and an inherited handler up its superclasses (a standard superclass is not read). They are kept apart from the calls: `analyze` returns `handlerSites`, `siteRows` gives them as `handlers` of the place with no `callees`. The flowPath walk of `collectDemandSources` goes into them, so their classes are loaded.
+
+`vertex-flow-graph.js` `build` emits them after the program's own flow under one node of type `handlers`, only for a SET HANDLER in a drawn routine, repeatedly, because a handler may register more. Among classes there is no such node: the handler's class hangs on the class that registers it. A path that ends at a breakpoint (`stopAt`) has no handlers. The branch's checkbox in `vertex-flow.js` sets the method masks of all its handlers; nothing new goes into the profile.
+
+Checked on the ZSDE2 sources: 14 handlers in the branch, and "Not drawn" went from 71 to 34. Three more classes are read (15 objects instead of 12), so a local analysis took about 12 s instead of 8-11 s; resolving the handlers itself took about 20 ms. An ordinary call of an inherited method is still not followed up the superclasses. What is left is mostly dynamic calls on `REF TO object` and methods with no caller in those sources. Whether a recording leaves a handler out has not been tried in a debugger.
+
+## Events left out of a recording: skip_events
+
+A profile gets `skip_events`, a list of `{ name, include, line_from, line_to }`. An event is matched by the place of its code because the stack names it differently from the source: a recording holds `SYSTEM-EXIT`, by its place most likely AT SELECTION-SCREEN ON EXIT-COMMAND.
+
+- Smart Debugger, `ZCL_SMD_AGENT_ENGINE->advance`: if any EVENT frame of the stack is in a listed place (`passed_event`), the stop is not recorded. The event's own statements run with F6, not F7, because F7 there would run on into the next event. What the event calls is stepped out of with F7. This also holds on the starting level, which `in_profile` never leaves out. A user breakpoint still stops, and so does the event's last statement (`mt_event_ends`), because the next step may end the program. `SKIPPED` has the reason `event_passed`.
+- `apply_profile` refuses an entry without a place. `Z_SMART_DEBUGGER` leaves code out in another way (`f5`) and refuses the whole profile.
+- An older script drops the unknown field without an error, so `diag-recorder.js` checks that the script's `PROFILE` text says `events passed` and otherwise does not record.
+- The page takes the places from the flow's rows (`diagEventPlaces`): one run of rows in one include is one block, so an event written twice or continued in an INCLUDE has several. Rows carry `last_line` for a statement over several lines. The places are kept with the profile, so they are stale if the program changes and is not analyzed again.
+- The event pattern in `vertex-abap-control.js` and `code-workbench.js` allowed two words after ON, so `ON VALUE-REQUEST FOR p` was no event and its code went to the event before it. Switching that one off would have dropped both.
+
+abaplint and unit tests only; the ABAP has not run in a debugger.
+
+## INCLUDEs on the analysis path
+
+`collectDemandSources` takes `loadInclude(program, include)` from the host and reads each customer INCLUDE of every loaded program once, nested ones too (not for the Variables panel's `declarationTypes` reads). The include becomes a source with the program's `objectName` and its own `programInclude`, as `frontend-analysis.js` already does for Calls and metrics, so forms and local classes resolve without changes in the resolver. Failures go to `warnings` and to `unreadIncludes`, which the window shows.
+
+- `value-origin-model.js`: `fullFlow` lists an include's statements where its INCLUDE stands. The open event passes into the include and the event it opens passes back out. For breakpoint bounds, an include statement counts at the line of its INCLUDE.
+- `value-origin-points.js`: rows, sites and points are named by the include, because `name:line` is the key that joins them and the include counts its own lines. `object_type` is `INCL` for SAP sources, so opening and breakpoints use the include's address.
+- `visual-debug.html`: with **SAP standard** off, Analysis dropped every owner outside Z/Y, local classes included. `analysisCustomer`, which Flow already used, now decides there too, by the object the class is written in.
+
+Hosts: VS Code (SAP and local files) and the Eclipse Smart Debugger adapter pass `loadInclude`. Eclipse's separate Value origin window does not, so it still reads no includes. Tested in `test/path-objects.test.js` and in a browser with a mock host; not checked in VS Code or against SAP.
+
+## Analyze object: the flow without a breakpoint
+
+`analyzeObject()` in `visual-debug.html` calls `analyzePath` with a point of its own (`whole: true`, line 1 of the open object). A whole point ignores the breakpoints as ends, and also takes a function module. The request carries `whole`: `readOrigin` in `code-workbench.js` then does not look for the one method that holds the line, which a class analysis from a breakpoint needs. The button is hidden where the host has no analysis (a saved recording's window). Checked in a browser on the real page with a mock host and the Eclipse analysis adapter, for a report, a class and a function module. Not checked in VS Code or against SAP.
+
+## Reports and function modules on the breakpoint path
+
+`collectDemandSources` read only the classes and interfaces named in reached statements, so `CALL FUNCTION`, `PERFORM ... IN PROGRAM` and `SUBMIT` ended the path without a node in Classes or Methods. The `flowPath` walk now requests unresolved FUNCTION owners as `FUNC`, FORM owners as `PROG` and the submitted program as `PROG`.
+
+`call-graph.js` exports `submitted(statement)`, read from tokens. SUBMIT is deliberately not a record of `calls()`: that would change the Calls view, which was not asked for. `siteRows` links a SUBMIT statement to every event scope of the loaded program (a scope that is no declared routine). In `vertex-flow-graph.js`, a row of type `FUNC` gets the `func` kind, which is also what gives it the right recording mask, and stands by its name instead of `Z_FM=>Z_FM`.
+
+`test/path-objects.test.js` covers both readings. Limits: with a value chosen, only the slice's sources are read, as before; dynamic names are not followed; a module's own function group includes are not loaded, so forms called in them stay out; Classes links an object only from the first caller that reached each of its routines. Not checked against SAP or in the VS Code window.
+
 ## CodeMie model-list sign-in errors
 
 The VS Code and Eclipse assistant launchers reuse their existing CodeMie sign-in guidance when `models list` reports a JSON parse error containing the Keycloak HTML marker (which Node may truncate to `<!-- Keycl`). Other catalog and network failures retain their normal diagnostics. Four focused tests passed with mocked CLI output, including both launchers reproducing the reported parse error; no live SSO or host UI check was run.
+
+## Table rows limit in Smart Debugger
+
+Copying and diffing every internal table is a large share of the time a recorded step takes in `Z_SMART_DEBUGGER`. `ZCL_SMD_WINDOW-mv_table_rows` (-1 all, the default; 0 none; n at most n rows) is set from the new **Table rows** setting in `ZCL_SMD_SETTINGS`. `transfer_variable` asks `cl_tpda_script_tabledescr->linecnt( )` before `elem_clone( )` and returns when the table is over the limit. The tree node and the variables history are not touched, so the variable keeps its last recorded state; an unread table is not reported as deleted. Only table variables are limited. Tables inside structures and object attributes (`get_table`) are still read, because an empty component would be recorded as a change. The agent scripts (MCP, DIAG) do not read the window settings. For them the limit is `table_rows` in `ty_profile`, a string so that empty (all) differs from `0` (none). `apply_profile` refuses anything but digits and leaves no profile active. In `ZCL_SMD_AGENT_ENGINE->add_variable`, a table over the limit gets its row count and an issue but stays `available = abap_false`, so `capture_stop` saves nothing for it and the history keeps its last state. A table inside a table row (a name with `[`) is read with the row, because otherwise its row would carry an `#ISSUE` and mark the recording truncated. The interactive script copies a profile's `table_rows` into **Table rows**. The DIAG panel has a **Table rows** field that writes `table_rows` as a number; that `/ui2/cl_json` reads a JSON number into the string field is not yet checked in SAP. abaplint v740sp08: the settings class is clean, the base and window lists are unchanged. Also fixed: moving the profile code into the base had left 129 lines ending in `CR CR LF`; they are plain CRLF again. Not yet run in SAP.
+
+## The profile in every Smart Debugger script
+
+The profile (`ty_profile`, `apply_profile`, `profile_text`, `in_profile`) lived in `ZCL_SMD_AGENT_ENGINE`, so only the MCP and DIAG scripts could follow it. The interactive `Z_SMART_DEBUGGER` is built without the engine, and with history in a file it is the fastest recorder. The profile code moved to `ZCL_SMD_DEBUGGER_BASE`. `in_profile` takes `ty_profile_frame` (program, include, level, event), and the engine passes `CORRESPONDING #( frame )`. `load_profile( source )` takes the JSON itself, a local file (`gui_upload`, codepage 4110), or OFF / nothing. DIAG's `PROFILE <file>` and MCP's **Profile** (the request field: JSON or a file name; MCP servers keep sending JSON) both go through it.
+
+The interactive script applies the profile in `f5`, next to **Only Z code**. Once the recording has a starting level (`m_depth_base`), a stop the profile leaves out is left with `leave_block`, exactly as standard code is under Only Z code. The local class of the stop comes from the TPDA stack that `run_script` already reads at each step (`mv_stop_class`). Its **Profile** button opens a JSON file. A cancelled chooser offers to drop an active profile, as **Plan** does. It refuses `variables` and `skip_rfc` and restores the previous profile, because this script reads every value and steps RFC its own way. Unlike the engine, it does not keep a user breakpoint inside left-out code, because Only Z code does not either.
+
+In VERTEX, the profile panel was hidden in the **SAP & Transpiler Logs** replay window, and that window's host had no `diag` call. `profileFile(request)` in `extension.js` now serves Open and Save for both windows. In the replay window the panel shows without `#diagRun`, and any other `diag` action there is refused.
+
+abaplint v740sp08: the engine is clean. For `ZCL_SMD_DEBUGGER_BASE`, `ZCL_SMD_WINDOW` and the DIAG and MCP programs, the issue lists before and after are identical (only standard type pools and the stubbed superclass), and planted errors in `load_profile`, the `f5` hook and `profile_command` were reported. All standalones and ATC variants were regenerated. Not yet run in SAP; the replay window's panel was not checked in VS Code.
+
+## DIAG blocks of one step
+
+A recording of ZSDE2 took about ten minutes for 617 steps. VERTEX's counter is cumulative, and it went 588 → 589 between blocks 22 and 23, so each block was one step with reason `volume`. The last answer (`%TEMP%\vertex-diag\state-*.json`) stood in `ZCL_SDE_TABLE_VIEWER=>CREATE_FIELD_CAT`, with empty `CHANGES` and `TABLES` holding `ET_CATALOG` at step 0 (14 rows, 221 KB, not a delta) and `IT_TABDESCR` (17 KB). History deltas (`make_delta`) worked. Two other things caused it.
+
+- `advance` cleared `estimated_bytes` before the start `capture_stop`. A start state above `page_bytes` (196,608) therefore met the limit at the first step of every block. The clear now follows the start capture, so `volume` counts what the block adds.
+- Each row of `rows_json` was `/ui2/cl_json=>serialize` of the cell table: every field carried `NAME`, `TYPE_NAME`, `VALUE`, `AVAILABLE`, `ISSUE`, `IS_TABLE` and `ROWS_JSON`, about 13 KB for one `LVC_S_FCAT` row. `row_json` / `cell_json` now write the row in compact form:
+  - a structure as `{"FIELD":"value"}` with names relative to the row;
+  - an elementary line as its JSON value;
+  - a table field as the array of its rows;
+  - an unreadable field as `{"#ISSUE":"why"}`. No ABAP component name can contain `#`, so it cannot be taken for a field named ISSUE.
+
+  Per-field types are no longer written; no reader used them. Values go through `/ui2/cl_json=>serialize` one by one, for correct escaping.
+
+Readers: `sap-debug-history.js` only parses and shows a row, so it reads both formats, including saved recordings. `sap-gui-java/report.js` `Recording.row` maps the new form and throws on the old array of cells, naming the outdated script. Silently reading the old form would not be a fallback for old files: that path only serves live recordings, and there the old script is the cause of the slowness. abaplint v740sp08 on the Smart-Debugger sources was clean, and the MCP and DIAG standalones and their ATC variants were regenerated. Not yet run in SAP; the speed-up is inferred from the answer, not measured.
+
+## Recording skip from the Analysis tree
+
+The DIAG panel built its list only from diagram steps (a trial run or the static path of one value), so a launch profile could not exclude what static analysis had already found. `vertex-flow.js` (shared by every host) now adds `.flow-record` checkboxes to a node's caption only when the host defines `window.vertexFlowSkip` (`masks`, `off`, `set`). `visual-debug.html` defines it only when the DIAG panel is available. `diagSkipMasks(node, program)` maps a node of `vertex-flow-graph.js` to masks:
+
+- a class node (`owner`) gives the class;
+- a method node (`location` `KLASS→METHOD`) gives its class and `KLASS=>METHOD`; the program's own forms give `PROGRAM=>FORM` without a class mask;
+- a function module (`colorType` `func`) gives its name;
+- the root, events and `GLOBAL` give nothing.
+
+Exclusion is the model the user chose: everything is recorded, and a cleared box sets `diagState.skip[mask]`, which `diagProfile` emits as sorted `skip`. A profile with only `skip` no longer warns that it records everything. A method box whose class is off is disabled (`data-of`).
+
+Smart Debugger's `ZCL_SMD_AGENT_ENGINE->in_profile` matched only objects (class pool, program, include, function group, function module). It now also matches `OWNER=>ROUTINE` for METHOD and FORM frames. The owner is the local class (`locclassname` from the TPDA stack, taken only when the stack's top entry is the frame being checked), else the global class from the pool name, else the function group, else the program. A local class alone becomes an object too. abaplint syntax check (v740sp08) of the Smart-Debugger sources was clean, with a stub for the standard `CL_TPDA_SCRIPT_CLASS_SUPER`, and a planted error was reported. The MCP and DIAG standalones and their ATC variants were regenerated. Not yet run in SAP.
 
 ## CREATE OBJECT in the call graph
 
@@ -11,6 +95,10 @@ The VS Code and Eclipse assistant launchers reuse their existing CodeMie sign-in
 The first version still stopped on the reported program, modelled on its real sources (ZSDE2, ZCL_SDE_APPL; ZCL_SDE_TABLE_VIEWER and ZCL_SDE_POPUP stubbed with their real inheritance). `ZCL_SDE_TABLE_VIEWER` inherits from `ZCL_SDE_POPUP`. With the viewer loaded and its superclass not, abaplint finds no definition for the viewer, and the `ConstructorReference` carries neither `resolved` nor `ooName`: nothing names what to load. abap-constructed now separates `voided` (the void class named) from `missing`. When no class is named, `missing` lists the superclasses of loaded classes that are not in the registry (`getClassDefinition().superClassName`, a fact of the classes, not of the statement), and the walker loads them and asks again. The test's viewer now inherits from a class that only this path reads.
 
 Validated by `test/calls-create-object.test.js`: a field-symbol component typed through another class's table at depth 2 (the table's class is read only for the type), `TYPE` at depth 3, and an unreadable class drawn unresolved. Limits: a source with no abapGit name here (a function module's) is not typed, so its `CREATE OBJECT` stays unresolved; a class at the last level is not read, so its constructor, like `NEW`'s, appears one level deeper; dynamic `TYPE (name)` has no class. Not yet checked against the reported program in SAP.
+
+Smart Debugger's static path (Analysis → Methods from a breakpoint) still stopped: it is the Value origin analysis, whose sources `value-origin-demand.js` loads, not the Calls walker. Its `flowPath` walk asked for the objects named in a reached statement's tokens, and a `CREATE OBJECT <obj>-viewer` names none. Its `calls` callback now also asks for the `missing` classes of a `created` record (the class the target is typed to and the superclasses abaplint needs), and the next round resolves the constructor. `test/calls-create-object.test.js` covers it through `collectDemandSources`. On the modelled ZSDE2 both `CREATE OBJECT <obj>-alv_viewer` lines now reach `ZCL_SDE_TABLE_VIEWER->CONSTRUCTOR`. A path with a chosen value walks no calls; it reads only what the slice reaches, as it already did for `NEW`.
+
+The Methods tree drew a callee once per call site: `vertex-flow-graph.js` `build(..., 'methods')` pushes an edge per site, labelled with its line. Impulse needs those edges, because `test/impulse-view.test.js` expects both sites of `RUN → ADD`. So the graph keeps them, and `flowTreeNode` in `vertex-flow.js` keeps only the first edge for each caller and callee. A callee reached from different callers appears under each of them. Only the first appearance is opened: `flowShown`, which already did this for `unit` nodes, now covers `method` nodes too, and later appearances stand as one line with ↑ and no body. Checked on a synthetic graph (A and B both call C, C calls D): C is opened under A and stands as `ZCL_X=>C ↑` under B.
 
 ## Conversation restore timing
 
