@@ -401,13 +401,17 @@ async function fetch(context, requestPath, body, progress, cancelled) {
    Smart Debugger scripts load the same file - the interactive one by its Profile button, DIAG by PROFILE <file>, MCP from
    the request field. */
 async function profileFile(request) {
+  // A folder on this computer, as for the JSON import: SAP's abap: workspace has no file dialog.
+  const home = require("os").homedir();
   if (request.action === "saveProfile") {
     const target = await vscode.window.showSaveDialog({ title: "Save the Smart Debugger recording profile", saveLabel: "Save",
+      defaultUri: vscode.Uri.file(path.join(home, "smart-debugger-profile.json")),
       filters: { "Smart Debugger profile": ["json"] } });
     if (target) await fs.promises.writeFile(target.fsPath, JSON.stringify(request.profile, null, 2) + "\n", "utf8");
     return { file: target ? target.fsPath : null };
   }
   const picked = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: "Open", title: "Open a Smart Debugger recording profile",
+    defaultUri: vscode.Uri.file(home),
     filters: { "Smart Debugger profile": ["json"], "All files": ["*"] } });
   if (!picked?.length) return { profile: null };
   let profile;
@@ -2119,7 +2123,9 @@ function activate(context) {
             } else if (message.action === "importFile" || message.action === "importClipboard") {
               let text;
               if (message.action === "importFile") {
+                // Without a folder on this computer VS Code opens the dialog in the workspace's own file system, and SAP's abap: has no dialog.
                 const picked = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: "Import", title: "Import Smart Debugger JSON",
+                  defaultUri: vscode.Uri.file(require("os").homedir()),
                   filters: { "Smart Debugger JSON": ["json"], "All files": ["*"] } });
                 if (!picked?.length) return;
                 text = await fs.promises.readFile(picked[0].fsPath, "utf8");

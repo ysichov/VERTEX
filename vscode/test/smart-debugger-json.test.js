@@ -164,9 +164,10 @@ test("the recordings list imports from the clipboard and from a file", async () 
     const file = path.join(root, "run.json"); fs.writeFileSync(file, JSON.stringify(run()));
     const commands = new Map(), posted = [], errors = [], said = []; let receive, clipboard = JSON.stringify(run());
     const panel = { webview: { postMessage: message => posted.push(message), onDidReceiveMessage: fn => { receive = fn; }, html: "" }, onDidDispose() {}, reveal() {} };
-    const vscode = { ViewColumn: { Beside: 2 }, ProgressLocation: { Notification: 15 }, env: { clipboard: { readText: async () => clipboard } },
+    const dialogs = [];
+    const vscode = { Uri: { file: fsPath => ({ scheme: "file", fsPath }) }, ViewColumn: { Beside: 2 }, ProgressLocation: { Notification: 15 }, env: { clipboard: { readText: async () => clipboard } },
       workspace: { getConfiguration: () => ({ get: () => path.join(root, "runs") }) }, commands: { registerCommand: (name, fn) => commands.set(name, fn) },
-      window: { createWebviewPanel: () => panel, withProgress: (_, work) => work(), showOpenDialog: async () => [{ fsPath: file }],
+      window: { createWebviewPanel: () => panel, withProgress: (_, work) => work(), showOpenDialog: async options => { dialogs.push(options); return [{ fsPath: file }]; },
         showInformationMessage: text => said.push(text), showWarningMessage: text => said.push(text), showErrorMessage: text => errors.push(text) } };
     const code = fs.readFileSync(path.join(__dirname, "../extension.js"), "utf8");
     const start = code.indexOf('vscode.commands.registerCommand("vertex.openSapDebugRuns"'), pinned = [];
@@ -177,12 +178,28 @@ test("the recordings list imports from the clipboard and from a file", async () 
     await commands.get("vertex.openSapDebugRuns")();
     await receive({ action: "importClipboard" }); await receive({ action: "importFile" });
     assert.deepEqual(errors, []); assert.deepEqual(said, Array(2).fill("VERTEX: imported ZCL_PRICE, 7 steps.")); assert.equal(pinned[0], "a4h/001");
+    assert.equal(dialogs[0].defaultUri?.scheme, "file", "the dialog opens on this computer, not in SAP's abap: workspace");
     assert.equal(posted.at(-1).runs.length, 1);
     await receive({ action: "open", key: posted.at(-1).runs[0].key });
     assert.match(panel.webview.html, /"savedRecord":/);
     await receive({ call: "backToRecordings", generation: 1 });
     clipboard = "nothing"; await receive({ action: "importClipboard" });
     assert.match(errors[0], /not a complete Smart Debugger JSON/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("the recording profile is saved and opened through a dialog on this computer", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-smd-profile-"));
+  try {
+    const file = path.join(root, "profile.json"), dialogs = [];
+    const vscode = { Uri: { file: fsPath => ({ scheme: "file", fsPath }) }, window: {
+      showSaveDialog: async options => { dialogs.push(options); return { fsPath: file }; },
+      showOpenDialog: async options => { dialogs.push(options); return [{ fsPath: file }]; } } };
+    const code = fs.readFileSync(path.join(__dirname, "../extension.js"), "utf8"), start = code.indexOf("async function profileFile(");
+    const profileFile = vm.runInNewContext("(" + code.slice(start, code.indexOf("const ASSETS =", start)).trim() + ")", { vscode, fs, path, require });
+    await profileFile({ action: "saveProfile", profile: { depth: 3 } });
+    assert.equal((await profileFile({ action: "openProfile" })).profile.depth, 3);
+    assert.deepEqual(dialogs.map(options => options.defaultUri?.scheme), ["file", "file"]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

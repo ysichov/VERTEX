@@ -1,3 +1,7 @@
+## Import a Smart Debugger file while SAP objects are open
+
+In **SAP & Transpiler Logs**, importing a Smart Debugger JSON from a file failed with "File system provider for abap:/… is not available" when the workspace came from SAP's ADT extension. The file dialog now opens in your home folder on this computer. So do **Open…** and **Save…** of the recording profile in **DIAG recording**.
+
 ## Event handlers in the Analysis tree
 
 Methods that a program registers with `SET HANDLER` (a double click in an ALV grid, a toolbar button, a click in an HTML page) now appear in **Analysis → Methods** in a branch of their own, **Event handlers**, with everything they call below them. No statement calls them, so before they were only counted as "Not drawn". When a DIAG recording can be made, the branch has one checkbox for all handlers, and each handler has its own. The classes that only handlers use are now read too.

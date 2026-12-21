@@ -1,3 +1,7 @@
+## Import file dialog in an abap: workspace
+
+`showOpenDialog` without `defaultUri` takes its scheme from the workspace. With objects of SAP's ADT extension open that is `abap:`, and VS Code reports that its file system provider is not available. `importFile` of the recordings list (`extension.js`) now passes the home folder as a `file:` address, and so do the two dialogs of the recording profile (`profileFile`). The clipboard import has no dialog, so it worked. Covered by `test/smart-debugger-json.test.js`; not tried in VS Code with SAP's extension.
+
 ## Event handlers: a branch from SET HANDLER
 
 `call-graph.js` `handlersIn` reads the methods a `SetHandler` statement registers (parsed tokens; `ACTIVATION space` registers nothing) and resolves them as calls are, and an inherited handler up its superclasses (a standard superclass is not read). They are kept apart from the calls: `analyze` returns `handlerSites`, `siteRows` gives them as `handlers` of the place with no `callees`. The flowPath walk of `collectDemandSources` goes into them, so their classes are loaded.
