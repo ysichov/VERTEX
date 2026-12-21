@@ -15,9 +15,10 @@ function routineColor(method,row){
  return 'method';
 }
 function build(sf,mode){
-  var sequence=[],stopped=false,rows=sf.rows,b=sf.point,nodes=[],edges=[],scopes={},order=[],sites={},passing={},called={},registers={},handled={},seq=0;
+  var sequence=[],stopped=false,rows=sf.rows,b=sf.point,nodes=[],edges=[],scopes={},order=[],sites={},passing={},called={},registers={},handled={},remote={},seq=0;
   rows.forEach(function(w){if(!scopes[w.scope]){scopes[w.scope]=[];order.push(w.scope);}scopes[w.scope].push(w);});
   (sf.sites||[]).forEach(function(c){var k=c.name+":"+c.line;sites[k]=(sites[k]||[]).concat(c.callees);passing[k]=(passing[k]||[]).concat(c.parameters||[]);
+    if(c.destination)c.callees.forEach(function(x){remote[k+">"+x]=c.destination;});
     // A path that ends at a breakpoint is what runs up to it: no event comes in between.
     if(!sf.stopAt)(c.handlers||[]).forEach(function(h){if(scopes[h]){(registers[k]=registers[k]||[]).push(h);handled[h]=true;}});});
   Object.keys(sites).forEach(function(k){sites[k].forEach(function(c){if(scopes[c])called[c]=true;});});
@@ -40,12 +41,18 @@ function build(sf,mode){
   function atEnd(w){return !!(sf.stopAt&&String(w.name).toUpperCase()===sf.stopAt.name&&w.line===sf.stopAt.line);}
   // A class stands at the depth of the call that first reached it, as a routine and a statement do: the depth control counts calls.
   function classNode(klass,w,depth){
-    if(!klassNode[klass]){klassNode[klass]={id:id(),key:"c|"+klass,text:klass,location:klass,owner:klass,source:src(w),line:head(w),aceLocation:w.location,stack:depth||1,type:"class",colorType:w.type==="CLAS"?"method":"event",bse:false};nodes.push(klassNode[klass]);}
+    if(!klassNode[klass]){klassNode[klass]={id:id(),key:"c|"+klass,text:klass,location:klass,owner:klass,source:src(w),line:head(w),aceLocation:w.location,stack:depth||1,type:"class",colorType:w.type==="CLAS"?"method":/^(FUNC|FUGR)$/.test(w.type)?"func":"event",bse:false};nodes.push(klassNode[klass]);}
     return klassNode[klass];
   }
   // A routine the flow lists no statement of is still entered: the transition is drawn, as a block with nothing under it, so a call
   // is never lost for want of statements to show under it.
-  function callee(c,parent,label,depth){
+  function callee(c,parent,label,depth,destination){
+    enter(c,parent,label,depth);
+    // A call with DESTINATION is said on the line of the call: the same module may be called locally elsewhere.
+    var from=mode==="classes"?klassNode[parent.klass]:parent,to=mode==="classes"?klassNode[at(c).klass]:unit[c];
+    if(destination&&from&&to)edges.forEach(function(e){if(e.from!==from.id||e.to!==to.id)return;e.destinations=e.destinations||[];if(e.destinations.indexOf(destination)<0)e.destinations.push(destination);});
+  }
+  function enter(c,parent,label,depth){
     if(scopes[c]){emit(c,parent,label,depth);return;}
     var n=at(c);if(stubs.indexOf(c)<0)stubs.push(c);
     if(mode==="classes"){
@@ -67,7 +74,7 @@ function build(sf,mode){
         if(parent.klass){var key=parent.klass+">"+n.klass;if(parent.klass!==n.klass&&!pairs[key]){pairs[key]=true;edges.push({from:klassNode[parent.klass].id,to:k.id,label:label});}}
         else if(n.klass!==sf.name&&!pairs["root>"+n.klass]){pairs["root>"+n.klass]=true;edges.push({from:"bseroot",to:k.id,label:""});}
         scopes[scope].forEach(function(w){if(stopped)return;if(atEnd(w)){stopped=true;return;}var callees=sites[w.name+":"+w.line]||[];
-          callees.forEach(function(c){callee(c,{klass:n.klass},String(w.line),depth+1);});});}
+          callees.forEach(function(c){callee(c,{klass:n.klass},String(w.line),depth+1,remote[w.name+":"+w.line+">"+c]);});});}
       return;
     }
     // A routine owns its statements at the same call depth; only entering a callee increases it.
@@ -79,7 +86,7 @@ function build(sf,mode){
     if(seen[scope])return;seen[scope]=true;
     var container=unit[scope];
     if(mode==="methods"){
-      scopes[scope].forEach(function(w){if(stopped)return;if(atEnd(w)){stopped=true;return;}(sites[w.name+":"+w.line]||[]).forEach(function(c){callee(c,unit[scope],String(w.line),depth+1);});});
+      scopes[scope].forEach(function(w){if(stopped)return;if(atEnd(w)){stopped=true;return;}(sites[w.name+":"+w.line]||[]).forEach(function(c){callee(c,unit[scope],String(w.line),depth+1,remote[w.name+":"+w.line+">"+c]);});});
       return;
     }
     // ABAP blocks are hierarchy: a control statement is the parent of its body, ENDIF and ENDLOOP only close the level,
@@ -109,7 +116,7 @@ function build(sf,mode){
       if(atEnd(w)){stopped=true;return;}
       // FLOW contains source statements and nested routines; parameter bindings belong to data analysis.
       var callParent=node;
-      (sites[w.name+":"+w.line]||[]).forEach(function(c){callee(c,callParent,String(w.line),depth+1);});
+      (sites[w.name+":"+w.line]||[]).forEach(function(c){callee(c,callParent,String(w.line),depth+1,remote[w.name+":"+w.line+">"+c]);});
     });
     var execution=control.executionEdges(diagramRows);routineFlows.push({header:container.id,entry:execution.entry,edges:execution.edges});
   }
@@ -145,7 +152,8 @@ function build(sf,mode){
 // Use the same bounded call sites as Flow → Methods. Expand each body once
 // and keep every incoming call, including repeated calls and recursion.
 // These paths are local to the two visualizations, never debugger stops.
-function staticCalls(path) {
+// isOff(node, program) leaves a routine out with every call only it leads to.
+function staticCalls(path, isOff) {
   const graph = build(path, "methods").bseFlow;
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const sites = new Map(), paths = new Map(), steps = [], lengths = new Map();
@@ -154,7 +162,27 @@ function staticCalls(path) {
     if (!sites.has(key)) sites.set(key, row);
     if (row.loc) lengths.set(row.scope, row.loc);
   }
-  for (const edge of graph.edges) {
+  let calls = graph.edges;
+  if (isOff) {
+    // Walk from the root in call order: a body first reached through a
+    // routine left out may still be reached through another one.
+    const program = nodes.get("bseroot").owner, outgoing = new Map(), entered = new Set(["bseroot"]);
+    for (const edge of graph.edges) {
+      if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
+      outgoing.get(edge.from).push(edge);
+    }
+    calls = [];
+    const pending = (outgoing.get("bseroot") || []).slice().reverse();
+    while (pending.length) {
+      const edge = pending.pop();
+      if (isOff(nodes.get(edge.to), program)) continue;
+      calls.push(edge);
+      if (entered.has(edge.to)) continue;
+      entered.add(edge.to);
+      pending.push(...(outgoing.get(edge.to) || []).slice().reverse());
+    }
+  }
+  for (const edge of calls) {
     const node = nodes.get(edge.to);
     if (node?.type !== "method") continue;
     const caller = nodes.get(edge.from), parents = paths.get(edge.from) || [];

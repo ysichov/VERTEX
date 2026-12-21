@@ -618,6 +618,16 @@
     pulses.push(pulse);
   }
 
+  // The labels that fit without covering an earlier one. Largest groups come first.
+  function clearLabels(labels) {
+    const placed = [];
+    for (const label of labels.slice().sort((a, b) => b.weight - a.weight || a.order - b.order))
+      if (!placed.some((other) => overlaps(label, other))) placed.push(label);
+    return placed;
+  }
+  function overlaps(a, b) {
+    return Math.abs(a.x - b.x) * 2 < a.w + b.w + 6 && Math.abs(a.y - b.y) < 20;
+  }
   function mount(pane, model, full, replay, at, describeStep = (step) => "Step " + step) {
     const $ = (id) => pane.querySelector("#impulse" + id);
     const { events, methods, groups, routes } = model;
@@ -1441,10 +1451,13 @@
       g.globalAlpha = 1;
       if (internal) g.restore();
     }
-    function caption(text, x, y, col, font = 12) {
+    function captionBox(text, x, y, font = 12) {
       g.font = "600 " + font + "px Consolas,monospace";
-      let w = g.measureText(text).width + 10;
-      x = Math.max(w / 2 + 1, Math.min(W - w / 2 - 1, x));
+      const w = g.measureText(text).width + 10;
+      return { x: Math.max(w / 2 + 1, Math.min(W - w / 2 - 1, x)), y, w };
+    }
+    function caption(text, atX, y, col, font = 12) {
+      const { x, w } = captionBox(text, atX, y, font);
       g.fillStyle = dark ? "#050e1de3" : "#f7fbffed";
       g.fillRect(x - w / 2, y - 12, w, 18);
       g.fillStyle = col;
@@ -1532,13 +1545,27 @@
         for (let p of pulses) if (!p.thinned && p.farCall) pulse(p, false);
       }
       g.globalCompositeOperation = "source-over";
-      for (let a of groups) {
-        if (!a.visible || a.X < 0 || a.X > W || a.Y < 0 || a.Y > H) continue;
-        if (full && a !== selected && a !== e.u.group && a !== e.v.group && zoom < 3) continue;
+      // The current call, the selection and the sphere under the pointer always
+      // have their label. The others show only where they cover no other label,
+      // and fade under one of those.
+      const pointed = hover?.group || hover, font = W > 950 ? 13 : 11;
+      const named = new Set([selected, e.u.group, e.v.group, pointed]);
+      const labels = groups
+        .filter((a) => a.visible && a.X >= 0 && a.X <= W && a.Y >= 0 && a.Y <= H)
+        .map((a) => ({ a, order: a.first, weight: a.ms.length, ...captionBox(a.label, a.X, a.Y + a.radius + 16, font) }));
+      const front = labels.filter((label) => named.has(label.a))
+        .sort((a, b) => (a.a === pointed) - (b.a === pointed));
+      const rest = full && zoom < 3 ? [] : clearLabels(labels).filter((label) => !named.has(label.a));
+      const callLabels = seq.length && (!playing || +rate.value <= 4 || center)
+        ? [...new Set([e.u, e.v])].filter((v) => v.X > 0 && v.X < W && v.Y > 0 && v.Y < H) : [];
+      const over = [...front, ...callLabels.map((v) => captionBox(short(v), v.X, v.Y - 15))];
+      for (const label of [...rest, ...front]) {
+        const a = label.a;
+        g.globalAlpha = named.has(a) ? 1 : over.some((other) => overlaps(label, other)) ? 0.2 : 0.75;
         caption(
           a.label,
           a.X,
-          a.Y + a.radius + 16,
+          label.y,
           a === e.v.group
             ? dark
               ? "#93ffe8"
@@ -1550,9 +1577,10 @@
               : dark
                 ? "#c9deee"
                 : "#203c57",
-          W > 950 ? 13 : 11,
+          font,
         );
       }
+      g.globalAlpha = 1;
       {
         g.font = "12px Segoe UI";
         g.textAlign = "left";
@@ -1579,11 +1607,7 @@
           g.fillText("XYZ"[i], 50 + x * 42, H - 82 + y * 42);
         });
       }
-      if (seq.length && (!playing || +rate.value <= 4 || center)) {
-        for (let v of new Set([e.u, e.v]))
-          if (v.X > 0 && v.X < W && v.Y > 0 && v.Y < H)
-            caption(short(v), v.X, v.Y - 15, dark ? "#fff3bb" : "#754000");
-      }
+      for (const v of callLabels) caption(short(v), v.X, v.Y - 15, dark ? "#fff3bb" : "#754000");
     }
     function hit(e) {
       if (board) return boardHit(e);
@@ -1768,7 +1792,7 @@
       },
     };
   }
-  const api = { access, build, position, boardLayout, mount, advance, flightDuration, launchPulse };
+  const api = { access, build, clearLabels, position, boardLayout, mount, advance, flightDuration, launchPulse };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.vertexImpulse = api;
 })(typeof window === "undefined" ? globalThis : window);

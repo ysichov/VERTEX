@@ -2,7 +2,7 @@
 <feature
       id="org.vertex.abap.feature"
       label="VERTEX DevTools"
-      version="0.9.155.qualifier"
+      version="0.9.156.qualifier"
       provider-name="Yurii Sychov">
 
    <description url="https://github.com/ysichov/VERTEX">

@@ -55,3 +55,18 @@ test("Both Smart Debugger hosts expose the same Flame view",()=>{
     new Function(html.split("<script>")[1].split("</script>")[0]);
   }
 });
+test("Flame gives no width to a step inside a routine switched off and rebuilds on another selection",()=>{
+  const tl=[stop(),stop(parse),stop(sap,parse),stop(sap)];
+  const off=s=>s.stack.indexOf(parse)+1;
+  const all=ctx.flameTree(tl,true,null,"",off);
+  assert.equal(all.passed,0);
+  const t=ctx.flameTree(tl,true,all,"ZCL_PARSE",off);
+  assert.notEqual(t,all);
+  assert.equal(t.count,4);
+  assert.equal(t.passed,2);
+  assert.equal(child(t).count,2);
+  assert.equal(child(child(t)).unit,"DISPLAY");
+  assert.equal(t.leaves.length,4);
+  assert.equal(t.leaves[1],t);
+  assert.equal(ctx.flameTree(tl,true,t,"ZCL_PARSE",off),t);
+});

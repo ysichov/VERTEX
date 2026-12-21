@@ -999,7 +999,7 @@ function analyze(sources, target, options = {}) {
         handlers: handlers.map(c => ({ owner: c.owner || c.source.objectName || c.source.name || c.source.id, name: c.name })) });
       for (const record of executionCalls.calls(p,s)) {
         const matches = record.targets;
-        if (matches.length) callSites.push({ source: p.source.id, line: s.line,
+        if (matches.length) callSites.push({ source: p.source.id, line: s.line, destination: record.call.destination || '',
           caller: p.owner && p.name !== 'GLOBAL' ? p.owner + '->' + p.name : p.source.objectName || p.source.name || p.source.id,
           callees: matches.map(c => ({ owner: c.owner || c.source.objectName || c.source.name || c.source.id, name: c.name })) });
       }

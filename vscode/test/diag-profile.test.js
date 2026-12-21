@@ -112,3 +112,63 @@ test("a saved recording builds the profile and keeps it in a file, without the c
   assert.ok(replay.includes('message.call === "diag"') && replay.includes("profileFile(request)"), "the replay window opens and saves profiles");
   assert.ok(replay.includes("record from VERTEX Smart Debugger"), "and refuses to record");
 });
+
+/* The boxes of the Analysis tree choose what Flow and Flame show. */
+function selection(skip, initial = { name: "Z_MAIN", type: "PROG" }) {
+  const page = fs.readFileSync(path.join(__dirname, "../pages/visual-debug.html"), "utf8");
+  const part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)));
+  const context = vm.createContext({ INITIAL: initial, staticFlow: null, customer: () => true });
+  context.window = { vertexFlowSkip: {}, vertexFlowGraph: require("../../org.vertex.abap.ui/resources/vertex-flow-graph.js") };
+  vm.runInContext([part("function diagObject(", "/* ---------- DIAG recording: end of the model"), part("function callerFrames(", "function shownDepth("),
+    part("function poolName(", "\n"), part("var callCache;", "var impulseState=null")].join("\n"), context);
+  context.diagState = { skip, events: {} };
+  return context;
+}
+const at = (program, unit, more) => Object.assign({ program, unit }, more);
+
+test("Flow shows a step inside a routine switched off in its caller, under the same number", () => {
+  const main = at("Z_MAIN", "START-OF-SELECTION"), run = at("ZCL_A=========================CP", "RUN"), sub = at("ZCL_B=========================CP", "SUB");
+  const timeline = [{ stack: [main] }, { stack: [run, main] }, { stack: [sub, run, main] }, { stack: [sub, main] }];
+  const units = c => Array.from(c.selectedTimeline(timeline), s => s.stack.map(f => f.unit).join("<"));
+  assert.equal(selection({}).selectedTimeline(timeline), timeline, "nothing switched off: the record itself");
+  const c = selection({ "ZCL_A=>RUN": true });
+  assert.deepEqual(units(c), ["START-OF-SELECTION", "START-OF-SELECTION", "START-OF-SELECTION", "SUB<START-OF-SELECTION"]);
+  assert.equal(c.selectedCache.hidden, 2);
+  const steps = c.selectedTimeline(timeline);
+  timeline.push({ stack: [run, main] });
+  assert.equal(c.selectedTimeline(timeline), steps, "a live record is extended, not built again");
+  assert.equal(steps.length, 5);
+  assert.equal(units(selection({ ZCL_B: true }))[2], "RUN<START-OF-SELECTION", "a class by its name");
+  const without = selection({ ZCL_B: true }); without.window.vertexFlowSkip = null;
+  assert.equal(without.selectedTimeline(timeline), timeline, "no boxes in the window: nothing is hidden");
+});
+
+test("a recorded frame is matched as a function, a form, an event by its code and a local method", () => {
+  const off = (skip, frame, prepare) => { const c = selection(skip); if (prepare) prepare(c); return c.frameSwitchedOff(frame); };
+  assert.ok(off({ Z_FM: true }, at("SAPLZFG", "Z_FM", { unitType: "FUNCTION" })));
+  assert.ok(!off({ Z_FM: true }, at("ZCL_X", "Z_FM", { unitType: "METHOD" })), "a method named as a module is not it");
+  assert.ok(off({ "SAPLZFG=>READ": true }, at("SAPLZFG", "FORM READ")));
+  assert.ok(off({ "Z_MAIN START-OF-SELECTION": true }, at("Z_MAIN", "EVENT START-OF-SELECTION")));
+  const event = c => { c.diagState.events = { "Z_MAIN AT X": [{ include: "Z_INC", line_from: 5, line_to: 9 }] }; };
+  assert.ok(off({ "Z_MAIN AT X": true }, at("Z_MAIN", "SYSTEM-EXIT", { include: "Z_INC", line: 7 }), event));
+  assert.ok(!off({ "Z_MAIN AT X": true }, at("Z_MAIN", "OTHER", { include: "Z_INC", line: 12 }), event));
+  const local = c => { c.staticFlow = { rows: [{ object_name: "Z_MAIN", line: 20, last_line: 22, scope: "LCL_A\u2192RUN" }] }; };
+  assert.ok(off({ "LCL_A=>RUN": true }, at("Z_MAIN", "RUN", { line: 21 }), local));
+  assert.ok(!off({ "LCL_B=>RUN": true }, at("Z_MAIN", "RUN", { line: 21 }), local));
+});
+
+test("Static calls leave a routine switched off out with what only it calls, and keep what another one reaches", () => {
+  const c = selection({ "ZCL_M=>FIRST": true }, { name: "ZCL_M", type: "CLAS" });
+  const row = (scope, line) => ({ scope, line, name: scope.split("\u2192")[0], source: scope, text: "WRITE x.", type: "CLAS", object_name: scope.split("\u2192")[0] });
+  const F = "ZCL_M\u2192FIRST", S = "ZCL_M\u2192SECOND", H = "ZCL_H\u2192SHARED", D = "ZCL_H\u2192DEEP", O = "ZCL_H\u2192ONLY";
+  const rows = [row(F, 1), row(F, 2), row(S, 10), row(H, 21), row(D, 30), row(O, 40)];
+  const sites = [[0, H], [1, O], [2, H], [3, D]].map(([i, to]) => ({ name: rows[i].name, line: rows[i].line, callees: [to] }));
+  const flow = { name: "ZCL_M", point: { line: 1 }, rows, sites };
+  const units = steps => Array.from(steps, s => s.stack.map(f => f.unit).join("<"));
+  assert.deepEqual(units(c.analyzedCalls(flow)), ["SECOND", "SHARED<SECOND", "DEEP<SHARED<SECOND"]);
+  const filtered = c.analyzedCalls(flow);
+  assert.equal(c.analyzedCalls(flow), filtered, "the same list until the boxes change");
+  c.diagState.skip = {};
+  assert.ok(units(c.analyzedCalls(flow)).includes("ONLY<FIRST"), "ticked again: everything is back");
+  assert.equal(c.analyzedCalls(flow), c.callCache.all);
+});

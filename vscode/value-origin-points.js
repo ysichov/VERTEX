@@ -102,7 +102,7 @@ function siteRows(graph, sources) {
     if (!name) { continue; }
     rows.push({ name, type: (source.aceOwner ? source.aceOwnerType : source.objectType) || "CLAS", line: site.line,
       method: methodOf(site.caller), object_name: source.programInclude || source.objectName || "", object_type: source.includeType || source.objectType || "",
-      callees: site.callees.map(callee => upper(callee.owner) + "→" + upper(callee.name)),
+      callees: site.callees.map(callee => upper(callee.owner) + "→" + upper(callee.name)), destination: site.destination,
       parameters: [...new Map((graph.nodes || []).filter(n => n.kind === 'parameter' && n.source === site.source && n.line === site.line).map(n => [n.text,{ text: n.text, source: n.source, line: n.line }])).values()] });
   }
   // SET HANDLER: a place too, with the methods an event will run - no callees of the statement.

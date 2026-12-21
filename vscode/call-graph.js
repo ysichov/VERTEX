@@ -23,7 +23,7 @@ function create(index,units=index.procedures){
   // PERFORM f IN PROGRAM prog and its short form PERFORM f(prog) - the program in parentheses right at the name - call a
   // form of another program, which the walk then reads.
   if(t[0]==='PERFORM'&&/^[\w/]+$/.test(t[1]||'')){const at=t.indexOf('PROGRAM'),tk=s.tokens,short=t[2]==='('&&t[4]===')'&&tk[2].offset===tk[1].endOffset&&/^[\w/]+$/.test(t[3]||'');classic={method:t[1],owner:at>=0?t[at+1]:short?t[3]:'',receiver:'',kind:'FORM'};}
-  else if(t[0]==='CALL'&&t[1]==='FUNCTION'&&/^'[^']+'$/.test(t[2]||''))classic={method:t[2].slice(1,-1),owner:'',receiver:'',kind:'FUNCTION'};
+  else if(t[0]==='CALL'&&t[1]==='FUNCTION'&&/^'[^']+'$/.test(t[2]||''))classic={method:t[2].slice(1,-1),owner:'',receiver:'',kind:'FUNCTION',destination:destinationOf(s)};
   else if(t[0]==='CALL'&&t[1]==='METHOD'&&!found.length){const at=t.findIndex(v=>v==='->'||v==='=>');if(at>1)classic={method:t[at+1],owner:t[at]==='=>'?t[at-1]:'',receiver:t[at-1],arrow:t[at]};else if(/^[\w~]+$/.test(t[2]||''))classic={method:t[2],owner:'',receiver:''};}
   else if(s.parserKind==='CreateObject'){
    /* CREATE OBJECT calls the constructor of the class it builds, as abaplint types it (abap-constructed). A target typed
@@ -78,6 +78,16 @@ function create(index,units=index.procedures){
   return !call.kind&&!call.owner&&!call.receiver&&!targets.length&&!!require('@abaplint/core').BuiltIn.searchBuiltin(upper(call.method));
  }
  return {calls,handlers};
+}
+// CALL FUNCTION 'F' ... DESTINATION dest: where the module runs, as written (LV_DEST, 'NONE', IN GROUP X); '' without one.
+// A parameter named DESTINATION stands after the first of the parameter keywords, a task named so after NEW TASK.
+function destinationOf(s){
+ const tk=s.tokens,t=tk.map(x=>upper(x.value)),end=t.findIndex(v=>/^(EXPORTING|IMPORTING|TABLES|CHANGING|EXCEPTIONS|PERFORMING|CALLING|PARAMETER-TABLE|EXCEPTION-TABLE)$/.test(v));
+ const at=t.findIndex((v,i)=>i>2&&(end<0||i<end)&&v==='DESTINATION'&&!(t[i-1]==='TASK'&&t[i-2]==='NEW'));
+ if(at<0)return '';
+ // The value is one operand, however many tokens it has (LS_RFC-DEST, LO->DEST): they stand with no space between.
+ const operand=from=>{let text=tk[from]?.value||'';for(let i=from+1;i<tk.length&&t[i]!=='.'&&tk[i].offset===tk[i-1].endOffset;i++)text+=tk[i].value;return /^['`]/.test(text)?text:upper(text);};
+ return t[at+1]==='IN'&&t[at+2]==='GROUP'?'IN GROUP '+operand(at+3):operand(at+1);
 }
 // SUBMIT prog runs the events of another report. The program, or '' for any other statement and for SUBMIT (name).
 function submitted(s){

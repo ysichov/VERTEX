@@ -26,21 +26,21 @@ ENDFORM.`],
   ZOTHER: ["PROG", "REPORT zother.\nFORM ext.\n  WRITE 1.\nENDFORM."]
 };
 
-async function drawn() {
+async function drawn(from = objects) {
   const parser = createParser(), read = [];
   try {
-    const parse = async name => (await parser.parse({ id: name, name, objectName: name, objectType: objects[name][0], include: "main", text: objects[name][1] })).source;
+    const parse = async name => (await parser.parse({ id: name, name, objectName: name, objectType: from[name][0], include: "main", text: from[name][1] })).source;
     const target = { source: "ZMAIN", line: 3, variable: "", flowPath: true, flowRange: { from: 3, to: 12 }, flowBounds: { source: "ZMAIN", from: 3, to: 12 } };
     const result = await collectDemandSources([await parse("ZMAIN")], target, async (name, type) => {
       read.push(type + " " + name);
-      if (!objects[name]) { throw new Error(name + " was not found"); }
+      if (!from[name]) { throw new Error(name + " was not found"); }
       return [await parse(name)];
     }, async () => []);
     const graph = analyze(result.sources, target);
     const path = { rows: pathRows(graph, result.sources), sites: siteRows(graph, result.sources), point: { url: "", line: 3 }, name: "ZMAIN", stopAt: null };
     return { read, warnings: result.warnings, of: mode => {
       const { nodes, edges } = build(path, mode).bseFlow, text = new Map(nodes.map(node => [node.id, node.text]));
-      return { nodes, edges: edges.map(edge => text.get(edge.from) + " > " + text.get(edge.to)) };
+      return { nodes, marks: edges.filter(edge => edge.destinations).map(edge => text.get(edge.from) + " > " + text.get(edge.to) + ": " + edge.destinations).sort(), edges: edges.map(edge => text.get(edge.from) + " > " + text.get(edge.to)) };
     } };
   } finally { await parser.close(); }
 }
@@ -147,4 +147,24 @@ ENDCLASS.`],
     assert.deepEqual(links("classes").edges, ["ZEVT > ZCL_V", "ZCL_V > Z_DEEP", "ZCL_V > ZCL_D", "ZCL_V > ZCL_BASE"]);
     assert.ok(!links("methods", { ...flow, stopAt: { name: "ZCL_V", line: 9 } }).edges.some(edge => edge.includes("Event handlers")), "a path up to a breakpoint has no events in it");
   } finally { await parser.close(); }
+});
+
+test("a function module called with DESTINATION is marked on that call only, and modules have a kind of their own", async () => {
+  const main = `REPORT zmain.
+START-OF-SELECTION.
+  PERFORM go.
+  CALL FUNCTION 'Z_FM' EXPORTING destination = 1.
+  CALL FUNCTION 'Z_ONE' STARTING NEW TASK 't' DESTINATION ls_rfc-dest EXPORTING a = 1.
+  CALL FUNCTION 'Z_TWO' STARTING NEW TASK destination DESTINATION IN GROUP gv_group.
+  CALL FUNCTION 'Z_TWO' IN BACKGROUND TASK DESTINATION 'NONE'.
+FORM go.
+  CALL FUNCTION 'Z_FM' DESTINATION lv_dest.
+ENDFORM.`;
+  const module = name => ["FUNC", "FUNCTION " + name + ".\n  WRITE 1.\nENDFUNCTION."];
+  const { of } = await drawn({ ZMAIN: ["PROG", main], Z_FM: module("z_fm"), Z_ONE: module("z_one"), Z_TWO: module("z_two") });
+  const marks = mode => of(mode).marks;
+  assert.deepEqual(marks("methods"), ["GO > Z_FM: LV_DEST", "START-OF-SELECTION > Z_ONE: LS_RFC-DEST",
+    "START-OF-SELECTION > Z_TWO: 'NONE'", "START-OF-SELECTION > Z_TWO: IN GROUP GV_GROUP,'NONE'"]);
+  assert.deepEqual(marks("classes"), ["ZMAIN > Z_FM: LV_DEST", "ZMAIN > Z_ONE: LS_RFC-DEST", "ZMAIN > Z_TWO: IN GROUP GV_GROUP,'NONE'"]);
+  assert.equal(of("classes").nodes.find(node => node.text === "Z_FM").colorType, "func");
 });

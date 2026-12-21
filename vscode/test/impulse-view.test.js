@@ -566,3 +566,10 @@ test("Sparse outer levels share a compact board with clear routing channels", ()
     }
   }
 });
+
+test("Constellation labels never cover each other and the larger group keeps its label", () => {
+  const { clearLabels } = require("../../org.vertex.abap.ui/resources/vertex-impulse.js");
+  const label = (order, weight, x, y) => ({ order, weight, x, y, w: 100 });
+  const kept = clearLabels([label(1, 1, 50, 20), label(2, 5, 90, 25), label(3, 1, 50, 60), label(4, 1, 300, 20)]);
+  assert.deepEqual(kept.map((l) => l.order), [2, 3, 4]);
+});

@@ -1372,3 +1372,21 @@ test("values the formula shows red go to the assistant as potential bugs, with t
     { name: "LS_GEO-TAX_RATE", value: "0", why: "the record holds only its initial value" }]);
   assert.match(page, /"## Suspects"/, "the assistant's text carries them");
 });
+
+test("a line of the source finds its recorded steps, a loop with SY-TABIX of each pass, and the code is searched", () => {
+  const lines = ["LOOP AT lt INTO ls.", "  CALL METHOD zcl_a=>run", "    EXPORTING iv = ls-a.", "ENDLOOP.", "WRITE 'Run'."];
+  const sy = (name, value) => [{ name: "SY", children: [{ name, value }] }];
+  const at = (line, vars, url = "/a") => ({ at: { url, line }, vars });
+  const timeline = [at(1, sy("SY-TABIX", 1)), at(2), at(2, undefined, "/b"), at(1, sy("SY", { TABIX: 2, INDEX: 0 })), at(2), at(4)];
+  const context = vm.createContext({ flow: { timeline }, shown: { url: "/A", lines }, norm: url => url.toLowerCase(), replayStops: null });
+  vm.runInContext(part("function statementRanges(", "function coveredLines(") + part("function codeMatches(", "/* The match as a range")
+    + part("function stepsAt(", "function placeLineMenu("), context);
+  assert.deepEqual([...context.stepsAt(2)], [1, 4]);
+  assert.deepEqual([...context.stepsAt(3)], [1, 4], "a later line of the statement leads to the same steps");
+  assert.deepEqual([...context.stepsAt(5)], [], "a statement that did not run has none");
+  assert.deepEqual({ ...context.loopFields([1, 4]) }, { 1: "SY-TABIX 1", 4: "SY-TABIX 2 · SY-INDEX 0" });
+  context.replayStops = [0, 4];
+  assert.deepEqual([...context.stepsAt(2)], [4], "a step the slider leaves out is not offered");
+  assert.deepEqual(JSON.parse(JSON.stringify(context.codeMatches(lines, "RUN"))), [{ line: 2, from: 21, to: 24 }, { line: 5, from: 7, to: 10 }]);
+  assert.equal(context.codeMatches(lines, "").length, 0);
+});

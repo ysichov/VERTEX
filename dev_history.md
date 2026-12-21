@@ -1,3 +1,31 @@
+## Prepare VSIX 0.9.156
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
+## Analysis boxes filter Flow and Flame
+
+`visual-debug.html` keeps one selection, `diagState.skip`; `selectionKey` is what the caches compare. Static: `staticCalls(path, isOff)` walks the graph again from the root, because a stored stack is the first path to a routine and that path may lead through one left out. History: `selectedTimeline` keeps every step under its number and cuts its stack at the outermost routine switched off, as a recording steps over it. Flame passes such steps, so they add no width to the caller.
+
+A recorded frame is matched by class, `CLASS=>METHOD`, `PROGRAM=>FORM`, module name or `PROGRAM EVENT`; an event also by the place of its code, and a local method named without its class by the analyzed rows. Without that analysis such a local method is not matched. The filter works only where the window has the boxes (`vertexFlowSkip`), so not in Eclipse or a transpiler run. The object list of DIAG recording still gets the hidden calls, so the profile does not change.
+
+Constellations: `clearLabels` places labels by number of routines and drops one that would cover another. The active, selected and pointed labels are drawn last, and labels under them fade.
+
+Tested in `diag-profile`, `flame-view` and `impulse-view` tests and in a browser with a made-up class of 40 groups; not checked in VS Code or Eclipse.
+
+## Find in code and Go to step
+
+In `visual-debug.html`. No search of a shown source existed in either host (VS Code's webview find is not enabled), so `codeMatches` and `findInCode` are new. Matches are marked with the CSS Custom Highlight API, which leaves the painted words alone. Ctrl+F is taken only while the pane is visible: docked, the VS Code editor is the source and has its own find.
+
+`stepsAt` takes the recorded stops on the clicked line, else those of the statement the line belongs to (`statementRanges`, as Coverage does), and only stops the slider has: with **SAP standard** off, some are left out. `loopFields` carries SY-TABIX and SY-INDEX forward, because a record keeps only changes. The menu uses the look of the one in Variables.
+
+Tested in `test/visual-debug-ui.test.js` and in a browser with a made-up recording of a loop; not checked in VS Code or Eclipse.
+
+## Kinds and DESTINATION in the Analysis tree
+
+`call-graph.js` `destinationOf` reads the operand after DESTINATION from the tokens of a CALL FUNCTION (also `IN GROUP`; a parameter or a task named so is not one). It goes through `callSites` and `siteRows` to `vertex-flow-graph.js`, which keeps it on the edge (`destinations`), because the same module may also be called locally. `vertex-flow.js` writes it after the name in the tree; the diagram does not show it. The tree colours a node by its `colorType`, with theme chart colours; Eclipse defines none, so each has a fallback, as the other colours of this file do. In Classes a function module had the kind of a program; it is `func` now, so its box in the diagram is green too.
+
+In Classes a routine reached a second time draws no second line, so a destination used only by a later caller is not shown there; Methods shows every caller. Checked in a browser with a sample graph in a dark and a light theme, not in VS Code or Eclipse. The full suite has the same 156 failures with and without the change.
+
 ## Import file dialog in an abap: workspace
 
 `showOpenDialog` without `defaultUri` takes its scheme from the workspace. With objects of SAP's ADT extension open that is `abap:`, and VS Code reports that its file system provider is not available. `importFile` of the recordings list (`extension.js`) now passes the home folder as a `file:` address, and so do the two dialogs of the recording profile (`profileFile`). The clipboard import has no dialog, so it worked. Covered by `test/smart-debugger-json.test.js`; not tried in VS Code with SAP's extension.

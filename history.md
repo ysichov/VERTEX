@@ -1,3 +1,21 @@
+## VSIX 0.9.156
+
+The VS Code extension version is 0.9.156. The VSIX is built on a separate request.
+
+## Analysis boxes choose what Flow and Flame show
+
+The boxes in **Analysis → Methods** and **Classes**, which leave code out of a recording, now also hide it in **Flow** (Calls, Constellations and Board, Static and History) and in **Flame**. A cleared method goes with everything only it calls; what another method calls too stays. After analyzing a whole class, clear every method but one to see that one's calls alone. Each view says how many calls or steps are switched off.
+
+In **Constellations**, group labels no longer cover each other. The current call, the selection and the sphere under the pointer always have a label; the others show only where there is room.
+
+## Find in code and Go to step in a recording
+
+The **Source** pane of VERTEX Smart Debugger has a search field, **Find in code** (Ctrl+F). In a recorded run, right-click a line and choose **Go to step** to move the slider to the step that ran it. For a statement that ran several times, a list of its steps opens, with SY-TABIX and SY-INDEX when they were recorded. The breakpoint window, which a right-click opened before, is now **Breakpoint…** in that menu; with nothing recorded it still opens at once.
+
+## Colours and DESTINATION in the Analysis tree
+
+The **Classes** and **Methods** trees now show what each entry is by its colour: function modules are green, forms purple, programs and their events orange, classes and methods blue. A function module called with `DESTINATION` has the destination after its name, as written in the code: `Z_FM DESTINATION LV_DEST`. The code shown for it is the one of the connected system.
+
 ## Import a Smart Debugger file while SAP objects are open
 
 In **SAP & Transpiler Logs**, importing a Smart Debugger JSON from a file failed with "File system provider for abap:/… is not available" when the workspace came from SAP's ADT extension. The file dialog now opens in your home folder on this computer. So do **Open…** and **Save…** of the recording profile in **DIAG recording**.

@@ -55,6 +55,11 @@ main{flex:1;display:flex;min-height:0}
 #left{flex:1;display:flex;flex-direction:column;min-width:200px}
 #codehead{flex:none;padding:3px 8px;border-bottom:1px solid var(--vscode-panel-border,GrayText);display:flex;gap:8px;align-items:center;color:var(--vscode-descriptionForeground,GrayText)}
 #codehead b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--vscode-editor-foreground,CanvasText);font-family:var(--vscode-editor-font-family,monospace);font-weight:600}
+#codefind{flex:none;display:flex;gap:4px;align-items:center;margin-left:auto}
+#codefind input{width:160px}
+#codefindcount{min-width:52px;text-align:right}
+::highlight(code-found){background-color:var(--vscode-editor-findMatchHighlightBackground,rgba(234,92,0,.33))}
+::highlight(code-found-now){background-color:var(--vscode-editor-findMatchBackground,rgba(255,150,50,.7))}
 #code{flex:1;overflow:auto;margin:0;font:13px var(--vscode-editor-font-family,monospace);tab-size:2}
 .line{display:flex;white-space:pre;min-height:1.3em;line-height:1.3em}
 .gut{flex:none;width:14px;margin-right:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;user-select:none}
@@ -390,10 +395,13 @@ table.grid.log td:nth-child(3),table.grid.log td:nth-child(4){max-width:320px;ov
 #partial{font-weight:400;color:var(--vscode-descriptionForeground,GrayText);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 #bpedit{position:fixed;z-index:5;display:none;padding:8px;background:var(--vscode-editorWidget-background,var(--vscode-editor-background,Canvas));border:1px solid var(--vscode-editorWidget-border,var(--vscode-panel-border,GrayText));box-shadow:0 2px 8px var(--vscode-widget-shadow,rgba(0,0,0,.3));font-family:system-ui,sans-serif}
 #bpedit.on{display:flex;flex-direction:column;gap:6px}
-#vmenu{position:fixed;z-index:6;display:none;min-width:200px;padding:4px 0;background:var(--vscode-menu-background,var(--vscode-editorWidget-background,Canvas));color:var(--vscode-menu-foreground,var(--vscode-foreground,CanvasText));border:1px solid var(--vscode-menu-border,var(--vscode-editorWidget-border,GrayText));box-shadow:0 2px 8px var(--vscode-widget-shadow,rgba(0,0,0,.3));font-family:system-ui,sans-serif}
-#vmenu.on{display:block}
-#vmenu button{display:block;width:100%;text-align:left;padding:4px 16px;background:transparent;color:inherit;border:0;border-radius:0;cursor:pointer;font:inherit}
-#vmenu button:hover{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground,color-mix(in srgb,currentColor 10%,transparent)));color:var(--vscode-menu-selectionForeground,inherit)}
+#vmenu,#linemenu{position:fixed;z-index:6;display:none;min-width:200px;padding:4px 0;background:var(--vscode-menu-background,var(--vscode-editorWidget-background,Canvas));color:var(--vscode-menu-foreground,var(--vscode-foreground,CanvasText));border:1px solid var(--vscode-menu-border,var(--vscode-editorWidget-border,GrayText));box-shadow:0 2px 8px var(--vscode-widget-shadow,rgba(0,0,0,.3));font-family:system-ui,sans-serif}
+#vmenu.on,#linemenu.on{display:block}
+#linemenu{max-height:50vh;overflow:auto}
+#linemenu button.on{font-weight:600}
+#linemenu button:disabled{opacity:.6;cursor:default}
+#vmenu button,#linemenu button{display:block;width:100%;text-align:left;padding:4px 16px;background:transparent;color:inherit;border:0;border-radius:0;cursor:pointer;font:inherit}
+#vmenu button:hover,#linemenu button:hover:enabled{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground,color-mix(in srgb,currentColor 10%,transparent)));color:var(--vscode-menu-selectionForeground,inherit)}
 #bpedit input{width:300px;font-family:var(--vscode-editor-font-family,monospace)}
 #bpedit .btns{display:flex;gap:6px;justify-content:flex-end}
 /* In VS Code's docked debugger, the real source lives in the standard editor.
@@ -440,7 +448,7 @@ body.source-hidden #right{flex:1;min-width:0}
 <div id="notice"></div>
 <main>
   <div id="left">
-    <div id="codehead"><span>Source</span><b id="shownname"></b><button id="home" hidden title="Back to the object's own source">Object source</button></div>
+    <div id="codehead"><span>Source</span><b id="shownname"></b><button id="home" hidden title="Back to the object's own source">Object source</button><span id="codefind"><input id="codefindtext" placeholder="Find in code" aria-label="Find in code" title="Find in the code shown (Ctrl+F). Enter: next, Shift+Enter: previous, Esc: clear" spellcheck="false"><span id="codefindcount"></span><button id="codefindprev" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>&#8593;</button><button id="codefindnext" title="Next match (Enter)" aria-label="Next match" disabled>&#8595;</button></span></div>
     <pre id="code"></pre>
     <div id="grids"><div id="gridtabs"></div><div id="gridbody"></div></div>
   </div>
@@ -463,6 +471,7 @@ body.source-hidden #right{flex:1;min-width:0}
       <h3 id="callModes">
         <span class="vertex-segment-toggle" role="group" aria-label="Flow view"><button id="callDiagram" class="active" aria-pressed="true">Calls</button><button id="impulseSpheres" aria-pressed="false">Constellations</button><button id="impulseBoard" aria-pressed="false">Board</button></span>
         <span class="vertex-segment-toggle" role="group" aria-label="Flow source"><button id="callStatic">Static</button><button id="callHistory">History</button></span>
+        <small id="callHidden" class="dim" title="Tick the boxes in Analysis to show them again"></small>
       </h3>
       <h3 id="impulseTools">
         <button id="impulseFocus" title="Zoom to the method receiving this call" hidden>Focus</button>
@@ -552,6 +561,7 @@ body.source-hidden #right{flex:1;min-width:0}
 </main>
 <div id="dumppage" hidden><div id="dumpbar"><b>Short dump</b><span id="dumppagename" class="dim"></span><span class="grow"></span><button id="dumppageclose" class="x" title="Close (Esc)">&#215;</button></div><div id="dumppagebody"></div></div>
 <div id="tip"></div>
+<div id="linemenu"></div>
 <div id="vmenu"><button id="vfollow"></button><button id="vwatch"></button><button id="vwatchfollow"></button><button id="vfromflow"></button><button id="vfromback"></button><button id="vcopyname"></button><button id="vcopyvalue"></button></div>
 <div id="bpedit">
   <div id="bpwhere"></div>
@@ -755,18 +765,117 @@ function drawSource(){
   // A picture is kept with the text it was drawn from: a source drawn before
   // its text had come is drawn again once it has.
   if(!box||box.drawnFrom!==shown.lines){box=document.createElement("div");fill(box);box.drawnFrom=shown.lines;}
-  if(!shown.lines.length){drawn.delete(key);if(code.firstChild!==box){code.textContent="";code.appendChild(box);}markSource();return;}
+  if(!shown.lines.length){drawn.delete(key);if(code.firstChild!==box){code.textContent="";code.appendChild(box);}markSource();if(typeof findInCode==="function")findInCode();return;}
   drawn.set(key,box);
   while(drawn.size>6)drawn.delete(drawn.keys().next().value);
   if(code.firstChild!==box){code.textContent="";code.appendChild(box);}
   markSource();
+  if(typeof findInCode==="function")findInCode();
 }
+/* ---------- find in the code shown ---------- */
+var codeFound=[],codeFoundAt=-1;
+/* Every place of the text in the lines, in order; case does not matter, as in ABAP. */
+function codeMatches(lines,text){
+  var out=[],want=String(text||"").toLowerCase();if(!want)return out;
+  lines.forEach(function(line,i){var low=line.toLowerCase();
+    for(var at=low.indexOf(want);at>=0;at=low.indexOf(want,at+want.length))out.push({line:i+1,from:at,to:at+want.length});});
+  return out;
+}
+/* The match as a range over the words the line is painted in. */
+function matchRange(match){
+  var row=$("l"+match.line),walk=document.createTreeWalker(row.querySelector(".txt"),NodeFilter.SHOW_TEXT),range=document.createRange(),at=0,node,open=false;
+  while((node=walk.nextNode())){var end=at+node.length;
+    if(!open&&match.from<end){range.setStart(node,match.from-at);open=true;}
+    if(open&&match.to<=end){range.setEnd(node,match.to-at);break;}
+    at=end;}
+  return range;
+}
+/* The matches of the source shown. With go, the first one from the line of the stop shown is brought into view. */
+function findInCode(go){
+  codeFound=codeMatches(shown.lines,$("codefindtext").value);codeFoundAt=-1;
+  if(go&&codeFound.length){var here=document.querySelector("#code .line.here"),from=here?Number(here.id.slice(1)):1;
+    codeFoundAt=Math.max(0,codeFound.findIndex(function(m){return m.line>=from;}));}
+  drawFound();
+}
+function drawFound(){
+  var n=codeFound.length,now=codeFound[codeFoundAt];
+  $("codefindcount").textContent=$("codefindtext").value?(now?codeFoundAt+1+"/":"")+n:"";
+  $("codefindprev").disabled=$("codefindnext").disabled=!n;
+  CSS.highlights.delete("code-found");CSS.highlights.delete("code-found-now");
+  if(!n)return;
+  CSS.highlights.set("code-found",new Highlight(...codeFound.map(matchRange)));
+  if(!now)return;
+  var range=matchRange(now),mark=new Highlight(range);mark.priority=1;CSS.highlights.set("code-found-now",mark);
+  scrollTo(now.line);
+  // A match past the right edge is brought in too: the lines do not wrap.
+  var code=$("code"),box=range.getBoundingClientRect(),view=code.getBoundingClientRect();
+  if(box.right>view.right||box.left<view.left)code.scrollLeft+=box.left-view.left-code.clientWidth/2;
+}
+function nextFound(step){if(!codeFound.length)return;if(codeFoundAt<0){findInCode(true);return;}codeFoundAt=(codeFoundAt+step+codeFound.length)%codeFound.length;drawFound();}
+$("codefindtext").oninput=function(){findInCode(true);};
+$("codefindtext").onkeydown=function(e){
+  if(e.key==="Enter"){e.preventDefault();nextFound(e.shiftKey?-1:1);}
+  if(e.key==="Escape"){this.value="";findInCode();this.blur();}};
+$("codefindprev").onclick=function(){nextFound(-1);};
+$("codefindnext").onclick=function(){nextFound(1);};
+document.addEventListener("keydown",function(e){
+  // Only where the code is on screen: docked, the editor beside has its own find.
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.code==="KeyF"&&$("codefindtext").offsetParent){e.preventDefault();$("codefindtext").focus();$("codefindtext").select();}});
+/* ---------- the menu of a source line: the recorded steps of its statement ---------- */
+/* The recorded steps that stopped at this line, else at the statement it belongs to, as indexes of the timeline: only
+   those the slider has. */
+function stepsAt(line){
+  var own=stepsBetween([line,line]);if(own.length)return own;
+  return stepsBetween(statementRanges(shown.lines).filter(function(r){return line>=r[0]&&line<=r[1];})[0]||[line,line]);
+}
+function stepsBetween(range){
+  var key=norm(shown.url),out=[];
+  (flow.timeline||[]).forEach(function(t,i){
+    if(t.at&&t.at.line>=range[0]&&t.at.line<=range[1]&&norm(t.at.url)===key&&(!replayStops||replayStops.indexOf(i)>=0))out.push(i);});
+  return out;
+}
+/* SY-TABIX and SY-INDEX at these steps, which tell one pass of a loop from another. A record keeps what changed, so the last value holds. */
+function loopFields(steps){
+  var now={},want=new Set(steps),out={};
+  (flow.timeline||[]).forEach(function(t,i){
+    (Array.isArray(t.vars)?t.vars:[]).forEach(function(g){if(g.name!=="SY")return;(g.children||[]).forEach(function(v){
+      if(v.deleted)return;
+      if(v.value&&typeof v.value==="object")Object.keys(v.value).forEach(function(f){now[f.toUpperCase()]=v.value[f];});
+      else now[String(v.name).split("-").pop().toUpperCase()]=v.value;});});
+    if(want.has(i))out[i]=["TABIX","INDEX"].filter(function(f){return now[f]!==undefined;}).map(function(f){return "SY-"+f+" "+String(now[f]).trim();}).join(" · ");
+  });
+  return out;
+}
+function placeLineMenu(x,y){var m=$("linemenu");m.classList.add("on");
+  m.style.left=Math.max(0,Math.min(x,window.innerWidth-m.offsetWidth-8))+"px";m.style.top=Math.max(0,Math.min(y,window.innerHeight-m.offsetHeight-8))+"px";}
+function closeLineMenu(){$("linemenu").classList.remove("on");}
+function lineMenuItem(text,action){var b=document.createElement("button");b.textContent=text;b.disabled=!action;if(action)b.onclick=action;$("linemenu").appendChild(b);return b;}
+function openLineMenu(line,x,y){
+  // With nothing recorded there is no step to go to: the breakpoint is asked for at once.
+  if(!stops()){edit(line,x,y);return;}
+  var steps=playing?[]:stepsAt(line),step=function(i){return replayPosition(i)+1;};
+  $("linemenu").textContent="";
+  if(steps.length>1)lineMenuItem("Go to step… ("+steps.length+")",function(){listSteps(steps,x,y);});
+  else if(steps.length)lineMenuItem("Go to step "+step(steps[0]),function(){closeLineMenu();replay(steps[0]);});
+  else lineMenuItem(playing?"Go to step: stop the playback first":"No recorded step at this line",null);
+  lineMenuItem("Breakpoint…",function(){closeLineMenu();edit(line,x,y);});
+  placeLineMenu(x,y);
+}
+function listSteps(steps,x,y){
+  var fields=loopFields(steps),current=null;$("linemenu").textContent="";
+  steps.forEach(function(i){
+    var b=lineMenuItem("Step "+(replayPosition(i)+1)+(fields[i]?" · "+fields[i]:""),function(){closeLineMenu();replay(i);});
+    if(i===replayAt){b.classList.add("on");b.title="The step shown";current=b;}});
+  placeLineMenu(x,y);if(current)current.scrollIntoView({block:"center"});
+}
+document.addEventListener("mousedown",function(e){if(!(e.target.closest&&e.target.closest("#linemenu")))closeLineMenu();});
+document.addEventListener("keydown",function(e){if(e.key==="Escape")closeLineMenu();});
 function fill(code){
   shown.lines.forEach(function(text,i){
     var n=i+1,row=document.createElement("div");row.className="line";row.id="l"+n;
     var gut=document.createElement("span");gut.className="gut";gut.title="Set or remove a breakpoint; Ctrl+click turns one off or on";
     gut.onclick=function(e){if(e.ctrlKey){switchOne(n);return;}toggle(n);};
-    row.oncontextmenu=function(e){e.preventDefault();edit(n,e.clientX,e.clientY);};
+    row.oncontextmenu=function(e){e.preventDefault();openLineMenu(n,e.clientX,e.clientY);};
     var no=document.createElement("span");no.className="no";no.textContent=n;
     var t=document.createElement("span");t.className="txt";paint(t,text);
     row.appendChild(no);row.appendChild(gut);row.appendChild(t);code.appendChild(row);
@@ -2168,9 +2277,78 @@ function analysisCustomer(owner){
 }
 function analyzedCalls(path){
   if(!callCache||callCache.path!==path||callCache.rows!==path.rows||callCache.sites!==path.sites||callCache.stop!==path.stopAt){
-    callCache={path:path,rows:path.rows,sites:path.sites,stop:path.stopAt,steps:window.vertexFlowGraph.staticCalls(path)};
+    callCache={path:path,rows:path.rows,sites:path.sites,stop:path.stopAt,all:window.vertexFlowGraph.staticCalls(path)};
+  }
+  var key=selectionKey();
+  if(callCache.key!==key){
+    callCache.key=key;
+    callCache.steps=!key?callCache.all:window.vertexFlowGraph.staticCalls(path,function(node,program){
+      return diagSkipMasks(node,program).some(function(m){return diagState.skip[m.mask];});
+    });
   }
   return callCache.steps;
+}
+/* The boxes of the Analysis tree also choose what Flow and Flame show. A routine switched off goes with everything it
+   calls, as a recording steps over it; what another routine calls too stays under that one. Without the boxes in the
+   window nothing is hidden, because nothing could bring it back. */
+function selectionKey(){
+  if(!window.vertexFlowSkip)return "";
+  return Object.keys(diagState.skip).filter(function(mask){return diagState.skip[mask];}).sort().join("|");
+}
+/* The class of a local method, which the stack may name without it: from the analyzed rows, by include and line. */
+function analyzedScope(frame){
+  var rows=staticFlow&&staticFlow.rows;if(!rows)return "";
+  if(!staticFlow.places||staticFlow.places.rows!==rows){
+    var at=new Map();
+    rows.forEach(function(row){for(var line=row.line;line<=(row.last_line||row.line);line++)at.set(String(row.object_name||"").toUpperCase()+":"+line,String(row.scope||"").toUpperCase());});
+    staticFlow.places={rows:rows,at:at};
+  }
+  return staticFlow.places.at.get(String(frame.include||frame.program||"").toUpperCase()+":"+frame.line)||"";
+}
+function frameSwitchedOff(frame,cur){
+  var skip=diagState.skip,program=String(frame.program||cur&&cur.owner||"").toUpperCase(),type=String(frame.unitType||"").toUpperCase();
+  var unit=String(frame.unit||cur&&cur.name||frame.label||"").toUpperCase().replace(/^(?:EVENT|METHOD|FORM|FUNCTION|MODULE)\s+/,""),cut=unit.indexOf("=>");
+  var owners=[diagObject(program),poolName(program)];
+  if(cut>0){owners.push(unit.slice(0,cut));unit=unit.slice(cut+2);}
+  else if(!/CP$/.test(program)){
+    var scope=analyzedScope(frame),arrow=scope.indexOf("\u2192");
+    if(arrow>0&&scope.slice(arrow+1)===unit)owners.push(scope.slice(0,arrow));
+  }
+  if(skip[unit]&&(/^FUNC/.test(type)||!type&&/^SAPL/.test(program)))return true;
+  if(owners.some(function(owner){return owner&&(skip[owner]||skip[owner+"=>"+unit]||skip[owner+" "+unit]);}))return true;
+  // The stack may name an event differently from the source: its code tells, as in the recording.
+  var include=String(frame.include||program).toUpperCase();
+  return Object.keys(diagState.events).some(function(mask){
+    return skip[mask]&&(diagState.events[mask]||[]).some(function(place){
+      return place.include===include&&frame.line>=place.line_from&&frame.line<=place.line_to;});
+  });
+}
+/* How many frames of a stop's stack stand above the first routine switched off, that routine included; 0 when none is. */
+function framesSwitchedOff(stop){
+  var frames=stop.stack||[];
+  for(var i=frames.length-1-callerFrames(frames);i>=0;i--)if(frameSwitchedOff(frames[i],i?null:stop.cur))return i+1;
+  return 0;
+}
+/* The record as Flow shows it: every step keeps its number, and one inside a routine switched off stands in its caller. */
+var selectedCache;
+function selectedTimeline(timeline){
+  var key=selectionKey(),cache=selectedCache;
+  if(!key)return timeline;
+  if(!cache||cache.source!==timeline||cache.key!==key||cache.steps.length>timeline.length||
+      cache.steps.length&&cache.tail!==timeline[cache.steps.length-1]){
+    cache=selectedCache={source:timeline,key:key,steps:[],hidden:0,tail:null};
+  }
+  for(var i=cache.steps.length;i<timeline.length;i++){
+    var stop=timeline[i],off=framesSwitchedOff(stop);
+    if(off)cache.hidden++;
+    cache.steps.push(off?Object.assign({},stop,{stack:stop.stack.slice(off)}):stop);
+    cache.tail=stop;
+  }
+  return cache.steps;
+}
+function showHiddenCalls(path){
+  var n=!selectionKey()?0:path?callCache.all.length-callCache.steps.length:selectedCache?selectedCache.hidden:0;
+  $("callHidden").textContent=n?n+(path?" calls":" steps")+" switched off in Analysis":"";
 }
 var impulseState=null,impulseAsset=null,impulseFrame=null;
 var impulseSources=new Map();
@@ -2217,12 +2395,12 @@ function drawImpulse(){
       return;
     }
     var path=activeCallPath();
-    var tl=path?analyzedCalls(path):flow.timeline||[], at=path?0:replayAt==null?tl.length-1:replayAt;
-    refreshCallModes();
+    var tl=path?analyzedCalls(path):flow.timeline||[], shown=path?tl:selectedTimeline(tl), at=path?0:replayAt==null?tl.length-1:replayAt;
+    refreshCallModes();showHiddenCalls(path);
     var cursor=callCursor?.timeline===tl?callCursor:null;callCursor=null;
     if(cursor)at=cursor.step;
     var follow=!path&&!!playing;
-    if(impulseState&&impulseState.path===path&&impulseState.timeline===tl&&impulseState.length===tl.length&&
+    if(impulseState&&impulseState.path===path&&impulseState.timeline===tl&&impulseState.selection===selectionKey()&&impulseState.length===tl.length&&
         impulseState.tail===tl[tl.length-1]&&impulseState.standard===showSapStandard&&impulseState.slice===slicePoints){
       if(cursor||follow||impulseState.follow!==follow||impulseState.at!==at){
         impulseState.at=at;impulseState.follow=follow;impulseState.view.sync(at,follow);
@@ -2231,7 +2409,7 @@ function drawImpulse(){
     }
     if(impulseState){impulseState.view.dispose();impulseState=null;}
     try{
-      var model=window.vertexImpulse.build(tl,showSapStandard,function(frame){
+      var model=window.vertexImpulse.build(shown,showSapStandard,function(frame){
         return frame.url?texts[norm(frame.url)]:null;
       },path?analysisCustomer:customer,path?null:slicePoints);
       window.vertexImpulse.access(model,impulseDefinitions());
@@ -2254,7 +2432,7 @@ function drawImpulse(){
           : "Call at step "+step;
       });
       if(follow||cursor)view.sync(at,follow);
-      impulseState={path:path,slice:slicePoints,follow:follow,timeline:tl,length:tl.length,tail:tl[tl.length-1],standard:showSapStandard,at:at,view:view};
+      impulseState={path:path,selection:selectionKey(),slice:slicePoints,follow:follow,timeline:tl,length:tl.length,tail:tl[tl.length-1],standard:showSapStandard,at:at,view:view};
       readImpulseAccess(impulseState);
     }catch(error){$("impulseStatus").textContent=error.message;failed(error);}
   });
@@ -2263,16 +2441,18 @@ $("impulseFull").onclick=function(){$("impulsepane").classList.toggle("full");};
 document.addEventListener("keydown",function(e){if(e.key==="Escape")$("impulsepane").classList.remove("full");});
 
 /* Flame Graph groups complete stack prefixes across the entire recording.
-   Cache the tree while scrubbing. Only new stops extend a live recording. */
-function flameTree(timeline,standard,previous){
+   Cache the tree while scrubbing. Only new stops extend a live recording.
+   A stop inside a routine switched off in Analysis (off) is passed: it takes no width. */
+function flameTree(timeline,standard,previous,selection,off){
   var tree=previous;
-  if(!tree||tree.timeline!==timeline||tree.standard!==standard||tree.count>timeline.length||
+  if(!tree||tree.timeline!==timeline||tree.standard!==standard||tree.selection!==(selection||"")||tree.count>timeline.length||
       tree.count&&tree.tail!==timeline[tree.count-1]){
-    tree={timeline:timeline,standard:standard,count:0,children:new Map(),leaves:[]};
+    tree={timeline:timeline,standard:standard,selection:selection||"",count:0,passed:0,children:new Map(),leaves:[]};
   }
   for(var i=tree.count;i<timeline.length;i++){
-    var stop=timeline[i],frames=stop.stack||[],parent=tree;
-    for(var j=frames.length-1-callerFrames(frames);j>=0;j--){
+    var stop=timeline[i],frames=stop.stack||[],parent=tree,passed=!!selection&&off(stop)>0;
+    if(passed)tree.passed++;
+    for(var j=passed?-1:frames.length-1-callerFrames(frames);j>=0;j--){
       var frame=frames[j],program=frame.program||(!j&&stop.cur&&stop.cur.owner)||"";
       if(!standard&&isSapStandard(program))continue;
       var unit=frame.unit||(!j&&stop.cur&&stop.cur.name)||frame.label||program;
@@ -2297,7 +2477,7 @@ function drawFlame(){
     flameFrame=null;
     if(!paneOn("flamepane"))return;
     var viewport=$("flameViewport"),chart=$("flameChart"),tl=flow.timeline||[];
-    var tree=flameTree(tl,showSapStandard,flameCache);
+    var tree=flameTree(tl,showSapStandard,flameCache,selectionKey(),framesSwitchedOff),total=tree.count-tree.passed;
     if(flameCache!==tree){flameCache=tree;flameFocus=tree;}
     var focus=flameFocus,width=viewport.clientWidth;
     if(!width)return;
@@ -2310,7 +2490,7 @@ function drawFlame(){
           var hue=["blue","green","orange","purple","yellow","red"][Math.abs(hash)%6];
           button.style.setProperty("--flame-color","var(--vscode-charts-"+hue+",hsl("+Math.abs(hash%360)+" 60% 52%))");
           button.style.left=x+"px";button.style.top=depth*25+"px";button.style.width=w+"px";
-          button.title=node.key.slice(2)+" · "+node.count+" steps · "+(100*node.count/tree.count).toFixed(2)+"% · first step "+(node.first+1);
+          button.title=node.key.slice(2)+" · "+node.count+" steps · "+(100*node.count/total).toFixed(2)+"% · first step "+(node.first+1);
           button.setAttribute("aria-label",button.title);
           if(w>=32)button.textContent=node.unit+" · "+node.owner;
           button.onclick=function(){flameFocus=node;viewport.scrollTop=0;drawFlame();};
@@ -2318,10 +2498,10 @@ function drawFlame(){
           height=Math.max(height,(depth+1)*25);
           depth++;
         }
-        var offset=0;
+        var offset=0,whole=node===tree?total:node.count;
         Array.from(node.children.values()).sort(function(a,b){return b.count-a.count;}).forEach(function(child){
-          var size=w*child.count/node.count;
-          if(size>=1)place(child,x+w*offset/node.count,size,depth);
+          var size=w*child.count/whole;
+          if(size>=1)place(child,x+w*offset/whole,size,depth);
           offset+=child.count;
         });
       }
@@ -2329,10 +2509,11 @@ function drawFlame(){
       chart.replaceChildren(fragment);chart.style.height=height+"px";
       flamePainted={focus:focus,width:width,count:tree.count,bars:bars};
       $("flameBack").disabled=$("flameReset").disabled=$("flameFirst").disabled=focus===tree;
-      $("flameStatus").textContent=!tree.count?"Record a run to see stacks":!tree.children.size?
+      $("flameStatus").textContent=!tree.count?"Record a run to see stacks":!total?"Every recorded step is switched off in Analysis.":(!tree.children.size?
         "No visible frames. Try SAP standard.":focus===tree?
-        tree.count+" recorded steps · Width includes nested calls. Click to zoom.":
-        focus.key.slice(2)+" · "+focus.count+" / "+tree.count+" recorded steps ("+(100*focus.count/tree.count).toFixed(2)+"%)";
+        total+" recorded steps · Width includes nested calls. Click to zoom.":
+        focus.key.slice(2)+" · "+focus.count+" / "+total+" recorded steps ("+(100*focus.count/total).toFixed(2)+"%)")
+        +(tree.passed?" · "+tree.passed+" steps switched off in Analysis":"");
     }
     flameMarked.forEach(function(b){b.classList.remove("current");});
     flameMarked=[];
@@ -2415,7 +2596,8 @@ function drawSpace(){
     callCursor=null;
     $("spacePlayer").hidden=!steps;
     if(steps)seekStaticCall(spaceAt);
-    else spaceView.update(flow&&flow.timeline||[],replayAt,showSapStandard,slicePoints);
+    else spaceView.update(selectedTimeline(flow&&flow.timeline||[]),replayAt,showSapStandard,slicePoints);
+    showHiddenCalls(path);
     diagDraw();
   }).catch(failed);
 }
@@ -2546,6 +2728,9 @@ var diagState=Object.assign({checks:{},skip:{},events:{},depth:0,skipRfc:false,t
 function diagKeep(){if(typeof vertexDiagState==="function")vertexDiagState(diagState);}
 function diagFrames(){
   var list=spaceSteps?spaceSteps.map(function(s,i){var f=s.stack&&s.stack[0];return f&&Object.assign({index:i},f);})
+    // A call hidden by the boxes of Analysis stays in the profile's list; it has no place in the diagram to go to.
+    .concat(callCache&&callCache.steps===spaceSteps&&callCache.all!==spaceSteps?callCache.all.map(function(s){return s.stack[0];}).filter(function(f){
+      return !spaceSteps.some(function(s){return s.stack[0].program===f.program&&s.stack[0].unit===f.unit;});}).map(function(f){return Object.assign({index:null},f);}):[])
     :(flow.timeline||[]).map(function(t,i){var f=t.stack&&t.stack[0];return f&&Object.assign({index:i},f);});
   return list.filter(Boolean);
 }
