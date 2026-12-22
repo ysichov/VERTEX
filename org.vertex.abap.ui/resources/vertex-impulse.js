@@ -106,7 +106,7 @@
         a.label = shorten && names[i] !== prefix ? names[i].slice(prefix.length + 1) : names[i];
       });
     }
-    return { groups, methods, routes, events, staticAnalysis: !!timeline[0]?.staticCall };
+    return { groups, methods, routes, events, staticAnalysis: !!timeline[0]?.staticCall, methodOf: (f) => frames.get(f)?.method || null };
   }
 
   // Greedy modularity on sparse undirected edges. All direction and event data
@@ -628,7 +628,151 @@
   function overlaps(a, b) {
     return Math.abs(a.x - b.x) * 2 < a.w + b.w + 6 && Math.abs(a.y - b.y) < 20;
   }
-  function mount(pane, model, full, replay, at, describeStep = (step) => "Step " + step) {
+  // Constellations drawn by the graphics card, under the canvas that keeps labels, marks and the pointer. mount()
+  // still places every sphere, dot and pulse in pixels; without WebGL its own 2D drawing stays.
+  // One stage per window: a recording that grows mounts the view again, and a browser has few WebGL contexts.
+  const stages = new WeakMap();
+  function stageFor(viewport, THREE) {
+    if (!THREE || !viewport.prepend) return null;
+    if (!stages.has(viewport)) {
+      let stage = null;
+      try { stage = webglStage(viewport, THREE); }
+      catch (error) { console.warn("Constellations stay in 2D:", error.message || error); }
+      stages.set(viewport, stage);
+    }
+    return stages.get(viewport);
+  }
+  function webglStage(viewport, THREE) {
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    Object.assign(canvas.style, { position: "absolute", inset: "0", width: "100%", height: "100%", pointerEvents: "none" });
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+    viewport.prepend(canvas);
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    const camera = new THREE.OrthographicCamera(0, 1, 0, 1, -1, 1), scene = new THREE.Scene();
+    const shared = { lt: { value: 0 }, size: { value: new THREE.Vector2(1, 1) }, turn: { value: new THREE.Vector2() }, px: { value: 1 } };
+    // Light on a dark theme becomes ink on a light one.
+    const FIN = `uniform float lt;vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b));vec3 h=m>0.?e/m:vec3(1.);
+      float s=1.-min(h.r,min(h.g,h.b)),c=1.-exp(-m*2.2);vec3 ink=mix(vec3(.16,.22,.3),pow(h,vec3(1.4))*.6,smoothstep(.05,.35,s));a*=.6;return vec4(ink*c+vec3(a*(1.-c)),c+a*(1.-c));}
+      vec3 view(vec3 v,vec2 t){float c=cos(t.x),s=sin(t.x),k=cos(t.y),p=sin(t.y);return vec3(c*v.x-s*p*v.y+s*k*v.z,k*v.y+p*v.z,-s*v.x-c*p*v.y+c*k*v.z);}`;
+    const over = { transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
+    const material = (vertexShader, fragmentShader, extra) => new THREE.ShaderMaterial(Object.assign({}, over, { uniforms: shared, vertexShader, fragmentShader: FIN + fragmentShader }, extra));
+    const put = (geometry, mat, order) => { const m = new THREE.Mesh(geometry, mat); m.frustumCulled = false; m.renderOrder = order; geometry.boundingSphere = new THREE.Sphere(); scene.add(m); return m; };
+
+    put(new THREE.PlaneGeometry(2, 2), material("varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}", `uniform vec2 size,turn;varying vec2 u;
+      float h1(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+      float ns(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(h1(i),h1(i+vec3(1,0,0)),f.x),mix(h1(i+vec3(0,1,0)),h1(i+vec3(1,1,0)),f.x),f.y),mix(mix(h1(i+vec3(0,0,1)),h1(i+vec3(1,0,1)),f.x),mix(h1(i+vec3(0,1,1)),h1(i+vec3(1,1,1)),f.x),f.y),f.z);}
+      float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*ns(p);p=p*2.03+7.1;a*=.5;}return s;}
+      float stars(vec3 d,float k){vec3 p=d*k,i=floor(p);float h=h1(i);vec3 c=i+.5+.6*(vec3(h1(i+3.1),h1(i+5.7),h1(i+9.2))-.5);float r=length(p-c);return step(.965,h)*exp(-r*r*260.)*(h-.96)*60.;}
+      void main(){vec2 q=(u-.5)*vec2(size.x/size.y,-1.);vec3 d=normalize(view(normalize(vec3(q,-1.35)),turn*.55));float a=fbm(d*2.1+4.),b=fbm(d*4.3+a*2.),w=smoothstep(.40,.8,a*.6+b*.5);
+        if(lt>.5){gl_FragColor=vec4(mix(vec3(.93,.965,1.),mix(vec3(.74,.85,.97),vec3(.80,.94,.93),b),w*.55),1.);return;}
+        vec3 c=vec3(.004,.007,.018)+mix(vec3(.012,.04,.12),vec3(.02,.15,.17),b)*w*.8+vec3(.18,.07,.03)*smoothstep(.7,0.,length(d-normalize(vec3(-.8,.3,-.6))))*b*.6;
+        c+=vec3(.75,.88,1.)*(stars(d,26.)+stars(d.zxy,41.)*.6);gl_FragColor=vec4(c,1.);}`, { blending: THREE.NoBlending }), 0);
+
+    // One draw call, back to front: spheres (kind 0), routine dots (1) and arrival rings (2).
+    const quad = new THREE.InstancedBufferGeometry(), dynamicQuad = new THREE.InstancedBufferGeometry();
+    for (const g of [quad, dynamicQuad]) { g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); }
+    const quads = material(`attribute vec4 a,b;attribute vec2 e;uniform vec2 size;varying vec2 q;varying vec4 col;varying vec3 k;varying float row;void main(){row=e.y;float m=a.w<.5?1.4:1.;q=position.xy*m;col=b;k=vec3(a.w,e.x,a.z);
+        gl_Position=vec4((a.xy+q*a.z)/size*vec2(2.,-2.)+vec2(-1.,1.),0.,1.);}`, `uniform vec2 turn;uniform float px;uniform sampler2D names;varying vec2 q;varying vec4 col;varying vec3 k;varying float row;
+      // The longitude jumps by a turn behind the sphere: the smaller of two derivatives has no jump there.
+      float ln(float x,float f){return f>.35?0.:smoothstep(f*1.5,0.,abs(fract(x-.5)-.5));}
+      float turns(vec3 o){return atan(o.x,o.z)/6.2831853;}
+      float grid(vec3 o){float l=turns(o),f=min(fwidth(l),fwidth(fract(l)))*24.,a=asin(clamp(o.y,-1.,1.))*3.8197186+.5;return max(ln(l*24.,f)*smoothstep(1.,.93,abs(o.y)),ln(a,fwidth(a)));}
+      void main(){float r=length(q);vec3 c=col.rgb;
+        if(k.x>1.5&&k.x<2.5){float w=1.6/k.z,d=abs(r-.9);gl_FragColor=fin(c*2.2*smoothstep(w*1.5,w*.3,d)+c*.5*exp(-d*d*60.)*step(r,1.),0.)*col.a;return;}
+        if(k.x>.5&&k.x<1.5){float g=max(0.,1.-r);vec3 e=c*(pow(g,3.)*1.3+smoothstep(.42,.30,r)*1.1)+vec3(1.)*smoothstep(.20,.10,r)*1.4;
+          if(lt>.5){float m=smoothstep(.42,.34,r),i=smoothstep(.20,.12,r);gl_FragColor=vec4(mix(pow(c,vec3(1.3))*.75,vec3(1.),i)*m,m)*col.a+fin(c*pow(g,3.)*.35,0.)*(1.-m)*col.a;return;}gl_FragColor=vec4(e,0.)*col.a;return;}
+        bool front=k.x>2.5;float pix=px/k.z;if(r>1.){if(front)discard;float g=exp(-(r-1.)*16.)*.09*smoothstep(1.4,1.1,r);gl_FragColor=fin(c*g*(lt>.5?.6:1.),0.)*col.a;return;}
+        // kind 0 is the whole sphere, or its far half where plates hang inside; kind 3 is the near half over them
+        float z=sqrt(max(0.,1.-r*r)),f=pow(1.-z,2.3),fine=smoothstep(12.,40.,k.z),edge=smoothstep(1.,1.-1.5*pix,r);bool whole=k.y<1.5;vec3 e=vec3(0.);float a=0.;
+        if(!front){e+=c*grid(view(vec3(q,-z),turn))*.10*fine+vec3(.004,.011,.02);a=lt>.5?.45:.34;
+          float member=k.y-2.*step(1.5,k.y),p=sin(turn.y),h=cos(turn.y);if(member>.5&&abs(p)>.015){float t=-h*q.y/p,d=sqrt(q.x*q.x+q.y*q.y+t*t);e+=c*(smoothstep(1.,.985,d)*.05+smoothstep(.03,.0,abs(d-.985))*.30);}}
+        if(front||whole){vec3 o=view(vec3(q,z),turn);e+=c*grid(o)*(.10+.35*f)*fine+mix(c,vec3(.6,.95,1.),.35)*f*.62+mix(c,vec3(.85,1.,1.),.6)*pow(1.-z,8.)*.55+c*pow(1.-z,1.3)*.07;a+=.30*f;
+          // long lights bent along the glass
+          float w=q.x/max(.15,sqrt(max(0.,1.-q.y*q.y))),tall=smoothstep(.80,.25,abs(q.y));e+=vec3(.7,.9,1.)*(smoothstep(.035,.0,abs(w-.66))*.30+smoothstep(.16,.0,abs(w+.60))*.07+smoothstep(.02,.0,abs(w+.52))*.16)*tall*(lt>.5?.12:1.);
+          if(row>.5){float l=turns(o);vec2 u=vec2((l-floor(l*2.+.5)/2.)/.46+.5,(asin(clamp(o.y,-1.,1.))/3.14159265-.262)/.041+.5);if(u.x>0.&&u.x<1.&&u.y>0.&&u.y<1.)e+=mix(c,vec3(.85,1.,1.),.6)*textureLod(names,vec2(u.x,1.-(row-1.+u.y)/32.),0.).a*.62*smoothstep(45.,90.,k.z);}}
+        gl_FragColor=fin(e*edge,a*edge)*col.a;}`);
+    // Plates of the routines in the spheres that are large enough, each with its source from one shared sheet.
+    const CELLS = { x: 8, y: 6, w: 512, h: 341 }, sheetCanvas = document.createElement("canvas"), nameCanvas = document.createElement("canvas");
+    sheetCanvas.width = CELLS.x * CELLS.w; sheetCanvas.height = CELLS.y * CELLS.h; nameCanvas.width = 1024; nameCanvas.height = 2048;
+    const sheetTexture = new THREE.CanvasTexture(sheetCanvas), nameTexture = new THREE.CanvasTexture(nameCanvas), cells = new Map(), rows = new Map();
+    sheetTexture.colorSpace = THREE.SRGBColorSpace; sheetTexture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); shared.sheet = { value: sheetTexture }; shared.names = { value: nameTexture };
+    const plateMaterial = material("attribute vec4 c;attribute vec4 e;uniform vec2 size;varying vec4 col;varying vec4 k;void main(){col=c;k=e;gl_Position=vec4(position.xy/size*vec2(2.,-2.)+vec2(-1.,1.),0.,1.);}", `uniform sampler2D sheet;varying vec4 col;varying vec4 k;
+      void main(){vec2 u=k.xy,q=(u-.5)*vec2(1.5,1.);vec2 e=abs(q)-vec2(.75,.5)+.045;float d=length(max(e,0.))+min(max(e.x,e.y),0.)-.045,aa=fwidth(d),m=smoothstep(aa,-aa,d);if(m<=0.)discard;
+        vec2 cell=vec2(mod(k.z,8.),floor(k.z/8.));vec4 t=texture2D(sheet,vec2((cell.x+u.x)/8.,1.-(cell.y+u.y)/6.));vec3 c=col.rgb*k.w;
+        vec3 g=c*(exp(-abs(d+.006)*150.)*1.0+exp(-abs(d+.03)*110.)*.28+exp(d*16.)*.10+.012)+vec3(.004,.01,.017);float st=q.x*.88+q.y*.48;g+=vec3(.5,.8,1.)*.02*smoothstep(-.1,.05,st)*smoothstep(.45,.3,st)*(1.-lt);
+        vec4 o=fin(g,.62);if(lt<.5)o.rgb+=t.rgb*t.a*mix(.6,1.05,min(k.w,1.));else{float x=pow(t.a,.7);o=vec4(t.rgb*x+o.rgb*(1.-x),x+o.a*(1.-x));}gl_FragColor=o*m*col.a;}`);
+    const plates = put(new THREE.BufferGeometry(), plateMaterial, 2.4), dynamicFront = new THREE.InstancedBufferGeometry(); dynamicFront.setAttribute("position", quad.getAttribute("position").clone()); dynamicFront.setIndex([0, 1, 2, 0, 2, 3]);
+    const nearGlass = put(dynamicFront, quads, 2.7);
+    /* The cell of a routine on the sheet; the ones not wanted now make room. paint(g, w, h) draws it. */
+    function cellsFor(wanted, paint) {
+      const keep = new Set(wanted), free = []; let dirty = false; for (const [m, c] of [...cells]) if (!keep.has(m) && cells.size + wanted.length > CELLS.x * CELLS.y) { cells.delete(m); }
+      const used = new Set(cells.values()); for (let c = 0; c < CELLS.x * CELLS.y; c++) if (!used.has(c)) free.push(c);
+      const g = sheetCanvas.getContext("2d"); for (const m of wanted) { if (cells.has(m) || !free.length) continue; const c = free.shift(), x = (c % CELLS.x) * CELLS.w, y = Math.floor(c / CELLS.x) * CELLS.h; cells.set(m, c); g.save(); g.beginPath(); g.rect(x, y, CELLS.w, CELLS.h); g.clip(); g.clearRect(x, y, CELLS.w, CELLS.h); g.translate(x, y); paint(g, m, CELLS.w, CELLS.h); g.restore(); dirty = true; }
+      if (dirty) sheetTexture.needsUpdate = true; return cells;
+    }
+    function rowFor(name) {
+      if (rows.has(name)) return rows.get(name); if (rows.size >= 32) rows.clear(); const n = rows.size, g = nameCanvas.getContext("2d"); g.clearRect(0, n * 64, 1024, 64); let size = 54; do g.font = "600 " + size + "px Consolas,monospace"; while (g.measureText(name).width > 1000 && (size -= 3) > 18); g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff"; g.fillText(name, 512, n * 64 + 34); rows.set(name, n + 1); nameTexture.needsUpdate = true; return n + 1;
+    }
+    function setPlates(items) {
+      const P = [], C = [], E = [], I = []; items.forEach(({ corners, col, alpha, cell, light }, n) => { corners.forEach(([x, y], j) => { P.push(x, y, 0); C.push(col[0], col[1], col[2], alpha); E.push(j === 1 || j === 2 ? 1 : 0, j > 1 ? 1 : 0, cell, light); }); I.push(n * 4, n * 4 + 1, n * 4 + 2, n * 4, n * 4 + 2, n * 4 + 3); });
+      const g = plates.geometry; fill(g, "position", P, 3); fill(g, "c", C, 4); fill(g, "e", E, 4); g.setIndex(I); plates.visible = !!I.length;
+    }
+    const still = put(quad, quads, 2), moving = put(dynamicQuad, quads, 4);
+    const lineMaterial = material("attribute vec4 c;attribute vec2 e;uniform vec2 size;varying vec4 col;varying vec2 k;void main(){col=c;k=e;gl_Position=vec4(position.xy/size*vec2(2.,-2.)+vec2(-1.,1.),0.,1.);}",
+      "varying vec4 col;varying vec2 k;void main(){float a=abs(k.x),g=exp(-a*a*5.)*(1.-a*a);float core=smoothstep(k.y+.12,k.y,a);gl_FragColor=fin((col.rgb*g*.45+mix(col.rgb,vec3(1.),step(.5,k.y)*.0)*core)*col.a,0.);}");
+    const lines = put(new THREE.BufferGeometry(), lineMaterial, 1), trails = put(new THREE.BufferGeometry(), lineMaterial, 3);
+    const buffers = new Map();
+    function fill(geometry, name, data, item, instanced) {
+      const id = geometry.uuid + name; let b = buffers.get(id);
+      if (!b || b.array.length < data.length) {
+        const array = new Float32Array(Math.max(256, Math.ceil(data.length * 1.5)));
+        b = instanced ? new THREE.InstancedBufferAttribute(array, item) : new THREE.BufferAttribute(array, item); b.setUsage(THREE.DynamicDrawUsage);
+        geometry.dispose(); geometry.setAttribute(name, b); buffers.set(id, b);
+      }
+      b.array.set(data); b.needsUpdate = true;
+    }
+    function setQuads(mesh, items) {
+      const A = [], B = [], E = []; for (const i of items) { A.push(i.x, i.y, i.r, i.kind); B.push(i.col[0], i.col[1], i.col[2], i.alpha ?? 1); E.push(i.flag || 0, i.row || 0); }
+      const g = mesh.geometry; fill(g, "a", A, 4, true); fill(g, "b", B, 4, true); fill(g, "e", E, 2, true); g.instanceCount = items.length; mesh.visible = !!items.length;
+    }
+    // A ribbon: points [x, y], colour and strength from tail to head, width in pixels with its glow.
+    function setLines(mesh, items) {
+      const P = [], C = [], E = [], I = []; let v = 0;
+      for (const { points, col, from, to, width, glow = 5 } of items) {
+        if (points.some((p) => !Number.isFinite(p[0] + p[1]))) continue;
+        const n = points.length, half = width / 2 + glow; if (n < 2) continue;
+        for (let i = 0; i < n; i++) {
+          const a = points[Math.max(0, i - 1)], b = points[Math.min(n - 1, i + 1)]; let x = b[0] - a[0], y = b[1] - a[1]; const l = Math.hypot(x, y) || 1; x /= l; y /= l;
+          const k = from + (to - from) * i / (n - 1); for (const s of [-1, 1]) { P.push(points[i][0] - y * half * s, points[i][1] + x * half * s, 0); C.push(col[0], col[1], col[2], k); E.push(s, width / 2 / half); }
+          if (i) I.push(v - 2, v - 1, v, v, v - 1, v + 1); v += 2;
+        }
+      }
+      const g = mesh.geometry; fill(g, "position", P, 3); fill(g, "c", C, 4); fill(g, "e", E, 2); mesh.visible = !!I.length;
+      let x = buffers.get(g.uuid + "index"); if (!x || x.array.length < I.length) { x = new THREE.BufferAttribute(new Uint32Array(Math.max(256, Math.ceil(I.length * 1.5))), 1); x.setUsage(THREE.DynamicDrawUsage); buffers.set(g.uuid + "index", x); g.setIndex(x); }
+      x.array.set(I); x.needsUpdate = true; g.setDrawRange(0, I.length);
+    }
+    const RT = (o) => new THREE.WebGLRenderTarget(4, 4, Object.assign({ type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }, o)), beauty = RT(), glow = [3, 9].map((k) => ({ k, a: RT(), b: RT() }));
+    const flat = new THREE.Scene(), sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); sheet.frustumCulled = false; flat.add(sheet);
+    const pass = (fragmentShader, uniforms) => new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms, vertexShader: "varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}", fragmentShader: "varying vec2 u;" + fragmentShader }), blit = (m, t) => { sheet.material = m; renderer.setRenderTarget(t); renderer.render(flat, camera); };
+    const blur = pass("uniform sampler2D a;uniform vec2 d;uniform float th;void main(){vec3 s=vec3(0.);float k=0.;for(int i=-7;i<=7;i++){float g=exp(-float(i*i)/18.);s+=max(min(texture2D(a,u+d*float(i)).rgb,vec3(8.))-th,0.)*g;k+=g;}gl_FragColor=vec4(s/k,1.);}", { a: { value: null }, d: { value: new THREE.Vector2() }, th: { value: 0 } });
+    const film = pass("uniform float lt;uniform sampler2D a,b0,b1;vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}void main(){vec3 c=texture2D(a,u).rgb;if(lt>.5){gl_FragColor=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)),1.);return;}vec2 q=u-.5;c+=texture2D(b0,u).rgb*.35+texture2D(b1,u).rgb*.45;c=pow(aces(c*(1.-dot(q,q)*.6)*1.1),vec3(1./2.2));gl_FragColor=vec4(c+(fract(sin(dot(gl_FragCoord.xy,vec2(12.9,78.2)))*43758.5)-.5)*.012,1.);}", { lt: shared.lt, a: { value: beauty.texture }, b0: { value: glow[0].b.texture }, b1: { value: glow[1].b.texture } });
+    const colours = new Map(), probe = new THREE.Color();
+    let lost = false; canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); lost = true; }); canvas.addEventListener("webglcontextrestored", () => { lost = false; });
+    return {
+      canvas, setQuads: (items) => setQuads(still, items), setMoving: (items) => setQuads(moving, items), setFront: (items) => setQuads(nearGlass, items), setPlates, cellsFor, rowFor,
+      forget() { cells.clear(); rows.clear(); }, setLines: (items) => setLines(lines, items), setTrails: (items) => setLines(trails, items),
+      colour(hex) { if (!colours.has(hex)) { probe.set(hex); colours.set(hex, [probe.r, probe.g, probe.b]); } return colours.get(hex); },
+      show(on) { canvas.style.display = on ? "" : "none"; },
+      resize(w, h, ratio) { renderer.setPixelRatio(ratio); renderer.setSize(w, h, false); shared.size.value.set(w, h); shared.px.value = 1 / ratio; const W = Math.max(1, w * ratio | 0), H = Math.max(1, h * ratio | 0); beauty.setSize(W, H); glow.forEach((g) => { g.a.setSize(Math.max(1, W / g.k | 0), Math.max(1, H / g.k | 0)); g.b.setSize(Math.max(1, W / g.k | 0), Math.max(1, H / g.k | 0)); }); },
+      render(yaw, pitch, dark) {
+        if (lost) return; shared.lt.value = dark ? 0 : 1; shared.turn.value.set(yaw, pitch); renderer.setRenderTarget(beauty); renderer.render(scene, camera);
+        if (dark) { let from = beauty.texture; glow.forEach((g, i) => { const U = blur.uniforms; U.a.value = from; U.th.value = i ? 0 : 0.45; U.d.value.set(1 / g.a.width, 0); blit(blur, g.a); U.a.value = g.a.texture; U.th.value = 0; U.d.value.set(0, 1 / g.a.height); blit(blur, g.b); from = g.b.texture; }); }
+        blit(film, null);
+      },
+    };
+  }
+  function mount(pane, model, full, replay, at, describeStep = (step) => "Step " + step, { THREE = null, enter = null, source = null } = {}) {
     const $ = (id) => pane.querySelector("#impulse" + id);
     const { events, methods, groups, routes } = model;
     const customCount = groups.filter((a) => a.zcode).length;
@@ -643,6 +787,8 @@
     const baseLayer = document.createElement("canvas"),
       overlay = cv.getContext("2d"),
       base = baseLayer.getContext("2d", { willReadFrequently: true });
+    const stage = stageFor(viewport, THREE), eye = { x: 0, y: 0, z: 0, zoom: 1 };
+    let entering = null;
     const short = (v) => v.m.split("~").pop();
     const handlers = new AbortController();
     function listen(element, name, fn, options = {}) {
@@ -732,7 +878,8 @@
         e,
         id: ++ticks,
         age,
-        dur: flightDuration(dist, +rate.value),
+        // Inside a glass sphere the way is short: slow enough to be followed by eye.
+        dur: Math.max(flightDuration(dist, +rate.value), stage && e.u.group === e.v.group ? 620 : 0),
         linger: 220,
         farCall: dist > 0.85,
       });
@@ -802,6 +949,7 @@
       invalidate();
     }
     function reset() {
+      entering = null;
       panX = panY = 0;
       bzoom = 1;
       center = null;
@@ -840,8 +988,21 @@
         }
       }
       if (spinning && !drag) yaw += dt * 0.00021;
+      const moving = approach(interval ? dt : 16);
       draw();
-      if (playing || spinning) schedule();
+      if (playing || spinning || moving) schedule();
+    }
+    // The view glides to a focused sphere on the graphics card; the 2D drawing jumps, as each of its frames is dear.
+    function approach(dt) {
+      const to = { x: center?.x || 0, y: center?.y || 0, z: center?.z || 0, zoom }, k = stage ? 1 - Math.exp(-dt * 0.009) : 1;
+      let far = false;
+      for (const key of ["x", "y", "z", "zoom"]) {
+        const gap = to[key] - eye[key], done = k === 1 || Math.abs(gap) < 0.002 * (key === "zoom" ? eye.zoom : 1);
+        eye[key] = done ? to[key] : eye[key] + gap * k;
+        far ||= !done;
+      }
+      if (entering && eye.zoom > entering.at) { const { group, method } = entering; entering = null; center = null; zoom = eye.zoom = 1; choose(null); pause(); enter(group.first - 1, method); return false; }
+      return far;
     }
     let sampleMs = 0,
       samples = 0,
@@ -861,7 +1022,10 @@
       "#5243a7",
       "#087360",
     ];
+    // On the graphics card warm light belongs to the call, as in 3D: custom classes are turquoise, SAP classes blue.
+    const glassTones = { true: { true: ["#5fe3d3", "#5ad2f0", "#6fe0a8", "#7fd6c0"], false: ["#7aa7ff", "#a694ff", "#6f8dfa", "#c09bff"] }, false: { true: ["#007f7a", "#00718f", "#1b7d4b", "#2a6f68"], false: ["#2456ae", "#5243a7", "#3651c2", "#7040ac"] } };
     function hue(a) {
+      if (stage) { const tones = glassTones[dark][!!a.zcode]; return tones[a.zone ? (a.zone - 1) % tones.length : 0]; }
       if (dark) return a.col;
       const palette = a.zcode ? lightWarm : lightCool;
       return a.zone ? palette[(a.zone - 1) % palette.length] : a.zcode ? "#87401c" : "#4c6076";
@@ -1002,6 +1166,7 @@
       tip.hidden = true;
       hover = null;
       drag = null;
+      if (stage) stage.show(!active);
       setBackdrop();
       if (board && !geometry) geometry = boardLayout(model, W, H);
       if (board) boardHelp();
@@ -1254,7 +1419,9 @@
         layer.height = H * scale;
         layer.getContext("2d").setTransform(scale, 0, 0, scale, 0, 0);
       }
+      if (stage) stage.resize(W, H, scale);
       cacheKey = lastDraw = "";
+      if (!raf) approach(0);
       draw();
     }
     function project(x, y, z) {
@@ -1451,6 +1618,96 @@
       g.globalAlpha = 1;
       if (internal) g.restore();
     }
+    /* A routine on its plate: the name and the first lines of its source, coloured as little as the size allows. */
+    function paintPlate(g, m, w, h) {
+      const block = source?.(m), lines = block ? block.lines : [], used = lines.filter((l) => l.trim()), indent = used.length ? Math.min(8, ...used.map((l) => l.length - l.trimStart().length)) : 0;
+      g.textBaseline = "middle"; g.fillStyle = dark ? "#ffffff" : "#17344e"; let size = 30; do g.font = "600 " + size + "px Consolas,monospace"; while (g.measureText(m.m).width > w - 130 && (size -= 2) > 14); g.fillText(m.m, 22, 30, w - 130);
+      g.font = "15px Consolas,monospace"; g.fillStyle = dark ? "#a9c6d6" : "#50687c"; g.textAlign = "right"; g.fillText(m.kind === "METHOD" ? (m.access && m.access !== "UNKNOWN" ? m.access : "") : m.kind, w - 20, 31); g.textAlign = "left"; g.fillRect(20, 52, w - 40, 1);
+      const rows = 17, step = (h - 70) / rows; g.font = "12.5px Consolas,monospace"; const cw = g.measureText("0000000000").width / 10, tint = dark ? { word: "#7cc4ff", text: "#a6e3a1", note: "#86aa97", plain: "#dfeaf2" } : { word: "#0451a5", text: "#107c10", note: "#5f6f5f", plain: "#2b3a48" };
+      if (!block) { g.fillStyle = tint.note; g.fillText("Source not read", 22, 76); return; }
+      lines.slice(0, rows).forEach((line, i) => {
+        const y = 66 + (i + 0.5) * step, text = line.slice(indent, indent + 64), re = /(^\*.*$|".*$)|('[^']*'|`[^`]*`|\|[^|]*\|)|(\b[A-Z][A-Z-]+\b)|([^\s"'`|]+|["'`|])/g; let t;
+        g.fillStyle = dark ? "#6f8a9b" : "#8495a3"; const n = block.numbers ? block.numbers[i] : block.first + i; g.textAlign = "right"; g.fillText(n || "", 46, y); g.textAlign = "left";
+        while ((t = re.exec(text))) { g.fillStyle = t[1] ? tint.note : t[2] ? tint.text : t[3] ? tint.word : tint.plain; g.fillText(t[0], 56 + t.index * cw, y); }
+      });
+    }
+    /* Rows of plates inside a sphere of up to 24 routines, public ones on top, bent round its middle. More keep their
+       places on the visibility hemispheres. */
+    function shelve(a) {
+      const n = a.ms.length;
+      if (a.shelved === n + a.ms.map((m) => m.access).join()) return;
+      a.shelved = n + a.ms.map((m) => m.access).join();
+      if (n > 24) { a.plateWidth = 1.22 / Math.sqrt(n); for (const m of a.ms) m.inner = null; return; }
+      const rank = { PUBLIC: 0, PROTECTED: 1, PRIVATE: 2 }, list = a.ms.slice().sort((x, y) => (rank[x.access] ?? 3) - (rank[y.access] ?? 3)), rows = Math.max(1, Math.round(Math.sqrt(n * 0.8))), cols = Math.ceil(n / rows);
+      const w = Math.min(0.62, 1.52 / (cols * 1.12), 1.95 / (rows * 1.3)), h = w / 1.5;
+      a.plateWidth = w;
+      list.forEach((m, i) => { const row = Math.floor(i / cols), count = row === rows - 1 || (row + 1) * cols > n ? n - row * cols : cols, x = ((i % cols) - (count - 1) / 2) * w * 1.12, y = (row - (rows - 1) / 2) * h * 1.3 - 0.06; m.inner = [x, y, 0.42 * Math.sqrt(Math.max(0, 1 - x * x)) - 0.2]; });
+    }
+    const curve = (e, from, to, jitter = 0, seed = 0) => Array.from({ length: 25 }, (_, i) => {
+      const [x, y] = point(e, from + ((to - from) * i) / 24), r = i && i < 24 ? jitter : 0;
+      return [x + Math.sin(seed + i * 74.3) * r, y + Math.sin(i * 15.4 + seed * 7) * r];
+    });
+    /* What drawBall and stroke draw in 2D, handed to the graphics card: links below, then each sphere between its far and near dots. */
+    function stageScene(e) {
+      const links3d = [], items = [];
+      // Many links share the light of a few, so the spheres stay the brightest thing on the map.
+      const calm = Math.min(1, Math.sqrt(12 / Math.max(1, routes.size)));
+      if (links.checked)
+        for (const r of routes.values()) {
+          if (!r.u.group.visible && !r.v.group.visible) continue;
+          const bright = selected && (r.u.group === selected || r.v.group === selected);
+          if (full && !bright && r.u.group !== e.u.group && r.v.group !== e.v.group) continue;
+          const col = stage.colour(bright ? (dark ? "#8bd6ff" : "#146890") : dark ? "#6fa8e8" : "#40658b"), k = bright ? (dark ? 0.4 : 0.7) : dark ? 0.16 * calm : 0.45 * Math.max(0.5, calm);
+          links3d.push({ points: curve(r, 0, 1), col, from: k, to: k, width: bright ? 1.8 : 1, glow: 3 });
+        }
+      const plates = [], front = [], large = groups.filter((a) => a.visible && a.radius > 62).sort((a, b) => b.radius - a.radius), named = large.slice(0, 32);
+      const wanted = large.flatMap((a) => a.ms).slice(0, 48), cells = stage.cellsFor(wanted, paintPlate);
+      for (const a of groups) for (const v of a.ms) v.plate = null;
+      for (const a of groups.slice().sort((a, b) => a.D - b.D)) {
+        if (!a.visible) continue;
+        const alpha = highlight && !highlight.has(a) ? 0.18 : 1, held = large.includes(a) && a.ms.some((v) => cells.has(v)), col = stage.colour(hue(a)), row = named.includes(a) ? stage.rowFor(a.c) : 0;
+        const dots = a.ms.filter((v) => !cells.has(v) || !held).map((v) => ({ near: v.D >= a.D, x: v.X, y: v.Y, r: v.dotRadius * 2.4 * Math.sqrt(eye.zoom), kind: 1, col: stage.colour(methodColor(v)), alpha: alpha * (v.D < a.D ? 0.5 : 1) }));
+        items.push(...dots.filter((d) => !d.near), { x: a.X, y: a.Y, r: a.radius, kind: 0, col, alpha, flag: (a.membrane ? 1 : 0) + (held ? 2 : 0), row: held ? 0 : row }, ...dots.filter((d) => d.near));
+        if (!held) continue;
+        front.push({ x: a.X, y: a.Y, r: a.radius, kind: 3, col, alpha, row });
+        const width = a.plateWidth * a.radius;
+        for (const v of a.ms.filter((v) => cells.has(v)).sort((x, y) => x.D - y.D)) {
+          // Turned towards the middle of the sphere, never so far that the text is lost.
+          const x = (v.X - a.X) / a.radius, y = (v.Y - a.Y) / a.radius, near = 1 + (v.D - a.D) * 0.12 / Math.max(0.05, a.r), ay = -x * 0.75, ax = y * 0.6, w = width * near / 2, h = w / 1.5;
+          const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([cx, cy]) => { const X = cx * w * Math.cos(ay), z0 = -cx * w * Math.sin(ay), Y = cy * h * Math.cos(ax) - z0 * Math.sin(ax) * 0.5, z = cy * h * Math.sin(ax) + z0, k = 1 / Math.max(0.5, 1 - z / (a.radius * 2.6)); return [v.X + X * k, v.Y + Y * k]; });
+          v.plate = { w: w * Math.cos(ay), h };
+          plates.push({ corners, col: stage.colour(v === e.u || v === e.v ? (dark ? "#ff9b3d" : "#b45600") : methodColor(v)), alpha, cell: cells.get(v), light: v === e.u || v === e.v ? 1.5 : v.D < a.D ? 0.6 : 0.85 });
+        }
+      }
+      stage.setPlates(plates);
+      stage.setFront(front);
+      stage.setLines(links3d);
+      stage.setQuads(items);
+    }
+    function stagePulses(list, staticView) {
+      const trails = [], heads = [];
+      for (const p of list) {
+        const { e, age, dur, id } = p;
+        // A call that leaves the window is still seen leaving it.
+        if (!e.u.group.visible && !e.v.group.visible) continue;
+        const t = staticView ? 0.68 : Math.min(1, age / dur), fade = staticView ? 1 : Math.min(1, Math.max(0, 1 - (age - dur) / 220));
+        const col = stage.colour(e.u === e.v ? recursionColor() : e.u.group.zcode !== e.v.group.zcode ? (dark ? "#ff78b0" : "#be1468") : flash ? (dark ? "#bcadff" : "#6b35c3") : dark ? "#ff9f38" : "#b45600");
+        // The light grows with the sphere it runs in, so it is as clear in a sphere that fills the window.
+        const big = Math.max(1, Math.min(3, Math.sqrt(Math.min(e.u.group.radius, e.v.group.radius) / 45)));
+        if (flash) {
+          const seed = id + Math.floor(age / 65), end = Math.min(1, t * 2.7);
+          trails.push({ points: curve(e, 0, end, 7 * big, seed), col, from: 1.8 * fade, to: 1.8 * fade, width: 3 * big, glow: 9 * big }, { points: curve(e, 0, end, 7 * big, seed), col: [1, 1, 1], from: 1.6 * fade, to: 1.6 * fade, width: 1.3 * big, glow: 2 });
+        } else {
+          const [x, y] = point(e, t), wide = (p.farCall ? 3.4 : 2.6) * big, start = Math.max(0, t - 0.7);
+          trails.push({ points: curve(e, 0, 1), col, from: 0.45 * fade, to: 0.45 * fade, width: 1.2 * big, glow: 3 * big }, { points: curve(e, start, t), col, from: 0.02, to: 3.2 * fade, width: wide, glow: wide * 3.2 },
+            { points: curve(e, Math.max(0, t - 0.25), t), col: [1, 0.92, 0.75], from: 0.02, to: 2.6 * fade, width: wide * 0.45, glow: wide * 0.6 });
+          heads.push({ x, y, r: 21 * big, kind: 1, col, alpha: fade });
+        }
+        if (staticView || t === 1) heads.push({ x: e.v.X, y: e.v.Y, r: ((7 + (staticView ? t : Math.min(1, (age - dur) / 220)) * 9) * big) / 0.9, kind: 2, col, alpha: fade });
+      }
+      stage.setTrails(trails);
+      stage.setMoving(heads);
+    }
     function captionBox(text, x, y, font = 12) {
       g.font = "600 " + font + "px Consolas,monospace";
       const w = g.measureText(text).width + 10;
@@ -1476,11 +1733,11 @@
         key = [
           yaw,
           pitch,
-          zoom,
-          center?.c,
+          eye.zoom,
+          eye.x, eye.y, eye.z,
           links.checked,
           selected?.c,
-          full && links.checked && seq.length ? e.u.group.c + "-" + e.v.group.c : "",
+          stage ? e.u.k + "-" + e.v.k : full && links.checked && seq.length ? e.u.group.c + "-" + e.v.group.c : "",
         ].join("/");
       let scene = [key, hover?.k || hover?.c, ticks, flash, playing, rate.value].join("/");
       if (!playing && lastDraw === scene) return;
@@ -1488,21 +1745,32 @@
       if (cacheKey !== key) {
         g = base;
         g.clearRect(0, 0, W, H);
-        R = Math.max(1, Math.min((W - 110) / 2.16, (H - 118) / 1.87)) * zoom * 0.86;
-        let scaleX = Math.max(1, Math.min(2, (W - 125) / ((R / zoom) * 2.05)));
+        R = Math.max(1, Math.min((W - 110) / 2.16, (H - 118) / 1.87)) * eye.zoom * 0.86;
+        let scaleX = Math.max(1, Math.min(2, (W - 125) / ((R / eye.zoom) * 2.05)));
         for (let a of groups) {
-          let x = (a.x - (center?.x || 0)) * scaleX,
-            y = a.y - (center?.y || 0),
-            z = a.z - (center?.z || 0);
+          let x = (a.x - eye.x) * scaleX,
+            y = a.y - eye.y,
+            z = a.z - eye.z;
           Object.assign(a, project(x, y, z));
-          a.radius = R * a.r;
+          // Nearer spheres are larger on the graphics card; a sphere and its dots share one scale, so dots stay on it.
+          const near = stage ? 1 / Math.max(0.35, 1 - a.D * 0.24) : 1;
+          a.X = W / 2 + (a.X - W / 2) * near;
+          a.Y = H / 2 + (a.Y - H / 2) * near;
+          const size = a.r * (stage ? 1.4 : 1);
+          a.radius = R * size * near;
           a.visible = a.X >= -a.radius && a.X <= W + a.radius && a.Y >= -a.radius && a.Y <= H + a.radius;
+          if (stage) shelve(a);
           for (let v of a.ms) {
-            let [i, j, k] = v.vec;
-            Object.assign(v, project(x + i * a.r, y + j * a.r, z + k * a.r));
+            let [i, j, k] = v.inner || v.vec;
+            // Inside the glass, not on it: a routine is a plate as soon as its sphere is large enough.
+            const deep = v.inner ? size : stage ? size * 0.64 : size, p = project(i * deep, j * deep, k * deep);
+            v.X = a.X + (p.X - W / 2) * near;
+            v.Y = a.Y + (p.Y - H / 2) * near;
+            v.D = a.D + p.D;
           }
         }
-        if (links.checked)
+        if (stage) stageScene(e);
+        else if (links.checked)
           for (let r of routes.values()) {
             if (!r.u.group.visible || !r.v.group.visible) continue;
             let bright = selected && (r.u.group === selected || r.v.group === selected);
@@ -1515,7 +1783,7 @@
               bright ? 1.5 : 0.8,
             );
           }
-        for (let a of groups.slice().sort((a, b) => a.D - b.D))
+        for (let a of stage ? [] : groups.slice().sort((a, b) => a.D - b.D))
           if (a.visible) {
             g.save();
             g.globalAlpha = highlight && !highlight.has(a) ? 0.18 : 1;
@@ -1539,7 +1807,8 @@
           g.stroke();
         }
       g.globalCompositeOperation = "source-over";
-      if (seq.length && !playing) pulse(pulses.at(-1) || { e, age: 0, dur: 1, id: 1 }, true);
+      if (stage) stagePulses(seq.length && !playing ? [pulses.at(-1) || { e, age: 0, dur: 1, id: 1 }] : [...pulses.filter((p) => !p.thinned && !p.farCall), ...pulses.filter((p) => !p.thinned && p.farCall)], seq.length && !playing);
+      else if (seq.length && !playing) pulse(pulses.at(-1) || { e, age: 0, dur: 1, id: 1 }, true);
       else {
         for (let p of pulses) if (!p.thinned && !p.farCall) pulse(p, false);
         for (let p of pulses) if (!p.thinned && p.farCall) pulse(p, false);
@@ -1555,9 +1824,9 @@
         .map((a) => ({ a, order: a.first, weight: a.ms.length, ...captionBox(a.label, a.X, a.Y + a.radius + 16, font) }));
       const front = labels.filter((label) => named.has(label.a))
         .sort((a, b) => (a.a === pointed) - (b.a === pointed));
-      const rest = full && zoom < 3 ? [] : clearLabels(labels).filter((label) => !named.has(label.a));
+      const rest = full && eye.zoom < 3 ? [] : clearLabels(labels).filter((label) => !named.has(label.a));
       const callLabels = seq.length && (!playing || +rate.value <= 4 || center)
-        ? [...new Set([e.u, e.v])].filter((v) => v.X > 0 && v.X < W && v.Y > 0 && v.Y < H) : [];
+        ? [...new Set([e.u, e.v])].filter((v) => !v.plate && v.X > 0 && v.X < W && v.Y > 0 && v.Y < H) : [];
       const over = [...front, ...callLabels.map((v) => captionBox(short(v), v.X, v.Y - 15))];
       for (const label of [...rest, ...front]) {
         const a = label.a;
@@ -1584,7 +1853,7 @@
       {
         g.font = "12px Segoe UI";
         g.textAlign = "left";
-        g.fillStyle = dark ? "#ffc77a" : "#974400";
+        g.fillStyle = stage ? glassTones[dark].true[0] : dark ? "#ffc77a" : "#974400";
         g.fillText("● Z · " + customCount, 16, 50);
         if (full) {
           g.fillStyle = dark ? "#8ecfff" : "#155999";
@@ -1608,6 +1877,7 @@
         });
       }
       for (const v of callLabels) caption(short(v), v.X, v.Y - 15, dark ? "#fff3bb" : "#754000");
+      if (stage) stage.render(yaw, pitch, dark);
     }
     function hit(e) {
       if (board) return boardHit(e);
@@ -1615,7 +1885,12 @@
         d = Infinity;
       for (let m of methods.values()) {
         let dist = Math.hypot(m.X - e.offsetX, m.Y - e.offsetY);
-        if (m.group.visible && dist < Math.min(full ? 5 : 10, m.group.radius * 0.62) && dist < d) {
+        if (m.plate && m.group.visible) {
+          // The plate in front wins where two overlap.
+          if (Math.abs(m.X - e.offsetX) < m.plate.w && Math.abs(m.Y - e.offsetY) < m.plate.h && (!a?.plate || m.D > a.D)) { a = m; d = 0; }
+          continue;
+        }
+        if (m.group.visible && dist < Math.min(full ? 5 : stage ? 7 : 10, m.group.radius * 0.62) && dist < d) {
           a = m;
           d = dist;
         }
@@ -1677,6 +1952,11 @@
     listen(cv, "pointerup", (e) => {
       if (drag && Math.hypot(e.clientX - drag[0], e.clientY - drag[1]) < 5) {
         const v = hit(e);
+        if (stage && enter && !board && v?.k) {
+          drag = null;
+          goInside(v.group, v);
+          return;
+        }
         choose(v ? new Set([v.group || v]) : null, v?.k ? v : null);
       }
       drag = null;
@@ -1689,14 +1969,33 @@
       hover = null;
       schedule();
     });
+    const focusZoom = (group) => Math.max(1.2, (Math.min(W, H) * 0.4) / ((R / eye.zoom) * group.r * 1.4));
+    /* The view flies through the shell and the 3D view takes over, at the routine if one was chosen. */
+    function goInside(group, method = null) {
+      if (entering) return;
+      const from = Math.max(eye.zoom, focusZoom(group));
+      center = group;
+      zoom = from * 4.5;
+      entering = { group, method, at: from * 2.6 };
+      tip.hidden = true;
+      hover = null;
+      schedule();
+    }
     listen(cv, "dblclick", (e) => {
+      if (entering) return;
       const v = hit(e);
       if (board) {
         if (v) boardFocus(v);
         return;
       }
-      center = v?.group || v;
-      zoom = center ? (full ? 5 : 2.8) : 1;
+      const group = v?.group || v;
+      // A second double-click goes into the sphere: the view flies up to its shell and the 3D view takes over inside.
+      if (group && stage && enter && group === center) {
+        goInside(group);
+        return;
+      }
+      center = group;
+      zoom = !center ? 1 : stage ? focusZoom(center) : full ? 5 : 2.8;
       invalidate();
     });
     listen(
@@ -1708,7 +2007,7 @@
           boardZoom(Math.exp(-e.deltaY * 0.0015), e.offsetX, e.offsetY);
           return;
         }
-        zoom = Math.max(0.35, Math.min(9, zoom * Math.exp(-e.deltaY * 0.0015)));
+        zoom = Math.max(0.35, Math.min(stage ? 90 : 9, zoom * Math.exp(-e.deltaY * 0.0015)));
         schedule();
       },
       { passive: false },
@@ -1723,12 +2022,12 @@
     function setBackdrop() {
       if (!board)
         $("Help").textContent =
-          "Size · LOC   |   Green · Public   Blue · Private   Amber · Protected   Grey · Unknown   |   Drag to rotate · Scroll to zoom · Double-click to focus";
+          "Size · LOC   |   Green · Public   Blue · Private   Amber · Protected   Grey · Unknown   |   Drag to rotate · Scroll to zoom · Double-click to focus" + (stage && enter ? " · Click a routine to go inside" : "");
 
       for (const [button, group] of swatches)
         button.style.setProperty("--impulse-hue", board && !dark ? chipGlass(group)[0] : hue(group));
       if (board) boardHelp();
-      cv.style.background = board
+      cv.style.background = board || stage
         ? ""
         : dark
           ? "radial-gradient(ellipse at 52% 46%,#102542,#050b17 76%)"
@@ -1743,6 +2042,7 @@
       setBackdrop();
 
       sprites.clear();
+      if (stage) stage.forget();
       resize();
     }
     const resizeObserver = new ResizeObserver(refresh);
@@ -1777,6 +2077,8 @@
         if (geometry) geometry = boardLayout(model, W, H);
         invalidate();
       },
+      /* The sources read since the view was built. */
+      sourcesRead() { if (stage) { stage.forget(); invalidate(); } },
       boardMode,
       currentStep: () => seq[index] ? seq[index].s - 1 : null,
       sync,
@@ -1787,6 +2089,7 @@
         resizeObserver.disconnect();
         theme.disconnect();
 
+        entering = null;
         tip.hidden = true;
         legend.replaceChildren();
       },

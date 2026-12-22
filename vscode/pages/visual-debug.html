@@ -239,9 +239,13 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 #impulseLegend{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 #impulseLegend strong{width:100%;font-size:12px}
 #impulseLegend button::before{content:"";display:inline-block;border-radius:50%;width:10px;height:10px;background:var(--impulse-hue);margin-right:5px}
+#class3dView{position:relative;flex:1;min-height:160px;overflow:hidden;background:var(--vscode-editor-background,Canvas)}
+#class3dView canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+#class3dStatus{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#class3dpane>small{padding:4px 8px;color:var(--vscode-descriptionForeground,GrayText)}
 #impulsepane>small{padding:4px 8px;color:var(--vscode-descriptionForeground,GrayText)}
 #impulsepane{overflow:auto}
-#impulsepane.full:not([hidden]),#flamepane.full:not([hidden]),#spacepane.full:not([hidden]){position:fixed;inset:0;z-index:100;background:var(--vscode-editor-background,Canvas)}
+#impulsepane.full:not([hidden]),#class3dpane.full:not([hidden]),#flamepane.full:not([hidden]),#spacepane.full:not([hidden]){position:fixed;inset:0;z-index:100;background:var(--vscode-editor-background,Canvas)}
 #right>section,#right>#flowpane{flex:1 1 0}
 #standardVariables{display:none}
 body.hide-standard-variables #vars{display:none}
@@ -469,7 +473,7 @@ body.source-hidden #right{flex:1;min-width:0}
     <section id="outsec" hidden><h3><span>Output</span><span class="grow"></span><button id="runback" hidden title="Back to the selection screen, to run again (F3)">Back (F3)</button></h3><pre id="outbox" class="list"></pre></section>
     <section id="impulsepane" hidden>
       <h3 id="callModes">
-        <span class="vertex-segment-toggle" role="group" aria-label="Flow view"><button id="callDiagram" class="active" aria-pressed="true">Calls</button><button id="impulseSpheres" aria-pressed="false">Constellations</button><button id="impulseBoard" aria-pressed="false">Board</button></span>
+        <span class="vertex-segment-toggle" role="group" aria-label="Flow view"><button id="callDiagram" class="active" aria-pressed="true">Calls</button><button id="impulseSpheres" aria-pressed="false">Constellations</button><button id="impulseBoard" aria-pressed="false">Board</button><button id="class3d" aria-pressed="false" title="Inside the running class: its routines as glass plates with their source">3D</button></span>
         <span class="vertex-segment-toggle" role="group" aria-label="Flow source"><button id="callStatic">Static</button><button id="callHistory">History</button></span>
         <small id="callHidden" class="dim" title="Tick the boxes in Analysis to show them again"></small>
       </h3>
@@ -494,6 +498,17 @@ body.source-hidden #right{flex:1;min-width:0}
       </div>
       <details id="impulseDetails"><summary>Groups · select to filter</summary><div id="impulseLegend"></div></details>
       <small id="impulseHelp">Drag to rotate · Scroll to zoom · Click a class or method to filter · Double-click to focus</small>
+    </section>
+    <section id="class3dpane" hidden>
+      <h3 id="class3dTools">
+        <button id="class3dOverview" class="vertex-toggle" aria-pressed="false" title="Show the whole class from inside">Overview</button>
+        <label class="fdepth" title="Right: to the running line. Left: out of the sphere">Zoom <input id="class3dZoom" type="range" min="-1" max="1" step="0.05" value="0" aria-label="Zoom"></label>
+        <button id="class3dReset" title="Back to the running routine">Reset</button>
+        <span id="class3dStatus" class="dim" role="status"></span>
+        <span class="grow"></span><button id="class3dFull" title="The whole window (Esc to leave)">&#10530;</button>
+      </h3>
+      <div id="class3dView"></div>
+      <small>Drag to look around · Scroll the code · Click a line for its next step · Click a value for the step that set it · Zoom out to leave the sphere</small>
     </section>
     <section id="flamepane" hidden>
       <h3>
@@ -1171,7 +1186,7 @@ if(INITIAL&&INITIAL.noSapDebugger)["run","program"].forEach(function(id){var el=
 $("bpall").onclick=function(){var anyOn=picture.breakpoints.some(function(b){return b.active!==false;});notice("");debug("activate",{active:!anyOn}).then(refresh).catch(failed);};
 $("bpclear").onclick=function(){notice("");debug("clear",{}).then(refresh).catch(failed);};
 /* The tabs: one section at a time, over the whole height. */
-var PANES=["varsec","flowpane","spacepane","flamepane","impulsepane","bpsec","dumpsec","outsec","logsec"];
+var PANES=["varsec","flowpane","spacepane","flamepane","impulsepane","class3dpane","bpsec","dumpsec","outsec","logsec"];
 function paneOn(id){return !$(id).hidden;}
 function tabOf(id){return document.querySelector('#panes [data-pane="'+id+'"]');}
 var callMode="callDiagram",callCursor=null;
@@ -1179,16 +1194,16 @@ function refreshCallModes(){
   var analysis=flowSource()==="analysis";
   $("callStatic").disabled=!staticFlow;
   $("callHistory").disabled=!flow.timeline?.length;
-  for(var key of ["callDiagram","impulseSpheres","impulseBoard","callStatic","callHistory"]){
+  for(var key of ["callDiagram","impulseSpheres","impulseBoard","class3d","callStatic","callHistory"]){
     var on=key==="callStatic"?analysis:key==="callHistory"?!analysis:key===callMode;
     $(key).classList.toggle("active",on);
     $(key).setAttribute("aria-pressed",String(on));
   }
 }
+function callPane(mode){return mode==="callDiagram"?"spacepane":mode==="class3d"?"class3dpane":"impulsepane";}
 function selectCallMode(mode){
   if(mode===callMode)return;
-  var before=callMode==="callDiagram"?"spacepane":"impulsepane";
-  var after=mode==="callDiagram"?"spacepane":"impulsepane";
+  var before=callPane(callMode),after=callPane(mode);
   callMode=mode;
   refreshCallModes();
   if(before===after){
@@ -1201,7 +1216,7 @@ function selectCallMode(mode){
       if(impulseState.path)callCursor={timeline:impulseState.timeline,step:step};
       else if(impulseState.timeline===flow.timeline)replay(step);
     }
-  }else if(before==="spacepane"){
+  }else if(before==="spacepane"||before==="class3dpane"){
     if(spaceSteps)callCursor={timeline:spaceSteps,step:spaceAt};
     else if(flow.timeline?.length)callCursor={timeline:flow.timeline,step:replayAt??(flow.timeline.length-1)};
   }
@@ -1210,31 +1225,34 @@ function selectCallMode(mode){
   }
   setPane(after);
 }
-for(const mode of ["callDiagram","impulseSpheres","impulseBoard"])$(mode).onclick=function(){selectCallMode(mode);};
+for(const mode of ["callDiagram","impulseSpheres","impulseBoard","class3d"])$(mode).onclick=function(){selectCallMode(mode);};
 function selectCallSource(source){
   flowSourceChoice=source;flowStale=true;callCursor=null;
   pauseStaticCalls();refreshCallModes();
-  if(paneOn("spacepane"))drawSpace();else drawImpulse();
+  if(paneOn("spacepane"))drawSpace();else if(paneOn("class3dpane"))drawClass3d();else drawImpulse();
 }
 $("callStatic").onclick=function(){selectCallSource("analysis");};
 $("callHistory").onclick=function(){selectCallSource("recorded");};
 function setPane(id){
-  var calls=id==="spacepane"||id==="impulsepane";
+  var calls=id==="spacepane"||id==="impulsepane"||id==="class3dpane";
   if(calls){
-    id=callMode==="callDiagram"?"spacepane":"impulsepane";
+    id=callPane(callMode);
     $(id).prepend($("callModes"));
+    // The slider of the static calls serves both views that step through them.
+    if(id==="class3dpane")$("class3dTools").after($("spacePlayer"));else $("spaceControls").after($("spacePlayer"));
     refreshCallModes();
     if(id==="impulsepane"&&impulseState)impulseState.view.boardMode(callMode==="impulseBoard");
   }else callCursor=null;
   if(id!=="spacepane")pauseStaticCalls();
   PANES.forEach(function(p){
     $(p).hidden=p!==id;
-    if(p!=="impulsepane")tabOf(p).classList.toggle("active",p==="spacepane"?calls:p===id);
+    if(p!=="impulsepane"&&p!=="class3dpane")tabOf(p).classList.toggle("active",p==="spacepane"?calls:p===id);
   });
   tabOf(calls?"spacepane":id).hidden=false;
   // The filter and what is read are the variables' own.
   $("vartools").hidden=id!=="varsec";
   if(id==="impulsepane")drawImpulse();else if(impulseState)impulseState.view.pause();
+  if(id==="class3dpane")drawClass3d();else if(class3dState)class3dState.view.pause();
   if(id==="flamepane")drawFlame();
   if(id==="spacepane")drawSpace();
   if(id==="logsec")drawLog();
@@ -2386,7 +2404,10 @@ function drawImpulse(){
     if(!window.vertexImpulse){
       if(!impulseAsset){
         $("impulseStatus").textContent="Loading Flow…";
-        impulseAsset=ask(function(){sdeAsset("impulse");},true).then(function(text){
+        // The graphics library comes first; without it, or without WebGL, the same view is drawn in 2D.
+        impulseAsset=class3dAsset("three",function(){return !!window.THREE;}).catch(function(error){console.warn("Constellations in 2D:",error.message);})
+          .then(function(){return class3dAsset("class3d",function(){return !!window.vertexClass3d;});}).catch(function(error){console.warn("No source on the plates:",error.message);})
+          .then(function(){return ask(function(){sdeAsset("impulse");},true);}).then(function(text){
           var tag=document.createElement("script");tag.textContent=String(text);document.head.appendChild(tag);
           if(!window.vertexImpulse)throw new Error("Could not load vertex-impulse.js");
           drawImpulse();
@@ -2416,6 +2437,7 @@ function drawImpulse(){
       $("impulseGo").textContent=path?"Open source":"Go to step";
       $("impulseGo").title=path?"Open the analyzed call site":"Open this call in debugger replay";
       $("impulsePlay").title=path?"Animate possible calls from source analysis":"Animate recorded calls at the selected rate";
+      if(window.vertexClass3d)flowSources(model,path,shown);
       var view=window.vertexImpulse.mount($("impulsepane"),model,showSapStandard,function(step){
         if(path){
           var site=tl[step]?.site;
@@ -2430,15 +2452,148 @@ function drawImpulse(){
         return replayStops
           ? "Call at recorded step "+step+(replayIndex(position)===step-1?" · slider "+(position+1)+"/"+replayCount():" · not on slider")
           : "Call at step "+step;
-      });
+      },{THREE:window.THREE,source:model.sourceOf,enter:function(step,method){
+        // The first step the routine itself runs at; a routine that only calls others has none.
+        if(method)for(var k=0;k<shown.length;k++){var visible=(shown[k].stack||[]).map(model.methodOf).filter(Boolean);if(visible[0]===method){step=k;break;}}
+        selectCallMode("class3d");
+        if(path){callCursor={timeline:tl,step:step};drawClass3d();}
+        else{if(playing)playing.stop=true;replay(step);}
+      }});
       if(follow||cursor)view.sync(at,follow);
       impulseState={path:path,selection:selectionKey(),slice:slicePoints,follow:follow,timeline:tl,length:tl.length,tail:tl[tl.length-1],standard:showSapStandard,at:at,view:view};
+      if(!path&&window.THREE&&class3dRead!==tl){class3dRead=tl;stepSources().then(function(){if(impulseState&&impulseState.timeline===tl)impulseState.view.sourcesRead();}).catch(failed);}
       readImpulseAccess(impulseState);
     }catch(error){$("impulseStatus").textContent=error.message;failed(error);}
   });
 }
 $("impulseFull").onclick=function(){$("impulsepane").classList.toggle("full");};
 document.addEventListener("keydown",function(e){if(e.key==="Escape")$("impulsepane").classList.remove("full");});
+
+/* 3D stands in the same steps as the other Flow views: the recording's slider moves it in History, the slider of the
+   static calls in Static. The routines and what they call come from the graph of Constellations. */
+var class3dState=null,class3dAssets=null,class3dFrame=null,class3dRead=null;
+function class3dAsset(name,ready){
+  if(ready())return Promise.resolve();
+  return ask(function(){sdeAsset(name);},true).then(function(text){
+    if(/^ERROR:/.test(text))throw new Error(String(text).slice(6));
+    var tag=document.createElement("script");tag.textContent=String(text);document.head.appendChild(tag);
+    if(!ready())throw new Error("Could not load "+name+" for the 3D view.");
+  });
+}
+function loadClass3d(){
+  if(!class3dAssets)class3dAssets=class3dAsset("three",function(){return !!window.THREE;})
+    .then(function(){return class3dAsset("impulse",function(){return !!window.vertexImpulse;});})
+    .then(function(){return class3dAsset("class3d",function(){return !!window.vertexClass3d;});})
+    .catch(function(error){class3dAssets=null;throw error;});
+  return class3dAssets;
+}
+/* The values known at a recorded stop, the latest change first: the same stops and the same filters as the list in
+   Variables. step is the stop whose statement set the value - the routine's stop before the one it was read at. */
+function class3dValues(i){
+  var tl=flow.timeline||[],t=tl[i];
+  if(!t||t.stepsOnly)return [];
+  var system=$("syst").classList.contains("on"),initials=$("initials").classList.contains("on"),values={},before=-1,own=-1;
+  function text(v){var x=v.value;return Array.isArray(x)?x.length+" rows":x!==null&&typeof x==="object"?Object.keys(x).length+" fields":v.meta==="table"&&v.lines!=null?v.lines+" rows":x==null?"":String(x);}
+  function line(k){var x=tl[k];return x&&(x.at&&x.at.line||x.stack&&x.stack[0]&&x.stack[0].line)||0;}
+  function keep(key,name,v,k,prior){var shown=text(v),old=values[key];if(old&&old.raw===JSON.stringify(v.value))return;
+    values[key]={name:name,text:shown===""?"' '":shown,raw:JSON.stringify(v.value),born:k,step:prior>=0?prior:k,from:line(prior),group:v.group,initial:recordedInitial(v)};}
+  if(t.watch)return (t.watch.read||[]).map(function(v){return {name:v.name,text:v.value==null?"":String(v.value),born:i,step:i,from:0,fresh:false};});
+  var delta=INITIAL.local||tl.some(function(x){return x.varsDelta;});
+  for(var k=0;k<=i;k++){
+    var x=tl[k],here=!t.cur||!x.cur||x.cur.owner===t.cur.owner&&x.cur.name===t.cur.name;
+    if(here&&!delta&&(x.stack||[]).length!==(t.stack||[]).length)here=false;
+    if(here){before=own;own=k;}
+    if(!Array.isArray(x.vars))continue;
+    var seen={};
+    x.vars.forEach(function(g){
+      var sy=/^SY(?:ST)?$/i.test(String(g.name));if(!here&&!sy||!groupOn(g)||sy&&!system)return;
+      (g.children||[]).forEach(function(v){var key=g.name+"/"+v.name;seen[key]=true;if(v.deleted)delete values[key];else keep(key,v.name,Object.assign({group:g.name},v),k,here?before:k-1);});
+    });
+    if(here&&!delta)Object.keys(values).forEach(function(key){if(!seen[key])delete values[key];});
+  }
+  return Object.keys(values).map(function(key){return values[key];}).filter(function(v){return initials||!v.initial||v.born===i;})
+    .map(function(v){v.fresh=v.born===i&&v.born!==v.step;return v;}).sort(function(a,b){return b.born-a.born;});
+}
+function class3dModel(path,steps,shown){
+  var model=window.vertexImpulse.build(shown,showSapStandard,function(frame){return frame.url?texts[norm(frame.url)]:null;},path?analysisCustomer:customer,null);
+  window.vertexImpulse.access(model,impulseDefinitions());
+  flowSources(model,path,shown);
+  return model;
+}
+/* The source of a routine as the 3D views show it: cut from the recorded source, or the analyzed statements in Static. */
+function flowSources(model,path,shown){
+  var places=new Map();
+  shown.forEach(function(stop){(stop.stack||[]).forEach(function(frame,j){var m=model.methodOf(frame);if(!m||places.has(m)&&places.get(m).url)return;
+    places.set(m,{url:frame.url||!j&&stop.at&&stop.at.url||"",line:frame.line||!j&&stop.at&&stop.at.line||0,scope:String(frame.program+"\u2192"+frame.unit).toUpperCase()});});});
+  var scopes=new Map();
+  if(path)path.rows.forEach(function(row){var key=String(row.scope||"").toUpperCase(),rows=scopes.get(key);if(!rows)scopes.set(key,rows=new Map());if(!rows.has(row.line))rows.set(row.line,row.text||"");});
+  model.sourceOf=function(m){
+    var place=places.get(m);if(!place)return null;
+    if(path){var rows=scopes.get(place.scope);if(!rows||!rows.size)return null;var numbers=[...rows.keys()].sort(function(a,b){return a-b;});return {numbers:numbers,lines:numbers.map(function(n){return rows.get(n);})};}
+    return window.vertexClass3d.routineAt(texts[norm(place.url)],place.line);
+  };
+}
+function drawClass3d(){
+  if(!paneOn("class3dpane")||class3dFrame)return;
+  class3dFrame=requestAnimationFrame(function(){
+    class3dFrame=null;
+    if(!paneOn("class3dpane"))return;
+    if(!window.vertexClass3d||!window.THREE||!window.vertexImpulse){
+      $("class3dStatus").textContent="Loading 3D…";
+      loadClass3d().then(drawClass3d).catch(function(error){$("class3dStatus").textContent=error.message;});
+      return;
+    }
+    var path=activeCallPath(),steps=path?analyzedCalls(path):null;
+    refreshCallModes();
+    if(steps!==spaceSteps){pauseStaticCalls();spaceSteps=steps;spaceAt=0;}
+    if(callCursor&&callCursor.timeline===steps)spaceAt=callCursor.step;
+    callCursor=null;$("spacePlayer").hidden=!steps;
+    if(steps)seekStaticCall(spaceAt);else syncClass3d();
+    showHiddenCalls(path);
+  });
+}
+function syncClass3d(){
+  if(!paneOn("class3dpane")||!window.vertexClass3d)return;
+  var path=activeCallPath(),steps=path?spaceSteps||[]:flow.timeline||[],shown=path?steps:selectedTimeline(steps),state=class3dState;
+  try{
+    if(!state){
+      state=class3dState={};
+      state.view=window.vertexClass3d.mount($("class3dView"),window.THREE,{
+        source:function(m){return state.model.sourceOf(m);},
+        onZoom:function(value){$("class3dZoom").value=value;},
+        onVariable:function(v){if(!state.path&&v.step>=0){if(playing)playing.stop=true;replay(v.step);}},
+        onLine:function(m,line){
+          var n=state.shown.length;
+          for(var j=1;j<=n;j++){var k=(state.at+j)%n,stack=window.vertexClass3d.stackOf(state.model,state.shown[k]),own=stack[stack.length-(state.path?2:1)];
+            if(own&&own.method.k===m.k&&(state.path?class3dSite(state.shown[k]):own.line)===line){if(state.path)visitCall(k);else{if(playing)playing.stop=true;replay(k);}return;}}
+          $("class3dStatus").textContent="Line "+line+(state.path?" makes no analyzed call":" has no recorded step");
+        }});
+    }
+    state.view.resume();
+    if(state.path!==path||state.timeline!==steps||state.length!==steps.length||state.tail!==steps[steps.length-1]||state.standard!==showSapStandard||state.selection!==selectionKey()){
+      state.path=path;state.timeline=steps;state.length=steps.length;state.tail=steps[steps.length-1];state.standard=showSapStandard;state.selection=selectionKey();state.shown=shown;
+      state.model=class3dModel(path,steps,shown);state.view.setModel(state.model);
+      if(!path&&class3dRead!==steps){class3dRead=steps;stepSources().then(function(){if(class3dState===state&&!state.path&&state.timeline===steps){window.vertexImpulse.access(state.model,impulseDefinitions());state.view.refresh();}}).catch(failed);}
+    }
+    var at=state.at=path?spaceAt:replayAt==null?steps.length-1:replayAt,stack=window.vertexClass3d.stackOf(state.model,shown[at]);
+    if(path&&stack.length){
+      var leaf=state.model.sourceOf(stack[stack.length-1].method);if(leaf)stack[stack.length-1].line=leaf.numbers[0];
+      if(stack.length>1)stack[stack.length-2].line=class3dSite(shown[at]);
+    }
+    state.view.sync({step:at,stack:stack,vars:path?[]:class3dValues(at),playing:path?spaceTimer!==null&&+$("spaceSpeed").value>2:!!playing&&(+$("fspeed").value===0||+$("fspeed").value>2)});
+    var info=state.view.info();
+    $("class3dStatus").textContent=!steps.length?"Analyze flow path in Breakpoints or record a run":!stack.length?"This step is in SAP standard code. Turn on SAP standard to show it.":info?stack[stack.length-1].method.group.c+" · "+stack[stack.length-1].method.group.ms.length+(stack[stack.length-1].method.group.ms.length===1?" routine":" routines")+(info.hidden?" · "+info.hidden+" more not drawn":""):"";
+  }catch(error){if(state&&!state.view)class3dState=null;$("class3dStatus").textContent=error.message;console.error(error);}
+}
+function class3dSite(step){return step&&step.site?Number(step.site.aceLine||step.site.line)||0:0;}
+$("class3dZoom").oninput=function(){if(class3dState)class3dState.view.setZoom(Number(this.value));};
+$("class3dOverview").onclick=function(){if(!class3dState)return;var on=class3dState.view.overview();this.classList.toggle("on",on);this.setAttribute("aria-pressed",String(on));};
+$("class3dReset").onclick=function(){if(!class3dState)return;if($("class3dOverview").classList.contains("on"))$("class3dOverview").onclick();class3dState.view.setZoom(0);syncClass3d();};
+// The whole window, less the bar with the recording's slider: it moves this view.
+function class3dFull(on){var pane=$("class3dpane");pane.classList.toggle("full",on);pane.style.top=pane.classList.contains("full")?$("runsec").getBoundingClientRect().bottom+"px":"";}
+$("class3dFull").onclick=function(){class3dFull(!$("class3dpane").classList.contains("full"));};
+document.addEventListener("keydown",function(e){if(e.key==="Escape")class3dFull(false);});
+addEventListener("resize",function(){if($("class3dpane").classList.contains("full"))class3dFull(true);});
 
 /* Flame Graph groups complete stack prefixes across the entire recording.
    Cache the tree while scrubbing. Only new stops extend a live recording.
@@ -2552,6 +2707,7 @@ function seekStaticCall(index){
   $("spacePrev").disabled=spaceAt===0;
   $("spaceNext").disabled=spaceAt>=spaceSteps.length-1;
   $("spaceSlide").disabled=$("spacePlay").disabled=spaceSteps.length<2;
+  if(typeof paneOn==="function"&&paneOn("class3dpane")){syncClass3d();return;}
   spaceView.update(spaceSteps,spaceAt,showSapStandard,null);
 }
 function visitCall(index){
@@ -2568,7 +2724,7 @@ $("spacePlay").onclick=function(){
   if(spaceAt===spaceSteps.length-1)seekStaticCall(0);
   this.textContent="⏸";this.title="Pause static calls";this.setAttribute("aria-label",this.title);
   function advance(){
-    if(!spaceSteps||!paneOn("spacepane")||document.hidden){pauseStaticCalls();return;}
+    if(!spaceSteps||!paneOn("spacepane")&&!paneOn("class3dpane")||document.hidden){pauseStaticCalls();return;}
     seekStaticCall(spaceAt+1);
     if(spaceAt===spaceSteps.length-1)pauseStaticCalls();
     else spaceTimer=setTimeout(advance,1000/Number($("spaceSpeed").value));
@@ -2904,6 +3060,7 @@ $("sapStandard").onclick=function(){
   drawBreakpoints();
   if(paneOn("logsec"))drawLog();
   drawImpulse();
+  drawClass3d();
   drawFlame();
   drawSpace();
   showFlow();
@@ -3779,6 +3936,7 @@ function drawPos(){
     if(impulseState&&!impulseState.path&&impulseState.timeline!==flow.timeline){impulseState.view.dispose();impulseState=null;}
     drawImpulse();
   }
+  if(typeof drawClass3d==="function")drawClass3d();
   if(typeof drawFlame==="function"){
     if(flameCache&&flameCache.timeline!==flow.timeline){
       flameCache=flameFocus=flamePainted=null;flameMarked=[];
@@ -5206,7 +5364,7 @@ function autoPanes(p){
   // The log is a run's: it is there once a program has stopped or a run has left steps - after the run ends it is still what was done.
   var ran=stopped||(typeof steplog!=="undefined"&&steplog.rows.length>0)||(flow.timeline||[]).length>0,changed=stopped!==autoStopped;
   if(changed)tabChosen=false;
-  if(changed&&stopped){if(!paneOn("flowpane")&&!paneOn("flamepane")&&!paneOn("spacepane")&&!paneOn("impulsepane")&&!paneOn("logsec"))setPane("varsec");}
+  if(changed&&stopped){if(!paneOn("flowpane")&&!paneOn("flamepane")&&!paneOn("spacepane")&&!paneOn("impulsepane")&&!paneOn("class3dpane")&&!paneOn("logsec"))setPane("varsec");}
   else if(!stopped&&has&&!ran&&!staticVars&&!tabChosen&&paneOn("varsec")&&(changed||!autoHadBps))setPane("bpsec");
   if(changed&&!stopped)autoVariables();
   autoStopped=stopped;autoHadBps=has;

@@ -420,12 +420,12 @@ async function profileFile(request) {
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error(picked[0].fsPath + " holds no profile object.");
   return { profile, file: picked[0].fsPath };
 }
-const ASSETS = { mermaid: "mermaid.min.js", three: "three.min.js", controls: "vertex-controls.css", flow: "vertex-flow.js", lens: "vertex-lens.js", flowGraph: "vertex-flow-graph.js", impulse: "vertex-impulse.js", abapControl: "vertex-abap-control.js" };
+const ASSETS = { mermaid: "mermaid.min.js", three: "three.min.js", controls: "vertex-controls.css", flow: "vertex-flow.js", lens: "vertex-lens.js", flowGraph: "vertex-flow-graph.js", impulse: "vertex-impulse.js", class3d: "vertex-class3d.js", abapControl: "vertex-abap-control.js" };
 function asset(name) {
   if (!ASSETS[name]) {
     return "ERROR:This host ships no asset called " + name + ".";
   }
-  const file = name === "impulse" && !fs.existsSync(path.join(PAGES, ASSETS[name]))
+  const file = (name === "impulse" || name === "class3d" || name === "three") && !fs.existsSync(path.join(PAGES, ASSETS[name]))
     ? path.join(__dirname, "..", "org.vertex.abap.ui", "resources", ASSETS[name])
     : name === "abapControl" ? require("./abap-control").file : path.join(PAGES, ASSETS[name]);
   try {

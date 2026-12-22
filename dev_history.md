@@ -1,3 +1,21 @@
+## Constellations on WebGL
+
+`webglStage` in `vertex-impulse.js` draws under `#impulseCanvas`, which keeps labels, marks and the pointer. `mount` still projects every sphere, dot and pulse to pixels, so picking, filters and playback are shared with the 2D drawing; `stageScene` and `stagePulses` replace `drawBall`, `stroke` and `pulse` when a stage exists. Spheres are shaded in the fragment shader on instanced quads, one draw call from back to front, and links are ribbons built from the same `point` curve. With a stage the projection gains perspective, spheres are 1.4 times larger, and the view glides to a focused sphere (`approach`). `mount` takes `{ THREE, enter }`; the page loads `three.min.js` before `vertex-impulse.js` and passes `enter` to open the 3D view. Up to 48 routines of the spheres wider than 124 pixels are plates: `paintPlate` draws the first 17 lines of `source(method)` to a cell of one shared texture, `shelve` places up to 24 routines of a class in rows, and the near half of the glass is drawn over them. `goInside` flies through the shell and calls `enter(step, method)`; the page looks for the first stop whose visible leaf is that method. A pulse inside one sphere lasts at least 620 ms, and a pulse is drawn while either of its ends is in the window. The page gives the source through `flowSources`, shared with the 3D view. There is one stage per viewport, reused when a growing recording mounts the view again, because a browser keeps few WebGL contexts.
+
+Checked in Chromium with a software renderer on a made-up graph of 12 classes, in a dark and a light palette, with WebGL disabled, and after 20 remounts. Not checked: the VS Code webview, Eclipse's browser, a real recording, a large SAP standard graph, and the frame rate on a real graphics card.
+
+## Prepare VSIX 0.9.160
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
+## 3D view of Flow
+
+`resources/vertex-class3d.js` draws one owner (class, function group, program) at a time with the bundled `three.min.js`, loaded with `sdeAsset("three")` and `sdeAsset("class3d")` when the view is first opened; the Eclipse host gained both asset names. The page keeps the steps: `syncClass3d` hands over the stack, line and values of a stop, from `replayAt` in History and from `spaceAt` in Static, so there is no second slider (`#spacePlayer` moves between the Calls and 3D panes). Routines, calls and visibility come from `vertexImpulse.build` and `access`; `build` now also returns `methodOf(frame)`. A plate is cut from the recorded source by `routineAt`; a static plate has the analyzed rows only, because the page has no full source of an analysis. A class change on a single step flies to the neighbour's sphere and swaps the scene where both look the same; a jump or playback above 2 steps per second swaps at once. At most 60 routines of a class are drawn, 4 classes are kept, and only the running plate has a full-size texture. Colours are read from the VS Code variables; on a light theme light becomes ink and there is no bloom. Frames are drawn only while something moves.
+
+`class3dValues` walks the stops up to the current one, as `drawRecordedVars` does, and names the routine's previous stop as the one whose statement set a value.
+
+Checked in Chromium with a software renderer, on both pages' HTML with a made-up saved recording of 284 steps and two classes and with a hand-made static path, in a dark and a light palette. Not checked: a real SAP recording, a live run, the VS Code webview, Eclipse's browser, a high-contrast theme, and the frame rate on a real graphics card.
+
 ## Scope before a rebuild
 
 `scope=1` (page flag `O`) answers the request's overview with `held` on the entries the saved review has: `VERTEX_BUILD.OBJECTS`, or, for a review of the whole request, the entries its changed objects belong to (`heldEntries`). Action `R` with `entries` replaces the review by one of those entries; `objects` still recomputes single parts and keeps the rest. `requestParts` drops generated entries before their class is read; they were read and skipped part by part. Checked with mocks and in a browser page, not on a live system.

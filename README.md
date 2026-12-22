@@ -7,7 +7,7 @@ AI coding agent, ABAP development tools and SAP MCP integration.
 **[VS Code — the Marketplace](https://marketplace.visualstudio.com/items?itemName=YuriiSychov.vertex-abap)**
 · **[Eclipse ADT — the update site](https://ysichov.github.io/VERTEX/)**
 
-Current VS Code extension: **0.9.159**.
+Current VS Code extension: **0.9.160**.
 
 For VS Code, the recommended companion is
 [ABAP Syntax Highlighting by Lars Hvam](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap)
@@ -54,6 +54,8 @@ VERTEX can work as an AI coding agent for an ordinary local Git repository: Pyth
 - data explorer (SelecTor): tables, joins, pivots
 
 The **Flow** tab in Smart Debugger animates recorded calls between methods, functions, forms and screen modules in Constellations and Board. Filter by group or routine, then use **Go to step** to inspect the call in replay.
+
+**Flow → 3D** in Smart Debugger shows the same steps from inside the running class: a glass sphere whose routines are plates with their source, with the stack, the calls and the values at the step. It moves with the slider of the recording, or with the slider of the static calls.
 
 The **Flame** tab in Smart Debugger groups recorded steps by stack path. Click a bar to zoom into its callees or use **First step** to inspect the first visit in replay.
 
