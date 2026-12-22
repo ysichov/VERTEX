@@ -252,6 +252,9 @@
   h3.class-part { margin: 14px 10px 4px; font-size: 12px; font-family: Consolas, monospace; }
   .review pre.build-log { font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; color: var(--muted);
                           background: var(--surface); border: 1px solid var(--line); padding: 6px 8px; max-height: 400px; overflow: auto; }
+  .review .review-find { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+  .review .review-find input { font: inherit; min-width: 260px; padding: 2px 4px; color: var(--fg); background: var(--field-bg);
+                                   border: 1px solid var(--field-border); border-radius: 4px; }
   .person-section { margin: 10px 0; padding: 6px 8px; border: 1px solid var(--line); background: var(--surface); }
   .person-section > summary { cursor: pointer; font-weight: 600; color: var(--fg); }
   .person-block { margin-top: 10px; }
@@ -785,14 +788,17 @@ function loadReview() {
 }
 
 /* Build the review from ADT, as the button asks: opening a review only reads a saved one. */
-function buildReview() {
+function buildReview(objects) {
   review_part = null;
   review_building = objectName().toLowerCase();
   review_fresh = review_building;
   reviewStopControl();
   status("building the review of " + objectName() + " ...");
   note("Building ...");
-  sdeAct(objectName(), "", "", "", JSON.stringify({ action: "S", saved_at: "" }), review_blame ? "1" : "", review_from,
+  var command = { action: "S", saved_at: "" };
+  // The ticked objects go in the body of the request, so their number has no limit of an address.
+  if (objects && objects.length) { command.objects = objects; }
+  sdeAct(objectName(), "", "", "", JSON.stringify(command), review_blame ? "1" : "", review_from,
     reviewFlags(false));
 }
 
@@ -990,6 +996,7 @@ function sdeReady() {
   if (typeof raw !== "string") { review_building = ""; reviewStopControl(); message("No response from the host."); return; }
   if (raw.indexOf("ERROR:") === 0) {
     var said = raw.substring(6);
+    if (deletingReview) { deletingReview.button.disabled = false; deletingReview = null; }
     stopPlan();
     // A build that failed draws nothing more of itself, and saves nothing.
     review_building = "";
@@ -1014,6 +1021,7 @@ function sdeReady() {
   // blocks that make it one.
   // The check of a saved review comes after the review itself and leaves the view as it is.
   if (data.stale_check) { showStale(data); return; }
+  if (data.review_deleted !== undefined) { reviewDeleted(data); return; }
   // An answer to a verdict changes one block: only its head is redrawn, so the page and its scroll stay.
   var verdict = pendingVerdict; pendingVerdict = null;
   if (data.blocks && verdict && verdictInPlace(verdict, data)) { return; }
@@ -1063,11 +1071,78 @@ function renderPartList(data) {
 
 /* A request's overview, as AVE's report shows it before the review is prepared: each object with its class, the kind
    of object, who worked on it, in how many tasks and from when to when. */
-function overviewTable(rows) {
+/* Before the first build the objects can be ticked, and only those are built; none ticked means all. The ticks last while
+   this request is open. */
+var overviewPick = { request: "", keys: {} };
+function overviewKeys() { return Object.keys(overviewPick.keys); }
+/* The rows that hold every word of QUERY in their type, name, class, kind or authors. */
+function filterOverview(rows, query) {
+  var words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter(function (o) {
+    var text = [o.type, o.name, o.class, o.type_text, o.authors.join(" ")].join(" ").toLowerCase();
+    return words.every(function (w) { return text.indexOf(w) >= 0; });
+  });
+}
+/* The overview with a tick per object, a search, and a tick in the head for all rows found. CHANGED hears the count. */
+function overviewPicker(rows, changed) {
+  if (overviewPick.request !== objectName()) { overviewPick = { request: objectName(), keys: {} }; }
+  var able = function (o) { return o.key && !o.deleted && !(o.generated && review_ignore_generated); };
+  var valid = {};
+  rows.forEach(function (o) { if (able(o)) { valid[o.key] = true; } });
+  overviewKeys().forEach(function (k) { if (!valid[k]) { delete overviewPick.keys[k]; } });
+  var box = document.createElement("div"), tools = document.createElement("div"), holder = document.createElement("div");
+  tools.className = "review-find";
+  var search = document.createElement("input");
+  search.type = "search"; search.placeholder = "Find objects: a class, a type, an author";
+  search.setAttribute("aria-label", "Find objects of the request");
+  var clear = document.createElement("button");
+  clear.type = "button"; clear.textContent = "Clear selection";
+  var said = document.createElement("span"); said.className = "muted";
+  var shown = rows, inputs = [], head = null;
+  var tick = function (o, on) { if (on) { overviewPick.keys[o.key] = true; } else { delete overviewPick.keys[o.key]; } };
+  var refresh = function () {
+    var count = overviewKeys().length, here = shown.filter(able);
+    var on = here.filter(function (o) { return overviewPick.keys[o.key]; }).length;
+    inputs.forEach(function (i) { i.box.checked = Boolean(overviewPick.keys[i.key]); });
+    head.checked = on > 0 && on === here.length; head.indeterminate = on > 0 && on < here.length; head.disabled = !here.length;
+    clear.disabled = !count;
+    said.textContent = (count ? "Selected: " + count + " of " + Object.keys(valid).length : "Selected: all " + Object.keys(valid).length)
+      + (shown.length < rows.length ? " · found: " + shown.length : "");
+    changed(count);
+  };
+  var draw = function () {
+    shown = filterOverview(rows, search.value);
+    inputs = [];
+    var t = overviewTable(shown, function (tr, o) {
+      var td = document.createElement("td");
+      if (able(o)) {
+        var input = document.createElement("input"); input.type = "checkbox";
+        input.setAttribute("aria-label", "Select " + o.type + " " + (o.class && o.class !== o.name ? o.class + " " : "") + o.name);
+        input.addEventListener("change", function () { tick(o, input.checked); refresh(); });
+        inputs.push({ box: input, key: o.key }); td.appendChild(input);
+      }
+      tr.appendChild(td);
+    });
+    head = document.createElement("input"); head.type = "checkbox"; head.title = "Select all objects shown";
+    head.setAttribute("aria-label", head.title);
+    head.addEventListener("change", function () { var on = head.checked; shown.filter(able).forEach(function (o) { tick(o, on); }); refresh(); });
+    t.querySelector("th").appendChild(head);
+    holder.innerHTML = ""; holder.appendChild(t);
+    refresh();
+  };
+  search.addEventListener("input", draw);
+  clear.addEventListener("click", function () { overviewPick.keys = {}; refresh(); });
+  tools.appendChild(search); tools.appendChild(clear); tools.appendChild(said);
+  box.appendChild(tools); box.appendChild(holder);
+  draw();
+  return box;
+}
+function overviewTable(rows, pick) {
   var day = function (d) { return d ? d.slice(6, 8) + "." + d.slice(4, 6) + "." + d.slice(2, 4) : ""; };
   var sorted = rows.slice().sort(function (a, b) { return (a.type + a.class + a.name).localeCompare(b.type + b.class + b.name); });
-  return aveTable(["Type", "Object", "Class", "Type Description", "Author", "TRs/Tasks", "Start", "Finish", "Days"],
-    [0, 0, 0, 0, 0, 1, 0, 0, 1], function (tr, o) {
+  return aveTable((pick ? [""] : []).concat(["Type", "Object", "Class", "Type Description", "Author", "TRs/Tasks", "Start", "Finish", "Days"]),
+    (pick ? [0] : []).concat([0, 0, 0, 0, 0, 1, 0, 0, 1]), function (tr, o) {
+      if (pick) { pick(tr, o); }
       if (o.deleted) { tr.className = "deleted"; } else if (o.generated) { tr.className = "muted"; }
       cell(tr, o.type, "mono");
       cell(tr, o.type === "METH" ? String(o.name).toLowerCase() : o.name);
@@ -1312,7 +1387,8 @@ function renderRequests(data) {
   root.className = "";
   root.innerHTML = "";
   if (data.review_status_error) root.appendChild(heading("Some review links could not be checked: " + data.review_status_error));
-  root.appendChild(table(["Request", "Description", "Owner", "Name", "Type", "Status", "Date", "Time"],
+  var canDelete = rows.some(function (r) { return r.review_deletable; });
+  root.appendChild(table(["Request", "Description", "Owner", "Name", "Type", "Status", "Date", "Time"].concat(canDelete ? ["Saved review"] : []),
     rows, function (tr, r) {
       tr.className = "pick";
       tr.title = "Open " + r.request;
@@ -1338,8 +1414,42 @@ function renderRequests(data) {
       cell(tr, r.status);
       cell(tr, asDate(r.date), "mono");
       cell(tr, asTime(r.time), "mono");
+      if (canDelete) {
+        var actions = document.createElement("td");
+        if (r.review_deletable) {
+          actions.appendChild(deleteReviewButton(r.request, function () {
+            r.review_saved = r.review_deletable = false; r.review_sources = [];
+            renderRequests(data);
+          }));
+        }
+        tr.appendChild(actions);
+      }
     }));
   status(rows.length + " " + (rows.length === 1 ? kind.replace(/s$/, "") : kind) + " of " + data.user);
+}
+
+/* Deletes the saved review of a request; the host asks first and names what is lost. GONE is called when it is deleted;
+   a cancelled question leaves the page as it is. */
+var deletingReview = null;
+function deleteReviewButton(request, gone) {
+  var button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Delete review";
+  button.title = "Delete the saved review of " + request + " with its verdicts and comments; the request itself is not changed";
+  button.addEventListener("click", function (event) {
+    event.stopPropagation();
+    if (deletingReview) { return; }
+    deletingReview = { button: button, gone: gone };
+    button.disabled = true;
+    sdeAct(request, "", "", "", JSON.stringify({ action: "X" }), "", "", "");
+  });
+  return button;
+}
+function reviewDeleted(data) {
+  var asked = deletingReview; deletingReview = null;
+  if (asked) { asked.button.disabled = false; }
+  if (data.review_deleted && asked) { asked.gone(); }
+  status(data.review_deleted ? "The saved review of " + data.request + " is deleted" : "Nothing was deleted");
 }
 
 /* A request picked from the list opens exactly as its typed number would. */
@@ -2868,11 +2978,23 @@ function renderReviewData(data) {
     root.appendChild(heading("No review is saved for " + data.request.toUpperCase()));
     var build = document.createElement("button");
     build.textContent = "Build review";
-    build.onclick = function () { build.disabled = true; buildReview(); };
+    var picking = Boolean(data.overview && data.overview.length);
+    build.onclick = function () { build.disabled = true; buildReview(picking ? overviewKeys() : []); };
     root.appendChild(build);
-    root.appendChild(buildOptions());
-    if (data.overview && data.overview.length) {
-      root.appendChild(section("Objects", overviewTable(data.overview)));
+    var options = buildOptions();
+    root.appendChild(options);
+    if (picking) {
+      var objects = document.createElement("div");
+      // Which objects can be ticked follows Ignore SAP generated.
+      var drawObjects = function () {
+        objects.innerHTML = "";
+        objects.appendChild(section("Objects", overviewPicker(data.overview, function (count) {
+          build.textContent = count ? "Build selected objects (" + count + ")" : "Build review";
+        })));
+      };
+      options.addEventListener("change", drawObjects);
+      root.appendChild(objects);
+      drawObjects();
       if (data.overview_kinds_error) { root.appendChild(heading("Type Description could not be read: " + data.overview_kinds_error)); }
     }
     status("");
@@ -2904,6 +3026,13 @@ function renderReviewData(data) {
   root.appendChild(heading("Saved " + asStamp(data.saved_at) + " by " + data.saved_by));
   var kept = storageLine(data.storage);
   if (kept) { root.appendChild(kept); }
+  if (data.chosen) {
+    var scopeLine = document.createElement("p");
+    scopeLine.className = "muted";
+    scopeLine.textContent = "Built for " + data.chosen + (data.chosen === 1 ? " selected object" : " selected objects")
+      + " of the request, not for all of it. Rebuild from ADT builds the whole request.";
+    root.appendChild(scopeLine);
+  }
   // Rebuilding is wanted not only when the request moved: VERTEX's rules may
   // have, or a review saved by AVE is to be built again by VERTEX's. A review
   // against another system is AVE's to build.
@@ -3055,6 +3184,12 @@ function rebuildBlock() {
   box.appendChild(warn);
   // The build option goes after what the button does, so the two read apart.
   box.appendChild(buildOptions());
+  // Last, past what the two Rebuild buttons say about themselves.
+  if (review && review.storage && review.storage.can_delete) {
+    // Deleted, the request opens again as one with no saved review.
+    box.appendChild(document.createTextNode("  "));
+    box.appendChild(deleteReviewButton(objectName(), function () { review = null; loadReview(); }));
+  }
   return box;
 }
 
@@ -3077,6 +3212,18 @@ function missingSection(missing) {
 
 /* How the review was built, a line per step and a SKIP line with the reason for each part that gave no block - AVE's
    Code Review diagnostics. Folded; there to answer "why is this part not in the review". */
+/* The lines of the log that hold every word of QUERY, in any case. A matching line that heads a part - PART, REQUEST -
+   brings the indented lines under it: they are what was found about it. */
+function filterLog(lines, query) {
+  var words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) { return lines; }
+  var under = false;
+  return lines.filter(function (line) {
+    var low = line.toLowerCase(), hit = words.every(function (w) { return low.indexOf(w) >= 0; });
+    if (!/^\s/.test(line)) { under = hit; }
+    return hit || under;
+  });
+}
 function buildLog(lines) {
   var box = document.createElement("details");
   var head = document.createElement("summary");
@@ -3084,8 +3231,24 @@ function buildLog(lines) {
   box.appendChild(head);
   var copy = document.createElement("button");
   copy.textContent = "Copy log";
-  copy.addEventListener("click", function () { copyText(lines.join("\n"), copy); });
-  box.appendChild(copy);
+  var shown = lines;
+  copy.addEventListener("click", function () { copyText(shown.join("\n"), copy); });
+  var tools = document.createElement("div");
+  tools.className = "review-find";
+  var search = document.createElement("input");
+  search.type = "search";
+  search.placeholder = "Find in log: a class, a method, SKIP";
+  search.setAttribute("aria-label", "Find in the build log");
+  var found = document.createElement("span");
+  found.className = "muted";
+  search.addEventListener("input", function () {
+    shown = filterLog(lines, search.value);
+    pre.textContent = shown.join("\n");
+    found.textContent = search.value.trim() ? shown.length + " of " + lines.length + " lines" : "";
+    copy.textContent = search.value.trim() ? "Copy found lines" : "Copy log";
+  });
+  tools.appendChild(search); tools.appendChild(copy); tools.appendChild(found);
+  box.appendChild(tools);
   var pre = document.createElement("pre");
   pre.className = "build-log";
   pre.textContent = lines.join("\n");

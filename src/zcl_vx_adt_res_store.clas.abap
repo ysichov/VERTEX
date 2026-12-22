@@ -10,6 +10,8 @@
 "! A row whose stamp is not that one was saved by somebody else in between,
 "! and the write is refused - there is no merge here, and pretending there is
 "! would be how a review quietly loses work.
+"! With delete=X and no body the stored review is deleted, under the same
+"! check of its stamp.
 CLASS zcl_vx_adt_res_store DEFINITION
   PUBLIC
   INHERITING FROM cl_adt_rest_resource
@@ -42,6 +44,7 @@ CLASS zcl_vx_adt_res_store IMPLEMENTATION.
     DATA lv_remote TYPE verssysnam.
     DATA lv_expect TYPE string.
     DATA lv_body   TYPE string.
+    DATA lv_delete TYPE string.
 
     request->get_uri_attribute( EXPORTING name      = 'name'
                                           mandatory = abap_true
@@ -54,11 +57,14 @@ CLASS zcl_vx_adt_res_store IMPLEMENTATION.
     request->get_uri_query_parameter( EXPORTING name      = 'expect'
                                                 mandatory = abap_false
                                       IMPORTING value     = lv_expect ).
+    request->get_uri_query_parameter( EXPORTING name      = 'delete'
+                                                mandatory = abap_false
+                                      IMPORTING value     = lv_delete ).
     request->get_body_data(
       EXPORTING content_handler = NEW cl_adt_rest_plain_text_handler( content_type = if_rest_media_type=>gc_appl_json )
       IMPORTING data            = lv_body ).
 
-    IF lv_body IS INITIAL.
+    IF lv_body IS INITIAL AND lv_delete <> 'X'.
       bad_request( |A review to store is sent as its payload; the body was empty.| ).
     ENDIF.
 
@@ -103,6 +109,19 @@ CLASS zcl_vx_adt_res_store IMPLEMENTATION.
                            THEN |The review of { lv_trkorr } was deleted while the page was open. Read it again, then write.|
                            ELSE |{ ls_stored-last_saved_by } saved the review of { lv_trkorr } while the page|
                              && | was open. Read it again, then write.| ) ).
+    ENDIF.
+
+    IF lv_delete = 'X'.
+      DELETE FROM (lv_tabname)
+        WHERE trkorr = @lv_trkorr
+          AND remote = @lv_remote.
+      IF sy-subrc <> 0.
+        bad_request( |The review of { lv_trkorr } could not be deleted from ZAVE_REVIEW.| ).
+      ENDIF.
+      response->set_body_data(
+        content_handler = NEW cl_adt_rest_plain_text_handler( content_type = if_rest_media_type=>gc_appl_json )
+        data            = |\{"deleted":true\}| ).
+      RETURN.
     ENDIF.
 
     IF lv_exists = abap_true.

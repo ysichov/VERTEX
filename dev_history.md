@@ -1,3 +1,19 @@
+## Building a review of chosen objects
+
+Action `S` takes `objects`, keys of the request's E071 entries (`entryKey`: type and name), and `requestParts` filters the entries before any class is read. AVE's picker passed its keys in one `sapevent` link, which did not work with many objects; here they travel in the request body. The choice is kept in `VERTEX_BUILD.OBJECTS`, so the staleness check and **Rebuild selected objects** stay within it; a whole rebuild drops it. A chosen build is not put in the session cache. Checked with 3000 mocked classes, not on a live system.
+
+## Deleting a saved review
+
+Action `X` of `review-front.write` deletes every copy. `io.confirmRemove` and `io.remove` come from the host, so only VS Code offers it; Eclipse has neither and `review_deletable` / `can_delete` stay false there. The table goes first, under the stamp that was read, so a refusal leaves the file. `ZCL_VX_ADT_RES_STORE` takes `POST ...?delete=X` without a body: an older version refuses that as an empty payload, which is reported as "pull src/", whereas a new HTTP method would have depended on the framework's redefinition. The ABAP was not activated or run on a system. `filterLog` keeps the indented lines under a matching log header.
+
+## Whole classes beside METH entries in a review
+
+`partsOfRequest` skipped an `R3TR CLAS` entry whenever any `LIMU METH` entry of the same class was in the list (AVE's GET_PARTS_EXPANDED rule, since 0.9.39), without a line in the Build log. The class's other methods and its sections were lost; a METH entry naming the class alone, with no versions in VRSD, lost the class entirely. The class is now always expanded and `seen` removes duplicates. As with a class entry alone, in an open request a method the request did not touch can be compared by its active state. Mocked requests gave the same loss on d4f623b, e3197ad, 19ead94 and 19f11f5, so the December review optimisation did not introduce it. Not checked on a live SAP system.
+
+## Prepare VSIX 0.9.157
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
 ## Prepare VSIX 0.9.156
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.

@@ -18,6 +18,8 @@ async function mark(api, requests, io) {
   for (const row of requests) {
     row.review_sources = [table.has(row.request) ? "table" : "", files.has(row.request) ? "file" : ""].filter(Boolean);
     row.review_saved = row.review_sources.length > 0;
+    // Where every copy can be deleted: a row of ZAVE_REVIEW only through VERTEX's ABAP.
+    row.review_deletable = Boolean(row.review_saved && io && io.remove && (io.canStore || !table.has(row.request)));
   }
   return errors.join("; ");
 }

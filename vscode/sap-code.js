@@ -822,11 +822,14 @@ function createRepository({ client, systemId, emit = () => {}, rfc = null }) {
   // Writes a review payload into ZAVE_REVIEW through ZCL_VX_ADT_RES_STORE; EXPECT is the stamp it was built on.
   const storeReview = (trkorr, remote, expect, body) => client.httpClient.request("/sap/bc/adt/vertex/store/" + encodeURIComponent(trkorr),
     { method: "POST", qs: { remote: remote || "", expect: expect || "" }, headers: { "Content-Type": "application/json", Accept: "application/json" }, body });
+  // Deletes a review's row there: the same resource, asked with delete=X and no payload.
+  const removeReview = (trkorr, remote, expect) => client.httpClient.request("/sap/bc/adt/vertex/store/" + encodeURIComponent(trkorr),
+    { method: "POST", qs: { remote: remote || "", expect: expect || "", delete: "X" }, headers: { "Content-Type": "application/json", Accept: "application/json" }, body: "" });
   // ADT's object structure of a class: its components with their kinds and visibility, read without parsing.
   const classComponents = url => client.classComponents(adtPath(url));
   // ADT's object types with their descriptions, as the New Object wizard lists them: [{ name: "CLAS/OC", description }].
   const objectTypes = () => client.objectTypes();
-  return { classComponents, objectTypes, ddicVersions, ddicVersion, execute, apply, query, queryCte, ui5Resource, cdsSource, publishBinding, bindingState, revisions, revisionSource, currentSource, canStore, storeReview, language: () => client.language, user: () => client.username, draft, analysisReader, packageObjects, objectNavigator, unitTests, atcCheck, whereUsed, documentation, elementInfo, elementDetails, definition, implementation, sourceAt, textElements, dataElement, discard: id => drafts.delete(id),
+  return { classComponents, objectTypes, ddicVersions, ddicVersion, execute, apply, query, queryCte, ui5Resource, cdsSource, publishBinding, bindingState, revisions, revisionSource, currentSource, canStore, storeReview, removeReview, language: () => client.language, user: () => client.username, draft, analysisReader, packageObjects, objectNavigator, unitTests, atcCheck, whereUsed, documentation, elementInfo, elementDetails, definition, implementation, sourceAt, textElements, dataElement, discard: id => drafts.delete(id),
     dispose: async () => { drafts.clear(); await client.logout(); } };
 }
 module.exports = { createRepository, TYPES, revision, adtPath, sourcePath, dataPreviewLines };

@@ -1,3 +1,21 @@
+## Choose the objects before building a review
+
+A transport request without a saved review now lets you tick the objects to build, as AVE's picker does. **Find objects** narrows a long list, the tick in the table head takes every row found, and **Build selected objects** reads only those. With nothing ticked, **Build review** builds the whole request as before.
+
+## Delete a saved review, find in its Build log
+
+In VS Code, **Delete review** removes a saved transport review: in the list of found requests, or beside **Rebuild from ADT** in the review itself. It first asks, naming who saved the review and how many verdicts and comments go with it. Afterwards the request opens again with **Build review**. Deleting a review kept in SAP's `ZAVE_REVIEW` needs `src/` pulled again with abapGit; a review kept in a file needs nothing.
+
+**Build log** has a search field, **Find in log**: type a class, a method or `SKIP` to keep only the matching lines with their details, and copy just those.
+
+## Changed methods missing from a transport review
+
+A transport review again shows every changed method and section of a class the request carries whole. Before, once the request or an open task also named a single method of that class, only the named method was reviewed and the class's other changes were left out. Build the review again to see them.
+
+## VSIX 0.9.157
+
+The VS Code extension version is 0.9.157. The VSIX is built on a separate request.
+
 ## VSIX 0.9.156
 
 The VS Code extension version is 0.9.156. The VSIX is built on a separate request.

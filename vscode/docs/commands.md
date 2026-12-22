@@ -97,7 +97,7 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
   same as the one before it (on), **Case/ind** compares without case and indentation
   (on).
 
-  **A transport's overview.** A request with no saved review lists its objects with who worked on them and in which tasks; **Build review** builds the review. Review ignores spacing and case outside literals and marks only the changed words. **Approve**, **Decline**, **Comment** and **Undo** act on one block; filters show approved, declined, not processed or commented blocks, also per developer or reviewer. **Ask AI** asks about a block or a whole object. New objects are shown in green, deleted ones in red, and generated code as not reviewed.
+  **A transport's overview.** A request with no saved review lists its objects with who worked on them and in which tasks; **Build review** builds the review. To build only some objects, tick them first: **Find objects** narrows the list by class, type or author, the tick in the table head takes every row found, and the button becomes **Build selected objects**. With nothing ticked the whole request is built. A review of chosen objects says so and is checked only for them; **Rebuild from ADT** builds the whole request. Review ignores spacing and case outside literals and marks only the changed words. **Approve**, **Decline**, **Comment** and **Undo** act on one block; filters show approved, declined, not processed or commented blocks, also per developer or reviewer. **Ask AI** asks about a block or a whole object. New objects are shown in green, deleted ones in red, and generated code as not reviewed.
 
   **Code review of a transport.** A transport request in Versions shows its review: every part
   it changed, the diff of that part and the diff cut into blocks. The pair of versions is chosen
@@ -121,7 +121,7 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
   version. A review saved by AVE with Blame shows its line authors when the toggle is on. Opening a review only reads a saved one. A review that is not saved yet is built from ADT
   with **Build review** and saved, once built, where `vertex.review.storage` says: each part appears in the summary as soon as it is read, and the status line
   says which part is being read; an object opens once the whole review is built. The review takes the objects on the request's own list and in its tasks not yet released; an object taken out of the request after its task was released is not reviewed. **Build log**, folded at the end of a review built
-  in this session, lists each step - the parts found, each part's versions and the pair taken - and a SKIP line
+  in this session, lists each step (**Find in log** keeps the lines that hold every word typed - a class, a method, `SKIP` - with the details under a matching part, and the copy button then copies only those) - the parts found, each part's versions and the pair taken - and a SKIP line
   with the reason for every part that gave no block. The
   **Ignore SAP generated** checkbox beside **Build review** and **Rebuild from ADT**, on by default,
   leaves out the generated code listed above; cleared, it is reviewed like any other. **Rebuild from ADT** builds it again from the request as it is now, and **Save** keeps it. In the saved review, tick object rows or group headings and choose **Rebuild selected objects** to recompute only those objects; their old verdicts and comments are removed with their replaced blocks, while other objects and their review state stay. A saved review takes **Approve**,
@@ -139,7 +139,10 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
   system is taken from the saved review as AVE built it, and checked against the request by its
   version directory (VRSD). A released request is not
   checked: its versions no longer change, and later work of other requests is not its review's
-  concern. Two people saving the same review at once do not
+  concern. **Delete review**, in the list of found requests and beside **Rebuild from ADT**, deletes the saved review
+  after a question that names who saved it and how many verdicts and comments go with it: the row of `ZAVE_REVIEW`,
+  which everyone on the system shares, and the file, which goes to the trash. The request is not changed and opens again
+  with **Build review**. Deleting from the table needs VERTEX's ABAP of this version (`src/`). Two people saving the same review at once do not
   overwrite each other: the second save is refused and asks to read the review again.
   The review opens on a summary as AVE draws it: **Developers** - each author's rows added, changed
   and deleted, blocks, approved, declined and the share approved; a developer opens the objects they

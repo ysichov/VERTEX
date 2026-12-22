@@ -125,6 +125,8 @@ function reviewableKey({ PGMID, OBJECT }) {
   return PGMID !== "CORR" && ((PGMID === "R3TR" && REVIEW_ROOTS.includes(OBJECT))
     || OBJECT === "REPS" || OBJECT === "FUNC" || CLASS_PART_TYPES.includes(OBJECT));
 }
+// An entry of a request's object list by its name, as the page ticks it and a build of chosen objects takes it.
+const entryKey = k => String(k.OBJECT) + "~" + String(k.OBJ_NAME).trim().toUpperCase();
 const DDIC = { TABL: "TABD", DOMA: "DOMD", DTEL: "DTED" };
 
 // A part of a request or a package, by its own type: a REPS is a program, an include or a function group's main
@@ -485,7 +487,7 @@ async function requestOverview(api, name, tasks) {
     if (object === "METH") { const m = methodOf(objName); owner = m.owner; label = m.method || m.owner; }
     const key = k.PGMID + "|" + object + "|" + objName.trim();
     if (!objects.has(key)) {
-      objects.set(key, { pgmid: k.PGMID, type: object, name: label, class: owner, type_text: kinds ? kindOf(kinds, object) : "",
+      objects.set(key, { key: entryKey(k), pgmid: k.PGMID, type: object, name: label, class: owner, type_text: kinds ? kindOf(kinds, object) : "",
         authors: new Set(), tasks: new Set(), start: "", finish: "" });
     }
     const o = objects.get(key), head = heads.get(k.TRKORR);
@@ -509,7 +511,7 @@ async function requestOverview(api, name, tasks) {
     asked, 10000).catch(() => [])).map(r => r.OBJECT + "|" + r.OBJ_NAME) : []);
   const asDay = d => d ? new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8))) : null;
   const rowsOut = [...objects.values()].map(o => ({
-    pgmid: o.pgmid, type: o.type, name: o.name, class: o.class, type_text: o.type_text,
+    key: o.key, pgmid: o.pgmid, type: o.type, name: o.name, class: o.class, type_text: o.type_text,
     authors: [...o.authors].map(u => names.get(u) || u), tasks: o.tasks.size, trs: o.tasks.size ? 1 : 0,
     start: o.start, finish: o.finish,
     days: o.start && o.finish ? Math.round((asDay(o.finish) - asDay(o.start)) / 86400000) + 1 : 0,
@@ -627,4 +629,4 @@ async function request(api, resource, io) {
     history.notice ? { notice: history.notice } : {});
 }
 
-module.exports = { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey, spacingKey, DICTIONARY, NEEDS_BACKEND, OLD_BACKEND, dictionaryHistory, historyOf, requestOverview, methodOf, componentLayout, request, diff, classLayout, partsOf, partOf, sourceAt, lines, padded };
+module.exports = { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey, entryKey, spacingKey, DICTIONARY, NEEDS_BACKEND, OLD_BACKEND, dictionaryHistory, historyOf, requestOverview, methodOf, componentLayout, request, diff, classLayout, partsOf, partOf, sourceAt, lines, padded };

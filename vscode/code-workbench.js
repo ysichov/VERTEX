@@ -2836,7 +2836,17 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       },
       where: (trkorr, remote) => file(trkorr, remote),
       read: async (trkorr, remote) => { const at = file(trkorr, remote); if (!at) { return null; } try { return await fs.promises.readFile(at, 'utf8'); } catch (error) { if (error.code === 'ENOENT') { return null; } throw error; } },
-      write: async (trkorr, remote, text) => { const at = file(trkorr, remote, true); await fs.promises.mkdir(path.dirname(at), { recursive: true }); await fs.promises.writeFile(at, text, 'utf8'); return at; } };
+      write: async (trkorr, remote, text) => { const at = file(trkorr, remote, true); await fs.promises.mkdir(path.dirname(at), { recursive: true }); await fs.promises.writeFile(at, text, 'utf8'); return at; },
+      // To the trash, so a file deleted by mistake can be taken back.
+      remove: async (trkorr, remote) => vscode.workspace.fs.delete(vscode.Uri.file(file(trkorr, remote)), { useTrash: true }),
+      confirmRemove: async (trkorr, copies) => {
+        const day = stamp => { const d = String(stamp).split('.')[0]; return d.length < 14 ? 'at an unknown time'
+          : `${d.slice(6, 8)}.${d.slice(4, 6)}.${d.slice(0, 4)} ${d.slice(8, 10)}:${d.slice(10, 12)}`; };
+        const detail = copies.map(c => (c.from === 'table' ? `ZAVE_REVIEW in ${systemName}, shared with everyone on the system` : c.file)
+          + `\nSaved ${day(c.saved_at)}${c.saved_by ? ' by ' + c.saved_by : ''}. Verdicts: ${c.verdicts}, comments: ${c.comments}.`
+          + (c.from === 'table' ? ' This cannot be undone.' : ' The file goes to the trash.')).join('\n\n');
+        return await vscode.window.showWarningMessage(`Delete the saved review of ${trkorr}?`, { modal: true, detail }, 'Delete') === 'Delete';
+      } };
   }
   // Host/agent interface: create/modify only PREPARE and open a diff. Apply is UI-only.
   // The sources of a transpiler run of an SAP program: its active version and what it names (sap-transpile.js).

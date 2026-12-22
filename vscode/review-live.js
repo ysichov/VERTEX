@@ -291,7 +291,7 @@ function blockAuthor(adds, map, def) {
 const { inLists, quote: sqlText } = require("./selector-table");
 const { hunkRanges } = require("./review-hunks");
 
-const { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey } = versions;
+const { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey, entryKey } = versions;
 
 
 // The parts a request names, each with the object it is read through (type, name) - a class's parts from the class.
@@ -353,15 +353,13 @@ async function partsOfRequest(api, keys, numbers, log, progress) {
       }
     } catch (error) { say("TRDIR batch failed, reading individually: " + error.message); }
   }
-  /* A class whose methods the request names one by one is not opened whole: the METH entries say what changed, and
-     the class entry beside them would add every method of it (GET_PARTS_EXPANDED). */
-  const listed = new Set(keys.filter(k => String(k.OBJECT) === "METH").map(k => methodOf(k.OBJ_NAME).owner.toUpperCase()));
   for (const [index, k] of keys.entries()) {
     if (progress) progress("Reading request objects " + (index + 1) + " of " + keys.length + ": " + k.OBJECT + " " + String(k.OBJ_NAME).trim());
     const object = String(k.OBJECT), name = String(k.OBJ_NAME).trim();
     try {
-      if (k.PGMID === "R3TR" && object === "CLAS" && listed.has(name.toUpperCase())) { continue; }
-      /* A whole class is opened without its technical includes - local types, test classes, macros - as AVE expands it
+      /* A class the request carries whole is opened whole, also when METH entries stand beside it: a task that names one
+         method later does not take the class's other changes out of the request. SEEN keeps a method from coming twice.
+         It is opened without its technical includes - local types, test classes, macros - as AVE expands it
          for review; a request that names such an include (LIMU CINC) still has it. */
       if (k.PGMID === "R3TR" && object === "CLAS") { await add(object, name, p => p.part_type !== "CINC"); continue; }
       // A program's source may be an include - a user exit's ZX..., a program's _F01 - which ADT keeps under its own address.
@@ -598,19 +596,22 @@ const cache = new WeakMap();
 // BLAME adds who wrote each changed line (AVE's "Who is Blame"); off, every block is the NEW version's author's.
 // KEEP_GENERATED keeps the code SAP generated (AVE's "Ignore SAP generated" off). ON_PART, when given, is handed the
 // payload as it stands after each part is done - the review so far - while the rest is read.
-async function build(api, request, progress, fresh, blame, keepGenerated, onPart, selectedKeys) {
+// SELECTED_KEYS takes only those parts (TYPE~NAME), ENTRIES only those objects of the request's list (entryKey).
+async function build(api, request, progress, fresh, blame, keepGenerated, onPart, selectedKeys, entries) {
   const key = request + (blame ? "|blame" : "") + (keepGenerated ? "|generated" : "") + (selectedKeys ? "|selected:" + selectedKeys.slice().sort().join(",") : "");
   if (!cache.has(api)) { cache.set(api, new Map()); }
-  const kept = selectedKeys ? null : cache.get(api).get(key);
+  const kept = selectedKeys || entries ? null : cache.get(api).get(key);
   if (!fresh && kept && Date.now() - kept.at < 5 * 60 * 1000) { return kept.payload; }
-  const promise = buildNow(api, request, progress || (() => {}), Boolean(blame), Boolean(keepGenerated), onPart || (() => {}), selectedKeys);
+  const promise = buildNow(api, request, progress || (() => {}), Boolean(blame), Boolean(keepGenerated), onPart || (() => {}), selectedKeys, entries);
+  // A build of chosen objects is not the request's review, and is not kept as one.
+  if (entries) { return promise; }
   cache.get(api).set(key, { at: Date.now(), payload: promise });
   promise.catch(() => cache.get(api).delete(key));
   return promise;
 }
 
 // The request with its tasks, and the parts they name.
-async function requestParts(api, request, log, progress) {
+async function requestParts(api, request, log, progress, entries) {
   const head = (await api.query("SELECT trkorr, trstatus FROM e070 WHERE trkorr = " + sqlText(request), 1)).values[0];
   if (!head) { throw new Error("Transport request " + request + " does not exist."); }
   const taskRows = (await api.query("SELECT trkorr, trstatus FROM e070 WHERE strkorr = " + sqlText(request), 1000)).values;
@@ -628,13 +629,27 @@ async function requestParts(api, request, log, progress) {
   const numbers = new Set([request, ...tasks, ...copies]);
   const keys = await inLists(api, "SELECT pgmid, object, obj_name FROM e071 WHERE trkorr", carriers, 10000);
   const open = head.TRSTATUS !== "R" && head.TRSTATUS !== "N";
-  return Object.assign({ numbers, open }, await partsOfRequest(api, keys.filter(reviewableKey), numbers, log, progress));
+  let named = keys.filter(reviewableKey);
+  const absent = [];
+  if (entries) {
+    const wanted = new Set(entries), found = new Set(named.map(entryKey));
+    named = named.filter(k => wanted.has(entryKey(k)));
+    for (const entry of wanted) {
+      if (found.has(entry)) { continue; }
+      const [object, name] = [entry.slice(0, entry.indexOf("~")), entry.slice(entry.indexOf("~") + 1)];
+      absent.push({ object, name, reason: "chosen, but no longer on the request's object list" });
+      if (log) { log("SKIP " + object + " " + name + ": chosen, but no longer on the request's object list"); }
+    }
+    if (log) { log("CHOSEN " + wanted.size + " object(s) of the request"); }
+  }
+  const result = await partsOfRequest(api, named, numbers, log, progress);
+  return Object.assign({ numbers, open }, result, { missing: absent.concat(result.missing) });
 }
 
 const labelOf = p => p.ptype === "METH" ? p.object + "->" + p.unit : p.part;
 const versnos = pair => ({ fresh: pair.fresh.id === "00000" ? "99998" : pair.fresh.id, old: pair.old ? pair.old.id : "00000" });
 
-async function buildNow(api, request, progress, withBlame, keepGenerated, onPart, selectedKeys) {
+async function buildNow(api, request, progress, withBlame, keepGenerated, onPart, selectedKeys, entries) {
   api = reviewReads(api);
   const skip = keepGenerated ? { object: () => false, pair: () => false, text: () => false, ops: ops => ops } : ignored;
   progress("reading what " + request + " holds ...");
@@ -643,7 +658,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
   const diag = [], log = text => diag.push(text);
   lastLogs.set(String(request).toUpperCase(), diag);
   Object.defineProperty(payload, "DIAG", { value: diag, enumerable: false });
-  const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress);
+  const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress, entries);
   const selected = selectedKeys && new Set(selectedKeys.map(k => String(k).toUpperCase()));
   const parts = selected ? requestPartsList.filter(p => selected.has(p.ptype + "~" + p.part.trim().toUpperCase())) : requestPartsList;
   const holder = requestHolders(api, request, parts);
@@ -795,8 +810,10 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
   const head = (await api.query("SELECT trstatus FROM e070 WHERE trkorr = " + sqlText(request), 1)).values[0];
   if (head && (head.TRSTATUS === "R" || head.TRSTATUS === "N")) { return { changed: [], unchecked: [] }; }
   say("checking whether " + request + " changed since its review was saved: reading what it holds ...");
-  const { numbers, open, parts, missing } = await requestParts(api, request);
   const list = value => Array.isArray(value) ? value : [];
+  // A review built for chosen objects is checked for those: the rest was left out on purpose.
+  const chosen = list(saved.VERTEX_BUILD && saved.VERTEX_BUILD.OBJECTS);
+  const { numbers, open, parts, missing } = await requestParts(api, request, undefined, undefined, chosen.length ? chosen : undefined);
   const key = (type, name) => String(type) + "|" + String(name);
   const held = new Map(list(saved.OBJ_STATS).map(s => [key(s.OBJTYPE, s.OBJ_NAME), s]));
   const changed = [], unchecked = missing.map(m => ({ name: m.name, reason: m.reason }));

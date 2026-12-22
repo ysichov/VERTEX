@@ -104899,6 +104899,8 @@ function reviewableKey({ PGMID, OBJECT }) {
   return PGMID !== "CORR" && ((PGMID === "R3TR" && REVIEW_ROOTS.includes(OBJECT))
     || OBJECT === "REPS" || OBJECT === "FUNC" || CLASS_PART_TYPES.includes(OBJECT));
 }
+// An entry of a request's object list by its name, as the page ticks it and a build of chosen objects takes it.
+const entryKey = k => String(k.OBJECT) + "~" + String(k.OBJ_NAME).trim().toUpperCase();
 const DDIC = { TABL: "TABD", DOMA: "DOMD", DTEL: "DTED" };
 
 // A part of a request or a package, by its own type: a REPS is a program, an include or a function group's main
@@ -105259,7 +105261,7 @@ async function requestOverview(api, name, tasks) {
     if (object === "METH") { const m = methodOf(objName); owner = m.owner; label = m.method || m.owner; }
     const key = k.PGMID + "|" + object + "|" + objName.trim();
     if (!objects.has(key)) {
-      objects.set(key, { pgmid: k.PGMID, type: object, name: label, class: owner, type_text: kinds ? kindOf(kinds, object) : "",
+      objects.set(key, { key: entryKey(k), pgmid: k.PGMID, type: object, name: label, class: owner, type_text: kinds ? kindOf(kinds, object) : "",
         authors: new Set(), tasks: new Set(), start: "", finish: "" });
     }
     const o = objects.get(key), head = heads.get(k.TRKORR);
@@ -105283,7 +105285,7 @@ async function requestOverview(api, name, tasks) {
     asked, 10000).catch(() => [])).map(r => r.OBJECT + "|" + r.OBJ_NAME) : []);
   const asDay = d => d ? new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8))) : null;
   const rowsOut = [...objects.values()].map(o => ({
-    pgmid: o.pgmid, type: o.type, name: o.name, class: o.class, type_text: o.type_text,
+    key: o.key, pgmid: o.pgmid, type: o.type, name: o.name, class: o.class, type_text: o.type_text,
     authors: [...o.authors].map(u => names.get(u) || u), tasks: o.tasks.size, trs: o.tasks.size ? 1 : 0,
     start: o.start, finish: o.finish,
     days: o.start && o.finish ? Math.round((asDay(o.finish) - asDay(o.start)) / 86400000) + 1 : 0,
@@ -105401,7 +105403,7 @@ async function request(api, resource, io) {
     history.notice ? { notice: history.notice } : {});
 }
 
-module.exports = { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey, spacingKey, DICTIONARY, NEEDS_BACKEND, OLD_BACKEND, dictionaryHistory, historyOf, requestOverview, methodOf, componentLayout, request, diff, classLayout, partsOf, partOf, sourceAt, lines, padded };
+module.exports = { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey, entryKey, spacingKey, DICTIONARY, NEEDS_BACKEND, OLD_BACKEND, dictionaryHistory, historyOf, requestOverview, methodOf, componentLayout, request, diff, classLayout, partsOf, partOf, sourceAt, lines, padded };
 
 },
 function(module,exports,__vertexRequire){
@@ -105541,6 +105543,8 @@ async function mark(api, requests, io) {
   for (const row of requests) {
     row.review_sources = [table.has(row.request) ? "table" : "", files.has(row.request) ? "file" : ""].filter(Boolean);
     row.review_saved = row.review_sources.length > 0;
+    // Where every copy can be deleted: a row of ZAVE_REVIEW only through VERTEX's ABAP.
+    row.review_deletable = Boolean(row.review_saved && io && io.remove && (io.canStore || !table.has(row.request)));
   }
   return errors.join("; ");
 }
@@ -105842,7 +105846,7 @@ function blockAuthor(adds, map, def) {
 const { inLists, quote: sqlText } = __vertexRequire(1545);
 const { hunkRanges } = __vertexRequire(1552);
 
-const { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey } = versions;
+const { CLASS_PART_TYPES, REVIEW_ROOTS, reviewableKey, entryKey } = versions;
 
 
 // The parts a request names, each with the object it is read through (type, name) - a class's parts from the class.
@@ -105904,15 +105908,13 @@ async function partsOfRequest(api, keys, numbers, log, progress) {
       }
     } catch (error) { say("TRDIR batch failed, reading individually: " + error.message); }
   }
-  /* A class whose methods the request names one by one is not opened whole: the METH entries say what changed, and
-     the class entry beside them would add every method of it (GET_PARTS_EXPANDED). */
-  const listed = new Set(keys.filter(k => String(k.OBJECT) === "METH").map(k => methodOf(k.OBJ_NAME).owner.toUpperCase()));
   for (const [index, k] of keys.entries()) {
     if (progress) progress("Reading request objects " + (index + 1) + " of " + keys.length + ": " + k.OBJECT + " " + String(k.OBJ_NAME).trim());
     const object = String(k.OBJECT), name = String(k.OBJ_NAME).trim();
     try {
-      if (k.PGMID === "R3TR" && object === "CLAS" && listed.has(name.toUpperCase())) { continue; }
-      /* A whole class is opened without its technical includes - local types, test classes, macros - as AVE expands it
+      /* A class the request carries whole is opened whole, also when METH entries stand beside it: a task that names one
+         method later does not take the class's other changes out of the request. SEEN keeps a method from coming twice.
+         It is opened without its technical includes - local types, test classes, macros - as AVE expands it
          for review; a request that names such an include (LIMU CINC) still has it. */
       if (k.PGMID === "R3TR" && object === "CLAS") { await add(object, name, p => p.part_type !== "CINC"); continue; }
       // A program's source may be an include - a user exit's ZX..., a program's _F01 - which ADT keeps under its own address.
@@ -106149,19 +106151,22 @@ const cache = new WeakMap();
 // BLAME adds who wrote each changed line (AVE's "Who is Blame"); off, every block is the NEW version's author's.
 // KEEP_GENERATED keeps the code SAP generated (AVE's "Ignore SAP generated" off). ON_PART, when given, is handed the
 // payload as it stands after each part is done - the review so far - while the rest is read.
-async function build(api, request, progress, fresh, blame, keepGenerated, onPart, selectedKeys) {
+// SELECTED_KEYS takes only those parts (TYPE~NAME), ENTRIES only those objects of the request's list (entryKey).
+async function build(api, request, progress, fresh, blame, keepGenerated, onPart, selectedKeys, entries) {
   const key = request + (blame ? "|blame" : "") + (keepGenerated ? "|generated" : "") + (selectedKeys ? "|selected:" + selectedKeys.slice().sort().join(",") : "");
   if (!cache.has(api)) { cache.set(api, new Map()); }
-  const kept = selectedKeys ? null : cache.get(api).get(key);
+  const kept = selectedKeys || entries ? null : cache.get(api).get(key);
   if (!fresh && kept && Date.now() - kept.at < 5 * 60 * 1000) { return kept.payload; }
-  const promise = buildNow(api, request, progress || (() => {}), Boolean(blame), Boolean(keepGenerated), onPart || (() => {}), selectedKeys);
+  const promise = buildNow(api, request, progress || (() => {}), Boolean(blame), Boolean(keepGenerated), onPart || (() => {}), selectedKeys, entries);
+  // A build of chosen objects is not the request's review, and is not kept as one.
+  if (entries) { return promise; }
   cache.get(api).set(key, { at: Date.now(), payload: promise });
   promise.catch(() => cache.get(api).delete(key));
   return promise;
 }
 
 // The request with its tasks, and the parts they name.
-async function requestParts(api, request, log, progress) {
+async function requestParts(api, request, log, progress, entries) {
   const head = (await api.query("SELECT trkorr, trstatus FROM e070 WHERE trkorr = " + sqlText(request), 1)).values[0];
   if (!head) { throw new Error("Transport request " + request + " does not exist."); }
   const taskRows = (await api.query("SELECT trkorr, trstatus FROM e070 WHERE strkorr = " + sqlText(request), 1000)).values;
@@ -106179,13 +106184,27 @@ async function requestParts(api, request, log, progress) {
   const numbers = new Set([request, ...tasks, ...copies]);
   const keys = await inLists(api, "SELECT pgmid, object, obj_name FROM e071 WHERE trkorr", carriers, 10000);
   const open = head.TRSTATUS !== "R" && head.TRSTATUS !== "N";
-  return Object.assign({ numbers, open }, await partsOfRequest(api, keys.filter(reviewableKey), numbers, log, progress));
+  let named = keys.filter(reviewableKey);
+  const absent = [];
+  if (entries) {
+    const wanted = new Set(entries), found = new Set(named.map(entryKey));
+    named = named.filter(k => wanted.has(entryKey(k)));
+    for (const entry of wanted) {
+      if (found.has(entry)) { continue; }
+      const [object, name] = [entry.slice(0, entry.indexOf("~")), entry.slice(entry.indexOf("~") + 1)];
+      absent.push({ object, name, reason: "chosen, but no longer on the request's object list" });
+      if (log) { log("SKIP " + object + " " + name + ": chosen, but no longer on the request's object list"); }
+    }
+    if (log) { log("CHOSEN " + wanted.size + " object(s) of the request"); }
+  }
+  const result = await partsOfRequest(api, named, numbers, log, progress);
+  return Object.assign({ numbers, open }, result, { missing: absent.concat(result.missing) });
 }
 
 const labelOf = p => p.ptype === "METH" ? p.object + "->" + p.unit : p.part;
 const versnos = pair => ({ fresh: pair.fresh.id === "00000" ? "99998" : pair.fresh.id, old: pair.old ? pair.old.id : "00000" });
 
-async function buildNow(api, request, progress, withBlame, keepGenerated, onPart, selectedKeys) {
+async function buildNow(api, request, progress, withBlame, keepGenerated, onPart, selectedKeys, entries) {
   api = reviewReads(api);
   const skip = keepGenerated ? { object: () => false, pair: () => false, text: () => false, ops: ops => ops } : ignored;
   progress("reading what " + request + " holds ...");
@@ -106194,7 +106213,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
   const diag = [], log = text => diag.push(text);
   lastLogs.set(String(request).toUpperCase(), diag);
   Object.defineProperty(payload, "DIAG", { value: diag, enumerable: false });
-  const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress);
+  const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress, entries);
   const selected = selectedKeys && new Set(selectedKeys.map(k => String(k).toUpperCase()));
   const parts = selected ? requestPartsList.filter(p => selected.has(p.ptype + "~" + p.part.trim().toUpperCase())) : requestPartsList;
   const holder = requestHolders(api, request, parts);
@@ -106346,8 +106365,10 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
   const head = (await api.query("SELECT trstatus FROM e070 WHERE trkorr = " + sqlText(request), 1)).values[0];
   if (head && (head.TRSTATUS === "R" || head.TRSTATUS === "N")) { return { changed: [], unchecked: [] }; }
   say("checking whether " + request + " changed since its review was saved: reading what it holds ...");
-  const { numbers, open, parts, missing } = await requestParts(api, request);
   const list = value => Array.isArray(value) ? value : [];
+  // A review built for chosen objects is checked for those: the rest was left out on purpose.
+  const chosen = list(saved.VERTEX_BUILD && saved.VERTEX_BUILD.OBJECTS);
+  const { numbers, open, parts, missing } = await requestParts(api, request, undefined, undefined, chosen.length ? chosen : undefined);
   const key = (type, name) => String(type) + "|" + String(name);
   const held = new Map(list(saved.OBJ_STATS).map(s => [key(s.OBJTYPE, s.OBJ_NAME), s]));
   const changed = [], unchecked = missing.map(m => ({ name: m.name, reason: m.reason }));
@@ -106911,7 +106932,7 @@ function copyInfo(copy) {
   return { saved_at: up(saved.LAST_SAVED_AT), saved_by: up(saved.LAST_SAVED_BY), file: copy.file || "" };
 }
 
-const storage = (io, stored) => io ? { mode: io.mode, wanted: io.wanted, can_store: io.canStore, from: stored ? stored.from : "",
+const storage = (io, stored) => io ? { mode: io.mode, wanted: io.wanted, can_store: io.canStore, can_delete: Boolean(io.remove), from: stored ? stored.from : "",
   file: stored && stored.file ? stored.file : "" } : null;
 
 // What a build sends on after each part, when there is a progress line to send it on: the review so far.
@@ -107101,15 +107122,50 @@ function summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies,
     developers,
     // Objects the request names that the system no longer has, found while building it from ADT.
     missing: payload ? list(payload.MISSING || (payload.VERTEX_BUILD || {}).MISSING) : [],
+    // How many objects of the request the review was built for, when they were chosen; 0 for the whole request.
+    chosen: payload ? list((payload.VERTEX_BUILD || {}).OBJECTS).length : 0,
     // AVE's Code Review diagnostics: the build's own when built now, else this session's last build of the request.
     build_log: payload && Array.isArray(payload.DIAG) ? payload.DIAG
       : payload && payload.VERTEX_BUILD ? list(payload.VERTEX_BUILD.LOG) : __vertexRequire(1550).lastLog(trkorr),
     storage: storage(io, stored), copies, stale, overview, overview_kinds_error: overview && overview.kinds_error || "" };
 }
 
+/* Deletes the saved review of a request, every copy of it: the row of ZAVE_REVIEW and the file. The host asks the user
+   first (io.confirmRemove), told what goes with it. The table goes first and is refused when somebody saved the review
+   meanwhile, so a refusal leaves the file too. READY is called once the user agreed, before anything is deleted. */
+async function removeReview(api, trkorr, remote, io, table, ready) {
+  if (!io || !io.remove || !io.confirmRemove) { throw new Error("This host cannot delete a saved review."); }
+  const { copies } = await loadStored(api, trkorr, remote, io, table, "");
+  if (!copies.table && !copies.file) { throw new Error("No review is saved for " + trkorr + "; there is nothing to delete."); }
+  if (copies.table && !io.canStore) {
+    throw new Error("The review of " + trkorr + " is in ZAVE_REVIEW, and VERTEX's ABAP is not on this system, so it cannot be deleted from there.");
+  }
+  const kept = ["table", "file"].filter(name => copies[name]).map(name => {
+    let saved = {};
+    try { saved = parsePayload(copies[name].text); } catch (error) { /* An unreadable copy can still be deleted. */ }
+    return { from: name, file: copies[name].file || "", saved_at: up(saved.LAST_SAVED_AT), saved_by: up(saved.LAST_SAVED_BY),
+      verdicts: list(saved.HUNK_ACTIONS).length, comments: list(saved.THREADS).reduce((n, t) => n + list(t.MESSAGES).length, 0) };
+  });
+  if (!await io.confirmRemove(trkorr, kept)) { return { request: trkorr, review_deleted: false }; }
+  ready();
+  if (copies.table) {
+    const stamp = kept.find(copy => copy.from === "table").saved_at;
+    try { await api.removeReview(trkorr, remote, stamp ? __vertexRequire(1555).plain(stamp) : ""); }
+    catch (error) {
+      // An ABAP half older than the delete takes the call for a save without a payload.
+      if (/the body was empty/i.test(String(error && error.message || error))) {
+        throw new Error("VERTEX's ABAP on this system is older and cannot delete a review. Pull src/ with abapGit and activate it (ZCL_VX_ADT_RES_STORE).");
+      }
+      throw error;
+    }
+  }
+  if (copies.file) { await io.remove(trkorr, remote); }
+  return { request: trkorr, review_deleted: true };
+}
+
 // A write to a review: a reviewer's action on one block - A approve, D decline, C comment, U take a verdict back - or
 // S, saving the review built from ADT when none is stored, or R, replacing a saved review with one built from ADT
-// again - its verdicts and comments go with the old blocks. The body is the page's command: hunk_key, action, note and
+// again - its verdicts and comments go with the old blocks - or X, deleting the saved review. The body is the page's command: hunk_key, action, note and
 // saved_at, the stamp the page read. The answer is what a read would answer now: the part, or the summary.
 // PROGRESS, when given, hears what a save or a rebuild that builds the review is doing, and the review so far.
 async function write(api, resource, body, io, progress, cancelled) {
@@ -107137,13 +107193,18 @@ async function write(api, resource, body, io, progress, cancelled) {
   let cmd;
   try { cmd = JSON.parse(String(body || "{}")); } catch (error) { throw new Error("The command for " + trkorr + " is not JSON."); }
   const action = up(cmd.action).toUpperCase(), key = up(cmd.hunk_key), note = up(cmd.note);
-  if (!["A", "D", "C", "U", "S", "R"].includes(action)) {
-    throw new Error('"' + action + '" is not a reviewer action. A approves, D declines, C comments, U takes a verdict back, S saves, R rebuilds.');
+  if (!["A", "D", "C", "U", "S", "R", "X"].includes(action)) {
+    throw new Error('"' + action + '" is not a reviewer action. A approves, D declines, C comments, U takes a verdict back, S saves, R rebuilds, X deletes.');
   }
-  if (action !== "S" && action !== "R" && !key) { throw new Error("A reviewer action has to name the block it is about."); }
+  if (action !== "S" && action !== "R" && action !== "X" && !key) { throw new Error("A reviewer action has to name the block it is about."); }
   if ((action === "D" || action === "C") && !note) { throw new Error("A decline and a comment are the words that go with them."); }
 
   const table = await hasTable(api);
+  if (action === "X") {
+    const answer = await removeReview(api, trkorr, remote, io, table, () => { checkStopped(); committing = true; });
+    if (answer.review_deleted && progress) { progress("VERTEX-REVIEW-SAVING"); }
+    return answer;
+  }
   const from = String(params.get("from") || "");
   const stored = (await loadStored(api, trkorr, remote, io, table, from)).pick;
   // A host may know the user at once (VS Code) or ask its project for it (Eclipse).
@@ -107152,13 +107213,18 @@ async function write(api, resource, body, io, progress, cancelled) {
     + " WHERE u~bname = " + sqlText(user), 1)).values[0];
   const who = { user, name: nameRow ? up(nameRow.NAME_TEXT) : user };
 
-  let existing, current, built;
+  let existing, current, built, entries;
   if (action === "S") {
     if (stored) { throw new Error("A review of " + trkorr + " is already saved (" + stored.from + "). Read it again."); }
     if (remote) { throw new Error("A review against another system is built by AVE; only the plain review is built from ADT."); }
     existing = {};
+    // OBJECTS: the entries of the request's list ticked before the first build; without it, all of them.
+    if (Array.isArray(cmd.objects)) {
+      entries = [...new Set(cmd.objects.map(String))];
+      if (!entries.length) { throw new Error("Select at least one object to build."); }
+    }
     built = await __vertexRequire(1550).build(api, trkorr, progress, false, params.get("blame") === "1",
-      params.get("generated") === "1", partialTo(progress, trkorr));
+      params.get("generated") === "1", partialTo(progress, trkorr), undefined, entries);
     current = state.applySaved(built, who.user);
   } else if (action === "R") {
     if (!stored) { throw new Error("No review is saved for " + trkorr + "; there is nothing to rebuild."); }
@@ -107175,8 +107241,11 @@ async function write(api, resource, body, io, progress, cancelled) {
       return bits[0].toUpperCase() + "~" + bits.slice(1).join("~").trim().toUpperCase();
     }) : null;
     if (selectedKeys && !selectedKeys.length) { throw new Error("Select at least one object to rebuild."); }
+    // Recomputing some objects keeps what the review was built for; a whole rebuild takes the whole request.
+    const chosen = selectedKeys ? list((old.VERTEX_BUILD || {}).OBJECTS) : [];
+    if (chosen.length) { entries = chosen; }
     built = await live.build(api, trkorr, progress, true, params.get("blame") === "1",
-      params.get("generated") === "1", partialTo(progress, trkorr), selectedKeys);
+      params.get("generated") === "1", partialTo(progress, trkorr), selectedKeys, entries);
     if (selectedKeys) {
       const selected = new Set(selectedKeys);
       const objectKey = item => up(item.OBJTYPE).toUpperCase() + "~" + up(item.OBJ_NAME).trim().toUpperCase();
@@ -107218,7 +107287,7 @@ async function write(api, resource, body, io, progress, cancelled) {
   }
   const next = state.buildSave(existing, trkorr, current, who);
   // AVE ignores this optional diagnostic field; retaining it keeps unread parts visible after saving/reopening.
-  if (built) next.VERTEX_BUILD = { MISSING: list(built.MISSING), LOG: list(built.DIAG) };
+  if (built) next.VERTEX_BUILD = { MISSING: list(built.MISSING), LOG: list(built.DIAG), ...(entries ? { OBJECTS: entries } : {}) };
   const text = state.stringify(next);
   const expect = stored ? state.plain(existing.LAST_SAVED_AT) : "";
 
@@ -107479,9 +107548,10 @@ function routineColor(method,row){
  return 'method';
 }
 function build(sf,mode){
-  var sequence=[],stopped=false,rows=sf.rows,b=sf.point,nodes=[],edges=[],scopes={},order=[],sites={},passing={},called={},registers={},handled={},seq=0;
+  var sequence=[],stopped=false,rows=sf.rows,b=sf.point,nodes=[],edges=[],scopes={},order=[],sites={},passing={},called={},registers={},handled={},remote={},seq=0;
   rows.forEach(function(w){if(!scopes[w.scope]){scopes[w.scope]=[];order.push(w.scope);}scopes[w.scope].push(w);});
   (sf.sites||[]).forEach(function(c){var k=c.name+":"+c.line;sites[k]=(sites[k]||[]).concat(c.callees);passing[k]=(passing[k]||[]).concat(c.parameters||[]);
+    if(c.destination)c.callees.forEach(function(x){remote[k+">"+x]=c.destination;});
     // A path that ends at a breakpoint is what runs up to it: no event comes in between.
     if(!sf.stopAt)(c.handlers||[]).forEach(function(h){if(scopes[h]){(registers[k]=registers[k]||[]).push(h);handled[h]=true;}});});
   Object.keys(sites).forEach(function(k){sites[k].forEach(function(c){if(scopes[c])called[c]=true;});});
@@ -107504,12 +107574,18 @@ function build(sf,mode){
   function atEnd(w){return !!(sf.stopAt&&String(w.name).toUpperCase()===sf.stopAt.name&&w.line===sf.stopAt.line);}
   // A class stands at the depth of the call that first reached it, as a routine and a statement do: the depth control counts calls.
   function classNode(klass,w,depth){
-    if(!klassNode[klass]){klassNode[klass]={id:id(),key:"c|"+klass,text:klass,location:klass,owner:klass,source:src(w),line:head(w),aceLocation:w.location,stack:depth||1,type:"class",colorType:w.type==="CLAS"?"method":"event",bse:false};nodes.push(klassNode[klass]);}
+    if(!klassNode[klass]){klassNode[klass]={id:id(),key:"c|"+klass,text:klass,location:klass,owner:klass,source:src(w),line:head(w),aceLocation:w.location,stack:depth||1,type:"class",colorType:w.type==="CLAS"?"method":/^(FUNC|FUGR)$/.test(w.type)?"func":"event",bse:false};nodes.push(klassNode[klass]);}
     return klassNode[klass];
   }
   // A routine the flow lists no statement of is still entered: the transition is drawn, as a block with nothing under it, so a call
   // is never lost for want of statements to show under it.
-  function callee(c,parent,label,depth){
+  function callee(c,parent,label,depth,destination){
+    enter(c,parent,label,depth);
+    // A call with DESTINATION is said on the line of the call: the same module may be called locally elsewhere.
+    var from=mode==="classes"?klassNode[parent.klass]:parent,to=mode==="classes"?klassNode[at(c).klass]:unit[c];
+    if(destination&&from&&to)edges.forEach(function(e){if(e.from!==from.id||e.to!==to.id)return;e.destinations=e.destinations||[];if(e.destinations.indexOf(destination)<0)e.destinations.push(destination);});
+  }
+  function enter(c,parent,label,depth){
     if(scopes[c]){emit(c,parent,label,depth);return;}
     var n=at(c);if(stubs.indexOf(c)<0)stubs.push(c);
     if(mode==="classes"){
@@ -107531,7 +107607,7 @@ function build(sf,mode){
         if(parent.klass){var key=parent.klass+">"+n.klass;if(parent.klass!==n.klass&&!pairs[key]){pairs[key]=true;edges.push({from:klassNode[parent.klass].id,to:k.id,label:label});}}
         else if(n.klass!==sf.name&&!pairs["root>"+n.klass]){pairs["root>"+n.klass]=true;edges.push({from:"bseroot",to:k.id,label:""});}
         scopes[scope].forEach(function(w){if(stopped)return;if(atEnd(w)){stopped=true;return;}var callees=sites[w.name+":"+w.line]||[];
-          callees.forEach(function(c){callee(c,{klass:n.klass},String(w.line),depth+1);});});}
+          callees.forEach(function(c){callee(c,{klass:n.klass},String(w.line),depth+1,remote[w.name+":"+w.line+">"+c]);});});}
       return;
     }
     // A routine owns its statements at the same call depth; only entering a callee increases it.
@@ -107543,7 +107619,7 @@ function build(sf,mode){
     if(seen[scope])return;seen[scope]=true;
     var container=unit[scope];
     if(mode==="methods"){
-      scopes[scope].forEach(function(w){if(stopped)return;if(atEnd(w)){stopped=true;return;}(sites[w.name+":"+w.line]||[]).forEach(function(c){callee(c,unit[scope],String(w.line),depth+1);});});
+      scopes[scope].forEach(function(w){if(stopped)return;if(atEnd(w)){stopped=true;return;}(sites[w.name+":"+w.line]||[]).forEach(function(c){callee(c,unit[scope],String(w.line),depth+1,remote[w.name+":"+w.line+">"+c]);});});
       return;
     }
     // ABAP blocks are hierarchy: a control statement is the parent of its body, ENDIF and ENDLOOP only close the level,
@@ -107573,7 +107649,7 @@ function build(sf,mode){
       if(atEnd(w)){stopped=true;return;}
       // FLOW contains source statements and nested routines; parameter bindings belong to data analysis.
       var callParent=node;
-      (sites[w.name+":"+w.line]||[]).forEach(function(c){callee(c,callParent,String(w.line),depth+1);});
+      (sites[w.name+":"+w.line]||[]).forEach(function(c){callee(c,callParent,String(w.line),depth+1,remote[w.name+":"+w.line+">"+c]);});
     });
     var execution=control.executionEdges(diagramRows);routineFlows.push({header:container.id,entry:execution.entry,edges:execution.edges});
   }
@@ -107609,7 +107685,8 @@ function build(sf,mode){
 // Use the same bounded call sites as Flow → Methods. Expand each body once
 // and keep every incoming call, including repeated calls and recursion.
 // These paths are local to the two visualizations, never debugger stops.
-function staticCalls(path) {
+// isOff(node, program) leaves a routine out with every call only it leads to.
+function staticCalls(path, isOff) {
   const graph = build(path, "methods").bseFlow;
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const sites = new Map(), paths = new Map(), steps = [], lengths = new Map();
@@ -107618,7 +107695,27 @@ function staticCalls(path) {
     if (!sites.has(key)) sites.set(key, row);
     if (row.loc) lengths.set(row.scope, row.loc);
   }
-  for (const edge of graph.edges) {
+  let calls = graph.edges;
+  if (isOff) {
+    // Walk from the root in call order: a body first reached through a
+    // routine left out may still be reached through another one.
+    const program = nodes.get("bseroot").owner, outgoing = new Map(), entered = new Set(["bseroot"]);
+    for (const edge of graph.edges) {
+      if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
+      outgoing.get(edge.from).push(edge);
+    }
+    calls = [];
+    const pending = (outgoing.get("bseroot") || []).slice().reverse();
+    while (pending.length) {
+      const edge = pending.pop();
+      if (isOff(nodes.get(edge.to), program)) continue;
+      calls.push(edge);
+      if (entered.has(edge.to)) continue;
+      entered.add(edge.to);
+      pending.push(...(outgoing.get(edge.to) || []).slice().reverse());
+    }
+  }
+  for (const edge of calls) {
     const node = nodes.get(edge.to);
     if (node?.type !== "method") continue;
     const caller = nodes.get(edge.from), parents = paths.get(edge.from) || [];

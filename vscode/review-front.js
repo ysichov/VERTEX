@@ -174,7 +174,7 @@ function copyInfo(copy) {
   return { saved_at: up(saved.LAST_SAVED_AT), saved_by: up(saved.LAST_SAVED_BY), file: copy.file || "" };
 }
 
-const storage = (io, stored) => io ? { mode: io.mode, wanted: io.wanted, can_store: io.canStore, from: stored ? stored.from : "",
+const storage = (io, stored) => io ? { mode: io.mode, wanted: io.wanted, can_store: io.canStore, can_delete: Boolean(io.remove), from: stored ? stored.from : "",
   file: stored && stored.file ? stored.file : "" } : null;
 
 // What a build sends on after each part, when there is a progress line to send it on: the review so far.
@@ -364,15 +364,50 @@ function summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies,
     developers,
     // Objects the request names that the system no longer has, found while building it from ADT.
     missing: payload ? list(payload.MISSING || (payload.VERTEX_BUILD || {}).MISSING) : [],
+    // How many objects of the request the review was built for, when they were chosen; 0 for the whole request.
+    chosen: payload ? list((payload.VERTEX_BUILD || {}).OBJECTS).length : 0,
     // AVE's Code Review diagnostics: the build's own when built now, else this session's last build of the request.
     build_log: payload && Array.isArray(payload.DIAG) ? payload.DIAG
       : payload && payload.VERTEX_BUILD ? list(payload.VERTEX_BUILD.LOG) : require("./review-live").lastLog(trkorr),
     storage: storage(io, stored), copies, stale, overview, overview_kinds_error: overview && overview.kinds_error || "" };
 }
 
+/* Deletes the saved review of a request, every copy of it: the row of ZAVE_REVIEW and the file. The host asks the user
+   first (io.confirmRemove), told what goes with it. The table goes first and is refused when somebody saved the review
+   meanwhile, so a refusal leaves the file too. READY is called once the user agreed, before anything is deleted. */
+async function removeReview(api, trkorr, remote, io, table, ready) {
+  if (!io || !io.remove || !io.confirmRemove) { throw new Error("This host cannot delete a saved review."); }
+  const { copies } = await loadStored(api, trkorr, remote, io, table, "");
+  if (!copies.table && !copies.file) { throw new Error("No review is saved for " + trkorr + "; there is nothing to delete."); }
+  if (copies.table && !io.canStore) {
+    throw new Error("The review of " + trkorr + " is in ZAVE_REVIEW, and VERTEX's ABAP is not on this system, so it cannot be deleted from there.");
+  }
+  const kept = ["table", "file"].filter(name => copies[name]).map(name => {
+    let saved = {};
+    try { saved = parsePayload(copies[name].text); } catch (error) { /* An unreadable copy can still be deleted. */ }
+    return { from: name, file: copies[name].file || "", saved_at: up(saved.LAST_SAVED_AT), saved_by: up(saved.LAST_SAVED_BY),
+      verdicts: list(saved.HUNK_ACTIONS).length, comments: list(saved.THREADS).reduce((n, t) => n + list(t.MESSAGES).length, 0) };
+  });
+  if (!await io.confirmRemove(trkorr, kept)) { return { request: trkorr, review_deleted: false }; }
+  ready();
+  if (copies.table) {
+    const stamp = kept.find(copy => copy.from === "table").saved_at;
+    try { await api.removeReview(trkorr, remote, stamp ? require("./review-state").plain(stamp) : ""); }
+    catch (error) {
+      // An ABAP half older than the delete takes the call for a save without a payload.
+      if (/the body was empty/i.test(String(error && error.message || error))) {
+        throw new Error("VERTEX's ABAP on this system is older and cannot delete a review. Pull src/ with abapGit and activate it (ZCL_VX_ADT_RES_STORE).");
+      }
+      throw error;
+    }
+  }
+  if (copies.file) { await io.remove(trkorr, remote); }
+  return { request: trkorr, review_deleted: true };
+}
+
 // A write to a review: a reviewer's action on one block - A approve, D decline, C comment, U take a verdict back - or
 // S, saving the review built from ADT when none is stored, or R, replacing a saved review with one built from ADT
-// again - its verdicts and comments go with the old blocks. The body is the page's command: hunk_key, action, note and
+// again - its verdicts and comments go with the old blocks - or X, deleting the saved review. The body is the page's command: hunk_key, action, note and
 // saved_at, the stamp the page read. The answer is what a read would answer now: the part, or the summary.
 // PROGRESS, when given, hears what a save or a rebuild that builds the review is doing, and the review so far.
 async function write(api, resource, body, io, progress, cancelled) {
@@ -400,13 +435,18 @@ async function write(api, resource, body, io, progress, cancelled) {
   let cmd;
   try { cmd = JSON.parse(String(body || "{}")); } catch (error) { throw new Error("The command for " + trkorr + " is not JSON."); }
   const action = up(cmd.action).toUpperCase(), key = up(cmd.hunk_key), note = up(cmd.note);
-  if (!["A", "D", "C", "U", "S", "R"].includes(action)) {
-    throw new Error('"' + action + '" is not a reviewer action. A approves, D declines, C comments, U takes a verdict back, S saves, R rebuilds.');
+  if (!["A", "D", "C", "U", "S", "R", "X"].includes(action)) {
+    throw new Error('"' + action + '" is not a reviewer action. A approves, D declines, C comments, U takes a verdict back, S saves, R rebuilds, X deletes.');
   }
-  if (action !== "S" && action !== "R" && !key) { throw new Error("A reviewer action has to name the block it is about."); }
+  if (action !== "S" && action !== "R" && action !== "X" && !key) { throw new Error("A reviewer action has to name the block it is about."); }
   if ((action === "D" || action === "C") && !note) { throw new Error("A decline and a comment are the words that go with them."); }
 
   const table = await hasTable(api);
+  if (action === "X") {
+    const answer = await removeReview(api, trkorr, remote, io, table, () => { checkStopped(); committing = true; });
+    if (answer.review_deleted && progress) { progress("VERTEX-REVIEW-SAVING"); }
+    return answer;
+  }
   const from = String(params.get("from") || "");
   const stored = (await loadStored(api, trkorr, remote, io, table, from)).pick;
   // A host may know the user at once (VS Code) or ask its project for it (Eclipse).
@@ -415,13 +455,18 @@ async function write(api, resource, body, io, progress, cancelled) {
     + " WHERE u~bname = " + sqlText(user), 1)).values[0];
   const who = { user, name: nameRow ? up(nameRow.NAME_TEXT) : user };
 
-  let existing, current, built;
+  let existing, current, built, entries;
   if (action === "S") {
     if (stored) { throw new Error("A review of " + trkorr + " is already saved (" + stored.from + "). Read it again."); }
     if (remote) { throw new Error("A review against another system is built by AVE; only the plain review is built from ADT."); }
     existing = {};
+    // OBJECTS: the entries of the request's list ticked before the first build; without it, all of them.
+    if (Array.isArray(cmd.objects)) {
+      entries = [...new Set(cmd.objects.map(String))];
+      if (!entries.length) { throw new Error("Select at least one object to build."); }
+    }
     built = await require("./review-live").build(api, trkorr, progress, false, params.get("blame") === "1",
-      params.get("generated") === "1", partialTo(progress, trkorr));
+      params.get("generated") === "1", partialTo(progress, trkorr), undefined, entries);
     current = state.applySaved(built, who.user);
   } else if (action === "R") {
     if (!stored) { throw new Error("No review is saved for " + trkorr + "; there is nothing to rebuild."); }
@@ -438,8 +483,11 @@ async function write(api, resource, body, io, progress, cancelled) {
       return bits[0].toUpperCase() + "~" + bits.slice(1).join("~").trim().toUpperCase();
     }) : null;
     if (selectedKeys && !selectedKeys.length) { throw new Error("Select at least one object to rebuild."); }
+    // Recomputing some objects keeps what the review was built for; a whole rebuild takes the whole request.
+    const chosen = selectedKeys ? list((old.VERTEX_BUILD || {}).OBJECTS) : [];
+    if (chosen.length) { entries = chosen; }
     built = await live.build(api, trkorr, progress, true, params.get("blame") === "1",
-      params.get("generated") === "1", partialTo(progress, trkorr), selectedKeys);
+      params.get("generated") === "1", partialTo(progress, trkorr), selectedKeys, entries);
     if (selectedKeys) {
       const selected = new Set(selectedKeys);
       const objectKey = item => up(item.OBJTYPE).toUpperCase() + "~" + up(item.OBJ_NAME).trim().toUpperCase();
@@ -481,7 +529,7 @@ async function write(api, resource, body, io, progress, cancelled) {
   }
   const next = state.buildSave(existing, trkorr, current, who);
   // AVE ignores this optional diagnostic field; retaining it keeps unread parts visible after saving/reopening.
-  if (built) next.VERTEX_BUILD = { MISSING: list(built.MISSING), LOG: list(built.DIAG) };
+  if (built) next.VERTEX_BUILD = { MISSING: list(built.MISSING), LOG: list(built.DIAG), ...(entries ? { OBJECTS: entries } : {}) };
   const text = state.stringify(next);
   const expect = stored ? state.plain(existing.LAST_SAVED_AT) : "";
 

@@ -392,3 +392,28 @@ test("large change runs keep AVE first-match ordering for duplicate, contained a
   const mod = adds.length - remaining.length;
   assert.deepStrictEqual(countChanges(ops), {ins: remaining.length, del: dels.length - mod, mod});
 });
+
+test("a class carried whole keeps its other changed methods when a task names one of them", async () => {
+  const NAME = "ZCL_WHOLE";
+  const source = (one, two) => ["CLASS zcl_whole DEFINITION.", "PUBLIC SECTION.", "METHODS one.", "METHODS two.", "ENDCLASS.",
+    "CLASS zcl_whole IMPLEMENTATION.", "METHOD one.", "WRITE " + one + ".", "ENDMETHOD.",
+    "METHOD two.", "WRITE " + two + ".", "ENDMETHOD.", "ENDCLASS."].join("\n");
+  const whole = { PGMID: "R3TR", OBJECT: "CLAS", OBJ_NAME: NAME };
+  const method = { PGMID: "LIMU", OBJECT: "METH", OBJ_NAME: NAME.padEnd(30, " ") + "ONE" };
+  const alone = { PGMID: "LIMU", OBJECT: "METH", OBJ_NAME: NAME };
+  const reviewed = async keys => {
+    const payload = await build({
+      query: async sql => ({ values: /FROM e070 WHERE trkorr = /.test(sql) ? [{ TRKORR: "REQ", TRSTATUS: "D" }]
+        : /^SELECT pgmid, object, obj_name FROM e071/.test(sql) ? keys : [] }),
+      revisions: async () => [{ id: "00000", transport: "REQ", author: "DEV", uri: "new", time: "" },
+        { id: "00001", transport: "OLD", author: "DEV", uri: "whole-old", time: "" }],
+      revisionSource: async uri => uri === "new" ? source(2, 2) : source(1, 1),
+      currentSource: async (url, include) => { if (include && include !== "main") { throw new Error("404 not found"); } return source(2, 2); }
+    }, "REQ", () => {}, true);
+    return payload.OBJ_STATS.map(s => s.DISPLAY_NAME).sort();
+  };
+  assert.deepEqual(await reviewed([whole, method]), ["ONE", "TWO"]);
+  assert.deepEqual(await reviewed([method, whole]), ["ONE", "TWO"]);
+  assert.deepEqual(await reviewed([whole, alone]), ["ONE", "TWO"]);
+  assert.deepEqual(await reviewed([method]), ["ONE"]);
+});
