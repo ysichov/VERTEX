@@ -105779,15 +105779,44 @@ function requestHolders(api, request, parts) {
 const wholeBlame = (ops, sole) => ({ map: ops.filter(o => o.op === "+").map(o => blameEntry(sole, o.text)),
   deleted: ops.filter(o => o.op === "-").map(o => blameEntry(sole, o.text)) });
 
-async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers) {
+// Another request's release between OLD and NEW: its changes are not this request's, and are not reviewed with it.
+// Its transports of copies are not releases: one takes the whole object, this request's unreleased lines included.
+// COPIES names the feed's transports of copies.
+const releasedBetween = (feed, pair, numbers, copies) => feed.filter(e => e.id !== "00000" && e !== pair.old && e !== pair.fresh
+  && num(e) > (pair.old ? num(pair.old) : 0) && num(e) < num(pair.fresh) && e.transport && !numbers.has(e.transport) && !copies.has(e.transport));
+/* The old side without what other requests released between the pair (OTHERS): OLD with those releases' own changes
+   applied to it, so that the difference to NEW is this request's alone. The versions are walked from OLD to NEW and each
+   line remembers whether this request wrote it; a line this request deleted is kept for the old side. */
+async function ownBase(api, feed, pair, numbers, others, textOf, oldLines, newLines) {
+  const foreign = new Set(others), lo = pair.old ? num(pair.old) : 0, hi = num(pair.fresh);
+  const steps = feed.filter(e => e !== pair.old && num(e) > lo && num(e) <= hi && (e === pair.fresh || numbers.has(e.transport) || foreign.has(e)))
+    .sort((a, b) => num(a) - num(b));
+  let items = oldLines.map(text => ({ text, own: false, gone: false }));
+  for (const e of steps) {
+    const cur = e === pair.fresh ? newLines : await textOf(e), theirs = foreign.has(e), next = [];
+    let at = 0;
+    const kept = () => { while (at < items.length && items[at].gone) { next.push(items[at++]); } };
+    for (const d of await versions.diff(items.filter(i => !i.gone).map(i => i.text), cur, "indentation", api)) {
+      if (d.op === "+") { next.push({ text: d.text, own: !theirs, gone: false }); continue; }
+      kept();
+      const line = items[at++];
+      if (d.op === "=") { next.push(Object.assign(line, { text: d.text })); }
+      else if (!theirs && !line.own) { next.push(Object.assign(line, { gone: true })); }
+    }
+    kept();
+    items = next;
+  }
+  return items.filter(i => !i.own).map(i => i.text);
+}
+async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers, copies) {
   const lo = pair.old ? num(pair.old) : 0, hi = num(pair.fresh);
-  // Only OLD and the request's own versions: another request's transport of copies takes the whole object, this
-  // request's unreleased lines included, and would be credited with them.
-  const range = feed.filter(e => num(e) >= lo && num(e) <= hi && (e === pair.old || !numbers || numbers.has(e.transport)))
+  // OLD and the request's own versions. What other requests released between them is stepped over: OPS does not hold it.
+  const foreign = new Set(numbers && copies ? releasedBetween(feed, pair, numbers, copies) : []);
+  const range = feed.filter(e => num(e) >= lo && num(e) <= hi && (e === pair.old || !numbers || numbers.has(e.transport) || foreign.has(e)))
     .sort((a, b) => num(a) - num(b));
   const map = [], deleted = [];
-  for (const e of range) { e.owner = await ownerOf(e); }
-  if (new Set(range.slice(pair.old ? 1 : 0).map(e => e.owner)).size <= 1) {
+  for (const e of range) { if (!foreign.has(e)) { e.owner = await ownerOf(e); } }
+  if (new Set(range.slice(pair.old ? 1 : 0).filter(e => !foreign.has(e)).map(e => e.owner)).size <= 1) {
     ops.forEach(o => { if (o.op === "+") { map.push(blameEntry(pair.fresh, o.text)); } else if (o.op === "-") { deleted.push(blameEntry(pair.fresh, o.text)); } });
     return { map, deleted };
   }
@@ -105796,6 +105825,7 @@ async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers) {
   if (!pair.old) { prev.forEach(text => inserted.append(range[0], text)); }
   for (const e of range.slice(1)) {
     const cur = await textOf(e);
+    if (foreign.has(e)) { prev = cur; continue; }
     for (const d of await versions.diff(prev, cur, "indentation", api)) {
       if (d.op === "+") { inserted.drop(d.text); inserted.append(e, d.text); }
       else if (d.op === "-") { removed.drop(d.text); removed.append(e, d.text); inserted.drop(d.text); }
@@ -105992,9 +106022,9 @@ const lastLogs = new Map();
 const lastLog = request => lastLogs.get(String(request).toUpperCase()) || null;
 
 // The pair of versions the request's change is, read from the part's feed, by AVE's rule (ZCL_VX_VERSION_LIST=>LOAD
-// with a request scope). NEW: the newest numbered version of the request; if a version of another request sits above
-// it, that one stays NEW - the active state then holds the other request's work too; otherwise the active state when
-// it belongs to the request; with no version of the request at all, the active state. OLD: the first version below the earliest request version
+// with a request scope). NEW: the active state when it belongs to the request - also with another request's version
+// under it, where AVE stops at the request's newest numbered version: what the others released is taken out of the
+// difference (ownBase). Otherwise the newest numbered version of the request; with none at all, the active state. OLD: the first version below the earliest request version
 // from another request that is not a transport of copies. Whose the active state is comes from ADT's feed, not from VRSD: VRSD keeps naming the request
 // that last released it while later, unreleased work of another request already sits in it.
 // NUMBERS holds the request, its tasks and its own transports of copies (see requestParts).
@@ -106007,11 +106037,7 @@ function pairOf(feed, numbers, open, copies) {
   const active = feed.find(e => e.id === "00000") || null;
   const at = ordered.findIndex(e => numbers.has(e.transport));
   const own = at >= 0 ? ordered[at] : null;
-  const foreignAbove = at > 0 && ordered.slice(0, at).some(e => !copies || !copies.has(e.transport));
-  let fresh;
-  if (own && foreignAbove) { fresh = own; }
-  else if (active && numbers.has(active.transport)) { fresh = active; }
-  else { fresh = own || (open ? active : null); }
+  const fresh = active && numbers.has(active.transport) ? active : own || (open ? active : null);
   if (!fresh) { return null; }
   // An unrelated release between two saves of this request is already inside its change window.
   let start = ordered.length;
@@ -106166,7 +106192,8 @@ async function build(api, request, progress, fresh, blame, keepGenerated, onPart
 }
 
 // The request with its tasks, and the parts they name.
-async function requestParts(api, request, log, progress, entries) {
+// SKIP, when given, says of an entry that its code is generated: its parts are then not read at all.
+async function requestParts(api, request, log, progress, entries, skip) {
   const head = (await api.query("SELECT trkorr, trstatus FROM e070 WHERE trkorr = " + sqlText(request), 1)).values[0];
   if (!head) { throw new Error("Transport request " + request + " does not exist."); }
   const taskRows = (await api.query("SELECT trkorr, trstatus FROM e070 WHERE strkorr = " + sqlText(request), 1000)).values;
@@ -106197,6 +106224,15 @@ async function requestParts(api, request, log, progress, entries) {
     }
     if (log) { log("CHOSEN " + wanted.size + " object(s) of the request"); }
   }
+  if (skip) {
+    const told = new Set();
+    named = named.filter(k => {
+      if (!skip({ part: k.OBJ_NAME })) { return true; }
+      const key = entryKey(k);
+      if (log && !told.has(key)) { told.add(key); log("SKIP " + key.replace("~", " ") + ": generated class or function group main program"); }
+      return false;
+    });
+  }
   const result = await partsOfRequest(api, named, numbers, log, progress);
   return Object.assign({ numbers, open }, result, { missing: absent.concat(result.missing) });
 }
@@ -106213,7 +106249,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
   const diag = [], log = text => diag.push(text);
   lastLogs.set(String(request).toUpperCase(), diag);
   Object.defineProperty(payload, "DIAG", { value: diag, enumerable: false });
-  const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress, entries);
+  const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress, entries, skip.object);
   const selected = selectedKeys && new Set(selectedKeys.map(k => String(k).toUpperCase()));
   const parts = selected ? requestPartsList.filter(p => selected.has(p.ptype + "~" + p.part.trim().toUpperCase())) : requestPartsList;
   const holder = requestHolders(api, request, parts);
@@ -106275,7 +106311,12 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
         const text = await api.reviewText(entry, where.cut);
         return (where.cut ? where.cut(text) : versions.lines(text)) || [];
       };
-      const [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
+      let [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
+      const others = releasedBetween(feed, pair, numbers, copies);
+      if (others.length) {
+        log("  OTHERS " + others.map(e => e.id + " " + e.transport).join(", ") + ": released by other requests between the two versions; their changes are left out");
+        oldLines = await ownBase(api, feed, pair, numbers, others, textOf, oldLines, newLines);
+      }
       log("  TEXT old=" + oldLines.length + " line(s), new=" + newLines.length + " line(s)");
       if (skip.text(p, pair, oldLines, newLines)) { log("SKIP " + label + ": " + (maintenanceGenerated(newLines) ? "written by the table maintenance generator (SE54)"
         : "new object of comments only, or an empty class section")); continue; }
@@ -106293,7 +106334,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
         if (withBlame) { blame = wholeBlame(ops, sole); }
       } else if (withBlame) {
         progress((at + 1) + " of " + parts.length + ": " + labelOf(p) + " - who wrote which line ...");
-        blame = await blameOf(api, feed, pair, ops, textOf, ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey), numbers);
+        blame = await blameOf(api, feed, pair, ops, textOf, ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey), numbers, copies);
         log("  BLAME " + feed.filter(e => e.owner).map(e => e.id + " " + (e.transport || "-") + " = " + e.owner + (e.ownerBy ? " by " + e.ownerBy : "")).join(", "));
       }
       if (!pair.fresh.owner) { pair.fresh.owner = await ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey)(pair.fresh); }
@@ -106368,7 +106409,7 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
   const list = value => Array.isArray(value) ? value : [];
   // A review built for chosen objects is checked for those: the rest was left out on purpose.
   const chosen = list(saved.VERTEX_BUILD && saved.VERTEX_BUILD.OBJECTS);
-  const { numbers, open, parts, missing } = await requestParts(api, request, undefined, undefined, chosen.length ? chosen : undefined);
+  const { numbers, open, parts, missing } = await requestParts(api, request, undefined, undefined, chosen.length ? chosen : undefined, skip.object);
   const key = (type, name) => String(type) + "|" + String(name);
   const held = new Map(list(saved.OBJ_STATS).map(s => [key(s.OBJTYPE, s.OBJ_NAME), s]));
   const changed = [], unchecked = missing.map(m => ({ name: m.name, reason: m.reason }));
@@ -106419,7 +106460,9 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
         return (where.cut ? where.cut(text) : versions.lines(text)) || [];
       };
       if (!stats) {
-        const [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
+        let [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
+        const others = releasedBetween(feed, pair, numbers, copies);
+        if (others.length) { oldLines = await ownBase(api, feed, pair, numbers, others, textOf, oldLines, newLines); }
         if (skip.text(p, pair, oldLines, newLines)) { continue; }
         const ops = skip.ops(await versions.diff(oldLines, newLines, "indentation", api));
         if (ops.some(o => o.op !== "=")) { changed.push({ name, reason: "changed by the request, not in the review" }); }
@@ -106955,16 +106998,21 @@ function summarize(payload) {
         });
       });
       // Who wrote the object's blocks, and its blame breakdown's authors: a developer's own view lists it.
+      /* Whose change it is: with a blame breakdown, those who wrote its changed rows, most rows first. The author of the
+         new version is only who saved last - for a method cut from its class, whoever last saved any part of the class. */
+      const rowsOf = a => (Number(a.INS_COUNT) || 0) + (Number(a.MOD_COUNT) || 0) + (Number(a.DEL_COUNT) || 0);
+      const blamed = list(s.BT_AUTHORS).filter(a => up(a.AUTHOR) && up(a.AUTHOR) !== "SAP*" && rowsOf(a)).sort((a, b) => rowsOf(b) - rowsOf(a));
+      const owners = blamed.length ? blamed : [s];
       const writers = [...new Set(list(payload.HUNKS).filter(h => up(h.OBJTYPE) === up(s.OBJTYPE) && up(h.OBJ_NAME) === up(s.OBJ_NAME))
-        .map(h => up(h.AUTHOR) || up(s.AUTHOR)).concat(list(s.BT_AUTHORS).map(a => up(a.AUTHOR)), [up(s.AUTHOR)]))];
+        .map(h => up(h.AUTHOR) || up(s.AUTHOR)).concat(list(s.BT_AUTHORS).map(a => up(a.AUTHOR)), blamed.length ? [] : [up(s.AUTHOR)]))];
       /* An interface's part is its section include, ZIF_X=====...IU, versioned as REPS: it is shown as the interface
          it is, among Interfaces, not as a program. */
       const intf = up(s.OBJTYPE) === "REPS" ? /^(.+?)=+IU$/.exec(up(s.OBJ_NAME).trim()) : null;
       objects.push({ authors: writers, objtype: up(s.OBJTYPE), obj_name: up(s.OBJ_NAME), class_name: up(s.CLASS_NAME),
         kind: intf ? "INTF" : up(s.OBJTYPE),
         group: up(s.CLASS_NAME) ? "" : intf ? "Interfaces" : catLabel(up(s.OBJTYPE)),
-        display_name: intf ? intf[1] : up(s.DISPLAY_NAME), author: up(s.AUTHOR),
-        author_name: up(s.AUTHOR_NAME), is_created: s.IS_CREATED === true || s.IS_CREATED === "X", hunks: Number(s.HUNK_COUNT),
+        display_name: intf ? intf[1] : up(s.DISPLAY_NAME), author: up(owners[0].AUTHOR),
+        author_name: up(owners[0].AUTHOR_NAME), owners: owners.map(a => up(a.AUTHOR_NAME) || up(a.AUTHOR)).filter(Boolean), is_created: s.IS_CREATED === true || s.IS_CREATED === "X", hunks: Number(s.HUNK_COUNT),
         inserted: Number(s.INS_COUNT), deleted: Number(s.DEL_COUNT), modified: Number(s.MOD_COUNT), approved, declined,
         open: Number(s.HUNK_COUNT) - approved - declined });
     });
@@ -107017,6 +107065,30 @@ function summarize(payload) {
   return { objects, reviewers, history, developers };
 }
 
+/* Which objects of the request's list a saved review holds: those it was built for, when they were chosen; else those
+   its changed objects belong to - a class part to its class entry or its own, an interface's include to the interface,
+   an include of a function group to the group. */
+function heldEntries(payload, overview) {
+  const chosen = list((payload.VERTEX_BUILD || {}).OBJECTS);
+  if (chosen.length) { return new Set(chosen); }
+  const held = new Set(), groups = overview.filter(o => o.type === "FUGR").map(o => up(o.name).toUpperCase());
+  reportObjects(payload.OBJ_STATS).forEach(s => {
+    const type = up(s.OBJTYPE).toUpperCase(), name = up(s.OBJ_NAME).trim().toUpperCase();
+    held.add(type + "~" + name);
+    if (up(s.CLASS_NAME)) { held.add("CLAS~" + up(s.CLASS_NAME).toUpperCase()); }
+    const root = { TABD: "TABL", DOMD: "DOMA", DTED: "DTEL" }[type];
+    if (root) { held.add(root + "~" + name); }
+    if (type === "REPS") {
+      held.add("PROG~" + name);
+      const intf = /^(.+?)=+IU$/.exec(name);
+      if (intf) { held.add("INTF~" + intf[1]); }
+      groups.filter(g => name.startsWith("L" + g) || name === "SAPL" + g).forEach(g => held.add("FUGR~" + g));
+    }
+    if (type === "METH") { held.add("METH~" + name.slice(0, 30).trim() + "=>" + name.slice(30).trim()); }
+  });
+  return held;
+}
+
 // CANCELLED, when given, says the page has moved on; the check of a saved review stops at its next part.
 const NO_FOLDER_WARNING = "No folder is set for code reviews (vertex.review.folder): a built review is not saved, and it has to be built again every time.";
 // Whether this review is to be kept in files where no folder is set for them.
@@ -107061,9 +107133,16 @@ async function request(api, resource, progress, io, cancelled) {
   /* Nothing saved and nothing built: the request's overview stands under Build review, as AVE's report shows its objects
      before the review is prepared. */
   let overview = null;
-  if (!payload && !remote && !part && !check) {
+  const scope = params.get("scope") === "1";
+  if ((!payload || scope) && !remote && !part && !check) {
     const tasks = (await api.query("SELECT trkorr FROM e070 WHERE strkorr = " + sqlText(trkorr), 1000)).values.map(r => r.TRKORR);
     overview = await __vertexRequire(1547).requestOverview(api, trkorr, tasks);
+  }
+  // Before a rebuild: the request's objects, those the saved review holds marked, and nothing of the versions read.
+  if (scope && overview) {
+    const held = payload ? heldEntries(payload, overview) : new Set();
+    return { rebuild_scope: true, request: trkorr.toLowerCase(), overview: overview.map(o => Object.assign({}, o, { held: held.has(o.key) })),
+      overview_kinds_error: overview.kinds_error || "" };
   }
   if (check === "only") { return { stale_check: true, request: trkorr.toLowerCase(), saved_at: payload ? up(payload.LAST_SAVED_AT) : "", stale }; }
   /* A whole class, as AVE's "Class:" link opens it: each of its parts in the review's order, with its own blocks - a
@@ -107241,6 +107320,11 @@ async function write(api, resource, body, io, progress, cancelled) {
       return bits[0].toUpperCase() + "~" + bits.slice(1).join("~").trim().toUpperCase();
     }) : null;
     if (selectedKeys && !selectedKeys.length) { throw new Error("Select at least one object to rebuild."); }
+    // ENTRIES: the review becomes the one of these objects of the request; without it, of all of them.
+    if (Array.isArray(cmd.entries)) {
+      entries = [...new Set(cmd.entries.map(String))];
+      if (!entries.length) { throw new Error("Select at least one object to rebuild."); }
+    }
     // Recomputing some objects keeps what the review was built for; a whole rebuild takes the whole request.
     const chosen = selectedKeys ? list((old.VERTEX_BUILD || {}).OBJECTS) : [];
     if (chosen.length) { entries = chosen; }
@@ -107316,7 +107400,7 @@ async function write(api, resource, body, io, progress, cancelled) {
   return request(api, again, undefined, io);
 }
 
-module.exports = { PARTIAL_MARK, summarize, request, write, hunkRanges, reportObjects, parsePayload, stmtOpen };
+module.exports = { reviewScope: heldEntries, PARTIAL_MARK, summarize, request, write, hunkRanges, reportObjects, parsePayload, stmtOpen };
 
 },
 function(module,exports,__vertexRequire){
@@ -107331,7 +107415,7 @@ function format(payload, summary, limit = 180000) {
     const name = object.class_name ? object.class_name + " / " + (object.display_name || object.obj_name).trim()
       : (object.display_name || object.obj_name).trim();
     const header = object.objtype + " " + name + ": +" + object.inserted + " / ~" + object.modified + " / -" + object.deleted
-      + "; " + object.hunks + " blocks; " + (object.is_created ? "new object; " : "") + (object.author_name || object.author || "");
+      + "; " + object.hunks + " blocks; " + (object.is_created ? "new object; " : "") + ((object.owners || []).join(", ") || object.author_name || object.author || "");
     const diffs = (payload.DIFF_DATA || []).filter(d => d.KEY && d.KEY.OBJTYPE === object.objtype && d.KEY.OBJNAME === object.obj_name
       && d.RETROFIT !== true && d.RETROFIT !== "X");
     const diff = diffs.find(d => (payload.HUNKS || []).some(h => h.OBJTYPE === object.objtype && h.OBJ_NAME === object.obj_name

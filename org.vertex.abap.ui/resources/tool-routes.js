@@ -166,6 +166,8 @@ const SERVICES = {
       if (args[7] && String(args[7]).indexOf("G") >= 0) { p += lead + "generated=1"; lead = "&"; }
       // C asks only whether the saved review is still the request's change.
       if (args[7] && String(args[7]).indexOf("C") >= 0) { p += lead + "check=only"; lead = "&"; }
+      // O asks for the request's objects, to choose from before a saved review is built again.
+      if (args[7] && String(args[7]).indexOf("O") >= 0) { p += lead + "scope=1"; lead = "&"; }
       if (args[8]) { p += lead + "person=" + encodeURIComponent(args[8]); }
       return p;
     },

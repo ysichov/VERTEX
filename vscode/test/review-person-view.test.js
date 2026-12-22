@@ -61,7 +61,7 @@ test('Expand all in the request summary opens the code view, including for one c
 test('ticked objects narrow the combined review and its prompt to them; none ticked means all',()=>{
  const context=vm.createContext({document:{querySelector:()=>null,createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element('text'),{textContent:text})},
  review:{saved:true},review_live:false,review_building:'',objectName:()=> 'K1',renderPerson(){},loadReviewPart(){},loadReviewClass(){},
- cell(){},rowsCell(){},count(){},shareCell(){},percentCell(){}});
+ cell(){return {};},rowsCell(){},count(){},shareCell(){},percentCell(){}});
  vm.runInContext(page.slice(page.indexOf('function aveTable('),page.indexOf('/* Reviewers as AVE')),context);
  context.drawPersonView=()=>{};
  const objects=[{group:'Programs',objtype:'PROG',obj_name:'A'},{group:'Programs',objtype:'PROG',obj_name:'B'},{group:'Function Modules',objtype:'FUNC',obj_name:'C'}];

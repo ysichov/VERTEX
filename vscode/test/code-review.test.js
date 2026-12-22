@@ -117,6 +117,7 @@ test('one-block files have one ASK AI bar; text counts include blocks and binary
  const review=require('../code-review');const parts=review.hunks('old','new');
  const html=review.filesReviewHtml([{id:'f',path:'one.js',label:'one.js',parts,after:'new'}],{readonly:{title:'Changes'}});
  assert.equal((html.slice(html.indexOf('</style>')).split('<script')[0].match(/data-action="ask"/g)||[]).length,1);assert.doesNotMatch(html,/<header class="hunk-tools">|<span class="kind">/);assert.match(html,/1 block<\/span>/);
+ assert.doesNotMatch(html.match(/<div class="tree-file">[\s\S]*?<\/div>/)[0],/block/);
  assert.doesNotMatch(html.match(/<nav[\s\S]*?<\/nav>/)[0],/>Open<|tree-decision/);
  const before=Array.from({length:30},(_,i)=>'line '+i).join('\n'),lines=before.split('\n');lines[1]='changed first';lines[28]='changed last';const after=lines.join('\n'),many=review.hunks(before,after);assert.equal(many.length,2);
  const multi=review.filesReviewHtml([{id:'f',path:'many.js',label:'many.js',parts:many,after}],{readonly:{title:'Changes'}});

@@ -197,16 +197,21 @@ function summarize(payload) {
         });
       });
       // Who wrote the object's blocks, and its blame breakdown's authors: a developer's own view lists it.
+      /* Whose change it is: with a blame breakdown, those who wrote its changed rows, most rows first. The author of the
+         new version is only who saved last - for a method cut from its class, whoever last saved any part of the class. */
+      const rowsOf = a => (Number(a.INS_COUNT) || 0) + (Number(a.MOD_COUNT) || 0) + (Number(a.DEL_COUNT) || 0);
+      const blamed = list(s.BT_AUTHORS).filter(a => up(a.AUTHOR) && up(a.AUTHOR) !== "SAP*" && rowsOf(a)).sort((a, b) => rowsOf(b) - rowsOf(a));
+      const owners = blamed.length ? blamed : [s];
       const writers = [...new Set(list(payload.HUNKS).filter(h => up(h.OBJTYPE) === up(s.OBJTYPE) && up(h.OBJ_NAME) === up(s.OBJ_NAME))
-        .map(h => up(h.AUTHOR) || up(s.AUTHOR)).concat(list(s.BT_AUTHORS).map(a => up(a.AUTHOR)), [up(s.AUTHOR)]))];
+        .map(h => up(h.AUTHOR) || up(s.AUTHOR)).concat(list(s.BT_AUTHORS).map(a => up(a.AUTHOR)), blamed.length ? [] : [up(s.AUTHOR)]))];
       /* An interface's part is its section include, ZIF_X=====...IU, versioned as REPS: it is shown as the interface
          it is, among Interfaces, not as a program. */
       const intf = up(s.OBJTYPE) === "REPS" ? /^(.+?)=+IU$/.exec(up(s.OBJ_NAME).trim()) : null;
       objects.push({ authors: writers, objtype: up(s.OBJTYPE), obj_name: up(s.OBJ_NAME), class_name: up(s.CLASS_NAME),
         kind: intf ? "INTF" : up(s.OBJTYPE),
         group: up(s.CLASS_NAME) ? "" : intf ? "Interfaces" : catLabel(up(s.OBJTYPE)),
-        display_name: intf ? intf[1] : up(s.DISPLAY_NAME), author: up(s.AUTHOR),
-        author_name: up(s.AUTHOR_NAME), is_created: s.IS_CREATED === true || s.IS_CREATED === "X", hunks: Number(s.HUNK_COUNT),
+        display_name: intf ? intf[1] : up(s.DISPLAY_NAME), author: up(owners[0].AUTHOR),
+        author_name: up(owners[0].AUTHOR_NAME), owners: owners.map(a => up(a.AUTHOR_NAME) || up(a.AUTHOR)).filter(Boolean), is_created: s.IS_CREATED === true || s.IS_CREATED === "X", hunks: Number(s.HUNK_COUNT),
         inserted: Number(s.INS_COUNT), deleted: Number(s.DEL_COUNT), modified: Number(s.MOD_COUNT), approved, declined,
         open: Number(s.HUNK_COUNT) - approved - declined });
     });
@@ -259,6 +264,30 @@ function summarize(payload) {
   return { objects, reviewers, history, developers };
 }
 
+/* Which objects of the request's list a saved review holds: those it was built for, when they were chosen; else those
+   its changed objects belong to - a class part to its class entry or its own, an interface's include to the interface,
+   an include of a function group to the group. */
+function heldEntries(payload, overview) {
+  const chosen = list((payload.VERTEX_BUILD || {}).OBJECTS);
+  if (chosen.length) { return new Set(chosen); }
+  const held = new Set(), groups = overview.filter(o => o.type === "FUGR").map(o => up(o.name).toUpperCase());
+  reportObjects(payload.OBJ_STATS).forEach(s => {
+    const type = up(s.OBJTYPE).toUpperCase(), name = up(s.OBJ_NAME).trim().toUpperCase();
+    held.add(type + "~" + name);
+    if (up(s.CLASS_NAME)) { held.add("CLAS~" + up(s.CLASS_NAME).toUpperCase()); }
+    const root = { TABD: "TABL", DOMD: "DOMA", DTED: "DTEL" }[type];
+    if (root) { held.add(root + "~" + name); }
+    if (type === "REPS") {
+      held.add("PROG~" + name);
+      const intf = /^(.+?)=+IU$/.exec(name);
+      if (intf) { held.add("INTF~" + intf[1]); }
+      groups.filter(g => name.startsWith("L" + g) || name === "SAPL" + g).forEach(g => held.add("FUGR~" + g));
+    }
+    if (type === "METH") { held.add("METH~" + name.slice(0, 30).trim() + "=>" + name.slice(30).trim()); }
+  });
+  return held;
+}
+
 // CANCELLED, when given, says the page has moved on; the check of a saved review stops at its next part.
 const NO_FOLDER_WARNING = "No folder is set for code reviews (vertex.review.folder): a built review is not saved, and it has to be built again every time.";
 // Whether this review is to be kept in files where no folder is set for them.
@@ -303,9 +332,16 @@ async function request(api, resource, progress, io, cancelled) {
   /* Nothing saved and nothing built: the request's overview stands under Build review, as AVE's report shows its objects
      before the review is prepared. */
   let overview = null;
-  if (!payload && !remote && !part && !check) {
+  const scope = params.get("scope") === "1";
+  if ((!payload || scope) && !remote && !part && !check) {
     const tasks = (await api.query("SELECT trkorr FROM e070 WHERE strkorr = " + sqlText(trkorr), 1000)).values.map(r => r.TRKORR);
     overview = await require("./versions-front").requestOverview(api, trkorr, tasks);
+  }
+  // Before a rebuild: the request's objects, those the saved review holds marked, and nothing of the versions read.
+  if (scope && overview) {
+    const held = payload ? heldEntries(payload, overview) : new Set();
+    return { rebuild_scope: true, request: trkorr.toLowerCase(), overview: overview.map(o => Object.assign({}, o, { held: held.has(o.key) })),
+      overview_kinds_error: overview.kinds_error || "" };
   }
   if (check === "only") { return { stale_check: true, request: trkorr.toLowerCase(), saved_at: payload ? up(payload.LAST_SAVED_AT) : "", stale }; }
   /* A whole class, as AVE's "Class:" link opens it: each of its parts in the review's order, with its own blocks - a
@@ -483,6 +519,11 @@ async function write(api, resource, body, io, progress, cancelled) {
       return bits[0].toUpperCase() + "~" + bits.slice(1).join("~").trim().toUpperCase();
     }) : null;
     if (selectedKeys && !selectedKeys.length) { throw new Error("Select at least one object to rebuild."); }
+    // ENTRIES: the review becomes the one of these objects of the request; without it, of all of them.
+    if (Array.isArray(cmd.entries)) {
+      entries = [...new Set(cmd.entries.map(String))];
+      if (!entries.length) { throw new Error("Select at least one object to rebuild."); }
+    }
     // Recomputing some objects keeps what the review was built for; a whole rebuild takes the whole request.
     const chosen = selectedKeys ? list((old.VERTEX_BUILD || {}).OBJECTS) : [];
     if (chosen.length) { entries = chosen; }
@@ -558,4 +599,4 @@ async function write(api, resource, body, io, progress, cancelled) {
   return request(api, again, undefined, io);
 }
 
-module.exports = { PARTIAL_MARK, summarize, request, write, hunkRanges, reportObjects, parsePayload, stmtOpen };
+module.exports = { reviewScope: heldEntries, PARTIAL_MARK, summarize, request, write, hunkRanges, reportObjects, parsePayload, stmtOpen };

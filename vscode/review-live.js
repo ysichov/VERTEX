@@ -224,15 +224,44 @@ function requestHolders(api, request, parts) {
 const wholeBlame = (ops, sole) => ({ map: ops.filter(o => o.op === "+").map(o => blameEntry(sole, o.text)),
   deleted: ops.filter(o => o.op === "-").map(o => blameEntry(sole, o.text)) });
 
-async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers) {
+// Another request's release between OLD and NEW: its changes are not this request's, and are not reviewed with it.
+// Its transports of copies are not releases: one takes the whole object, this request's unreleased lines included.
+// COPIES names the feed's transports of copies.
+const releasedBetween = (feed, pair, numbers, copies) => feed.filter(e => e.id !== "00000" && e !== pair.old && e !== pair.fresh
+  && num(e) > (pair.old ? num(pair.old) : 0) && num(e) < num(pair.fresh) && e.transport && !numbers.has(e.transport) && !copies.has(e.transport));
+/* The old side without what other requests released between the pair (OTHERS): OLD with those releases' own changes
+   applied to it, so that the difference to NEW is this request's alone. The versions are walked from OLD to NEW and each
+   line remembers whether this request wrote it; a line this request deleted is kept for the old side. */
+async function ownBase(api, feed, pair, numbers, others, textOf, oldLines, newLines) {
+  const foreign = new Set(others), lo = pair.old ? num(pair.old) : 0, hi = num(pair.fresh);
+  const steps = feed.filter(e => e !== pair.old && num(e) > lo && num(e) <= hi && (e === pair.fresh || numbers.has(e.transport) || foreign.has(e)))
+    .sort((a, b) => num(a) - num(b));
+  let items = oldLines.map(text => ({ text, own: false, gone: false }));
+  for (const e of steps) {
+    const cur = e === pair.fresh ? newLines : await textOf(e), theirs = foreign.has(e), next = [];
+    let at = 0;
+    const kept = () => { while (at < items.length && items[at].gone) { next.push(items[at++]); } };
+    for (const d of await versions.diff(items.filter(i => !i.gone).map(i => i.text), cur, "indentation", api)) {
+      if (d.op === "+") { next.push({ text: d.text, own: !theirs, gone: false }); continue; }
+      kept();
+      const line = items[at++];
+      if (d.op === "=") { next.push(Object.assign(line, { text: d.text })); }
+      else if (!theirs && !line.own) { next.push(Object.assign(line, { gone: true })); }
+    }
+    kept();
+    items = next;
+  }
+  return items.filter(i => !i.own).map(i => i.text);
+}
+async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers, copies) {
   const lo = pair.old ? num(pair.old) : 0, hi = num(pair.fresh);
-  // Only OLD and the request's own versions: another request's transport of copies takes the whole object, this
-  // request's unreleased lines included, and would be credited with them.
-  const range = feed.filter(e => num(e) >= lo && num(e) <= hi && (e === pair.old || !numbers || numbers.has(e.transport)))
+  // OLD and the request's own versions. What other requests released between them is stepped over: OPS does not hold it.
+  const foreign = new Set(numbers && copies ? releasedBetween(feed, pair, numbers, copies) : []);
+  const range = feed.filter(e => num(e) >= lo && num(e) <= hi && (e === pair.old || !numbers || numbers.has(e.transport) || foreign.has(e)))
     .sort((a, b) => num(a) - num(b));
   const map = [], deleted = [];
-  for (const e of range) { e.owner = await ownerOf(e); }
-  if (new Set(range.slice(pair.old ? 1 : 0).map(e => e.owner)).size <= 1) {
+  for (const e of range) { if (!foreign.has(e)) { e.owner = await ownerOf(e); } }
+  if (new Set(range.slice(pair.old ? 1 : 0).filter(e => !foreign.has(e)).map(e => e.owner)).size <= 1) {
     ops.forEach(o => { if (o.op === "+") { map.push(blameEntry(pair.fresh, o.text)); } else if (o.op === "-") { deleted.push(blameEntry(pair.fresh, o.text)); } });
     return { map, deleted };
   }
@@ -241,6 +270,7 @@ async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers) {
   if (!pair.old) { prev.forEach(text => inserted.append(range[0], text)); }
   for (const e of range.slice(1)) {
     const cur = await textOf(e);
+    if (foreign.has(e)) { prev = cur; continue; }
     for (const d of await versions.diff(prev, cur, "indentation", api)) {
       if (d.op === "+") { inserted.drop(d.text); inserted.append(e, d.text); }
       else if (d.op === "-") { removed.drop(d.text); removed.append(e, d.text); inserted.drop(d.text); }
@@ -437,9 +467,9 @@ const lastLogs = new Map();
 const lastLog = request => lastLogs.get(String(request).toUpperCase()) || null;
 
 // The pair of versions the request's change is, read from the part's feed, by AVE's rule (ZCL_VX_VERSION_LIST=>LOAD
-// with a request scope). NEW: the newest numbered version of the request; if a version of another request sits above
-// it, that one stays NEW - the active state then holds the other request's work too; otherwise the active state when
-// it belongs to the request; with no version of the request at all, the active state. OLD: the first version below the earliest request version
+// with a request scope). NEW: the active state when it belongs to the request - also with another request's version
+// under it, where AVE stops at the request's newest numbered version: what the others released is taken out of the
+// difference (ownBase). Otherwise the newest numbered version of the request; with none at all, the active state. OLD: the first version below the earliest request version
 // from another request that is not a transport of copies. Whose the active state is comes from ADT's feed, not from VRSD: VRSD keeps naming the request
 // that last released it while later, unreleased work of another request already sits in it.
 // NUMBERS holds the request, its tasks and its own transports of copies (see requestParts).
@@ -452,11 +482,7 @@ function pairOf(feed, numbers, open, copies) {
   const active = feed.find(e => e.id === "00000") || null;
   const at = ordered.findIndex(e => numbers.has(e.transport));
   const own = at >= 0 ? ordered[at] : null;
-  const foreignAbove = at > 0 && ordered.slice(0, at).some(e => !copies || !copies.has(e.transport));
-  let fresh;
-  if (own && foreignAbove) { fresh = own; }
-  else if (active && numbers.has(active.transport)) { fresh = active; }
-  else { fresh = own || (open ? active : null); }
+  const fresh = active && numbers.has(active.transport) ? active : own || (open ? active : null);
   if (!fresh) { return null; }
   // An unrelated release between two saves of this request is already inside its change window.
   let start = ordered.length;
@@ -611,7 +637,8 @@ async function build(api, request, progress, fresh, blame, keepGenerated, onPart
 }
 
 // The request with its tasks, and the parts they name.
-async function requestParts(api, request, log, progress, entries) {
+// SKIP, when given, says of an entry that its code is generated: its parts are then not read at all.
+async function requestParts(api, request, log, progress, entries, skip) {
   const head = (await api.query("SELECT trkorr, trstatus FROM e070 WHERE trkorr = " + sqlText(request), 1)).values[0];
   if (!head) { throw new Error("Transport request " + request + " does not exist."); }
   const taskRows = (await api.query("SELECT trkorr, trstatus FROM e070 WHERE strkorr = " + sqlText(request), 1000)).values;
@@ -642,6 +669,15 @@ async function requestParts(api, request, log, progress, entries) {
     }
     if (log) { log("CHOSEN " + wanted.size + " object(s) of the request"); }
   }
+  if (skip) {
+    const told = new Set();
+    named = named.filter(k => {
+      if (!skip({ part: k.OBJ_NAME })) { return true; }
+      const key = entryKey(k);
+      if (log && !told.has(key)) { told.add(key); log("SKIP " + key.replace("~", " ") + ": generated class or function group main program"); }
+      return false;
+    });
+  }
   const result = await partsOfRequest(api, named, numbers, log, progress);
   return Object.assign({ numbers, open }, result, { missing: absent.concat(result.missing) });
 }
@@ -658,7 +694,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
   const diag = [], log = text => diag.push(text);
   lastLogs.set(String(request).toUpperCase(), diag);
   Object.defineProperty(payload, "DIAG", { value: diag, enumerable: false });
-  const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress, entries);
+  const { numbers, open, parts: requestPartsList, missing } = await requestParts(api, request, log, progress, entries, skip.object);
   const selected = selectedKeys && new Set(selectedKeys.map(k => String(k).toUpperCase()));
   const parts = selected ? requestPartsList.filter(p => selected.has(p.ptype + "~" + p.part.trim().toUpperCase())) : requestPartsList;
   const holder = requestHolders(api, request, parts);
@@ -720,7 +756,12 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
         const text = await api.reviewText(entry, where.cut);
         return (where.cut ? where.cut(text) : versions.lines(text)) || [];
       };
-      const [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
+      let [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
+      const others = releasedBetween(feed, pair, numbers, copies);
+      if (others.length) {
+        log("  OTHERS " + others.map(e => e.id + " " + e.transport).join(", ") + ": released by other requests between the two versions; their changes are left out");
+        oldLines = await ownBase(api, feed, pair, numbers, others, textOf, oldLines, newLines);
+      }
       log("  TEXT old=" + oldLines.length + " line(s), new=" + newLines.length + " line(s)");
       if (skip.text(p, pair, oldLines, newLines)) { log("SKIP " + label + ": " + (maintenanceGenerated(newLines) ? "written by the table maintenance generator (SE54)"
         : "new object of comments only, or an empty class section")); continue; }
@@ -738,7 +779,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
         if (withBlame) { blame = wholeBlame(ops, sole); }
       } else if (withBlame) {
         progress((at + 1) + " of " + parts.length + ": " + labelOf(p) + " - who wrote which line ...");
-        blame = await blameOf(api, feed, pair, ops, textOf, ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey), numbers);
+        blame = await blameOf(api, feed, pair, ops, textOf, ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey), numbers, copies);
         log("  BLAME " + feed.filter(e => e.owner).map(e => e.id + " " + (e.transport || "-") + " = " + e.owner + (e.ownerBy ? " by " + e.ownerBy : "")).join(", "));
       }
       if (!pair.fresh.owner) { pair.fresh.owner = await ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey)(pair.fresh); }
@@ -813,7 +854,7 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
   const list = value => Array.isArray(value) ? value : [];
   // A review built for chosen objects is checked for those: the rest was left out on purpose.
   const chosen = list(saved.VERTEX_BUILD && saved.VERTEX_BUILD.OBJECTS);
-  const { numbers, open, parts, missing } = await requestParts(api, request, undefined, undefined, chosen.length ? chosen : undefined);
+  const { numbers, open, parts, missing } = await requestParts(api, request, undefined, undefined, chosen.length ? chosen : undefined, skip.object);
   const key = (type, name) => String(type) + "|" + String(name);
   const held = new Map(list(saved.OBJ_STATS).map(s => [key(s.OBJTYPE, s.OBJ_NAME), s]));
   const changed = [], unchecked = missing.map(m => ({ name: m.name, reason: m.reason }));
@@ -864,7 +905,9 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
         return (where.cut ? where.cut(text) : versions.lines(text)) || [];
       };
       if (!stats) {
-        const [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
+        let [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
+        const others = releasedBetween(feed, pair, numbers, copies);
+        if (others.length) { oldLines = await ownBase(api, feed, pair, numbers, others, textOf, oldLines, newLines); }
         if (skip.text(p, pair, oldLines, newLines)) { continue; }
         const ops = skip.ops(await versions.diff(oldLines, newLines, "indentation", api));
         if (ops.some(o => o.op !== "=")) { changed.push({ name, reason: "changed by the request, not in the review" }); }

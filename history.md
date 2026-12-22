@@ -1,3 +1,27 @@
+## More room for file names in Assistant changes
+
+The file tree of a change review shows a file's decision as ✓ or ✕ alone, with the word on hover, and no longer counts blocks in each row. The counts of added, changed and deleted lines stay, as do the blocks in the total and in the file's own header.
+
+## Choose the objects before a rebuild
+
+**Rebuild from ADT ...** now first shows the request's objects, with those already in the review ticked. Remove or add ticks and press **Rebuild selected objects**; no version is read before that, and there is no need to delete a review to change its objects. Classes SAP generated are no longer read at all while **Ignore SAP generated** is on, which shortens the build of a large request.
+
+## VSIX 0.9.159
+
+The VS Code extension version is 0.9.159. The VSIX is built on a separate request.
+
+## A review leaves out other requests' releases
+
+When another request was released between two versions of the reviewed request, its changes appeared in the review, and with **Blame** under the name of whoever saved next. They are now left out: only the request's own changes are reviewed, also inside a method both requests changed. Edits made after the other request's release are now reviewed too; before, the comparison stopped at the request's version before that release. The Build log lists the versions left out on an OTHERS line. Rebuild a saved review to correct it.
+
+## Owner in a review follows Blame
+
+With **Blame** on, the **Owner** column of a transport review names the developers who wrote the object's changed lines, most lines first. Before, it named whoever saved the class last, so one changed method put every method of the class under your name. A review already saved with Blame shows it without a rebuild.
+
+## VSIX 0.9.158
+
+The VS Code extension version is 0.9.158. The VSIX is built on a separate request.
+
 ## Choose the objects before building a review
 
 A transport request without a saved review now lets you tick the objects to build, as AVE's picker does. **Find objects** narrows a long list, the tick in the table head takes every row found, and **Build selected objects** reads only those. With nothing ticked, **Build review** builds the whole request as before.

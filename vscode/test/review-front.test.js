@@ -150,3 +150,14 @@ test("a class asked for whole answers each of its parts as a section with its ow
     s.blocks.forEach(b => assert.ok(b.hunk_key.startsWith(s.objtype + "~"), "a section's blocks are its part's"));
   });
 });
+
+test("an object's owner is who wrote its changed rows, not who saved the class last", () => {
+  const { summarize } = require("../review-front");
+  const stat = (name, authors) => ({ OBJTYPE: "METH", CLASS_NAME: "ZCL_X", OBJ_NAME: name, INS_COUNT: 5, AUTHOR: "LAST", AUTHOR_NAME: "Last Saver", BT_AUTHORS: authors });
+  const by = (AUTHOR, AUTHOR_NAME, INS_COUNT) => ({ AUTHOR, AUTHOR_NAME, INS_COUNT });
+  const objects = summarize({ OBJ_STATS: [stat("A", [by("DEV", "Dev One", 5)]), stat("B", [by("LAST", "Last Saver", 1), by("DEV", "Dev One", 4)]),
+    stat("C", []), stat("D", [by("SAP*", "", 5)])] }).objects;
+  assert.deepStrictEqual(objects.map(o => [o.author, o.owners.join(", ")]),
+    [["DEV", "Dev One"], ["DEV", "Dev One, Last Saver"], ["LAST", "Last Saver"], ["LAST", "Last Saver"]]);
+  assert.deepStrictEqual(objects[0].authors, ["DEV"]);
+});

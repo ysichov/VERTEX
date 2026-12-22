@@ -126,9 +126,9 @@ and is reread when copying. **Use built-in** removes it. Data elements, domains 
 they say so. The **Blame** toggle beside Versions | Review, off by default,
 names the developer who wrote each changed line: the versions between the pair are replayed (one
 more read per version, so a long history takes longer), and a version is credited to the owner of
-the task it came from - a transport of copies to the task of the request it copies. Only the request's own versions count: a transport of copies made from another request does not. Of the request's tasks that carry the object, a copy goes to a released one stamped at or before it, by the system's date and time. When the object sits only in tasks of one developer, every changed line is that developer's and no versions are read. A block belongs
+the task it came from - a transport of copies to the task of the request it copies. Only the request's own changes are reviewed: what another request released between its versions is left out. a transport of copies made from another request does not. Of the request's tasks that carry the object, a copy goes to a released one stamped at or before it, by the system's date and time. When the object sits only in tasks of one developer, every changed line is that developer's and no versions are read. A block belongs
 to whoever wrote most of its lines, every line of it shows that name, and **Developers** counts each developer's own lines and blocks;
-hover the name for the version, date and request. With Blame off, a block is the author's of the new
+hover the name for the version, date and request. **Owner** names those who wrote an object's changed lines, most lines first. With Blame off, a block and **Owner** are the author's of the new
 version. A review saved by AVE with Blame shows its line authors when the toggle is on.
 **Save** keeps it; a saved review takes Approve, Decline,
 comments and taking a verdict back, made the way AVE makes them, so AVE and every VERTEX window read
@@ -137,7 +137,7 @@ by each part's versions, and a part that changed since, joined the request or le
 the table; **Developers** and **Reviewers** are listed as in AVE, and each opens the objects they wrote or reviewed; a class's
 heading opens the whole class's changes; a released request is not checked. **Rebuild from ADT**, under the line that says when and
 by whom the review was saved, replaces the saved review with one built from the request as it is
-now and drops its verdicts. A review kept both in the table and in a file is shown with both copies
+now and drops its verdicts; it first lists the request's objects, those in the review ticked, to choose from. A review kept both in the table and in a file is shown with both copies
 named - who saved each and when - and a **Table | File** switch opens either; nothing is merged, and
 a change goes back to the copy shown. Where reviews are kept is set in **Window → Preferences → VERTEX Code Review**: the
 `ZAVE_REVIEW` table (needs VERTEX's ABAP on the system, `ZCL_VX_ADT_RES_STORE`), files - one

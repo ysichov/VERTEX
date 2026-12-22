@@ -1021,6 +1021,7 @@ function sdeReady() {
   // blocks that make it one.
   // The check of a saved review comes after the review itself and leaves the view as it is.
   if (data.stale_check) { showStale(data); return; }
+  if (data.rebuild_scope) { renderRebuildScope(data); return; }
   if (data.review_deleted !== undefined) { reviewDeleted(data); return; }
   // An answer to a verdict changes one block: only its head is redrawn, so the page and its scroll stay.
   var verdict = pendingVerdict; pendingVerdict = null;
@@ -1108,7 +1109,7 @@ function overviewPicker(rows, changed) {
     clear.disabled = !count;
     said.textContent = (count ? "Selected: " + count + " of " + Object.keys(valid).length : "Selected: all " + Object.keys(valid).length)
       + (shown.length < rows.length ? " · found: " + shown.length : "");
-    changed(count);
+    changed(count, Object.keys(valid).length);
   };
   var draw = function () {
     shown = filterOverview(rows, search.value);
@@ -2981,22 +2982,7 @@ function renderReviewData(data) {
     var picking = Boolean(data.overview && data.overview.length);
     build.onclick = function () { build.disabled = true; buildReview(picking ? overviewKeys() : []); };
     root.appendChild(build);
-    var options = buildOptions();
-    root.appendChild(options);
-    if (picking) {
-      var objects = document.createElement("div");
-      // Which objects can be ticked follows Ignore SAP generated.
-      var drawObjects = function () {
-        objects.innerHTML = "";
-        objects.appendChild(section("Objects", overviewPicker(data.overview, function (count) {
-          build.textContent = count ? "Build selected objects (" + count + ")" : "Build review";
-        })));
-      };
-      options.addEventListener("change", drawObjects);
-      root.appendChild(objects);
-      drawObjects();
-      if (data.overview_kinds_error) { root.appendChild(heading("Type Description could not be read: " + data.overview_kinds_error)); }
-    }
+    scopeObjects(root, data, function (count) { build.textContent = count ? "Build selected objects (" + count + ")" : "Build review"; });
     status("");
     return;
   }
@@ -3030,7 +3016,7 @@ function renderReviewData(data) {
     var scopeLine = document.createElement("p");
     scopeLine.className = "muted";
     scopeLine.textContent = "Built for " + data.chosen + (data.chosen === 1 ? " selected object" : " selected objects")
-      + " of the request, not for all of it. Rebuild from ADT builds the whole request.";
+      + " of the request, not for all of it. Rebuild from ADT lets you change the selection.";
     root.appendChild(scopeLine);
   }
   // Rebuilding is wanted not only when the request moved: VERTEX's rules may
@@ -3142,23 +3128,75 @@ function copiesBlock(data) {
   return box;
 }
 
+/* The build options and the request's objects to tick, under the button that builds; CHANGED hears how many are ticked
+   and how many can be. */
+function scopeObjects(root, data, changed) {
+  var options = buildOptions();
+  root.appendChild(options);
+  if (!data.overview || !data.overview.length) { return; }
+  var objects = document.createElement("div");
+  // Which objects can be ticked follows Ignore SAP generated.
+  var draw = function () {
+    objects.innerHTML = "";
+    objects.appendChild(section("Objects", overviewPicker(data.overview, changed)));
+  };
+  options.addEventListener("change", draw);
+  root.appendChild(objects);
+  draw();
+  if (data.overview_kinds_error) { root.appendChild(heading("Type Description could not be read: " + data.overview_kinds_error)); }
+}
+
+/* Before a saved review is built again: the request's objects, those the review holds ticked. No version is read until
+   the button here is pressed; the review is then the one of the ticked objects. */
+function renderRebuildScope(data) {
+  if (!review || data.request !== review.request) { return; }
+  var root = document.getElementById("root");
+  root.innerHTML = "";
+  showing = { view: "review" };
+  overviewPick = { request: objectName(), keys: {} };
+  data.overview.forEach(function (o) { if (o.held) { overviewPick.keys[o.key] = true; } });
+  root.appendChild(heading("Rebuild the review of " + data.request.toUpperCase()));
+  var bar = document.createElement("div"); bar.className = "review-find";
+  var back = document.createElement("button");
+  back.type = "button"; back.textContent = "← Review"; back.title = "Back to the saved review; nothing is rebuilt";
+  back.onclick = function () { renderReview(review); };
+  var build = document.createElement("button"), all = false;
+  build.type = "button";
+  build.onclick = function () { build.disabled = true; back.disabled = true; rebuildReview(all ? [] : overviewKeys()); };
+  bar.appendChild(back); bar.appendChild(build);
+  root.appendChild(bar);
+  var note = document.createElement("p"); note.className = "muted";
+  note.textContent = "The objects now in the review are ticked. The rebuilt review holds the ticked objects only; the verdicts and comments of the saved one are dropped.";
+  root.appendChild(note);
+  scopeObjects(root, data, function (count, able) {
+    all = count === 0 || count === able;
+    build.textContent = all ? "Rebuild the whole request" : "Rebuild selected objects (" + count + ")";
+  });
+  status("");
+}
+/* Drawn part by part as it is rebuilt, and saved by the rebuild itself: no check of it afterwards. */
+function rebuildReview(entries) {
+  status("building the review of " + objectName() + " again ...");
+  review_part = null;
+  review_building = objectName().toLowerCase();
+  review_fresh = review_building;
+  reviewStopControl();
+  var command = { action: "R", saved_at: review_saved_at };
+  if (entries.length) { command.entries = entries; }
+  sdeAct(objectName(), "", "", "", JSON.stringify(command), review_blame ? "1" : "", review_from, reviewFlags(false));
+}
+
 /* Rebuild from ADT for a saved review: it replaces the saved review with one
    built from the request as it is now, and its verdicts and comments go. */
 function rebuildBlock() {
   var box = document.createElement("p");
   var rebuild = document.createElement("button");
-  rebuild.textContent = "Rebuild from ADT";
-  rebuild.title = "Replaces the saved review with one built from the request as it is now; its verdicts and comments are dropped.";
+  rebuild.textContent = "Rebuild from ADT ...";
+  rebuild.title = "Choose the objects, then replace the saved review with one built from the request as it is now";
   rebuild.onclick = function () {
     rebuild.disabled = true;
-    status("building the review of " + objectName() + " again ...");
-    // Drawn part by part as it is rebuilt, and saved by the rebuild itself: no check of it afterwards.
-    review_part = null;
-    review_building = objectName().toLowerCase();
-    review_fresh = review_building;
-    reviewStopControl();
-    sdeAct(objectName(), "", "", "", JSON.stringify({ action: "R", saved_at: review_saved_at }), review_blame ? "1" : "", review_from,
-      reviewFlags(false));
+    status("reading the objects of " + objectName() + " ...");
+    sdeReview(objectName(), "", "", "", "", review_blame ? "1" : "", review_from, reviewFlags(false) + "O");
   };
   box.appendChild(rebuild);
   var selected = document.createElement("button");
@@ -3674,7 +3712,8 @@ function objectGroups(objects) {
         cell(tr, o.kind || o.objtype, "mono");
         var td = document.createElement("td"); var a = document.createElement("a"); a.className = "objlink";
         a.textContent = o.display_name || o.obj_name; td.appendChild(a); tr.appendChild(td);
-        cell(tr, o.author_name || o.author);
+        var owners = (o.owners || []).join(", ") || o.author_name || o.author;
+        cell(tr, owners).title = owners;
         rowsCell(tr, o.inserted, o.modified, o.deleted);
         count(tr, o.hunks);
         shareCell(tr, o.approved, o.hunks);

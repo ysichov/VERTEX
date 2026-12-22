@@ -1,3 +1,23 @@
+## Scope before a rebuild
+
+`scope=1` (page flag `O`) answers the request's overview with `held` on the entries the saved review has: `VERTEX_BUILD.OBJECTS`, or, for a review of the whole request, the entries its changed objects belong to (`heldEntries`). Action `R` with `entries` replaces the review by one of those entries; `objects` still recomputes single parts and keeps the rest. `requestParts` drops generated entries before their class is read; they were read and skipped part by part. Checked with mocks and in a browser page, not on a live system.
+
+## Prepare VSIX 0.9.159
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
+## Foreign releases inside the review window
+
+Since e3197ad the old side is the release before the request's earliest version, so releases of other requests between its own versions entered the difference. `ownBase` walks the versions from OLD to NEW and applies the foreign releases' changes to the old side; the diff to NEW is then the request's alone. Transports of copies are still not releases: they carry this request's unreleased lines. Blame steps over the foreign versions, and the staleness check uses the same base. With them taken out, `pairOf` no longer stops at the request's newest numbered version when a foreign release stands above it: an active state that is the request's is always the new side, which AVE's rule avoided. An active state of another request is still not used. A saved review where this moves the pair is reported as changed. Reproduced with mocks: e3197ad~1 left a method changed only by the other request out, HEAD reviewed it. Unreleased changes of several requests in one active class version still cannot be told apart. Not checked on a live system.
+
+## Owner from the blame breakdown
+
+`summarize` took `OBJ_STATS.AUTHOR`, the owner of the new version. Where a method is cut from its class's feed that is the last writer of the whole class. It now uses `BT_AUTHORS` by changed rows, and a developer's own view no longer includes objects only that field credited to them. The saved payload is unchanged. Without Blame the older versions are not read, so the version's author still stands.
+
+## Prepare VSIX 0.9.158
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
 ## Building a review of chosen objects
 
 Action `S` takes `objects`, keys of the request's E071 entries (`entryKey`: type and name), and `requestParts` filters the entries before any class is read. AVE's picker passed its keys in one `sapevent` link, which did not work with many objects; here they travel in the request body. The choice is kept in `VERTEX_BUILD.OBJECTS`, so the staleness check and **Rebuild selected objects** stay within it; a whole rebuild drops it. A chosen build is not put in the session cache. Checked with 3000 mocked classes, not on a live system.

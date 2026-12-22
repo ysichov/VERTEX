@@ -9,7 +9,7 @@ const FEED = [
   { id: "00002", uri: "/p/2", author: "DEV", transport: "K1T" },
   { id: "00001", uri: "/p/1", author: "OLD", transport: "K0" }];
 
-test("the pair follows AVE: the request's newest version, the active one when it is the request's and nothing foreign is above", () => {
+test("the pair: the active state when it is the request's, else the request's newest version, against the release before it", () => {
   const released = pairOf(FEED, new Set(["K1", "K1T"]), true);
   assert.deepStrictEqual([released.old.id, released.fresh.id], ["00001", "00002"]);
   const later = pairOf(FEED, new Set(["K2"]), true);

@@ -8,7 +8,7 @@ function format(payload, summary, limit = 180000) {
     const name = object.class_name ? object.class_name + " / " + (object.display_name || object.obj_name).trim()
       : (object.display_name || object.obj_name).trim();
     const header = object.objtype + " " + name + ": +" + object.inserted + " / ~" + object.modified + " / -" + object.deleted
-      + "; " + object.hunks + " blocks; " + (object.is_created ? "new object; " : "") + (object.author_name || object.author || "");
+      + "; " + object.hunks + " blocks; " + (object.is_created ? "new object; " : "") + ((object.owners || []).join(", ") || object.author_name || object.author || "");
     const diffs = (payload.DIFF_DATA || []).filter(d => d.KEY && d.KEY.OBJTYPE === object.objtype && d.KEY.OBJNAME === object.obj_name
       && d.RETROFIT !== true && d.RETROFIT !== "X");
     const diff = diffs.find(d => (payload.HUNKS || []).some(h => h.OBJTYPE === object.objtype && h.OBJ_NAME === object.obj_name
