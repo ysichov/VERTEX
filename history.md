@@ -1,3 +1,11 @@
+## Logs & Cost no longer freezes VS Code
+
+Reading a long period, such as **All dates**, now runs in the background, with the turning VERTEX logo while it loads. A newly chosen period replaces the one still loading. The first read of a large log folder still takes time.
+
+## Global topics across conversations
+
+**Logs & Cost** in VS Code has a **Topics** view: one subject with all the saved conversations about it, from every folder and SAP system. **Group topics (Jev)** goes through the old conversations, after asking: the chat model reads each one and says what it was about, and Jev links those topics to each other. Every topic has a glossary of the classes, methods, transactions, tables, files and other artifacts its conversations dealt with. All glossaries are one growing collection, **Glossary of all topics**: a term is kept once with the notes of every conversation, stands in a group, and new conversations add to it. The groups come from your own conversations and can be renamed and merged. A topic that has grown gets a title that fits all of it. Rename, merge, or move a conversation to another topic; your corrections stay through later passes. The logs are not changed, and nothing from the topics is added to chat requests.
+
 ## Open in 3D: read code from inside its class
 
 With `vertex.debug.view3d` turned on, the context menu of an ABAP editor in VS Code has **Open in 3D**. It opens a tab with the class or program as a sphere and the routine under the cursor in front, without a debugger or a recording. Ctrl+click a name to follow it, also into SAP standard classes: each jump puts a plate in front of the earlier ones, and **←** takes it away. **Where used** lists the uses, own code first. Double-click a line to open it in the editor.

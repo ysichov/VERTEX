@@ -4,6 +4,8 @@ A developer starting a new chat should be able to resume a topic, see what was d
 
 ## P0 — Global topics across conversations
 
+Started on 2026-12-23 in VS Code: **Logs & Cost → Topics** groups VERTEX's own logs across folders and systems, with links in `<log folder>/memory/topics.json` (`global-topics.js`), and their glossaries form one growing cloud of terms (`term-cloud.js`). Still open below: aliases, dependencies between topics, splitting, a manual new topic, continuing a topic in a new chat, FTS search and SQLite. Sources beyond VERTEX's own logs, Claude Code sessions among them, are left to a separate project outside VERTEX.
+
 - [ ] Reuse [topic routing](vscode/topic-routing.js), [Jev](vscode/jev.js), [topic backfill](vscode/topic-backfill.js), [Session Logs](vscode/session-log.js) and [log reports](vscode/log-report.js). Keep conversation routing functional when memory is off, unavailable or empty.
 - [ ] Give each global topic a stable ID, title, aliases, description, dependencies and scope. Map local topics by conversation ID plus local topic ID. Two chats can both have `topic_0001`. Never merge on that identifier alone.
 - [ ] Link a global topic to many conversations. For example, under Smart Debugger MCP, connect the COM experiment, C# implementation, ABAP architecture and history refactor. Retain the original turn ranges and branch IDs.
@@ -78,6 +80,8 @@ A developer starting a new chat should be able to resume a topic, see what was d
 - Open work includes persisting traces after SAP GUI closes and comparing two recordings.
 
 ## P2 — Shared memory across clients
+
+Not planned for now: memory stays inside VERTEX.
 
 - [ ] Expose scoped MCP tools for VERTEX, Eclipse, Codex and Claude Code. Start with `memory_search`, `memory_topics` and `memory_recall`. Add `memory_save`, `memory_history` and `memory_forget` with explicit write permissions and revision checks.
 - [ ] Return compact results with stable IDs, pagination and source references. Let clients fetch details on demand. Enforce the same visibility rules in the service and UI.

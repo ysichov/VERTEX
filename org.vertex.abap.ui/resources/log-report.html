@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{{NONCE}}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-{{NONCE}}';">
 <title>VERTEX Logs &amp; Cost</title>
 <style>
   /* Every surface follows the active VS Code theme. */
@@ -31,6 +31,22 @@
   details.session { content-visibility: auto; contain-intrinsic-size: auto 110px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-editorWidget-background); margin-bottom: 6px; }
   details.session > summary { padding: 6px 8px; cursor: pointer; display: flex; gap: 8px; align-items: flex-start; }
   .session-heading { flex: 1; min-width: 0; }
+  .topic-part { display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-top: 1px solid var(--vscode-panel-border); }
+  .topic-part .preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topic-day { flex: 0 0 6em; }
+  .topic-count { flex: none; }
+  /* A flex summary has no marker of its own. */
+  #topics-content details.session > summary::before { content: "▸"; flex: none; }
+  #topics-content details.session[open] > summary::before { content: "▾"; }
+  .topic-glossary { border-top: 1px solid var(--vscode-panel-border); padding: 4px 8px; }
+  .topic-glossary > summary { cursor: pointer; }
+  .topic-terms { display: flex; gap: 8px; padding: 3px 0; }
+  .topic-group { flex: 0 0 11em; display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; }
+  .topic-group > span { flex-basis: 100%; }
+  .topic-term-list .continue-session { margin-left: 8px; }
+  .topic-notes { padding-left: 12px; }
+  .topic-notes > summary { cursor: pointer; }
+  .topic-term-list { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .continue-session { flex: none; white-space: nowrap; }
   details.session > summary .preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .session-meta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; color: var(--vscode-descriptionForeground); font-size: 0.9em; }
@@ -112,6 +128,8 @@
   table.conversation-table th { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   td.conversation-title { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-textLink-foreground); }
   td.conversation-body { padding: 0 0 8px 24px; }
+  /* The turning logo is taller than the line it stands in for: nothing below moves when it comes and goes. */
+  #loading { margin-block: -7px; }
   body.conversation-open > header, body.conversation-open > #status, body.conversation-open > #date-error, body.conversation-open > #content, body.conversation-open > #usage-content { display: none; }
   body.conversation-open > #conversation-screen .conversation-date-range { display: flex; flex: none; }
   body.conversation-open #conversation-screen .conversation-screen-head { flex-wrap: wrap; }
@@ -301,14 +319,16 @@
   <label>From <input type="date" data-date="from" id="from" class="log-context"></label>
   <label>To <input type="date" data-date="to" id="to" class="log-context"></label>
   </div>
-  <div class="vertex-segment-toggle" role="group" aria-label="Report"><button id="view-logs" class="active" aria-pressed="true">Logs</button><button id="view-flow" aria-pressed="false">Flow</button><button id="view-costs" aria-pressed="false">Usage &amp; Cost</button></div>
+  <div class="vertex-segment-toggle" role="group" aria-label="Report"><button id="view-logs" class="active" aria-pressed="true">Logs</button><button id="view-flow" aria-pressed="false">Flow</button><button id="view-costs" aria-pressed="false">Usage &amp; Cost</button><button id="view-topics" aria-pressed="false" hidden>Topics</button></div>
   <button id="settings" class="vertex-icon-button" title="Log Settings" aria-label="Log Settings"><span aria-hidden="true">&#9881;</span></button>
   <button id="clear-conversations" disabled>Clear selected conversations</button>
 </header>
 <div id="status" class="muted">Loading…</div>
+<div id="loading" class="muted vertex-busy" role="status" hidden>Loading…</div>
 <div id="date-error" class="error" role="alert"></div>
 <div id="content"></div>
 <div id="usage-content" hidden></div>
+<div id="topics-content" hidden></div>
 <div id="conversation-screen" hidden></div>
 <script id="vertex-date-range" nonce="{{NONCE}}">
 window.vertexDateRange = function vertexDateRange(root, changed) {
@@ -399,24 +419,162 @@ window.vertexDateRange = function vertexDateRange(root, changed) {
     if (from && to && from > to) return;
     usageEngine.renderUsage(usageRoot, usageRows, { from: from, to: to }, usageEngine.aggregate);
   }
+  /* The VS Code host says when it starts to read what was asked for; "data" or "error" ends it. */
+  var loadingLogs = false;
+  function showLoading(on) {
+    loadingLogs = on;
+    document.getElementById("loading").hidden = !on || reportMode === "topics";
+    status.hidden = on || reportMode === "topics";
+  }
   function setMode(mode) {
     restoreFlowSelection = reportMode === "flow" && mode === "logs";
     reportMode = mode;
-    content.hidden = mode === "costs"; usageRoot.hidden = mode !== "costs";
-    ["view-logs","view-flow","view-costs"].forEach(function (id) { var active = id === "view-" + mode, button = document.getElementById(id); button.classList.toggle("active", active); button.setAttribute("aria-pressed", String(active)); });
+    content.hidden = mode === "costs" || mode === "topics"; usageRoot.hidden = mode !== "costs"; topicsRoot.hidden = mode !== "topics"; showLoading(loadingLogs);
+    document.getElementById("date-range").hidden = mode === "topics";
+    ["view-logs","view-flow","view-costs","view-topics"].forEach(function (id) { var active = id === "view-" + mode, button = document.getElementById(id); button.classList.toggle("active", active); button.setAttribute("aria-pressed", String(active)); });
     clear.hidden = mode !== "logs";
     if (mode === "costs") renderCosts();
+    if (mode === "topics") { loadTopics(); return; }
     if (lastReport) render(lastReport);
     selectionChanged();
   }
   document.getElementById("view-logs").onclick = function () { setMode("logs"); };
   document.getElementById("view-flow").onclick = function () { setMode("flow"); };
   document.getElementById("view-costs").onclick = function () { setMode("costs"); };
+  document.getElementById("view-topics").onclick = function () { setMode("topics"); };
+  /* Topics: one subject across many conversations (global-topics.js). VS Code only: its host keeps the links. */
+  var topicsRoot = document.getElementById("topics-content"), topics = null, topicPlace = "", topicQuery = "", topicsOpen = new Set(), topicsBusy = false;
+  document.getElementById("view-topics").hidden = !window.vertexCanGroupTopics;
+  function loadTopics() {
+    if (!topics) { topicsRoot.textContent = ""; topicsRoot.appendChild(el("p", "muted vertex-busy", "Reading the saved conversations…")); }
+    vscode.postMessage({ action: "globalTopics" });
+  }
+  function topicsError(text) {
+    topicsBusy = false;
+    if (topics) renderTopics(); else topicsRoot.textContent = "";
+    var line = el("p", "error", text); line.setAttribute("role", "alert"); topicsRoot.insertBefore(line, topicsRoot.firstChild);
+  }
+  function topicButton(label, title, message) {
+    var button = el("button", "continue-session", label); button.type = "button"; button.title = title;
+    button.onclick = function (event) { event.preventDefault(); event.stopPropagation(); vscode.postMessage(message); };
+    return button;
+  }
+  function topicDay(time) { return time ? new Date(time).toLocaleDateString() : ""; }
+  function topicParts(parts, placeLabel) {
+    var list = el("div", "topic-parts");
+    parts.forEach(function (part) {
+      var row = el("div", "topic-part"), text = el("div", "session-heading"), last = part.last && part.last !== part.title ? part.last : "";
+      text.appendChild(el("span", "preview", part.title || "Screenshot"));
+      if (last) text.appendChild(el("span", "preview muted", last));
+      row.appendChild(el("span", "topic-day muted", topicDay(part.to))); row.appendChild(text);
+      if (placeLabel) row.appendChild(el("span", "topic-count muted", placeLabel(part.place)));
+      row.appendChild(el("span", "topic-count muted", part.count + (part.count === 1 ? " question" : " questions")));
+      row.appendChild(topicButton("Open", "Open this conversation in Logs", { action: "openTopicPart", key: part.key }));
+      row.appendChild(topicButton("Move…", "Give it another global topic, or none", { action: "moveTopicPart", key: part.key }));
+      list.appendChild(row);
+    });
+    return list;
+  }
+  /* The terms by group, those of most conversations first; an object the log has a reference to opens. `tools`: the whole
+     cloud, whose groups and terms can be corrected. */
+  function topicTerms(box, terms, tools) {
+    var groups = new Map();
+    terms.forEach(function (term) { var id = term.group || " " + term.label; if (!groups.has(id)) groups.set(id, []); groups.get(id).push(term); });
+    var rank = function (id) { return id === "file" ? 1 : id.charAt(0) === " " ? 2 : 0; };
+    Array.from(groups.entries()).sort(function (a, b) { return rank(a[0]) - rank(b[0]) || b[1].length - a[1].length; }).forEach(function (entry) {
+      var row = el("div", "topic-terms"), list = el("div", "topic-term-list"), head = el("div", "topic-group"), group = topics.cloud.groups.find(function (item) { return item.id === entry[0]; });
+      var label = el("span", "muted", entry[1][0].label + (tools ? " · " + entry[1].length : "")); label.title = group && group.about || ""; head.appendChild(label);
+      if (tools && group && !group.fixed) {
+        head.appendChild(topicButton("Rename…", "Give this group another name", { action: "renameTermGroup", id: group.id }));
+        head.appendChild(topicButton("Merge…", "Move its terms to another group", { action: "mergeTermGroup", id: group.id }));
+      }
+      row.appendChild(head); row.appendChild(list);
+      var show = function (from, to) { entry[1].slice(from, to).forEach(function (term) {
+        var line = el("div"), file = term.group === "file", name = el(term.open ? "button" : "code", term.open ? "recording-link" : "", file ? fileName(term.name) : term.name);
+        name.title = file ? term.name : term.open ? "Opens the current source; it may have changed since." : "";
+        if (term.open) { name.type = "button"; name.onclick = function () { vscode.postMessage({ action: "openObject", object: term.open }); }; }
+        line.appendChild(name);
+        if (term.also.length) line.appendChild(el("span", "muted", " also " + term.also.join(", ")));
+        if (term.notes.length) line.appendChild(el("span", "", " " + term.notes[0].text));
+        if (term.count > 1) line.appendChild(el("span", "muted", " · " + term.count + " conversations"));
+        if (tools && !term.recorded) line.appendChild(topicButton("Move…", "Give this term another group" + (term.also.length ? ", or separate a spelling from it" : ""), { action: "moveTerm", key: term.key }));
+        if (term.notes.length > 1) {
+          var more = el("details", "topic-notes"); more.appendChild(el("summary", "muted", (term.notes.length - 1) + (term.notes.length === 2 ? " more note" : " more notes")));
+          term.notes.slice(1).forEach(function (note) { more.appendChild(el("div", "", topicDay(note.to) + " · " + note.text)); }); line.appendChild(more);
+        }
+        list.appendChild(line); }); };
+      show(0, 12);
+      if (entry[1].length > 12) { var rest = el("button", "continue-session", "Show " + (entry[1].length - 12) + " more"); rest.type = "button"; rest.onclick = function () { rest.remove(); show(12); }; list.appendChild(rest); }
+      box.appendChild(row);
+    });
+    return box;
+  }
+  function topicGlossary(terms) {
+    var box = el("details", "topic-glossary");
+    box.appendChild(el("summary", "", "Glossary · " + terms.length));
+    box.ontoggle = function (event) { if (event.target === box && box.open && box.children.length === 1) topicTerms(box, terms, false); };
+    return box;
+  }
+  function renderTopics() {
+    if (!topics) return;
+    var places = topics.places, known = function (key) { return places.some(function (place) { return place.key === key; }); };
+    if (topicPlace && !known(topicPlace)) topicPlace = "";
+    var placeLabel = function (key) { var place = places.find(function (item) { return item.key === key; }); return place.context ? contextLabel(place.context) : "place not recorded"; };
+    topicsRoot.textContent = "";
+    var tools = el("div", "list-tools"), choose = el("select", "log-context"), search = el("input", "log-search"), found = el("div");
+    choose.setAttribute("aria-label", "Place of the conversations");
+    var option = function (key, label) { var item = el("option", "", label); item.value = key; choose.appendChild(item); };
+    option("", "All places");
+    places.forEach(function (place) { option(place.key, (place.context ? contextLabel(place.context) : "Place not recorded") + " (" + place.conversations + ")"); });
+    choose.value = topicPlace; choose.onchange = function () { topicPlace = choose.value; renderTopics(); };
+    search.type = "search"; search.placeholder = "Search topics, questions and glossaries"; search.value = topicQuery; search.setAttribute("aria-label", search.placeholder);
+    search.oninput = function () { topicQuery = search.value; fill(); };
+    var waiting = places.reduce(function (sum, place) { return sum + (!topicPlace || place.key === topicPlace ? place.waiting : 0); }, 0);
+    var upkeep = topics.upkeep.terms + topics.upkeep.titles;
+    var group = el("button", "continue-session", topicsBusy ? "Grouping…" : "Group topics (Jev)"); group.type = "button"; group.disabled = topicsBusy || !waiting && !upkeep;
+    group.title = waiting ? "The chat model says what each conversation was about, Jev links them; it asks first" : upkeep ? "Sorts the terms of the glossaries into groups and renews titles of grown topics; it asks first" : "Everything here is grouped";
+    group.onclick = function () { topicsBusy = true; renderTopics(); vscode.postMessage({ action: "groupTopics", place: topicPlace }); };
+    tools.appendChild(choose); tools.appendChild(search); tools.appendChild(group); topicsRoot.appendChild(tools);
+    var summary = el("div", "totals muted"); topicsRoot.appendChild(summary); topicsRoot.appendChild(found);
+    function fill() {
+      var query = topicQuery.trim().toLowerCase(), has = function (text) { return String(text || "").toLowerCase().indexOf(query) >= 0; };
+      var match = function (part) { return has(part.title) || has(part.last); }, here = function (part) { return !topicPlace || part.place === topicPlace; };
+      var named = function (term) { return has(term.name) || term.also.some(has); };
+      var shown = topics.topics.filter(function (topic) { return topic.parts.some(here); }).filter(function (topic) { return !query || has(topic.title) || topic.parts.some(match) || topic.terms.some(named); });
+      var loose = topics.loose.filter(here).filter(function (part) { return !query || match(part); });
+      summary.textContent = shown.length + (shown.length === 1 ? " topic" : " topics") + (waiting ? " · " + waiting + (waiting === 1 ? " conversation" : " conversations") + " not grouped yet" : "") + (topics.upkeep.terms ? " · " + topics.upkeep.terms + (topics.upkeep.terms === 1 ? " term" : " terms") + " not sorted yet" : "");
+      found.textContent = "";
+      var block = function (id, title, meta, actions, fillIn) {
+        var details = el("details", "session"), head = el("summary"), heading = el("div", "session-heading");
+        heading.appendChild(el("strong", "preview", title)); heading.appendChild(el("div", "session-meta", meta)); head.appendChild(heading);
+        actions.forEach(function (action) { head.appendChild(action); }); details.appendChild(head);
+        var open = function () { if (details.children.length === 1) fillIn(details); };
+        details.ontoggle = function (event) { if (event.target !== details) return; if (details.open) { topicsOpen.add(id); open(); } else topicsOpen.delete(id); };
+        if (topicsOpen.has(id)) { open(); details.open = true; }
+        found.appendChild(details);
+      };
+      var terms = topics.cloud.terms.filter(function (term) { return (!topicPlace || term.places.indexOf(topicPlace) >= 0) && (!query || named(term)); });
+      var sorts = new Set(terms.map(function (term) { return term.label; })).size;
+      if (terms.length) block("glossary", "Glossary of all topics", terms.length + (terms.length === 1 ? " term" : " terms") + " in " + sorts + (sorts === 1 ? " group" : " groups"), [], function (details) {
+        details.appendChild(topicTerms(el("div", "topic-glossary"), terms, true)); });
+      shown.forEach(function (topic) {
+        block(topic.id, topic.title, topic.conversations + (topic.conversations === 1 ? " conversation" : " conversations") + " · " + topic.questions + (topic.questions === 1 ? " question" : " questions") + (topic.terms.length ? " · " + topic.terms.length + (topic.terms.length === 1 ? " glossary term" : " glossary terms") : "") + " · last " + topicDay(topic.to)
+          + " · " + topic.places.map(placeLabel).join(", "), [
+          topicButton("Rename…", "Give this topic another name", { action: "renameTopic", id: topic.id }),
+          topicButton("Merge…", "Move its conversations to another topic", { action: "mergeTopic", id: topic.id })], function (details) {
+            if (topic.terms.length) details.appendChild(topicGlossary(topic.terms));
+            details.appendChild(topicParts(topic.parts, topic.places.length > 1 && placeLabel)); });
+      });
+      if (loose.length) block("loose", "Without a topic", loose.length + (loose.length === 1 ? " part" : " parts") + " of conversations that name no subject, that Jev could not place, or that you took out of a topic", [], function (details) { details.appendChild(topicParts(loose, !topicPlace && placeLabel)); });
+      if (!shown.length && !loose.length && !terms.length) found.appendChild(el("p", "muted", query ? "No topic matches." : waiting ? "Nothing is grouped here yet. Press Group topics (Jev)." : "No saved conversations here."));
+    }
+    fill();
+  }
   var selected = new Set();
   var clear = document.getElementById("clear-conversations");
   clear.onclick = function () { vscode.postMessage({ action: "clearConversations", ids: Array.from(selected) }); };
   function selectionChanged() { clear.disabled = selected.size === 0; }
-  document.getElementById("refresh").onclick = function () { vscode.postMessage({ action: "refresh" }); };
+  document.getElementById("refresh").onclick = function () { if (reportMode === "topics") loadTopics(); else vscode.postMessage({ action: "refresh" }); };
   document.getElementById("settings").onclick = function () { vscode.postMessage({ action: "settings" }); };
 
   function el(tag, cls, text) {
@@ -1857,7 +2015,7 @@ function markdown(text, target) {
     // Group at presentation time; keep original file ids for host actions.
     var groups = new Map();
     var internal = function (s) { return s.prompts.length && s.prompts.every(function (p) {
-      return p.operation === "Skill match with Jev" || p.operation === "Topic routing with Jev" || p.operation === "Topic tagging with Jev" || p.operation === "Orchestrator tool selection" || p.operation === "Orchestrator stage verification with Jev" || p.operation === "Task verification with Jev" || p.operation === "Change verification with Jev" || p.operation === "Screenshot recognition" || p.operation === "Context optimization with Jev" || p.operation === "AI Review" || p.operation === "Review block with Jev" || p.operation === "Commit message" || p.operation === "Pull request description";
+      return p.operation === "Skill match with Jev" || p.operation === "Topic routing with Jev" || p.operation === "Topic tagging with Jev" || p.operation === "Global topics with Jev" || p.operation === "Conversation topics" || p.operation === "Orchestrator tool selection" || p.operation === "Orchestrator stage verification with Jev" || p.operation === "Task verification with Jev" || p.operation === "Change verification with Jev" || p.operation === "Screenshot recognition" || p.operation === "Context optimization with Jev" || p.operation === "AI Review" || p.operation === "Review block with Jev" || p.operation === "Commit message" || p.operation === "Pull request description";
     }); };
     var parents = new Set(report.sessions.filter(function (s) { return !internal(s); }).map(function (s) { return s.conversation; }).filter(Boolean));
     var parentContexts = new Map();
@@ -2377,6 +2535,12 @@ function markdown(text, target) {
   }, true);
   window.addEventListener("message", function (event) {
     var m = event.data || {};
+    if (m.action === "loading") { showLoading(true); return; }
+    if (m.action === "error" || m.action === "data" && !m.automatic) showLoading(false);
+    if (m.action === "globalTopics") { topics = m; if (reportMode === "topics") renderTopics(); return; }
+    if (m.action === "globalTopicsIdle") { topicsBusy = false; if (reportMode === "topics") renderTopics(); return; }
+    if (m.action === "globalTopicsError") { topicsError(m.error); return; }
+    if (m.action === "openConversation" && reportMode === "topics") setMode("logs");
     if (m.action === "data" && m.automatic && document.querySelector("dialog[open]")) { deferredReport = m; return; }
     if (m.action === "resetLiveConversation" && conversationState?.live && m.conversationId) {
       deferredReport = null;

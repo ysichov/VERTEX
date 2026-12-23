@@ -35,8 +35,10 @@ function readUsage(root,filter={}){
  const folder=root?path.join(root,"claude_compatible"):"";
  if(!folder||!fs.existsSync(folder))return {configured:!!root,folder,rows:[],errors:[]};
  const cacheKey=path.resolve(folder),cached=fileUsageCache.get(cacheKey)||new Map(),liveFiles=new Set(),rows=new Map(),errors=[];
- const currentNames=new Set(require("./session-log").currentFiles(root).map(file=>path.basename(file))),requestedPlace=typeof filter.placeKey==="string"?filter.placeKey:"";
+ const currentNames=new Set(filter.currentNames||require("./session-log").currentFiles(root).map(file=>path.basename(file))),requestedPlace=typeof filter.placeKey==="string"?filter.placeKey:"";
+ fileUsageCache.set(cacheKey,cached);
  for(const entry of fs.readdirSync(folder,{withFileTypes:true})){
+  filter.step?.();
   if(!entry.isFile()||!entry.name.endsWith(".jsonl"))continue;
   liveFiles.add(entry.name);if(fileNameDate(entry.name)&&!inRange(entry.name,null,filter,currentNames))continue;const file=path.join(folder,entry.name);let stat;
   try{stat=fs.statSync(file);}catch(error){if(error.code!=="ENOENT")errors.push(entry.name+": "+error.message);continue;}
@@ -48,7 +50,7 @@ function readUsage(root,filter={}){
   if(!item.rows){try{item.rows=parseUsage([{name:entry.name,text:fs.readFileSync(file,"utf8")}]);cached.set(entry.name,item);}catch(error){errors.push(entry.name+": "+error.message);continue;}}
   for(const row of item.rows)rows.set(row.id,row);
  }
- for(const name of cached.keys())if(!liveFiles.has(name))cached.delete(name);fileUsageCache.set(cacheKey,cached);
+ for(const name of cached.keys())if(!liveFiles.has(name))cached.delete(name);
  return {configured:true,folder,rows:[...rows.values()],errors};
 }
 // Both hosts read their own files, then use the same accounting and deduplication.

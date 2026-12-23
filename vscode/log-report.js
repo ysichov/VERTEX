@@ -455,8 +455,11 @@ function readSessions(root, filter = {}) {
   const selectedName = filter.conversationSessionId === undefined ? null : String(filter.conversationSessionId) + ".jsonl";
   if (selectedName !== null && !entries.some(entry => entry.name === selectedName)) return { configured: true, folder, sessions: [] };
   const selectedConversation = selectedName === null ? null : sessionLog.readHeader(path.join(folder, selectedName), true)?.vertex_conversation;
-  const currentNames=new Set(sessionLog.currentFiles(root).map(file=>path.basename(file)));
+  // A reading thread is told the files this window is writing, and may be stopped between two files (log-reader.js).
+  const currentNames=new Set(filter.currentNames||sessionLog.currentFiles(root).map(file=>path.basename(file)));
+  sessionFileCache.set(cacheKey, cached);
   for (const entry of entries) {
+    filter.step?.();
     liveFiles.add(entry.name);
     if (selectedName !== null && !selectedConversation && entry.name !== selectedName) continue;
     if(fileNameDate(entry.name)&&!fileInDateRange(entry.name,null,filter,currentNames))continue;
@@ -500,7 +503,6 @@ function readSessions(root, filter = {}) {
     if (selectedSession) sessions.push({ ...selectedSession, current: currentNames.has(entry.name), prompts: selectedSession.prompts.map(prompt => ({ ...prompt })) });
   }
   for (const name of cached.keys()) if (!liveFiles.has(name)) cached.delete(name);
-  sessionFileCache.set(cacheKey, cached);
   sessions.sort((a, b) => b.start - a.start);
   // Topics tagged afterwards by Tag topics (Jev), kept beside the logs; a topic the log itself records wins.
   const tagged = new Map();
@@ -743,10 +745,10 @@ async function tagTopics(vscode, sessionId) {
 }
 
 /** The report as the list shows it: every prompt without the parts only an opened prompt needs. */
-function listReport(report) {
+function listReport(report, catalogs = modelCatalogs) {
   return { ...report, sessions: report.sessions.map(session => ({ ...session,
     prompts: session.prompts.map(({ details, timeline, events, decision, ...recorded }) => {
-      const displayModel = !recorded.hasModelLabel && modelCatalogs.get(session.provider)?.get(recorded.selectedModelId) || recorded.displayModel;
+      const displayModel = !recorded.hasModelLabel && catalogs.get(session.provider)?.get(recorded.selectedModelId) || recorded.displayModel;
       const prompt = { ...recorded, displayModel };
       return { ...prompt, flow: require("./log-flow").summary({ ...prompt, details, timeline, events, decision }), toolCalls: (details || []).filter(d => d.type === "tool").length, text: require("./topic-routing").observations(prompt.text).question.slice(0,2000),
       sections: ["User",...(details?.some(d=>d.type==="answer")?["Model answer"]:[]),
@@ -808,7 +810,7 @@ function open(vscode, options = {}, context) {
   const pageHtml = () => { const nonce = crypto.randomBytes(16).toString("hex"); return fs.readFileSync(path.join(__dirname, "resources", "log-report.html"), "utf8").replaceAll("{{NONCE}}", nonce)
     .replace("</head>", () => '<script nonce="' + nonce + '">' + fs.readFileSync(path.join(__dirname, "resources", "three.min.js"), "utf8").replace(/<\/script/gi, "<\\/script") + '</script><script nonce="' + nonce + '">' + fs.readFileSync(path.join(__dirname, "log-flow.js"), "utf8").replace(/<\/script/gi, "<\\/script") + '</script></head>')
     .replace("</head>", () => "<style>" + require("./vertex-logo").fill(fs.readFileSync(path.join(__dirname, "resources", "vertex-controls.css"), "utf8")) + "</style></head>")
-    .replace("</head>", () => '<script nonce="' + nonce + '">' + require("./usage-report").browserEngine() + 'window.vertexCanContinue = true;window.vertexCanOpenBashOutput = true;window.vertexCanOpenToolResult = true;window.vertexCanReadVersions = ' + Boolean(options.readVersion) + ';window.vertexCanTagTopics = ' + require("./review-jev").enabled(vscode) + ';</script></head>')
+    .replace("</head>", () => '<script nonce="' + nonce + '">' + require("./usage-report").browserEngine() + 'window.vertexCanContinue = true;window.vertexCanOpenBashOutput = true;window.vertexCanOpenToolResult = true;window.vertexCanReadVersions = ' + Boolean(options.readVersion) + ';window.vertexCanGroupTopics = ' + Boolean(options.askModel) + ';window.vertexCanTagTopics = ' + require("./review-jev").enabled(vscode) + ';</script></head>')
     // VERTEX's one button style, as Eclipse's Session Logs and the other views get it; after the page's own rules, so it wins.
     .replace("</head>", () => "<style>" + require("./vertex-logo").fill(fs.readFileSync(path.join(__dirname, "resources", "vertex-controls.css"), "utf8")) + "</style></head>"); };
   panel.webview.html = pageHtml();
@@ -818,9 +820,12 @@ function open(vscode, options = {}, context) {
   let pendingOpenSessionId=options.openSessionId||"", pendingOpenConversationId=options.openConversationId||"", pendingOpenSessionMode=options.openSessionMode||"logs", pendingOpenSessionLive=options.openSessionLive===true, pendingOpenSessionDate=options.openSessionDate||"";
   const initialDate=/^\d{4}-\d\d-\d\d$/.test(pendingOpenSessionDate)?pendingOpenSessionDate:dateKey(Date.now());
   let activeRange={from:initialDate,to:initialDate,placeKey:options.openSessionPlace||placeKey(currentPlace(vscode))};
-  let full = null, promptIndex = new Map(), lastState = null, refreshing = false, refreshPending = false, ready = false, disposed = false, generation = 0;
+  const reader = require("./log-reader").reader();
+  const recorded = key => reader.prompt(String(key || ""));
+  let lastState = null, refreshing = false, refreshPending = "", ready = false, disposed = false, generation = 0;
   redrawLivePanel = target => {
     generation++;
+    reader.stop();
     ready = false;
     lastState = null;
     pendingOpenSessionId = target.openSessionId;
@@ -856,34 +861,141 @@ function open(vscode, options = {}, context) {
   };
   const refresh = async (automatic = false) => {
     if (disposed || automatic && (!ready || !view.visible)) return;
-    if (refreshing) { refreshPending = true; return; }
+    // What was asked for shows as loading; the quiet check of a visible page does not.
+    if (!automatic) void view.webview.postMessage({ action: "loading" });
+    if (refreshing) { refreshPending = automatic && refreshPending !== "asked" ? "automatic" : "asked"; return; }
     refreshing = true;
-    const refreshGeneration = generation;
+    const refreshGeneration = generation, range = activeRange;
     try {
       const root = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
-      const state = await logState(root, activeRange);
+      const state = await logState(root, range);
       if (disposed || refreshGeneration !== generation || automatic && (!view.visible || state === lastState)) return;
-      full = readSessions(root, activeRange);
-      promptIndex = new Map(full.sessions.flatMap(session => session.prompts).map(prompt => [prompt.key,prompt]));
-      const delivered = await view.webview.postMessage({ action: "data", automatic,
-        usageRows: require("./usage-report").readUsage(root, activeRange).rows, report: { ...listReport(full), current: currentPlace(vscode) } });
+      const { report, usageRows } = await reader.read(root, { ...range, currentNames: require("./session-log").currentFiles(root).map(file => path.basename(file)) }, modelCatalogs);
+      // Another period or place was chosen meanwhile: its own read follows, and this one is no answer to it.
+      if (disposed || refreshGeneration !== generation || range !== activeRange) return;
+      const delivered = await view.webview.postMessage({ action: "data", automatic, usageRows, report: { ...report, current: currentPlace(vscode) } });
       if (disposed || refreshGeneration !== generation) return;
       if(pendingOpenSessionId){const id=pendingOpenSessionId,conversationId=pendingOpenConversationId,mode=pendingOpenSessionMode,live=pendingOpenSessionLive,placeKey=options.openSessionPlace||"",place=options.openSessionContext||null,date=pendingOpenSessionDate;pendingOpenSessionId="";await view.webview.postMessage({action:"openConversation",id,conversationId,promptKey:options.openPromptKey||"",mode,live,placeKey,place,date});}
       if (chatTopicSelection && pendingOpenConversationId === chatTopicSelection.conversationId) {
         await view.webview.postMessage({ action: "selectChatTopic", ...chatTopicSelection });
         pendingOpenConversationId = "";
       }
-      if (delivered !== false) lastState = state;
+      if (delivered !== false && range === activeRange) lastState = state;
     } catch (error) {
-      if (!disposed && !automatic) await view.webview.postMessage({ action: "error", error: error.message });
+      if (!disposed && !automatic && !error.stopped) await view.webview.postMessage({ action: "error", error: error.message });
       // Transient writes/deletes are retried on the next tick; keep the last readable report.
     } finally {
       refreshing = false;
       if (refreshPending && !disposed) {
-        refreshPending = false;
-        Promise.resolve().then(() => refresh(true));
+        const asked = refreshPending === "asked"; refreshPending = "";
+        Promise.resolve().then(() => refresh(!asked));
       }
     }
+  };
+  /* Global topics (global-topics.js): the list, one pass with Jev, and the reader's own corrections. */
+  const globalTopicActions = new Set(["globalTopics", "groupTopics", "renameTopic", "mergeTopic", "moveTopicPart", "openTopicPart", "renameTermGroup", "mergeTermGroup", "moveTerm"]);
+  let topicReader = null, topicConversations = [], grouping = false;
+  const globalTopics = async message => {
+    const store = require("./global-topics");
+    const root = require("./session-log").resolveRoot(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""));
+    const folder = root && path.join(root, "claude_compatible");
+    if (!folder || !fs.existsSync(folder)) throw new Error("Choose a log folder in Log Settings first: global topics are made of the saved conversations.");
+    const show = async () => { if (!disposed) await view.webview.postMessage({ action: "globalTopics", ...store.list(topicConversations, store.load(root)) }); };
+    const read = async () => { topicReader ||= store.reader(); topicConversations = await topicReader.read(folder); };
+    const unit = () => { const found = store.partsOf(topicConversations, store.load(root)).find(item => item.key === message.key); if (!found) throw new Error("That conversation is no longer in the log folder; refresh the list."); return found; };
+    // The other topics, newest first, as the pickers offer them.
+    const others = except => store.list(topicConversations, store.load(root)).topics.filter(topic => topic.id !== except)
+      .map(topic => ({ label: topic.title, description: topic.conversations + (topic.conversations === 1 ? " conversation" : " conversations"), id: topic.id }));
+    if (message.action === "globalTopics") { await read(); await show(); return; }
+    if (message.action === "openTopicPart") {
+      const found = unit();
+      open(vscode, { openSessionId: found.session, openConversationId: found.conversation, openPromptKey: found.prompt, openSessionPlace: found.place,
+        openSessionContext: found.context, openSessionDate: dateKey(found.to), openSessionMode: "logs" }, context);
+      return;
+    }
+    if (message.action === "renameTopic") {
+      const topic = store.load(root).topics[message.id];
+      if (!topic) throw new Error("That global topic no longer exists; refresh the list.");
+      const title = await vscode.window.showInputBox({ title: "Rename global topic", value: topic.title });
+      if (title === undefined) return;
+      store.rename(root, message.id, title); await show(); return;
+    }
+    if (message.action === "mergeTopic") {
+      const topic = store.load(root).topics[message.id];
+      if (!topic) throw new Error("That global topic no longer exists; refresh the list.");
+      const into = await vscode.window.showQuickPick(others(message.id), { title: "Merge \"" + topic.title + "\" into", placeHolder: "Its conversations move to the chosen topic" });
+      if (!into) return;
+      store.merge(root, message.id, into.id); await show(); return;
+    }
+    if (message.action === "moveTopicPart") {
+      const found = unit(), now = store.load(root).links[found.key]?.topic || null;
+      const to = await vscode.window.showQuickPick([...(now ? [{ label: "No topic", description: "Later passes leave it without one", id: null }] : []), ...others(now)], { title: "Move to another global topic" });
+      if (!to) return;
+      store.move(root, found, to.id); await show(); return;
+    }
+    if (["renameTermGroup", "mergeTermGroup", "moveTerm"].includes(message.action)) {
+      const cloud = store.list(topicConversations, store.load(root)).cloud;
+      const groups = except => cloud.groups.filter(group => group.id !== except).map(group => ({ group, count: cloud.terms.filter(term => term.group === group.id).length })).sort((a, b) => b.count - a.count)
+        .map(({ group, count }) => ({ label: group.name, description: count + (count === 1 ? " term" : " terms"), detail: group.about, id: group.id }));
+      if (message.action === "moveTerm") {
+        const term = cloud.terms.find(item => item.key === message.key);
+        if (!term) throw new Error("That term is no longer in the glossary; refresh the list.");
+        const to = await vscode.window.showQuickPick([...term.also.map(name => ({ label: "Separate \"" + name + "\"", description: "It is another thing than " + term.name, separate: name })),
+          ...(term.group ? [{ label: "No group", description: "Later passes leave it without one", id: null }] : []), ...groups(term.group)], { title: "Move \"" + term.name + "\" to another group" });
+        if (!to) return;
+        if (to.separate) store.separateTerm(root, to.separate); else store.moveTerm(root, term.key, to.id);
+        await show(); return;
+      }
+      const group = cloud.groups.find(item => item.id === message.id && !item.fixed);
+      if (!group) throw new Error("That group no longer exists; refresh the list.");
+      if (message.action === "renameTermGroup") {
+        const name = await vscode.window.showInputBox({ title: "Rename group of terms", value: group.name });
+        if (name === undefined) return;
+        store.renameGroup(root, group.id, name); await show(); return;
+      }
+      const into = await vscode.window.showQuickPick(groups(group.id), { title: "Merge \"" + group.name + "\" into", placeHolder: "Its terms move to the chosen group" });
+      if (!into) return;
+      store.mergeGroup(root, group.id, into.id); await show(); return;
+    }
+    if (grouping) throw new Error("Topics are already being grouped.");
+    grouping = true;
+    try {
+      if (!require("./review-jev").enabled(vscode)) throw new Error("The selected decision provider is switched off in LLM Providers.");
+      const jev = require("./review-jev"), connection = await jev.connection(vscode);
+      if (!connection) throw new Error("The selected decision provider is not configured.");
+      await read();
+      const place = typeof message.place === "string" ? message.place : "", only = item => !place || item.place === place, plan = store.plan(topicConversations.filter(only), store.load(root), topicConversations);
+      if (!plan.conversations && !plan.waiting && !plan.titles && !plan.terms) { vscode.window.showInformationMessage("VERTEX: every conversation here is already grouped."); await show(); return; }
+      const config = vscode.workspace.getConfiguration("vertex.ai"), go = "Group topics", many = (count, one) => count + " " + one + (count === 1 ? "" : "s");
+      const model = "the chat model, " + (config.get("model", "") || "the default model") + " of " + config.get("provider", "codex-subscription"), decides = "Jev, " + connection.model + " of " + connection.provider;
+      // What goes where: the reading once, then the links, then the cloud of terms, which every pass keeps in order.
+      const detail = [
+        ...(plan.conversations ? ["First " + model + ", reads " + many(plan.conversations, "conversation") + " and says what each was about: about " + many(Math.max(1, Math.round(plan.characters / 1000)), "thousand character")
+          + " of your questions and the starts of the answers, in " + many(plan.readings, "call") + ". It is read once and kept."] : []),
+        ...(plan.conversations || plan.waiting ? [(plan.conversations ? "Then " : "") + decides + ", links the topics of the conversations to the global ones by their names" + (plan.conversations ? "." : "; " + many(plan.waiting, "topic") + " read before are not linked yet.")] : []),
+        (plan.conversations || plan.waiting ? "Last, the" : "The") + " terms of the glossaries are sorted into groups and grown topics get new titles, by names and short notes only: " + many(plan.terms, "term") + " and " + many(plan.titles, "title") + " wait"
+          + (plan.conversations ? ", and what is read first adds more. " : ". ") + decides + ", decides what fits; " + model + ", makes the groups and titles.",
+        "The logs are not changed. You can stop the pass; what is done is kept."].join("\n\n");
+      const answer = await vscode.window.showWarningMessage("Group saved conversations into global topics?", { modal: true, detail }, go);
+      if (answer !== go) return;
+      let report;
+      try {
+        report = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "VERTEX: grouping topics", cancellable: true }, (progress, token) => {
+          const controller = new AbortController(); token.onCancellationRequested(() => controller.abort());
+          const scope = () => ({ ...require("./session-log").independentScope(false) });
+          return store.group(root, topicConversations, { only, signal: controller.signal, onProgress: (step, done, total) => progress.report({ message: ({ read: "reading conversations, ", link: "linking topics, ", title: "renewing titles, ", compare: "comparing terms, ", sort: "sorting terms, " })[step] + done + " of " + total }),
+            ask: async prompt => (await options.askModel(prompt, { operation: "Conversation topics", question: "Describe and group the saved conversations", instructions: "Answer the request about the saved conversations as asked. You have no tools or filesystem access. Put the reply in the answer field when a result schema is required; navigation must be null and build_command empty.", signal: controller.signal, logScope: scope() })).answer,
+            evaluate: body => jev.paced(vscode, connection, jev.estimateTokens(body.state, body.questions), async () => {
+              const audit = require("./ai-accounting").begin(vscode, connection.provider, connection.model, "Global topics with Jev", scope());
+              audit.decision({ provider: connection.provider, model: connection.model, ...body });
+              try { const result = await require("./jev").evaluate(connection.provider, connection.key, connection.model, body.state, body.questions, { ...audit.callbacks, signal: controller.signal }); audit.finish(result); return result; }
+              catch (error) { audit.fail(error); throw error; }
+            }, { signal: controller.signal, onWait: wait => progress.report({ message: "waiting " + Math.ceil(wait.ms / 1000) + " s for the provider's limit" }) }) });
+        });
+      } finally { await show(); }
+      vscode.window.showInformationMessage("VERTEX: " + report.linked + " linked, " + report.created + (report.created === 1 ? " new topic, " : " new topics, ") + report.unclear + " left without a topic; " + many(report.sorted, "term") + " sorted, " + many(report.groups, "new group") + ", " + many(report.titled, "title") + " renewed."
+        + (report.missed ? " The model left out " + report.missed + (report.missed === 1 ? " question" : " questions") + "; run it again to read them." : ""));
+    } finally { grouping = false; if (!disposed) await view.webview.postMessage({ action: "globalTopicsIdle" }); }
   };
   const timer = setInterval(() => refresh(true), 250);
   timer.unref?.();
@@ -893,14 +1005,14 @@ function open(vscode, options = {}, context) {
     if (message?.action === "dateRange") {
       const next=dateRange({from:message.from,to:message.to});
       if(next.from&&next.to&&next.from>next.to)return;
-      activeRange={...next,placeKey:activeRange.placeKey};lastState=null;await refresh();
+      activeRange={...next,placeKey:activeRange.placeKey};lastState=null;reader.stop();await refresh();
     }
     if(message?.action==="placeFilter"){
-      activeRange={...activeRange,placeKey:typeof message.key==="string"?message.key:""};lastState=null;await refresh();
+      activeRange={...activeRange,placeKey:typeof message.key==="string"?message.key:""};lastState=null;reader.stop();await refresh();
     }
     if (message?.action === "promptDetail") {
       const key = String(message.key || "");
-      const prompt = promptIndex.get(key);
+      const prompt = (await recorded(key))?.prompt;
       await panel?.webview.postMessage(prompt ? { action: "promptDetail", key, prompt: { text: prompt.text, details: prompt.details, timeline: prompt.timeline, events: prompt.events, decision: prompt.decision || null } }
         : { action: "promptDetail", key, error: "That prompt is no longer in the log folder; refresh Session Logs." });
     }
@@ -921,6 +1033,10 @@ function open(vscode, options = {}, context) {
     if (message?.action === "tagTopics") {
       try { await tagTopics(vscode, String(message.id || "")); await refresh(); }
       catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); await refresh(); }
+    }
+    if (globalTopicActions.has(message?.action)) {
+      try { await globalTopics(message); }
+      catch (error) { if (!disposed) { vscode.window.showErrorMessage("VERTEX: " + error.message); await view.webview.postMessage({ action: "globalTopicsError", error: error.message }); } }
     }
     if (message?.action === "continueDecision") {
       try {
@@ -978,7 +1094,7 @@ function open(vscode, options = {}, context) {
     }
     if (message?.action === "openToolResult") {
       try {
-        const prompt = promptIndex.get(String(message.key || ""));
+        const prompt = (await recorded(message.key))?.prompt;
         const toolId = String(message.toolId || "");
         const call = prompt?.details.find(detail => detail.type === "tool" && detail.tool_id === toolId);
         const result = call && prompt.details.find(detail => detail.type === "tool result" && detail.tool_id === toolId);
@@ -991,7 +1107,7 @@ function open(vscode, options = {}, context) {
     }
     if (message?.action === "openBashOutput") {
       try {
-        const prompt = promptIndex.get(String(message.key || ""));
+        const prompt = (await recorded(message.key))?.prompt;
         const toolId = String(message.toolId || "");
         const call = prompt?.details.find(detail => detail.type === "tool" && detail.name === "Bash" && detail.tool_id === toolId);
         const detail = call && prompt.details.find(item => item.type === "tool result" && item.tool_id === toolId);
@@ -1043,15 +1159,14 @@ function open(vscode, options = {}, context) {
     }
     if (message?.action === "openSelect") {
       try {
-        const session = full.sessions.find(session => session.prompts.some(prompt => prompt.key === message.key));
+        const session = await recorded(message.key);
         if (!session) throw new Error("That prompt is no longer in the log folder.");
         await vscode.commands.executeCommand("vertex.runSelect", { sql: message.sql, system: ["sap","both"].includes(session.context?.mode) ? session.context.system : undefined });
       } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
     }
     if (message?.action === "openVersion") {
       try {
-        const prompt = promptIndex.get(message.key);
-        const session = full.sessions.find(session => session.prompts.includes(prompt));
+        const session = await recorded(message.key), prompt = session?.prompt;
         const detail = prompt?.details.find(detail => detail.type === "tool result" && detail.tool_id === message.toolId);
         const data = detail && JSON.parse(prettyJson(detail.text));
         const revisions = typeof data?.revisions === "string" ? JSON.parse(data.revisions) : data?.revisions;
@@ -1073,7 +1188,7 @@ function open(vscode, options = {}, context) {
       await refresh();
     }
   });
-  panel.onDidDispose(() => { disposed = true; clearInterval(timer); visibility?.dispose(); if (panel === view) { panel = undefined; redrawLivePanel = undefined; } });
+  panel.onDidDispose(() => { disposed = true; clearInterval(timer); void reader.close(); void topicReader?.close(); visibility?.dispose(); if (panel === view) { panel = undefined; redrawLivePanel = undefined; } });
   return panel;
 }
 
@@ -1084,4 +1199,4 @@ function register(vscode, context, options) {
     openSessionDate:/^\d{4}-\d\d-\d\d$/.test(target.date||"")?target.date:""} : options, context)));
 }
 
-module.exports = { selectChatTopic, fileInDateRange, listReport, setModelCatalog, tagTopics, parseSession, readSessions, register, open, resetLiveConversation, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };
+module.exports = { isSkillRequest, selectChatTopic, fileInDateRange, listReport, setModelCatalog, tagTopics, parseSession, readSessions, register, open, resetLiveConversation, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };

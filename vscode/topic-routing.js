@@ -136,4 +136,4 @@ async function route(vscode,question,history,scope,options={}){
   return {...selection,report};
  }catch(error){audit?.fail(error);return fallback(error.message);}
 }
-module.exports={serialize,exchangesOf,scopeOf,route,catalog,input,apply,topicOf,observations,LIMIT,MAX_TOPICS};
+module.exports={serialize,exchangesOf,scopeOf,route,catalog,input,apply,topicOf,observations,LIMIT,MAX_TOPICS,LOW_CONFIDENCE};

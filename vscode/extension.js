@@ -2279,7 +2279,9 @@ function activate(context) {
     vscode.commands.registerCommand("vertex.debugOut", () => stepFromSource("out")),
     vscode.commands.registerCommand("vertex.debugContinue", () => stepFromSource("continue"))
   );
-  require("./log-report").register(vscode, context, { openObject: object => ownChatTools.execute("open_sap_object", object),
+  require("./log-report").register(vscode, context, {
+    askModel: (prompt, options) => require("./chat").create(vscode, chatTools, tools, context.secrets, debugContextForChat, () => require("./value-origin-view").originContext(), context.globalState).reviewChanges(prompt, options),
+    openObject: object => ownChatTools.execute("open_sap_object", object),
     readVersion: reference => pinTo(reference.system, async () => {
       const source = await chatMcp.readVersion(reference);
       return vscode.commands.executeCommand("vertex.openLoggedSource", { source, title: reference.name + " · version " + reference.version });

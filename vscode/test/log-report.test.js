@@ -700,8 +700,9 @@ test("one dollar title action opens the unified theme-aware report from the conf
   assert.deepEqual(revealed[0], [vscode.ViewColumn.Beside, false]);
   await receive({ action: "ready" });
   await receive({ action: "settings" });
-  assert.equal(posted[0].report.configured, false);
-  assert.deepEqual(posted[0].usageRows, []);
+  const answer = posted.find(message => message.action === "data");
+  assert.equal(answer.report.configured, false);
+  assert.deepEqual(answer.usageRows, []);
   assert.equal(created.length, 1);
   assert.match(panel.webview.html, /vertex-segment-toggle/);
   assert.match(panel.webview.html, /window.vertexUsage=/);
