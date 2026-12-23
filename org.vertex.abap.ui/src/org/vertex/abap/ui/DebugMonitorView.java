@@ -48,7 +48,7 @@ public class DebugMonitorView extends ToolsView implements org.eclipse.ui.ISavea
         String theme = super.readResource("assistant/value-origin.html");
         theme = theme.substring(theme.indexOf("<style id=\"theme\">"), theme.indexOf("</style>") + 8);
         String frontend = analysisWorker();
-        String bridge = "<script>window.vertexDebugHost=true;" + frontend + "\n" + super.readResource("assistant/visual-debug-host.js") + "</script>";
+        String bridge = "<script>window.vertexDebugHost=true;window.vertexView3d=" + DebugPreferences.view3d() + ";" + frontend + "\n" + super.readResource("assistant/visual-debug-host.js") + "</script>";
         // Only the document's own tags: the page's script builds frames with "</head>" and "<body>" in strings.
         value = first(value, "</head>", theme + "<style>" + super.readResource("resources/vertex-controls.css") + "</style></head>");
         value = first(value, "<body>", "<body class=\"vertex-docked-debug\">");

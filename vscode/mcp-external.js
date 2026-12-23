@@ -438,7 +438,7 @@ function create({ platform = process.platform, vscode, active, password, storage
   }
 
   // Stops every server VERTEX started: when the extension ends.
-  function stop() { for (const run of runs.values()) run.client.stop(); runs.clear(); enabled.clear(); }
+  function stop() { diagTurn++; releaseDiagRouter(); for (const run of runs.values()) run.client.stop(); runs.clear(); enabled.clear(); }
 
   /* How to reach ENTRY: the key that says whether a running copy still fits, and how to start one. A server
      reached by URL (SAP's ADT MCP Server) runs on its own and logs on with its own systems, so VERTEX hands over
@@ -558,15 +558,24 @@ function create({ platform = process.platform, vscode, active, password, storage
   }
 
   /* VERTEX's DIAG router, when SAP GUI DIAG is the chosen server on Windows: started with VERTEX and when the server
-     is chosen, not at the first tool call, since SAP GUI logs on through it before the chat asks anything. Resolves
-     to null when it is not wanted here; a router that cannot be started rejects with the reason. */
+     is chosen, not at the first tool call, since SAP GUI logs on through it before the chat asks anything. This window
+     holds it while the server stays chosen, so it does not end for want of a SAP GUI connection. Resolves to null
+     when it is not wanted here; a router that cannot be started rejects with the reason. */
+  let diagHold = null, diagTurn = 0;
+  function releaseDiagRouter() { if (diagHold) diagHold.release(); diagHold = null; }
   async function diagRouter(options = {}) {
-    if (platform !== "win32" || selected() !== SAP_GUI_DIAG || !serverOn(SAP_GUI_DIAG)) return null;
+    // A later call, or stop, decides instead of one still waiting for the router.
+    const turn = ++diagTurn;
     const entry = servers().find(s => s.name === SAP_GUI_DIAG);
-    if (!entry || entry.url || !String(entry.command || "").includes("${vertexDiagServer}")) return null;
+    if (platform !== "win32" || selected() !== SAP_GUI_DIAG || !serverOn(SAP_GUI_DIAG)
+      || !entry || entry.url || !String(entry.command || "").includes("${vertexDiagServer}")) { releaseDiagRouter(); return null; }
     const { routerClient } = await import(require("url").pathToFileURL(path.join(__dirname, "sap-gui-diag", "router-client.mjs")).href);
-    return routerClient({ ...process.env, VERTEX_DIAG_PORT: String(config().get("sapGuiDiagPort", 3296)),
-      VERTEX_DIAG_RESTART: String(config().get("sapGuiDiagRestart", false) === true) }).status({ replace: options.replace === true });
+    const held = await routerClient({ ...process.env, VERTEX_DIAG_PORT: String(config().get("sapGuiDiagPort", 3296)),
+      VERTEX_DIAG_RESTART: String(config().get("sapGuiDiagRestart", false) === true) }).hold({ replace: options.replace === true });
+    if (turn !== diagTurn) { held.release(); return null; }
+    releaseDiagRouter();
+    diagHold = held;
+    return held.status;
   }
 
   async function prepare(options = {}) {
@@ -931,7 +940,7 @@ function create({ platform = process.platform, vscode, active, password, storage
     define("external", name => { if(selected() === ORCHESTRATOR) { const route = orchestratorRoute(name); return !!route?.run.tools.some(t=>t.name===route.tool); } const ext = current(); return !!ext?.tools.some(t => t.name === name) || (!guiMode(selected()) && !!fromToolset(name)); });
     define("mcpNote", () => { if (guiMode(selected())) return ""; const ext = current(); return (ext ? "SAP tools come from the MCP server " + ext.name
       + "; the VERTEX tool names mentioned elsewhere (read_sap_object, read_sap_method, ...) are not available - use " + ext.name + "'s tools instead.\n" : "")
-      + (selected() === ORCHESTRATOR && guiChoices().length ? "Use " + SAP_GUI + " for SAP GUI screens and transactions, and for debugger discovery, recording and history. Verify the system, client and session before acting. Switch debugging on with the System menu entry that debugs ABAP: read its id with sap_screen and menus=true, and choose it with sap_press. Then send the Enter that opens ABAP Debugger once with sap_press, key 0. That call reports after 30 seconds that it did not finish when the program has stopped in the debugger: this is expected, do not repeat Enter. Use smd_discover next, then the returned debugger session for smd_start and smd_step. Use flow for a call graph or a stack-change recording. Pass the flow_args object returned by smd_start as the arguments to flow. For each subsequent block pass flow_args from the preceding flow summary. The session argument is the numeric session index. It returns up to 10,000 scanned steps per block, with only call stack changes saved. Use F8_STEPS for a line-by-line trace without values. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
+      + (selected() === ORCHESTRATOR && guiChoices().length ? "Use " + SAP_GUI + " for SAP GUI screens and transactions, and for debugger discovery, recording and history. Verify the system, client and session before acting. Switch debugging on with the System menu entry that debugs ABAP: read its id with sap_screen and menus=true, and choose it with sap_press. Then send the Enter that opens ABAP Debugger once with sap_press, key 0. When the program stops in the debugger, that call answers with status stopped_in_debugger and debugger_session: do not repeat Enter, and use that session for smd_start and smd_step. If it reports instead that it did not finish, use smd_discover to find the debugger session. Use flow for a call graph or a stack-change recording. Pass the flow_args object returned by smd_start as the arguments to flow. For each subsequent block pass flow_args from the preceding flow summary. The session argument is the numeric session index. It returns up to 10,000 scanned steps per block, with only call stack changes saved. Use F8_STEPS for a line-by-line trace without values. Continue across block limits using the new revision, sum recorded positions and take the maximum stack depth across blocks. Use F8 with values for a separate targeted investigation. A sap_run_report run opens its own window.\n"
         : offered().length ? "More SAP tools can be added with enable_toolset when the task needs them: " + offered().map(t => t.name + " - " + (t.description || t.tools.join(", ")) + (t.note ? " " + t.note : "")).join("; ") + ".\n" : ""); });
     define("execute", async (name, args) => {
       if (selected() === ORCHESTRATOR) {

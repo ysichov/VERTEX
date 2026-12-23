@@ -1871,50 +1871,51 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
   }
   const navigationDocuments = [{ scheme: "vertex-sap", language: "abap" }, { scheme: "vertex-source", language: "abap" },
     { scheme: "file", language: "abap" }, { scheme: "untitled", language: "abap" }];
-  async function goToClassMethod(chosenEditor, chosenPosition, quiet) {
+  // GO is what is done with the place found: the editor moves there, or Open in 3D takes it.
+  async function goToClassMethod(chosenEditor, chosenPosition, quiet, go = moveTo) {
     const editor = chosenEditor || vscode.window.activeTextEditor;
     const at = chosenPosition || (editor && editor.selection && editor.selection.active);
     if (!editor || !at) { return; }
     if (require("./local-analysis").isLocalAbap(editor.document)) {
       const result = await localNavigation(editor.document, at, !quiet);
-      if (result) await moveTo(editor, result);
+      if (result) await go(editor, result);
       else if (!quiet) vscode.window.showInformationMessage("VERTEX: no local definition found at the cursor.");
       return;
     }
     // F12 walks the branches; the double-click (QUIET) jumps to the end.
     const structure = await structuralTarget(editor.document, at, !quiet);
-    if (structure) { await moveTo(editor, structure); return; }
+    if (structure) { await go(editor, structure); return; }
     // A class, an interface or a form this source declares itself is found in it - no SAP request, so a source
     // too large to send to SAP still navigates to its own declarations.
     const own = ownDeclaration(editor.document, at) || await includedDeclaration(editor.document, at);
-    if (own) { await moveTo(editor, own); return; }
+    if (own) { await go(editor, own); return; }
     const method = await methodCounterpart(editor.document, at) || await interfaceImplementation(editor.document, at);
     // Resolve an ABAP call before asking ADT for a declaration.  ADT's
     // definition of LO_STRATEGY->CALCULATE_BASE is the interface METHODS
     // line, whereas the useful destination of a call is its implementation.
     const external = method ? undefined : await externalCallTarget(editor.document, at);
-    try { await sapNavigation(editor, at, quiet, method, external); }
+    try { await sapNavigation(editor, at, quiet, method, external, go); }
     catch (error) {
       // A source VERTEX does not send to SAP over RFC (too long, or it dumped before): abaplint finds the name in it.
       if (!error || error.code !== "VERTEX_SOURCE_NOT_SENT") { throw error; }
       const current = sourceOf(editor.document);
       const found = current && await require("./local-navigation").resolveSource(vscode, editor.document, at,
         current.entry.data.object_type, current.entry.data.object_name);
-      if (found) { await moveTo(editor, found); return; }
+      if (found) { await go(editor, found); return; }
       if (!quiet) { vscode.window.showInformationMessage("VERTEX: " + error.message + " abaplint finds no definition in this source."); }
     }
   }
-  async function sapNavigation(editor, at, quiet, method, external) {
+  async function sapNavigation(editor, at, quiet, method, external, go) {
     if (external?.interfaceDispatch) {
       // A call through an interface reference: SAP is asked where it is implemented.
       const implemented = await adtImplementation(editor.document, at);
-      if (implemented) { await moveTo(editor, implemented); return; }
+      if (implemented) { await go(editor, implemented); return; }
       if (!quiet) vscode.window.showInformationMessage("VERTEX: SAP names no implementation of this interface method. Value Origin resolves it from the factory.");
       return;
     }
     const variable = method || external ? undefined : await adtDefinition(editor.document, at);
     // Standing on the definition itself: going to it again means going back.
-    if (variable && variable.target.range.start.line === at.line && navigation.length) { await goBack(); return; }
+    if (variable && variable.target.range.start.line === at.line && navigation.length && go === moveTo) { await goBack(); return; }
     const result = method || external || (variable && variable.target.range.start.line !== at.line ? variable : undefined)
       || await adtForeignDefinition(editor.document, at);
     if (!result) {
@@ -1922,7 +1923,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       vscode.window.showInformationMessage("VERTEX: place the cursor on a method, variable, static class call or CALL FUNCTION name.");
       return;
     }
-    await moveTo(editor, result);
+    await go(editor, result);
   }
   context.subscriptions.push(vscode.commands.registerCommand("vertex.goToClassMethod", () =>
     goToClassMethod().catch(error => vscode.window.showErrorMessage("VERTEX: " + error.message))));
@@ -2687,6 +2688,67 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         selection: new vscode.Range(at, at), preview: !message.openBeside });
     });
     } finally { await parser.close(); }
+  });
+  // Open in 3D: the code at the cursor as glass plates, browsed without a run. A name followed there leads where F12
+  // leads; where-used is SAP's, or abaplint's over local files. Nothing is changed from it.
+  command("vertex.open3d", async () => {
+    if (!require("./tools-window").view3d(vscode)) { throw new Error("3D is switched off. Turn on vertex.debug.view3d in Settings."); }
+    const local = require("./local-analysis"), view = require("./code-3d");
+    const editor = vscode.window.activeTextEditor, first = editor && editor.document;
+    // A tab VS Code restored after a restart is known again by its address.
+    if (first && first.uri.scheme === "vertex-sap") { await fileEntry(first.uri); }
+    if (!first || !tabSource(first) && !local.isLocalAbap(first)) { throw new Error("Open an ABAP source tab first."); }
+    const startLine = editor.selection.active.line + 1, column = editor.viewColumn;
+    const documentOf = id => vscode.workspace.openTextDocument(vscode.Uri.parse(id));
+    const describe = document => {
+      const own = tabSource(document), data = own ? own.entry.data : local.sourceObject(document);
+      if (!data) { throw new Error("VERTEX cannot tell which ABAP object " + document.uri.path + " holds."); }
+      return { id: document.uri.toString(), name: data.object_name, type: data.object_type, local: !own };
+    };
+    const parser = require("./value-origin-linter").createParser();
+    const session = view.session({
+      describe, text: async id => (await documentOf(id)).getText(),
+      definition: async (id, line, at) => {
+        let found = null;
+        await goToClassMethod({ document: await documentOf(id) }, position(line - 1, at), true, async (_, result) => { found = result; });
+        return found && { document: found.document, line: found.target.range.start.line + 1 };
+      },
+      whereUsed: async (id, line, at) => {
+        const document = await documentOf(id), own = tabSource(document);
+        if (!own) {
+          const found = await require("./local-navigation").locations(vscode, document, position(line - 1, at), "references"), places = [];
+          for (const place of found) {
+            const target = await vscode.workspace.openTextDocument(place.uri), at2 = place.range.start.line;
+            places.push({ object: describe(target).name, line: at2 + 1, text: target.lineAt(at2).text.trim(), custom: true, load: async () => target });
+          }
+          return { places, skipped: [] };
+        }
+        if (document.isDirty) { throw new Error("The tab has changes that are not in SAP. Save & Activate first: where-used searches the saved source."); }
+        const { customerObject } = require("./value-origin"), places = [], skipped = new Set();
+        for (const place of await own.entry.repo.api.whereUsed(own.url, line, at)) {
+          const include = /^\/sap\/bc\/adt\/programs\/includes\/([^/#]+)/.exec(String(place.uri || ""));
+          const address = sourceAddress(place.uri) || (include && { object_type: "INCL", object_name: decodeURIComponent(include[1]).toUpperCase() });
+          if (!address) { skipped.add(String(place.object || place.uri)); continue; }
+          places.push({ object: address.object_name, line: Math.max(1, place.line), text: String(place.content || place.description || "").trim(),
+            custom: customerObject(address.object_name), load: async () => (await sourceDocument(own.entry.repo, address)).document });
+        }
+        return { places, skipped: [...skipped] };
+      },
+      reveal: async (id, line, at) => {
+        const target = await documentOf(id), start = position(Math.min(target.lineCount, line) - 1, at);
+        await vscode.window.showTextDocument(target, { viewColumn: column, selection: new vscode.Range(start, start), preview: true });
+      }
+    }, source => parser.parse(source));
+    const panel = vscode.window.createWebviewPanel("vertex.open3d", "3D · " + describe(first).name, vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
+    panel.onDidDispose(() => { void parser.close(); });
+    panel.webview.onDidReceiveMessage(async message => {
+      let answer;
+      try { answer = message.call === "ready" ? await session.arrive(first, startLine) : await session.answer(message); }
+      catch (error) { answer = { kind: "error", text: String(error.message || error) }; }
+      if (answer) { await panel.webview.postMessage(answer); }
+    });
+    panel.webview.html = view.html(require("crypto").randomBytes(18).toString("hex"), panel.webview.cspSource || "",
+      name => panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "resources", name)).toString());
   });
   // ABAP keyword documentation in a panel beside the source. SAP's page is
   // shown without its scripts, in the theme's colours.

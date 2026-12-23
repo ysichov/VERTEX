@@ -29,6 +29,11 @@ function html(pages, initial) {
 // The docked panel deliberately contains only the debugger page.  Its source
 // stays in the normal VS Code editor next to it; unlike Tools it has no object
 // picker, chat or duplicate source tab.
+/* vertex.debug.view3d: the 3D view of Flow, and Constellations on the graphics card. A page built outside VS Code (a test) has no setting: off. */
+function view3d(vscode) {
+  if (!vscode) { try { vscode = require("vscode"); } catch (_) { return false; } }
+  return vscode.workspace.getConfiguration("vertex").get("debug.view3d", false) === true;
+}
 function debugHtml(initial, generation) {
   const controls = logo.fill(fs.readFileSync(path.join(__dirname, "resources", "vertex-controls.css"), "utf8"));
   // Every message carries the number of the page that sent it. A request of the page before, still on its way when the
@@ -36,6 +41,7 @@ function debugHtml(initial, generation) {
   // to the new page, stood in the place of that page's first answer, and every answer after it was one off.
   const bridge = `<script>
     const vscodeHost=acquireVsCodeApi(),generation=${Number(generation) || 0};let pending;
+    window.vertexView3d=${view3d()};
     const host={postMessage:message=>vscodeHost.postMessage({...message,generation})};
     window.sdeTake=()=>{const value=pending;pending=null;return value;};
     window.sdeDebug=(command,args)=>host.postMessage({call:"debug",args:[command,JSON.stringify(args||{})]});
@@ -465,4 +471,4 @@ async function folderClasses(vscode, names) {
   }
   return result;
 }
-module.exports={recordedClasses,folderClasses,open,html,debugHtml,allowed,debugCommand};
+module.exports={recordedClasses,folderClasses,open,html,debugHtml,view3d,allowed,debugCommand};

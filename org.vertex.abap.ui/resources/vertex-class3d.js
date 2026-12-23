@@ -1,10 +1,14 @@
 /* 3D view of recorded and analyzed calls for the VS Code and ADT Smart Debugger pages.
    A class, function group or program is a glass sphere seen from inside; its routines are glass plates with their
-   source. The page owns the steps: it calls sync() from the recording's slider or from the static one. */
+   source. The camera stands still: the running routine is always the front window of a stack, its callers stand
+   behind it, dimmer with each level. The page owns the steps: it calls sync() from the recording's slider or from the static one.
+   A page that browses code instead of steps gives onCode, onChoose and onOpen and keeps the trail of its jumps as the stack. */
 (function (root) {
   "use strict";
 
   const ROWS = 24, PLATE = 5, DEEP = 0.16, MAX_PLATES = 60, MIRRORED = 12;
+  // the stack of windows: rows of a window, its greatest height, the callers shown behind it and the distance between them
+  const STACK_ROWS = 20, TALL = 3.5, CALLERS = 4, APART = 0.9, LIT = [1, 0.5, 0.36, 0.26, 0.18], CLEAR = [1, 0.8, 0.6, 0.45, 0.3];
 
   // ---------- plain functions, tested without a canvas
 
@@ -28,6 +32,13 @@
     }
     last = Math.min(last, lines.length - 1);
     return { first: first + 1, lines: lines.slice(first, last + 1) };
+  }
+
+  /* The column of a source line, counted from 0, at the character AT of the line as a plate draws it: a tab is two wide there. */
+  function columnAt(text, at) {
+    let shown = 0;
+    for (let i = 0; i < text.length; i++) { shown += text[i] === "\t" ? 2 : 1; if (at < shown) return i; }
+    return text.length;
   }
 
   /* The row of a plate a source line stands in. A static plate holds only the analyzed statements, so its line numbers
@@ -62,6 +73,14 @@
     return (stop && stop.stack || []).map((f) => ({ method: model.methodOf(f), line: Number(f.line) || 0, frame: f })).filter((x) => x.method).reverse();
   }
 
+  /* The top left corner of the window K levels behind the front one, for an eye at (EYE.x, EYE.y, EYE.d) before the front
+     window's plane. Each level shows its heading and one line of code above the window before it, whatever the distance. */
+  function stackPlace(k, eye) {
+    const ratio = (j) => eye.d / (eye.d + APART * j); let x = -PLATE / 2, y = TALL / 2;
+    for (let j = 1; j <= k; j++) { y += 0.58 * ratio(j); x += 0.14; }
+    return { x: eye.x + (x - eye.x) / ratio(k), y: eye.y + (y - eye.y) / ratio(k), z: -APART * k, ratio: ratio(k) };
+  }
+
   // ---------- shaders
   const NOISE = `
 float h1(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
@@ -80,7 +99,7 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
 `;
   const VERT = `varying vec2 u;varying vec3 nn,wp,tv;void main(){u=uv;nn=normalize(mat3(modelMatrix)*normal);wp=(modelMatrix*vec4(position,1.)).xyz;tv=transpose(mat3(modelMatrix))*(cameraPosition-wp);gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}`;
 
-  const PLATE_FACE = GLASS + `uniform sampler2D code,head;uniform vec2 size;uniform float hh,row,N,n,top,base,held,r,k,th,hover,run;uniform vec3 col,cur;varying vec2 u;varying vec3 nn,wp,tv;
+  const PLATE_FACE = GLASS + `uniform sampler2D code,head;uniform vec2 size;uniform float hh,row,N,n,top,base,held,r,k,th,hover,run,a,solid;uniform vec3 col,cur;varying vec2 u;varying vec3 nn,wp,tv;
     float box(vec2 q){vec2 e=abs(q)-size*.5+r;return length(max(e,0.))+min(max(e.x,e.y),0.)-r;}
     vec4 txt(vec2 q,float b){float x=q.x/size.x+.5,y=size.y*.5-q.y;vec4 a=texture2D(head,vec2(x,1.-y/hh),b);float l=(y-hh)/row,t=(l+top-base)/held;
       vec4 c=texture2D(code,vec2(x,1.-t),b);return y<hh?a:(l<n&&t>0.&&t<1.?c:vec4(0.));}
@@ -94,12 +113,12 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
       c+=vec3(.5,.8,.9)*.25*smoothstep(.006,.0,abs(y-hh+.01))*step(abs(q.x),size.x*.5-.15);
       if(l>0.&&l<n){lit=smoothstep(cur.x-.06,cur.x+.02,ln)*smoothstep(cur.y+1.06,cur.y+.98,ln)*cur.z;c+=col*lit*(.10+.30*u.x*u.x);
         float near=ln-clamp(ln,cur.x,cur.y+1.);c+=col*exp(-near*near*.2)*.05*cur.z;c+=vec3(.3,.6,.7)*.10*step(abs(i-hover),.1);}
-      vec4 t=txt(q,0.),g=txt(q-off,1.);vec4 o=fin(c,mix(.42,.72,k));
+      vec4 t=txt(q,0.),g=txt(q-off,1.);vec4 o=fin(c,mix(mix(.42,.72,k),.96,solid));if(lt>.5&&solid>0.){o.rgb+=paper*(1.-o.a)*solid;o.a+=(1.-o.a)*solid;}
       if(lt<.5){o.rgb+=t.rgb*t.a*mix(.5,1.08,k)*(1.+.8*lit)+g.rgb*g.a*.05;}
       else{float a=pow(t.a,.6)*mix(.65,1.,min(k,1.));o=vec4(t.rgb*a+o.rgb*(1.-a),a+o.a*(1.-a));}
-      gl_FragColor=o*m;}`;
-  const PLATE_RIM = NOISE + GLASS + `uniform vec3 col;uniform float k;varying vec2 u;varying vec3 nn,wp;void main(){vec3 v=normalize(cameraPosition-wp);float s=.35+1.4*pow(ns(wp*1.7+3.),2.);
-    gl_FragColor=fin(mix(col,vec3(.55,.85,1.),.12)*s*(.5+.9*pow(abs(u.y),6.))*k*1.15+env(reflect(-v,normalize(nn)))*.4,.7);}`;
+      gl_FragColor=o*m*a;}`;
+  const PLATE_RIM = NOISE + GLASS + `uniform vec3 col;uniform float k,a;varying vec2 u;varying vec3 nn,wp;void main(){vec3 v=normalize(cameraPosition-wp);float s=.35+1.4*pow(ns(wp*1.7+3.),2.);
+    gl_FragColor=fin(mix(col,vec3(.55,.85,1.),.12)*s*(.5+.9*pow(abs(u.y),6.))*k*1.15+env(reflect(-v,normalize(nn)))*.4,.7)*a;}`;
   // The longitude turns behind the sphere, where its derivative jumps: the smaller of two has no jump.
   const GRID = `float lon(float l){float x=l*24.,f=min(fwidth(l),fwidth(fract(l)))*24.;if(f>.4)return 0.;return smoothstep(f*1.4,0.,abs(fract(x-.5)-.5))*clamp(.09/f,0.,1.);}
     float ln(float x){float f=fwidth(x);if(f>.4)return 0.;return smoothstep(f*1.4,0.,abs(fract(x-.5)-.5))*clamp(.09/f,0.,1.);}
@@ -183,15 +202,15 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
       }
       if (p.u.code.value) p.u.code.value.dispose(); p.u.code.value = texture(c); p.u.base.value = base; p.u.held.value = held; p.sharp = sharp;
     }
-    function heading(m) {
+    function heading(m, owner) {
       const c = doc.createElement("canvas"); c.width = 1536; c.height = 110; const g = c.getContext("2d"); g.textBaseline = "middle"; let size = 54; do g.font = "600 " + size + "px " + look.font; while (g.measureText(m.m).width > 1080 && (size -= 3) > 24);
-      g.fillStyle = look.text; g.fillText(m.m, 54, 60, 1180); g.font = "400 32px " + look.font; g.fillStyle = look.dim; g.textAlign = "right"; g.fillText(m.kind === "METHOD" ? (m.access && m.access !== "UNKNOWN" ? m.access : "METHOD") : m.kind, 1482, 62); return texture(c);
+      g.fillStyle = look.text; g.fillText(m.m, 54, 60, 1180); g.font = "400 32px " + look.font; g.fillStyle = look.dim; g.textAlign = "right"; g.fillText(owner ? m.group.c : m.kind === "METHOD" ? (m.access && m.access !== "UNKNOWN" ? m.access : "METHOD") : m.kind, 1482, 62, 420); return texture(c);
     }
-    function makePlate(parent, m, place, radius) {
+    function makePlate(parent, m, place, radius, rows) {
       const source = options.source(m) || { first: 0, numbers: [0], lines: ["Source not read"] }, N = source.lines.length;
-      const used = source.lines.filter((l) => l.trim()), indent = used.length ? Math.max(0, Math.min(8, Math.min(...used.map((l) => l.length - l.trimStart().length)))) : 0, longest = Math.max(20, ...source.lines.map((l) => l.length - indent)), cols = clamp(longest, 56, 104);
-      const w = cols < 70 ? 3.8 : PLATE, row = w * 0.92 / ((cols + 6) * 0.61) * 1.5 * 0.98, n = Math.min(ROWS, N), headH = w / 14, h = headH + n * row + 0.14, r = 0.14;
-      const u = { code: { value: null }, head: { value: heading(m) }, size: { value: new THREE.Vector2(w, h) }, hh: { value: headH }, row: { value: row }, N: { value: N }, n: { value: n }, top: { value: 0 }, base: { value: 0 }, held: { value: N }, r: { value: r }, th: { value: DEEP }, col: { value: look.cool.clone() }, k: { value: 0.4 }, cur: { value: V(-9, -9, 0) }, hover: { value: -9 }, run: { value: 0 } };
+      const used = source.lines.filter((l) => l.trim()), indent = used.length ? Math.max(0, Math.min(8, Math.min(...used.map((l) => l.length - l.trimStart().length)))) : 0, longest = Math.max(20, ...source.lines.map((l) => l.length - indent)), cols = clamp(longest, rows ? 70 : 56, 104);
+      const w = cols < 70 ? 3.8 : PLATE, row = w * 0.92 / ((cols + 6) * 0.61) * 1.5 * 0.98, n = Math.min(rows || ROWS, N), headH = w / 14, h = headH + n * row + 0.14, r = 0.14;
+      const u = { code: { value: null }, head: { value: heading(m, !!rows) }, size: { value: new THREE.Vector2(w, h) }, hh: { value: headH }, row: { value: row }, N: { value: N }, n: { value: n }, top: { value: 0 }, base: { value: 0 }, held: { value: N }, r: { value: r }, th: { value: DEEP }, col: { value: look.cool.clone() }, k: { value: 0.4 }, cur: { value: V(-9, -9, 0) }, hover: { value: -9 }, run: { value: 0 }, a: { value: 1 }, solid: { value: 0 } };
       const g = new THREE.Group(); g.position.copy(dir(place.yaw, place.tilt)).multiplyScalar(radius + (RANK[m.access] || 0)); g.lookAt(0, 0, 0);
       const pg = new THREE.PlaneGeometry(w, h, 32, 1), q = pg.attributes.position; for (let i = 0; i < q.count; i++) q.setZ(i, DEEP / 2 + bend(q.getX(i))); pg.computeVertexNormals();
       const face = new THREE.Mesh(pg, glass(u, PLATE_FACE, { side: THREE.DoubleSide }));
@@ -199,7 +218,7 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
       [[cx, cy], [-cx, cy], [-cx, -cy], [cx, -cy]].forEach(([x, y], s) => { for (let i = 0; i <= 8; i++) { const a = (s + i / 8) * Math.PI / 2; pts.push([x + r * Math.cos(a), y + r * Math.sin(a), Math.cos(a), Math.sin(a)]); } if (s % 2 === 0) for (let i = 1; i < 24; i++) pts.push([x - 2 * x * i / 24, y + Math.sign(y) * r, 0, Math.sign(y)]); }); pts.push(pts[0]);
       pts.forEach(([x, y, a, b], i) => { for (const s of [-1, 1]) { P.push(x, y, s * DEEP / 2 + bend(x)); T.push(a, b, 0); U.push(i / pts.length, s); } if (i) { const z = i * 2; I.push(z - 2, z, z - 1, z - 1, z, z + 1); } });
       const rg = new THREE.BufferGeometry(); [["position", P, 3], ["normal", T, 3], ["uv", U, 2]].forEach(([k, a, s]) => rg.setAttribute(k, new THREE.Float32BufferAttribute(a, s))); rg.setIndex(I);
-      const rim = new THREE.Mesh(rg, glass({ col: u.col, k: u.k }, PLATE_RIM, { side: THREE.DoubleSide })); g.add(face, rim); parent.add(g); g.updateMatrixWorld(true);
+      const rim = new THREE.Mesh(rg, glass({ col: u.col, k: u.k, a: u.a }, PLATE_RIM, { side: THREE.DoubleSide })); g.add(face, rim); parent.add(g); g.updateMatrixWorld(true);
       const p = { m, g, face, rim, u, w, h, row, n, headH, source, indent, cols, topTo: 0, line: -1, end: -1, on: 0, warm: 0, kNow: 0.4, radius: g.position.length(),
         port(at, side, out) { const y = at < 0 ? h / 2 - headH / 2 : h / 2 - headH - clamp(at + 0.5 - u.top.value, 0, n) * row; return g.localToWorld(out.set(side * w / 2, y, DEEP / 2 + bend(w / 2))); } };
       paintCode(p, false); return p;
@@ -251,7 +270,7 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
       let w = worlds.get(group.c); if (w && (w.group !== group || w.key !== worldKey(group) || stack.some((f) => f.method.group === group && !w.plates.has(f.method)))) { drop(w.g); worlds.delete(group.c); if (world === w) world = null; w = null; }
       if (!w) { w = buildWorld(group); }
       worlds.delete(group.c); worlds.set(group.c, w); while (worlds.size > 4) { const [k, old] = worlds.entries().next().value; if (old === w) break; drop(old.g); worlds.delete(k); }
-      if (world !== w) { if (world) world.g.removeFromParent(); clearCards(); world = w; scene.add(w.g); if (sky) sky.scale.setScalar(w.R / 10); w.hull.visible = false; }
+      if (world !== w) { if (world) world.g.removeFromParent(); veil = world && !held() && !calm ? 0 : 1; world = w; scene.add(w.g); if (sky) sky.scale.setScalar(w.R / 10); w.hull.visible = false; }
     }
 
     // ---------- space outside
@@ -274,30 +293,91 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
     }
 
     // ---------- variables: glass cards beside the running routine, the latest change in front
-    const CW = 1.75, CH = 0.35, SLOTS = 8, cards = new Map(); let vars = [], cardTop = 0, tie = null, thread = null, hoverCard = null;
+    const CW = 1.75, CH = 0.35, SLOTS = 8, cards = new Map(); let vars = [], own = [], cardTop = 0, tie = null, thread = null, hoverCard = null;
     function clearCards() { for (const c of cards.values()) drop(c.m); cards.clear(); tie = null; if (thread) { drop(thread.m); thread = null; } }
     function paintCard(c, v) {
       const g = c.canvas.getContext("2d"), cut = (t) => { t = t.slice(0, 80); if (g.measureText(t).width <= 880) return t; while (t && g.measureText(t + "…").width > 880) t = t.slice(0, -1); return t + "…"; };
       g.clearRect(0, 0, 960, 192); g.textBaseline = "middle"; g.font = "400 50px " + look.font; g.fillStyle = look.dim; g.fillText(cut(v.name), 42, 56); g.font = "600 60px " + look.font; g.fillStyle = look.text; g.fillText(cut(v.text), 42, 130); c.u.map.value.needsUpdate = true; c.text = v.text;
     }
+    /* The cards show the variables of the level of the stack in front, as a debugger does when another level is chosen:
+       the running routine's from the page's step, a caller's as the page knows them. */
+    function showVars() {
+      vars = frontDepth < 0 ? [] : frontDepth === stack.length - 1 ? own : options.varsOf && options.varsOf(stack[frontDepth]) || [];
+      for (const v of vars) v.row = v.from && front ? rowOf(front.source, v.from) : -1; deal();
+    }
     function deal() {
-      const p = running(), key = stack.length ? stack.map((f) => f.method.k).join("\n") : "", from = Math.round(cardTop = clamp(cardTop, 0, Math.max(0, vars.length - SLOTS))), n = Math.min(vars.length, SLOTS); for (const c of cards.values()) c.slot = -1; tie = null; if (!p) return;
+      const p = front, from = Math.round(cardTop = clamp(cardTop, 0, Math.max(0, vars.length - SLOTS))); for (const c of cards.values()) c.slot = -1; tie = null; if (!p) return;
       vars.slice(from, from + SLOTS).forEach((v, i) => {
-        const id = key + "\n" + v.name; let c = cards.get(id); const home = V(p.w / 2 + 0.14 + CW / 2, (n - 1) / 2 * (CH + 0.045) + 0.08 - i * (CH + 0.045), 0.42 - (i + from) * 0.03);
-        if (!c) { const canvas2 = doc.createElement("canvas"); canvas2.width = 960; canvas2.height = 192; const u = { map: { value: texture(canvas2) }, size: { value: new THREE.Vector2(CW, CH) }, col: { value: look.cool.clone() }, k: { value: 0.4 }, a: { value: 0 } }; c = { canvas: canvas2, u, k: 0, m: new THREE.Mesh(new THREE.PlaneGeometry(CW, CH), glass(u, CARD, { side: THREE.DoubleSide })) }; c.m.rotation.y = -0.3; c.m.position.copy(home).add(V(v.fresh ? -0.5 : 0.25, 0, v.fresh ? 0.5 : -0.6)); p.g.add(c.m); cards.set(id, c); }
+        // a card belongs to the variable's name and stands beside the stack: a variable both routines have only changes its text
+        const id = v.name; let c = cards.get(id); const home = V(PLATE / 2 + 0.3 + CW / 2, TALL / 2 - CH / 2 - i * (CH + 0.045), 0.3);
+        if (!c) { const canvas2 = doc.createElement("canvas"); canvas2.width = 960; canvas2.height = 192; const u = { map: { value: texture(canvas2) }, size: { value: new THREE.Vector2(CW, CH) }, col: { value: look.cool.clone() }, k: { value: 0.4 }, a: { value: 0 } }; c = { canvas: canvas2, u, k: 0, m: new THREE.Mesh(new THREE.PlaneGeometry(CW, CH), glass(u, CARD, { side: THREE.DoubleSide })) }; c.m.rotation.y = -0.2; c.m.position.copy(home); stage.add(c.m); cards.set(id, c); }
         if (c.text !== v.text) paintCard(c, v); Object.assign(c, { home, slot: i, fresh: v.fresh, old: (i + from) / (SLOTS + 4), v }); if (v.fresh) { c.flash = 1; if (!tie) tie = { c, p, row: v.row }; }
       });
-      if (tie && tie.row >= 0) { if (!thread) thread = beam(world.g, 0.012); thread.pulse = calm ? -1 : 0; } else tie = null;
+      if (tie && tie.row >= 0) { if (!thread) thread = beam(stage, 0.012); thread.pulse = calm ? -1 : 0; } else tie = null;
     }
     function moveCards(s, dt) {
-      for (const [id, c] of cards) { const shown = c.slot >= 0; c.k += ((shown ? 1 : 0) - c.k) * s; c.flash = Math.max(0, (c.flash || 0) - dt * 0.9); c.m.position.lerp(c.home, s * 0.8); c.u.a.value = c.k; c.u.col.value.lerp(c.fresh ? look.warm : look.cool, s); c.u.k.value += ((shown ? Math.max(0.42, 1 - c.old * 0.8) + (c.fresh ? 0.25 : 0) + (c === hoverCard ? 0.35 : 0) : 0.2) + c.flash * 0.6 - c.u.k.value) * s; c.m.renderOrder = 8.2 + (shown ? (SLOTS - c.slot) * 0.02 : 0); if (!shown && c.k < 0.02) { drop(c.m); cards.delete(id); } }
-      if (!thread) return; thread.m.visible = !!tie; if (!tie) return; const U = thread.u; tie.p.port(tie.row, 1, U.a.value); tie.c.m.updateWorldMatrix(true, false); tie.c.m.localToWorld(U.d.value.set(-CW / 2, 0, 0)); nA.set(0.2, 0, 1).transformDirection(tie.p.g.matrixWorld); U.b.value.copy(U.a.value).addScaledVector(nA, 0.22); U.c.value.copy(U.d.value).addScaledVector(nA, 0.12); if (thread.pulse >= 0 && (thread.pulse += dt / 0.5) > 1.6) thread.pulse = -1; U.p.value = thread.pulse; U.col.value.copy(look.warm); U.g.value = 0.9; thread.m.renderOrder = 8.1;
+      for (const [id, c] of cards) { const shown = c.slot >= 0; c.k += ((shown ? 1 : 0) - c.k) * s; c.flash = Math.max(0, (c.flash || 0) - dt * 0.9); c.m.position.lerp(c.home, s * 0.8); c.u.a.value = c.k * cardsLit; c.u.col.value.lerp(c.fresh ? look.warm : look.cool, s); c.u.k.value += ((shown ? Math.max(0.42, 1 - c.old * 0.8) + (c.fresh ? 0.25 : 0) + (c === hoverCard ? 0.35 : 0) : 0.2) + c.flash * 0.6 - c.u.k.value) * s; c.m.renderOrder = 8.2 + (shown ? (SLOTS - c.slot) * 0.02 : 0); if (!shown && c.k < 0.02) { drop(c.m); cards.delete(id); } }
+      if (!thread) return; thread.m.visible = !!tie && cardsLit > 0.5; if (!thread.m.visible) return; const U = thread.u; tie.p.port(tie.row, 1, U.a.value); tie.c.m.updateWorldMatrix(true, false); tie.c.m.localToWorld(U.d.value.set(-CW / 2, 0, 0)); stage.worldToLocal(U.a.value); stage.worldToLocal(U.d.value); nA.set(0.2, 0, 1); U.b.value.copy(U.a.value).addScaledVector(nA, 0.22); U.c.value.copy(U.d.value).addScaledVector(nA, 0.12); if (thread.pulse >= 0 && (thread.pulse += dt / 0.5) > 1.6) thread.pulse = -1; U.p.value = thread.pulse; U.col.value.copy(look.warm); U.g.value = 0.9; thread.m.renderOrder = 8.1;
     }
 
     // ---------- state from the page
-    const running = () => stack.length && world ? world.plates.get(stack[stack.length - 1].method) || null : null, current = () => focus && world && world.plates.get(focus.m) === focus ? focus : running();
+    const wall = () => stack.length && world ? world.plates.get(stack[stack.length - 1].method) || null : null, current = () => front;
+
+    // ---------- the stack: windows of their own before a camera that stands still, so a call moves a window and not the view
+    const stage = new THREE.Group(), windows = new Map(), wires = [], side = { left: null, right: null }; stage.position.z = -1.5; scene.add(stage);
+    let front = null, frontDepth = -1, lit = 1, cardsLit = 0, veil = 1, valued = false, drag = null, eyeAt = { x: 0, y: 0, d: 6, s: 1 };
+    const windowKey = (d) => d + "\n" + stack[d].method.k, sizeOf = (m) => { const c = options.source(m); return m.k + "|" + (m.access || "") + "|" + (c ? c.first + "|" + c.lines.length : 0); };
+    function clearStack() { clearCards(); for (const p of windows.values()) drop(p.g); windows.clear(); for (const e of wires) drop(e.m); wires.length = 0; side.left = side.right = front = drag = null; }
+    /* The camera holds the front window at its greatest size, the callers above it, the variables and the windows pulled
+       aside. None of it depends on the running routine, so stepping never moves the camera. */
+    function frameStack() {
+      const left = side.left ? side.left.w + 0.35 : 0, cardRoom = valued && vw > 420 ? CW + 0.5 : 0, right = cardRoom + (side.right ? side.right.w + 0.35 : 0), up = 1.55, w = PLATE + left + right, h = TALL + up, t2 = 2 * Math.tan(cam.fov * Math.PI / 360), d = Math.max(h * 1.06, w * 1.1 * vh / vw) / t2, s = Math.min(1, 10.4 / d);
+      eyeAt = { x: (right - left) / 2, y: up / 2, d, s, cardRoom }; stage.scale.setScalar(s);
+    }
+    const stackPose = () => { const p = V(eyeAt.x * eyeAt.s, eyeAt.y * eyeAt.s, stage.position.z + eyeAt.d * eyeAt.s); return { p, t: V(p.x, p.y, p.z - 1) }; };
+    const home = (p, k) => { const c = stackPlace(k, eyeAt); return V(c.x + p.w / 2, c.y - p.h / 2, c.z); };
+    const besideHome = (p) => p === side.left ? V(-PLATE / 2 - 0.35 - p.w / 2, TALL / 2 - p.h / 2, 0.1) : V(PLATE / 2 + eyeAt.cardRoom + 0.35 + p.w / 2, TALL / 2 - p.h / 2, 0.1);
+    function windowOf(key, m) {
+      const want = sizeOf(m); let p = windows.get(key);
+      if (p && p.want !== want) { drop(p.g); windows.delete(key); p = null; }
+      if (!p) { p = makePlate(stage, m, { yaw: 0, tilt: 0 }, 1, STACK_ROWS); p.want = want; p.key = key; p.a = 0; p.u.a.value = 0; p.u.solid.value = 0.9; p.fresh = true; p.g.rotation.set(0, 0, 0); }
+      p.m = m; windows.delete(key); windows.set(key, p); return p;
+    }
+    /* Which window stands where: the chosen routine in front, its callers behind it, what it called faded out before it. */
+    function arrangeStack() {
+      frameStack(); const live = new Set(), levels = stack.map((f, d) => ({ key: windowKey(d), m: f.method, line: f.line, warm: true })); let at = levels.length - 1;
+      if (focus) { const d = levels.findIndex((l) => l.key === focus.key); if (d >= 0) at = d; else { levels.push({ key: "look\n" + focus.m.k, m: focus.m, line: 0 }); at = levels.length - 1; } }
+      front = null; frontDepth = at < stack.length ? at : -1;
+      levels.forEach((l, d) => {
+        const k = at - d; if (k > CALLERS || k < -1) return; const p = windowOf(l.key, l.m), was = p.level; live.add(p); p.level = k; p.lineNo = l.line; p.warmTo = l.warm ? 1 : 0;
+        const row = l.line ? rowOf(p.source, l.line) : -1; p.line = row; p.end = row < 0 ? -1 : statementEnd(p.source, row);
+        // a caller shows its call right under its heading: the rest of it is behind the window it called
+        if (k > 0) p.topTo = row < 0 ? 0 : row; else if (k === 0) { if (was > 0) p.topTo = clamp(p.topTo, 0, Math.max(0, p.source.lines.length - p.n)); if (row >= 0) aim(p, row); front = p; }
+        p.home = home(p, Math.max(0, k)); if (k < 0) p.home.z = 0.9; p.aTo = k < 0 ? 0 : CLEAR[k];
+        if (p.fresh || p.a < 0.02) { p.g.position.copy(p.home); if (k === 0) p.g.position.z += calm ? 0 : 0.7; p.u.top.value = p.topTo; p.fresh = false; }
+        if (k === 0 && (!p.sharp || outOfWindow(p))) paintCode(p, true); else if (outOfWindow(p)) paintCode(p, p.sharp);
+      });
+      for (const p of [side.left, side.right]) if (p) { live.add(p); p.home = besideHome(p); p.aTo = 1; let f = null; for (const x of stack) if (x.method.k === p.m.k) { f = x; p.m = x.method; } const row = f ? rowOf(p.source, f.line) : -1; p.warmTo = f ? 1 : 0; p.line = row; p.end = row < 0 ? -1 : statementEnd(p.source, row); }
+      for (const p of windows.values()) if (!live.has(p) && !(drag && drag.p === p)) { if (p.level === 0 || p.level === -1) p.home = p.g.position.clone().setZ(0.9); p.aTo = 0; p.level = -2; }
+      // windows gone from the stack are kept for the next call of the same routine
+      for (const [key, p] of windows) { if (windows.size <= 24) break; if (p.level === -2 && p.a < 0.02) { drop(p.g); windows.delete(key); } }
+      // the wires from a call to the window it opened
+      while (wires.length < CALLERS) { const e = beam(stage, 0.014); e.side = e.sideB = -1; wires.push(e); }
+      wires.forEach((e, k) => { const d = at - k, a = levels[d - 1], b2 = levels[d]; e.a = a && b2 && a.warm && b2.warm ? windows.get(a.key) : null; e.b = e.a ? windows.get(b2.key) : null; e.row = e.a ? e.a.line : null; e.level = k; });
+    }
+    function placeWire(e) {
+      const { u } = e; e.a.port(e.row ?? -1, -1, u.a.value); stage.worldToLocal(u.a.value); e.b.port(-1, -1, u.d.value); stage.worldToLocal(u.d.value);
+      u.b.value.copy(u.a.value); u.b.value.x -= 0.32; u.b.value.z += 0.1; u.c.value.copy(u.d.value); u.c.value.x -= 0.32; u.c.value.z += 0.1;
+    }
+    /* A window pulled aside is one more window of that routine: it keeps its place and its own scroll while the stack goes on. */
+    function putAside(p, where) {
+      const old = side[where]; if (old && old !== p) { old.level = -2; old.aTo = 0; } for (const s of ["left", "right"]) if (side[s] === p) side[s] = null; if (where) side[where] = p; else { p.level = -2; p.aTo = 0; }
+      arrangeStack(); if (!overview && !held()) flyTo(stackPose(), true); wake();
+    }
+
     let focus = null, overview = false, playing = false, zoom = 0, zoomNow = 0;
     function setModel(next) {
+      if (next.staticAnalysis) valued = false;
       model = next; order.clear(); callsBy = new Map(); map.clear(); const pairs = new Map();
       for (const e of next.events) { const k = e.u.k + "\n" + e.v.k; let p = pairs.get(k); if (!p) { pairs.set(k, p = [e.u, e.v]); callsBy.set(p, 0); } callsBy.set(p, callsBy.get(p) + 1); }
       let i = 0; for (const e of next.events) { if (!order.has(e.u)) order.set(e.u, i++); if (!order.has(e.v)) order.set(e.v, i++); }
@@ -305,67 +385,81 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
       next.groups.forEach((g, j) => { const h = 1 - (2 * j + 1) / next.groups.length, r = Math.sqrt(1 - h * h), a = j * 2.399963; map.set(g, V(r * Math.cos(a), h * 0.7 + 0.001 * j, r * Math.sin(a) - 0.002 * j)); });
       // a recording that grows brings new objects for the same routines: a class that did not change keeps its plates
       const groups = new Map(next.groups.map((g) => [g.c, g]));
+      for (const k of ["left", "right"]) { const p = side[k]; if (!p) continue; const m = next.groups.flatMap((g) => g.ms).find((x) => x.k === p.m.k); if (m) p.m = m; else { side[k] = null; p.level = -2; p.aTo = 0; } }
       for (const [c, w] of [...worlds]) {
-        const g = groups.get(c); if (!g || worldKey(g) !== w.key) { if (w === world) { clearCards(); world = null; } drop(w.g); worlds.delete(c); continue; }
+        const g = groups.get(c); if (!g || worldKey(g) !== w.key) { if (w === world) world = null; drop(w.g); worlds.delete(c); continue; }
         const ms = new Map(g.ms.map((m) => [m.k, m])); w.group = g; w.plates = new Map(w.list.map((p) => [p.m = ms.get(p.m.k), p])); w.near = new Map([...w.near].filter(([o]) => groups.has(o.c)).map(([o, n]) => [groups.get(o.c), n]));
       }
     }
     function sync(state) {
-      const was = stack, before = world; playing = !!state.playing; focus = null; stack = state.stack; vars = state.vars || []; const key = stack.map((f) => f.method.k).join("\n"), moved = key !== flowKey; if (moved) cardTop = 0; flowKey = key;
+      const was = stack; playing = !!state.playing; focus = null; stack = state.stack; own = state.vars || []; if (own.length) valued = true; const key = stack.map((f) => f.method.k).join("\n"), moved = key !== flowKey; if (moved) cardTop = 0; flowKey = key;
       if (!stack.length) { wake(); return; }
-      const group = stack[stack.length - 1].method.group, single = state.step != null && lastStep != null && Math.abs(state.step - lastStep) === 1; lastStep = state.step;
-      if (world && world.group !== group && single && !calm && !playing && !held() && !overview && world.near.has(group)) { travel(group); return; }
-      const cut = !!trip; trip = null; enter(group); settle(was, single && !!before && before.group === group, moved || world !== before, cut);
+      const single = state.step != null && lastStep != null && Math.abs(state.step - lastStep) === 1; lastStep = state.step;
+      enter(stack[stack.length - 1].method.group); settle(was, single && was.length > 0, moved);
     }
     let lastStep = null;
-    function settle(was, animate, long, fly) {
-      const w = world; for (const p of w.list) { p.on = 0; p.line = -1; } for (const e of w.beams.values()) { e.warmTo = 0; if (!e.far) e.row = null; }
-      stack.forEach((f, d) => { const p = w.plates.get(f.method); if (!p) return; const row = rowOf(p.source, f.line); p.on = d === stack.length - 1 ? 1 : 0.7; p.line = row; p.end = row < 0 ? -1 : statementEnd(p.source, row); if (row >= 0) aim(p, row); });
+    function settle(was, animate, moved) {
+      const w = world; for (const p of w.list) { p.on = 0; p.warmTo = 0; p.line = -1; } for (const e of w.beams.values()) { e.warmTo = 0; if (!e.far) e.row = null; }
+      stack.forEach((f, d) => { const p = w.plates.get(f.method); if (!p) return; const row = rowOf(p.source, f.line); p.on = d === stack.length - 1 ? 1 : 0.7; p.warmTo = 1; p.line = row; p.end = row < 0 ? -1 : statementEnd(p.source, row); if (row >= 0) aim(p, row); });
       stack.forEach((f, d) => { if (!d) return; const a = stack[d - 1], e = link(w, a.method, f.method); if (!e) return; e.warmTo = 1; e.row = e.a ? rowOf(e.a.source, a.line) : null; });
       if (animate && !calm && was.length !== stack.length) { const deeper = stack.length > was.length, long2 = deeper ? stack : was, e = long2.length > 1 && w.beams.get(long2[long2.length - 2].method.k + "\n" + long2[long2.length - 1].method.k); if (e) { e.pulse = 0; e.u.rev.value = deeper ? 0 : 1; } }
-      const live = new Set(stack.map((f) => w.plates.get(f.method)).filter(Boolean)); for (const p of w.list) if (p === running()) { if (!p.sharp || outOfWindow(p)) paintCode(p, true); } else if (p.sharp && !live.has(p)) paintCode(p, false); else if (outOfWindow(p)) paintCode(p, p.sharp);
-      for (const v of vars) v.row = v.from ? rowOf((running() || {}).source, v.from) : -1; deal();
-      if (held() && viewR && !fly) { const k = w.R / viewR; for (const o of [eye, a0, a1]) o.p.multiplyScalar(k); } else if (!overview) flyTo(pose(running() || w.list[0]), long);
-      viewR = w.R; wake();
+      for (const p of w.list) if (outOfWindow(p)) paintCode(p, false);
+      arrangeStack(); if (animate && !calm && was.length !== stack.length && wires[0].a) { wires[0].pulse = 0; wires[0].u.rev.value = stack.length > was.length ? 0 : 1; }
+      showVars();
+      if (!overview && !held()) flyTo(stackPose(), moved); wake();
     }
-    const outOfWindow = (p) => p.topTo < p.u.base.value || p.topTo + p.n > p.u.base.value + p.u.held.value;
+    const outOfWindow = (p) => p.topTo < p.u.base.value || Math.min(p.source.lines.length, p.topTo + p.n) > p.u.base.value + p.u.held.value;
     function statementEnd(source, row) { if (source.numbers) return row; let i = row; while (i < source.lines.length - 1 && i - row < 14 && !/[.]\s*$/.test(source.lines[i].replace(/".*$/, ""))) i++; return i; }
     function aim(p, row) { const max = p.source.lines.length - p.n; let t = p.topTo; if (row < t + 3 || row > t + p.n - 6) t = row - Math.floor(p.n * 0.4); p.topTo = clamp(t, 0, Math.max(0, max)); }
     function scrollTo(p, t) { p.topTo = clamp(t, 0, Math.max(0, p.source.lines.length - p.n)); if (outOfWindow(p)) paintCode(p, p.sharp); wake(); }
 
     // ---------- camera
-    // zoomed out by hand, the view stands still: steps light the plates and do not turn or move the camera; another class is seen from the same place of its sphere
-    const held = () => zoom < -0.04; let viewR = 0;
-    const eye = { p: V(0, 0.2, 6), q: new THREE.Quaternion() }, a0 = { p: V(0, 0, 0), q: new THREE.Quaternion() }, a1 = { p: V(0, 0, 0), q: new THREE.Quaternion() }, UP = V(0, 1, 0), X = V(1, 0, 0), mat = new THREE.Matrix4(); let flight = 1, flightT = 1, yaw = 0, pitch = 0, yaw0 = 0, pitch0 = 0, vw = 1, vh = 1, trip = null, free = false;
-    const facing = (p, t) => new THREE.Quaternion().setFromRotationMatrix(mat.lookAt(p, t, Math.abs(V(0, 0, 0).subVectors(t, p).normalize().y) > 0.995 ? X : UP)), roomForCards = () => vars.length && vw > 420 ? CW + 0.62 : 0;
-    function pose(p) { const side = p === running() ? roomForCards() : 0, t2 = 2 * Math.tan(cam.fov * Math.PI / 360), need = Math.max(p.h * 1.12, (p.w + side) * 1.09 * vh / vw) / t2, t = p.g.localToWorld(V(side / 2, 0, 0)), d = p.g.position.clone().normalize(); return { p: t.clone().addScaledVector(d, -Math.min(need, p.radius + world.R - 1)), t }; }
+    // zoomed out by hand, the view keeps the direction it was turned to: another class is seen from the same place of its sphere
+    const held = () => zoom < -0.04;
+    const eye = { p: V(0, 0.2, 6), q: new THREE.Quaternion() }, a0 = { p: V(0, 0, 0), q: new THREE.Quaternion() }, a1 = { p: V(0, 0, 0), q: new THREE.Quaternion() }, UP = V(0, 1, 0), X = V(1, 0, 0), mat = new THREE.Matrix4(); let first = true, flight = 1, flightT = 1, yaw = 0, pitch = 0, yaw0 = 0, pitch0 = 0, vw = 1, vh = 1;
+    const facing = (p, t) => new THREE.Quaternion().setFromRotationMatrix(mat.lookAt(p, t, Math.abs(V(0, 0, 0).subVectors(t, p).normalize().y) > 0.995 ? X : UP));
     const wide = () => ({ p: V(0, 0.2, world.R * 0.66), t: V(0, -0.1, 0) });
-    function flyTo(o, long, time2) { a1.p.copy(o.p); a1.q.copy(o.q || facing(o.p, o.t)); if (!long && a1.p.distanceTo(flight < 1 ? a1.p : eye.p) < 0.01) return; a0.p.copy(eye.p); a0.q.copy(eye.q); yaw0 = yaw; pitch0 = pitch; flight = 0; flightT = calm ? 0.001 : time2 || (long ? 1.05 : 0.6); wake(); }
-    // to another class: out through the shell, up to its sphere, and in - the scene changes where both look the same
-    function travel(group) { const n = world.near.get(group), was = stack; trip = { group, was, n }; const at = n.d.clone().multiplyScalar(world.R * 4.4 - n.r * 1.7); flyTo({ p: at, q: facing(V(0, 0, 0), n.d) }, true, 0.95); for (const p of world.list) p.on = 0; vars.slice(); }
-    function arrive() { const { group, n } = trip; trip = null; enter(group); eye.p.copy(n.d).multiplyScalar(-world.R * 1.7); eye.q.copy(a1.q); yaw = pitch = 0; settle([], false, true, true); flightT = 0.95; free = true; }
-    function lookAtPlate(p) { focus = p === running() ? null : p; overview = false; if (!p.sharp) paintCode(p, true); flyTo(pose(p), true); }
-    function setZoom(v, snap) { const was = held(); zoom = clamp(v, -1, 1); if (snap && Math.abs(zoom) < 0.04) zoom = 0; if (options.onZoom) options.onZoom(zoom); if (was && !held() && world && !trip && !outside && !overview) flyTo(pose(current() || world.list[0]), true); wake(); }
+    function flyTo(o, long, time2) { const at = flight < 1 ? a1.p.clone() : eye.p; if (first) { first = false; eye.p.copy(o.p); eye.q.copy(facing(o.p, o.t)); flight = 1; return; }
+       if (o.p.distanceTo(at) < 0.01 && (!long || Math.abs(yaw) + Math.abs(pitch) < 0.02)) return; a1.p.copy(o.p); a1.q.copy(facing(o.p, o.t)); a0.p.copy(eye.p); a0.q.copy(eye.q); yaw0 = yaw; pitch0 = pitch; flight = 0; flightT = calm ? 0.001 : time2 || 0.6; wake(); }
+    function bringForward(p) {
+      const d = stack.length - 1, k = p.key ? p.key : (() => { for (let i = d; i >= 0; i--) if (stack[i].method === p.m) return windowKey(i); return ""; })(), was = overview;
+      focus = d >= 0 && k === windowKey(d) ? null : { key: k, m: p.m }; overview = false; cardTop = 0; if (world) { arrangeStack(); showVars(); } if (zoom < -0.25) setZoom(0); else if (was) flyTo(stackPose(), true); wake();
+    }
+    function setZoom(v, snap) { const was = held(); zoom = clamp(v, -1, 1); if (snap && Math.abs(zoom) < 0.04) zoom = 0; if (options.onZoom) options.onZoom(zoom); if (was && !held() && world && !outside && !overview) flyTo(stackPose(), true); wake(); }
 
     // ---------- pointer
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let down = null, hovered = null;
     const cast = (e) => { const r = canvas.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); ray.setFromCamera(ndc, cam); };
-    function pickCard(e) { if (!world || zoomNow < -0.45) return null; cast(e); const list = [...cards.values()].filter((c) => c.slot >= 0), h = ray.intersectObjects(list.map((c) => c.m))[0]; return h ? list.find((c) => c.m === h.object) : null; }
-    function pick(e) { if (!world) return null; cast(e); const h = ray.intersectObjects(world.list.map((p) => p.face))[0]; if (!h) return null; const p = world.list.find((x) => x.face === h.object), l = ((1 - h.uv.y) * p.h - p.headH) / p.row; return { p, row: l >= 0 && l < p.n ? Math.floor(l + p.u.top.value) : -1 }; }
+    function pickCard(e) { if (!world || cardsLit < 0.5) return null; cast(e); const list = [...cards.values()].filter((c) => c.slot >= 0), h = ray.intersectObjects(list.map((c) => c.m))[0]; return h ? list.find((c) => c.m === h.object) : null; }
+    const shownWindows = () => lit < 0.5 ? [] : [...windows.values()].filter((p) => p.aTo > 0.1).sort((a, b) => a.level - b.level);
+    function pick(e) {
+      if (!world) return null; cast(e); const front2 = shownWindows(), list = front2.concat(world.list), hits = ray.intersectObjects(list.map((p) => p.face)); if (!hits.length) return null;
+      const p = list.find((x) => hits.some((h) => h.object === x.face)), h = hits.find((x) => x.object === p.face), l = ((1 - h.uv.y) * p.h - p.headH) / p.row; return { p, inStack: front2.includes(p), at: h.point, char: (h.uv.x - p.gx) / p.cw + p.indent, head: l < 0, row: l >= 0 && l < p.n && l + p.u.top.value < p.source.lines.length ? Math.floor(l + p.u.top.value) : -1 };
+    }
+    const readable = (p) => p === current() || p === side.left || p === side.right, plane = new THREE.Plane(), pulled = V(0, 0, 0);
+    const pullTo = (e) => { cast(e); plane.setFromNormalAndCoplanarPoint(V(0, 0, 1), V(0, 0, stage.position.z + 0.3 * eyeAt.s)); return ray.ray.intersectPlane(plane, pulled) ? stage.worldToLocal(pulled) : null; };
+    // pulled by its heading a window follows the pointer; the stack keeps its own window of the routine
+    function pull(e, h) {
+      if (h.p === side.left || h.p === side.right) drag = { p: h.p }; else { let i = 0; while (windows.has("side" + i)) i++; const p = windowOf("side" + i, h.p.m); p.topTo = p.u.top.value = clamp(h.p.topTo, 0, Math.max(0, p.source.lines.length - p.n)); p.line = h.p.line; p.end = h.p.end; p.warmTo = h.p.warmTo; paintCode(p, true); p.g.position.copy(h.p.g.position); p.fresh = false; p.a = 0.6; p.level = -1; drag = { p }; }
+      drag.p.aTo = 1; const at = pullTo(e); drag.dx = at ? drag.p.g.position.x - at.x : 0; drag.dy = at ? drag.p.g.position.y - at.y : 0;
+    }
     const numberOf = (p, row) => p.source.numbers ? p.source.numbers[row] : p.source.first + row;
-    on(canvas, "pointerdown", (e) => { canvas.focus({ preventScroll: true }); canvas.setPointerCapture(e.pointerId); down = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false }; });
+    on(canvas, "pointerdown", (e) => { canvas.focus({ preventScroll: true }); canvas.setPointerCapture(e.pointerId); const h = pickCard(e) ? null : pick(e); down = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false, head: h && h.inStack && h.head ? h : null }; });
     on(canvas, "pointermove", (e) => {
-      if (down) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 5) down.moved = true; if (down.moved && flight >= 1) { canvas.style.cursor = "grabbing"; yaw = down.yaw + dx * 0.0028; pitch = clamp(down.pitch + dy * 0.0028, -1.3, 1.3); wake(); } return; }
-      hoverCard = pickCard(e); const h = hoverCard ? null : pick(e), p = h && h.row >= 0 && h.p === current() ? h.p : null; if (hovered && hovered !== p) hovered.u.hover.value = -9; if (p) p.u.hover.value = h.row; hovered = p; canvas.style.cursor = h || hoverCard ? "pointer" : "grab"; canvas.title = hoverCard ? hoverCard.v.name + " = " + hoverCard.v.text.slice(0, 300) : h ? h.p.m.k : ""; wake();
+      if (down) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 5) down.moved = true; if (down.moved && down.head) { if (!drag) pull({ clientX: down.x, clientY: down.y }, down.head); const at = pullTo(e); if (at) drag.p.home = V(at.x + drag.dx, at.y + drag.dy, 0.3); canvas.style.cursor = "grabbing"; wake(); } else if (down.moved && flight >= 1) { canvas.style.cursor = "grabbing"; yaw = down.yaw + dx * 0.0028; pitch = clamp(down.pitch + dy * 0.0028, -1.3, 1.3); wake(); } return; }
+      hoverCard = pickCard(e); const h = hoverCard ? null : pick(e), p = h && h.row >= 0 && readable(h.p) ? h.p : null; if (hovered && hovered !== p) hovered.u.hover.value = -9; if (p) p.u.hover.value = h.row; hovered = p; canvas.style.cursor = h && h.inStack && h.head ? "move" : h || hoverCard ? "pointer" : "grab"; canvas.title = hoverCard ? hoverCard.v.name + " = " + hoverCard.v.text.slice(0, 300) : h ? options.onCode && h.row >= 0 && readable(h.p) ? String(h.p.source.lines[h.row] || "").trim() : options.onCode ? h.p.m.group.c + " " + h.p.m.m : h.p.m.k : ""; wake();
     });
     on(canvas, "pointerup", (e) => {
-      const d = down; down = null; canvas.style.cursor = "grab"; if (!d || d.moved || !world) return; const c = pickCard(e); if (c) { if (options.onVariable) options.onVariable(c.v); return; } const h = pick(e); if (!h) return;
-      if (zoomNow < -0.45) { setZoom(0); lookAtPlate(h.p); } else if (h.p !== current() || overview) lookAtPlate(h.p); else if (h.row >= 0 && options.onLine) options.onLine(h.p.m, numberOf(h.p, h.row));
+      const d = down, g = drag; down = drag = null; canvas.style.cursor = "grab"; if (g) { const x = g.p.home.x; putAside(g.p, x < -PLATE * 0.45 ? "left" : x > PLATE * 0.45 ? "right" : null); return; } if (!d || d.moved || !world) return; const c = pickCard(e); if (c) { if (options.onVariable) options.onVariable(c.v); return; } const h = pick(e); if (!h) return;
+      if (options.onCode && h.inStack && readable(h.p)) { if (h.row >= 0) options.onCode(h.p.m, numberOf(h.p, h.row), columnAt(h.p.source.lines[h.row] || "", h.char), e.ctrlKey || e.metaKey); }
+      else if (options.onChoose && !readable(h.p)) options.onChoose(h.p.m, h.inStack ? Number(h.p.key.split("\n")[0]) : -1);
+      else if (h.row >= 0 && h.inStack && readable(h.p)) { if (options.onLine) options.onLine(h.p.m, numberOf(h.p, h.row)); } else if (!readable(h.p)) bringForward(h.p);
     });
-    on(canvas, "pointercancel", () => { down = null; canvas.style.cursor = "grab"; });
+    if (options.onOpen) on(canvas, "dblclick", (e) => { const h = pick(e); if (h && h.row >= 0 && h.inStack && readable(h.p)) options.onOpen(h.p.m, numberOf(h.p, h.row), columnAt(h.p.source.lines[h.row] || "", h.char)); });
+    on(canvas, "pointercancel", () => { const g = drag; down = drag = null; if (g) putAside(g.p, null); canvas.style.cursor = "grab"; });
     on(canvas, "wheel", (e) => {
-      e.preventDefault(); if (!world) return; if (!e.ctrlKey && pickCard(e)) { cardTop += e.deltaY * 0.02; for (const v of vars) v.fresh = false; deal(); wake(); return; } const h = pick(e), p = current();
-      if (!e.ctrlKey && zoomNow > -0.4 && h && h.p === p && !overview && p.source.lines.length > p.n) scrollTo(p, p.topTo + e.deltaY * 0.03); else setZoom(zoom - e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+      e.preventDefault(); if (!world) return; if (!e.ctrlKey && pickCard(e)) { cardTop += e.deltaY * 0.02; for (const v of vars) v.fresh = false; deal(); wake(); return; } const h = pick(e), p = h && h.inStack && readable(h.p) ? h.p : null;
+      if (!e.ctrlKey && p && p.source.lines.length > p.n) scrollTo(p, p.topTo + e.deltaY * 0.03); else setZoom(zoom - e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
     }, { passive: false });
 
     // ---------- drawing: scene in high range, a soft bloom on dark themes, then the film curve
@@ -384,20 +478,28 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
     }
     const qy = new THREE.Quaternion(), qp = new THREE.Quaternion(), fwd = V(0, 0, 0), spot = V(0, 0, 0), spotNow = V(0, 0, 0), outQ = new THREE.Quaternion(), baseQ = new THREE.Quaternion(); let outside = false;
     function tick(dt) {
-      time.value += dt; if (!world) return; const s = 1 - Math.exp(-dt * 9), w0 = world;
-      if (playing && !trip && flight < 1) { const f = 1 - Math.exp(-dt * 6); eye.p.lerp(a1.p, f); eye.q.slerp(a1.q, f); if (!outside) { yaw *= 1 - f; pitch *= 1 - f; } if (eye.p.distanceTo(a1.p) < 0.01) flight = 1; }
-      else if (flight < 1) { flight = Math.min(1, flight + dt / flightT); const e = flight < 0.5 ? 4 * flight ** 3 : 1 - (-2 * flight + 2) ** 3 / 2; eye.p.lerpVectors(a0.p, a1.p, e); eye.q.slerpQuaternions(a0.q, a1.q, trip ? Math.min(1, e * 2.2) : e); if (!outside) { yaw = yaw0 * (1 - e); pitch = pitch0 * (1 - e); } if (flight >= 1) { free = false; if (trip) arrive(); } }
-      const w = world, now = running(); if (w !== w0) size();
-      w.list.forEach((p, i) => { p.warm += ((p.on ? 1 : 0) - p.warm) * s; p.u.col.value.lerpColors(look.cool, look.warm, p.warm); const k = p === now || p === focus ? 1 : p.on ? 0.72 : 0.42; p.kNow += (k - p.kNow) * s; p.u.k.value = p.kNow; if (i < MIRRORED) w.mirror.pk.value[i] = p.kNow; p.u.top.value += (p.topTo - p.u.top.value) * s;
-        const c = p.u.cur.value; if (p.line < 0) c.z += -c.z * s; else { if (c.z < 0.02 || calm) { c.x = p.line; c.y = p.end; } c.x += (p.line - c.x) * Math.min(1, s * 2); c.y += (p.end - c.y) * Math.min(1, s * 2); c.z += (1 - c.z) * s; } });
-      for (const e of w.beams.values()) { e.warm += ((e.warmTo || 0) - e.warm) * s; if (e.pulse >= 0 && (e.pulse += dt / 0.85) > 1.6) { e.pulse = -1; e.rest = 0; } else if (e.pulse < 0 && e.warmTo && !calm && (e.rest = (e.rest || 0) + dt) > 0.9) { e.pulse = 0; e.u.rev.value = 0; } e.u.p.value = e.pulse; const hot = Math.max(e.warm, e.pulse >= 0 ? 1 : 0); e.u.col.value.lerpColors(look.cool, look.warm, hot); e.u.g.value = (e.far ? 0.02 : 0.28) + 0.6 * Math.max(e.warm, e.pulse >= 0 ? 0.8 : 0); if (hot > 0.01 || !e.placed) { place(e); e.placed = true; } e.m.renderOrder = hot > 0.1 ? 8 : 5.5; }
+      time.value += dt; if (!world) return; const s = 1 - Math.exp(-dt * 9), calmly = calm ? 1 : 1 - Math.exp(-dt * 6);
+      if (playing && flight < 1) { const f = 1 - Math.exp(-dt * 6); eye.p.lerp(a1.p, f); eye.q.slerp(a1.q, f); if (!outside) { yaw *= 1 - f; pitch *= 1 - f; } if (eye.p.distanceTo(a1.p) < 0.01) flight = 1; }
+      else if (flight < 1) { flight = Math.min(1, flight + dt / flightT); const e = flight < 0.5 ? 4 * flight ** 3 : 1 - (-2 * flight + 2) ** 3 / 2; eye.p.lerpVectors(a0.p, a1.p, e); eye.q.slerpQuaternions(a0.q, a1.q, e); if (!outside) { yaw = yaw0 * (1 - e); pitch = pitch0 * (1 - e); } }
+      const w = world, now = wall(); lit = overview ? 0 : 1 - THREE.MathUtils.smoothstep(-zoomNow, 0.2, 0.45); veil = Math.min(1, veil + dt / 0.35); const back = veil * (1 - 0.72 * lit);
+      const paint = (p, k) => { p.warm += ((p.warmTo ? 1 : 0) - p.warm) * s; p.u.col.value.lerpColors(look.cool, look.warm, p.warm); p.kNow += (k - p.kNow) * s; p.u.k.value = p.kNow; p.u.top.value += (p.topTo - p.u.top.value) * s;
+        const c = p.u.cur.value; if (p.line < 0) c.z += -c.z * s; else { if (c.z < 0.02 || calm) { c.x = p.line; c.y = p.end; } c.x += (p.line - c.x) * Math.min(1, s * 2); c.y += (p.end - c.y) * Math.min(1, s * 2); c.z += (1 - c.z) * s; } };
+      w.list.forEach((p, i) => { paint(p, p === now ? 1 : p.on ? 0.72 : 0.42); p.u.a.value = p.on ? back * (1 - lit) : back; p.g.visible = p.u.a.value > 0.01; if (i < MIRRORED) w.mirror.pk.value[i] = p.kNow * p.u.a.value; });
+      for (const p of windows.values()) {
+        const aside = p === side.left || p === side.right || drag && drag.p === p, k = aside ? 0 : Math.max(0, p.level); p.a += (p.aTo - p.a) * calmly; if (p.home) p.g.position.lerp(p.home, drag && drag.p === p ? 1 : calmly);
+        paint(p, aside ? 0.85 : p.level < 0 ? 0.5 : LIT[k]); p.u.a.value = p.a * lit; p.u.solid.value += ((k === 0 ? 1 : 0.35) - p.u.solid.value) * s; p.g.visible = p.a * lit > 0.01;
+        const o = aside ? 8.6 + (drag && drag.p === p ? 0.1 : 0) : p.level === -1 ? 8 : 7.9 - k * 0.1; if (p.level > -2 || aside) { p.rim.renderOrder = o; p.face.renderOrder = o + 0.02; }
+      }
+      cardsLit += ((front && frontDepth >= 0 ? 1 : 0) * lit - cardsLit) * s; stage.updateMatrixWorld(true);
+      wires.forEach((e) => { const on2 = !!e.a && lit > 0.05; e.m.visible = on2; if (!on2) return; placeWire(e); if (e.pulse >= 0 && (e.pulse += dt / 0.7) > 1.6) e.pulse = -1; e.u.p.value = e.pulse; e.u.col.value.copy(look.warm); e.u.g.value = (e.level ? 0.3 : 0.6) * lit * Math.min(e.a.a, e.b.a); e.m.renderOrder = 7.9 - e.level * 0.1 + 0.03; });
+      for (const e of w.beams.values()) { e.warm += ((e.warmTo || 0) - e.warm) * s; if (e.pulse >= 0 && (e.pulse += dt / 0.85) > 1.6) { e.pulse = -1; e.rest = 0; } else if (e.pulse < 0 && e.warmTo && !calm && (e.rest = (e.rest || 0) + dt) > 0.9) { e.pulse = 0; e.u.rev.value = 0; } e.u.p.value = e.pulse; const hot = Math.max(e.warm, e.pulse >= 0 ? 1 : 0); e.u.col.value.lerpColors(look.cool, look.warm, hot); e.u.g.value = ((e.far ? 0.02 : 0.28) + 0.6 * Math.max(e.warm, e.pulse >= 0 ? 0.8 : 0)) * back * (1 - hot * lit); if (hot > 0.01 || !e.placed) { place(e); e.placed = true; } e.m.renderOrder = hot > 0.1 ? 7 : 5.5; }
       moveCards(s, dt); zoomNow += (zoom - zoomNow) * s; qy.setFromAxisAngle(UP, yaw); qp.setFromAxisAngle(X, pitch);
-      { const t = Math.max(0, -zoomNow), was = outside; outside = t > 0.45; if (!outside) { if (was && zoom > -0.45) flyTo(overview ? wide() : pose(current() || w.list[0]), true); if (!was) outQ.copy(eye.q); } baseQ.slerpQuaternions(eye.q, outQ, THREE.MathUtils.smoothstep(t, 0.45, 0.65)); }
+      { const t = Math.max(0, -zoomNow), was = outside; outside = t > 0.45; if (!outside) { if (was && zoom > -0.45) flyTo(overview ? wide() : stackPose(), true); if (!was) outQ.copy(eye.q); } baseQ.slerpQuaternions(eye.q, outQ, THREE.MathUtils.smoothstep(t, 0.45, 0.65)); }
       cam.quaternion.copy(qy).multiply(baseQ).multiply(qp); fwd.set(0, 0, -1).applyQuaternion(cam.quaternion); cam.position.copy(eye.p);
-      if (!trip && !free) { const p = current(), z = zoomNow * (flight < 1 && zoomNow > 0 ? 1 - Math.sin(Math.PI * flight) : 1);
-        if (z > 0 && !overview && p) { const l = p.line < 0 ? p.n / 2 : clamp(p.line + 0.5 - p.u.top.value, 0, p.n); spot.set(-p.w * 0.12, p.h / 2 - p.headH - l * p.row, 1.9); p.g.localToWorld(spot); spotNow.lerp(spot, flight < 1 ? 1 : s); cam.position.lerp(spotNow, z); } else if (z > 0) { cam.position.addScaledVector(fwd, z * 5); spotNow.copy(spot); }
+      { const p = current(), z = zoomNow * (flight < 1 && zoomNow > 0 ? 1 - Math.sin(Math.PI * flight) : 1);
+        if (z > 0 && !overview && p) { const l = p.line < 0 ? p.n / 2 : clamp(p.line + 0.5 - p.u.top.value, 0, p.n); spot.set(-p.w * 0.12, p.h / 2 - p.headH - l * p.row, 1.9); if (p.home) stage.localToWorld(spot.add(p.home)); spotNow.lerp(spot, flight < 1 ? 1 : s); cam.position.lerp(spotNow, z); } else if (z > 0) { cam.position.addScaledVector(fwd, z * 5); spotNow.copy(spot); }
         else { const t = -zoomNow, D = Math.max(w.R * 3.1, w.R * 1.15 / Math.sin(Math.atan(Math.tan(cam.fov * Math.PI / 360) * Math.min(1, vw / vh)))); cam.position.lerp(spot.copy(fwd).multiplyScalar(-D), t * t * (3 - 2 * t)); spotNow.copy(cam.position); }
-        if (!calm) { cam.position.x += Math.sin(time.value * 0.5) * 0.02; cam.position.y += Math.sin(time.value * 0.37) * 0.02; } if (zoomNow > -0.01 && cam.position.length() > w.R - 0.4) cam.position.setLength(w.R - 0.4); }
+        if (zoomNow > -0.01 && cam.position.length() > w.R - 0.4) cam.position.setLength(w.R - 0.4); }
       w.hull.visible = cam.position.length() > w.R; cam.updateMatrixWorld();
       [...w.list].sort((a, b) => b.g.position.distanceToSquared(cam.position) - a.g.position.distanceToSquared(cam.position)).forEach((p, i, l) => { p.rim.renderOrder = 6 + i / l.length; p.face.renderOrder = 6 + (i + 0.5) / l.length; });
     }
@@ -407,30 +509,31 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
     function loop(t) {
       frame = 0; if (!alive || !visible) return; const raw = (t - last) / 1000; last = t; tick(clamp(raw, 0.001, 0.05)); draw();
       if (raw > 0.034 && raw < 0.5) { if (++slow > 25 && ratio > 0.8) { ratio = Math.max(0.8, ratio * 0.8); slow = 0; size(); } } else slow = Math.max(0, slow - 1);
-      if ((performance.now() < awake || playing || trip || flight < 1) && !doc.hidden) frame = requestAnimationFrame(loop);
+      if ((performance.now() < awake || playing || flight < 1) && !doc.hidden) frame = requestAnimationFrame(loop);
     }
-    const watch = new ResizeObserver(() => { if (!host.clientWidth) return; size(); if (world && !trip) { if (!overview && !held()) flyTo(pose(current() || world.list[0]), true); } if (options.still) return; wake(); }); watch.observe(host);
+    const watch = new ResizeObserver(() => { if (!host.clientWidth) return; size(); if (world && stack.length) { arrangeStack(); if (!overview && !held()) flyTo(stackPose(), true); } if (options.still) return; wake(); }); watch.observe(host);
     let themed = "", themeTimer = 0; const themeKey = () => { const c = getComputedStyle(host); return ["--vscode-editor-background", "--vscode-editor-foreground", "--vscode-charts-orange", "--vscode-terminal-ansiCyan", "--vscode-editor-font-family"].map((n) => c.getPropertyValue(n)).join("|") + c.backgroundColor; };
-    function repaint() { const m = model, st = stack, v = vars; themed = themeKey(); readTheme(); renderer.setClearColor(look.paper, 1); buildSky(); for (const w of worlds.values()) drop(w.g); worlds.clear(); cards.clear(); thread = tie = world = null; if (m) { setModel(m); stack = st; vars = v; if (st.length) { enter(st[st.length - 1].method.group); settle([], false, true); flight = 1; eye.p.copy(a1.p); eye.q.copy(a1.q); } } wake(); }
+    function repaint() { const m = model, st = stack, v = own; themed = themeKey(); readTheme(); renderer.setClearColor(look.paper, 1); buildSky(); const aside = ["left", "right"].filter((k) => side[k]).map((k) => ({ k, m: side[k].m, top: side[k].topTo })); clearStack(); for (const w of worlds.values()) drop(w.g); worlds.clear(); world = null; if (m) { setModel(m); stack = st; own = v; if (st.length) { enter(st[st.length - 1].method.group);
+      for (const o of aside) { const p = windowOf("side" + (o.k === "left" ? 0 : 1), o.m); p.topTo = p.u.top.value = clamp(o.top, 0, Math.max(0, p.source.lines.length - p.n)); p.fresh = false; paintCode(p, true); side[o.k] = p; } settle([], false, false); } } wake(); }
     const themes = new MutationObserver(() => { clearTimeout(themeTimer); themeTimer = setTimeout(() => { if (alive && themeKey() !== themed) repaint(); }, 60); }); for (const el of [doc.documentElement, doc.body]) themes.observe(el, { attributes: true, attributeFilter: ["class", "style", "data-vscode-theme-id"] });
     on(doc, "visibilitychange", () => { if (!doc.hidden) wake(); });
     size(); repaint();
 
     return {
       setModel, sync, setZoom: (v) => setZoom(v, true),
-      overview() { overview = !overview; focus = null; if (world) flyTo(overview ? wide() : pose(running() || world.list[0]), true); return overview; },
-      /* The sources read since: only a class whose plates would change is built again. */
-      refresh() { if (world && !trip && worldKey(world.group) !== world.key) { const st = stack; enter(world.group); stack = st; settle([], false, false); } },
+      overview() { overview = !overview; focus = null; if (world) { arrangeStack(); showVars(); flyTo(overview ? wide() : stackPose(), true); } return overview; },
+      /* The sources read since: only a class or a window whose text would change is built again. */
+      refresh() { if (world && stack.length) { if (worldKey(world.group) !== world.key) enter(world.group); settle([], false, false); } },
       info: () => world ? { group: world.group.c, plates: world.list.length, hidden: world.hidden } : null,
       pause() { visible = false; }, resume() { visible = true; if (host.clientWidth) size(); wake(); },
       settle() { for (let i = 0; i < 80; i++) tick(0.05); draw(); }, advance(sec) { for (let t = 0; t < sec; t += 0.03) tick(0.03); draw(); },
-      dispose() { alive = false; events.abort(); watch.disconnect(); themes.disconnect(); clearTimeout(themeTimer); cancelAnimationFrame(frame); for (const w of worlds.values()) drop(w.g); while (outer.children.length) drop(outer.children[0]); if (skyTarget) skyTarget.dispose(); beauty.dispose(); bl.forEach((b) => { b.a.dispose(); b.b.dispose(); }); strip.dispose(); renderer.dispose(); if (renderer.forceContextLoss) renderer.forceContextLoss(); canvas.remove(); },
+      dispose() { alive = false; events.abort(); watch.disconnect(); themes.disconnect(); clearTimeout(themeTimer); cancelAnimationFrame(frame); clearStack(); for (const w of worlds.values()) drop(w.g); while (outer.children.length) drop(outer.children[0]); if (skyTarget) skyTarget.dispose(); beauty.dispose(); bl.forEach((b) => { b.a.dispose(); b.b.dispose(); }); strip.dispose(); renderer.dispose(); if (renderer.forceContextLoss) renderer.forceContextLoss(); canvas.remove(); },
     };
   }
 
   const KEYWORDS = new Set(("ABAP_FALSE ABAP_TRUE ADD AND APPEND APPENDING AS ASCENDING ASSIGN ASSIGNING AT AUTHORITY-CHECK BASE BEGIN BETWEEN BY CALL CASE CATCH CHANGING CHECK CLASS CLASS-DATA CLASS-METHODS CLEANUP CLEAR CLOSE COLLECT COMMIT COMPARING CONCATENATE COND CONDENSE CONSTANTS CONTINUE CONV CORRESPONDING CP CREATE CS CURSOR DATA DEFAULT DEFINITION DELETE DESCENDING DESCRIBE DESTINATION DIV DO DUPLICATES ELSE ELSEIF END ENDAT ENDCASE ENDCLASS ENDDO ENDFORM ENDFUNCTION ENDIF ENDLOOP ENDMETHOD ENDMODULE ENDSELECT ENDTRY ENDWHILE EQ EXCEPTION EXCEPTIONS EXIT EXPORT EXPORTING FETCH FIELD FIELD-SYMBOLS FIELD-SYMBOL FILTER FIND FIRST FOR FORM FREE FROM FUNCTION GE GET GROUP GT HASHED HAVING ID IF IMPLEMENTATION IMPORT IMPORTING IN INDEX INITIAL INNER INSERT INTO IS JOIN KEY LE LEFT LENGTH LET LIKE LINE LINES LOOP LT MESSAGE METHOD METHODS MOD MODIFY MODULE MOVE MOVE-CORRESPONDING NE NEW NEXT NO NOT NULL OCCURRENCES OF ON OPEN OR ORDER OTHERS PERFORM PROGRAM RAISE RAISING RANGE READ RECEIVING REDEFINITION REDUCE REF REFERENCE REFRESH REGEX REPLACE REPORT RESULT RESULTS RETURN RETURNING ROLLBACK ROWS SELECT SET SINGLE SORT SORTED SPLIT STANDARD STATIC SUBMIT SWITCH TABLE TABLES THEN TIMES TO TRANSLATE TRANSPORTING TRY TYPE TYPES UNIQUE UNTIL UP UPDATE USING VALUE VARYING WHEN WHERE WHILE WITH WORK WRITE XSDBOOL").split(" "));
 
-  const api = { mount, routineAt, rowOf, arrange, stackOf };
+  const api = { mount, routineAt, rowOf, columnAt, arrange, stackOf, stackPlace };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.vertexClass3d = api;
 })(typeof window === "undefined" ? globalThis : window);

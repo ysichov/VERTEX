@@ -36,3 +36,27 @@ test("a transpiler run kept in the run folder opens again from a new session", (
   assert.throws(() => history.create(() => "").get("abcdef12"), /runPath is not set/);
   assert.throws(() => later.get("ffffffff"), /unknown/);
 });
+
+test("the list reads a kept run once, and again after its file changed or its folder went", () => {
+  const nodeFs = require("node:fs"), nodePath = require("node:path"), root = nodeFs.mkdtempSync(nodePath.join(require("node:os").tmpdir(), "vertex-run-list-"));
+  const read = nodeFs.readFileSync;
+  try {
+    const source = nodePath.join(root, "z.abap"), runs = nodePath.join(root, "runs");
+    nodeFs.writeFileSync(source, "REPORT z.");
+    const { create } = require("../transpiler-history");
+    const id = create(() => runs).save([{ line: 1, file: source }], { object_name: "Z", object_type: "PROG" }, { main: source });
+    const later = create(() => runs);
+    let reads = 0;
+    nodeFs.readFileSync = (file, ...rest) => { if (String(file).endsWith("vertex-run.json")) reads++; return read(file, ...rest); };
+    const [row] = later.list();
+    assert.deepEqual([row.run_id, row.name, row.type, row.steps, row.saved], [id, "Z", "PROG", 1, true]);
+    row.name = "changed by the caller";
+    assert.equal(later.list()[0].name, "Z");
+    assert.equal(reads, 1);
+    const folder = nodePath.join(runs, nodeFs.readdirSync(runs)[0]), file = nodePath.join(folder, "vertex-run.json"), run = JSON.parse(read(file, "utf8"));
+    nodeFs.writeFileSync(file, JSON.stringify({ ...run, records: run.records.concat(run.records) }));
+    assert.equal(later.list()[0].steps, 2);
+    later.remove(id);
+    assert.deepEqual(later.list(), []);
+  } finally { nodeFs.readFileSync = read; nodeFs.rmSync(root, { recursive: true, force: true }); }
+});

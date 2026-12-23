@@ -66,14 +66,18 @@ function checkpoint(folder, record) {
   return file;
 }
 
-function readProtected(file) {
+function readRecord(file) {
   let record;
   try { record = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch (error) { throw new Error("Cannot read SAP debug recording: " + error.message); }
   if (!record || record.format !== 1 || !record.meta || !Array.isArray(record.timeline) || !record.timeline.length
     || !record.sources || typeof record.sources !== "object")
     throw new Error("This is not a VERTEX SAP debug recording.");
-  record = require("./context-protection").protect(packMcpStacks(record));
+  return record;
+}
+
+function readProtected(file) {
+  const record = require("./context-protection").protect(packMcpStacks(readRecord(file)));
   if (!record.session_id) {
     record.session_id = randomUUID();
     const temporary = file + ".tmp";
@@ -88,7 +92,8 @@ function load(file) {
 }
 
 /* The list entry of each recording file, kept while the file's size and times stay the same: a recording is read
-   whole (tens of MB in all), and the list is asked for at every restored conversation. */
+   whole (tens of MB in all), and the list is asked for at every restored conversation. Only what the entry shows goes
+   through the privacy filter: over whole recordings it took 15 seconds for 90 MB. */
 const listCache = new Map();
 function list(folder) {
   if (!fs.existsSync(folder)) return [];
@@ -99,9 +104,12 @@ function list(folder) {
         const stat = fs.statSync(file), signature = stat.size + ":" + stat.mtimeMs + ":" + stat.ctimeMs;
         const kept = listCache.get(file);
         if (kept && kept.signature === signature) return { ...kept.item };
-        const record = readProtected(file);
-        const item = { file, session_id: record.session_id, name: String(record.meta.name || "Unknown"), type: String(record.meta.type || ""),
-          created: String(record.meta.created || stat.mtime.toISOString()), steps: record.timeline.length };
+        let record = readRecord(file);
+        // A recording without an ID gets one, which is written into its file.
+        if (!record.session_id) record = readProtected(file);
+        const { name, type, created } = require("./context-protection").protect({ name: record.meta.name, type: record.meta.type, created: record.meta.created });
+        const item = { file, session_id: record.session_id, name: String(name || "Unknown"), type: String(type || ""),
+          created: String(created || stat.mtime.toISOString()), steps: record.timeline.length };
         listCache.set(file, { signature, item });
         return { ...item };
       } catch (_) { listCache.delete(file); return null; }

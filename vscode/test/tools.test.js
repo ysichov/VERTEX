@@ -105,6 +105,11 @@ test("VERTEX Smart Debugger is the docked panel beside the editor, not a view of
   assert.match(docked,/window\.sdeAsset=/);
   assert.doesNotMatch(docked,/sdeOpenEditor/);
 });
+test("3D of Smart Debugger is off unless the setting is on",()=>{
+  const host=value=>({workspace:{getConfiguration:()=>({get:(key,fallback)=>key==="debug.view3d"&&value!==undefined?value:fallback})}});
+  assert.deepEqual([undefined,false,"yes",true].map(value=>workspace.view3d(host(value))),[false,false,false,true]);
+  assert.match(workspace.debugHtml({name:"Z_TEST",type:"PROG"}),/window\.vertexView3d=false;/);
+});
 test("every message of the docked page says which writing of the page sent it",()=>{
   const docked=workspace.debugHtml({name:"Z_TEST",type:"PROG"},7);
   const bridge=docked.slice(docked.indexOf("<script>")+8,docked.indexOf("<\/script>"));

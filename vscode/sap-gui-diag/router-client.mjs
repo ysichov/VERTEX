@@ -30,6 +30,28 @@ function ask(found, req, timeoutMs = 10_000) {
   });
 }
 
+/** Asks the router to stay and keeps the connection open: it stays until release(). */
+function keep(found, timeoutMs = 10_000) {
+  return new Promise((resolve, reject) => {
+    const socket = connect(found.path);
+    const fail = (message) => { clearTimeout(timer); socket.destroy(); reject(new Error(message)); };
+    const timer = setTimeout(() => fail("The VERTEX DIAG router did not answer."), timeoutMs);
+    let buf = "";
+    socket.on("connect", () => socket.write(JSON.stringify({ op: "hold", token: found.token }) + "\n"));
+    socket.on("data", (d) => {
+      buf += d.toString("utf8");
+      if (!buf.includes("\n")) return;
+      let r;
+      try { r = JSON.parse(buf); } catch { return fail("The VERTEX DIAG router answered something unreadable."); }
+      if (!r.ok) return fail(r.error || "The VERTEX DIAG router refused the request.");
+      clearTimeout(timer);
+      resolve({ status: r, release: () => socket.destroy() });
+    });
+    socket.on("error", (e) => fail("The VERTEX DIAG router cannot be reached: " + e.message));
+    socket.on("close", () => fail("The VERTEX DIAG router closed the connection."));
+  });
+}
+
 function alive(pid) {
   if (!Number.isInteger(pid)) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
@@ -75,6 +97,13 @@ export function routerClient(env = process.env) {
       if (found && found.pid === child.pid) { child.stderr.destroy(); child.unref(); return found; }
     }
     child.unref();
+    // Another client may have started a router at the same moment and taken the port: that one is used. It writes
+    // its token file only after it has the port, so it is waited for.
+    for (let i = 0; i < 20 && exited !== undefined; i++) {
+      found = readToken(files);
+      if (found && found.version === version && alive(found.pid)) return found;
+      await sleep(100);
+    }
     const why = exited !== undefined ? `it exited (${exited})` : "it wrote no token file within 10 s";
     const tail = stderr.trim().split(/\r?\n/).slice(-5).join("\n");
     throw new Error(`The VERTEX DIAG router did not start on port ${port}: ${why}.${tail ? "\n" + tail : ""}\nIts log: ${files.log}. Token file looked for: ${files.token}.`);
@@ -89,6 +118,8 @@ export function routerClient(env = process.env) {
   return {
     port, files,
     status: (options) => request({ op: "status" }, options?.replace ? options : undefined),
+    /** Starts the router when none runs and keeps it running, without SAP GUI connections too, until release(). */
+    hold: async (options) => keep(await ensure(options?.replace ? options : undefined)),
     sessions: async () => (await request({ op: "sessions" })).sessions,
     send: (connection, mode, okcode, field, text) => request({ op: "send", connection, mode, okcode, ...(field !== undefined ? { field, text } : {}) }),
   };

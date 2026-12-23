@@ -8,6 +8,8 @@
             name="VERTEX Code Review" class="org.vertex.abap.ui.ReviewPreferences"/>
       <page id="org.vertex.abap.ui.path.preferences"
             name="VERTEX Path to This Line" class="org.vertex.abap.ui.PathPreferences"/>
+      <page id="org.vertex.abap.ui.debug.preferences"
+            name="VERTEX Smart Debugger" class="org.vertex.abap.ui.DebugPreferences"/>
    </extension>
    <extension point="org.eclipse.ui.views">
       <view id="org.vertex.abap.ui.view.debugMonitor" name="VERTEX Smart Debugger" category="org.vertex.abap.ui.category" class="org.vertex.abap.ui.DebugMonitorView" allowMultiple="true" restorable="false"/>

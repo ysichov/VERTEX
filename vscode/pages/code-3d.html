@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: {{CSP}}; style-src 'unsafe-inline'; script-src 'nonce-{{NONCE}}' {{CSP}};">
+<title>Open in 3D</title>
+<style>
+/*CONTROLS*/
+html,body{height:100%;margin:0;padding:0}
+body{display:flex;flex-direction:column;overflow:hidden;background:var(--vscode-editor-background,Canvas);color:var(--vscode-editor-foreground,CanvasText);font:var(--vscode-font-size,13px) var(--vscode-font-family,sans-serif)}
+#tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--vscode-panel-border,GrayText)}
+#tools label{display:inline-flex;align-items:center;gap:5px}
+#zoom{width:90px}
+#status{flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--vscode-descriptionForeground,GrayText)}
+#status.error{color:var(--vscode-errorForeground,red);white-space:normal}
+#main{flex:1;display:flex;min-height:0}
+#view{position:relative;flex:1;min-width:0;overflow:hidden;background:var(--vscode-editor-background,Canvas)}
+#view canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none;outline:none}
+#side{display:flex;flex-direction:column;width:min(340px,45%);border-left:1px solid var(--vscode-panel-border,GrayText);background:var(--vscode-sideBar-background,var(--vscode-editor-background,Canvas))}
+#side[hidden]{display:none}
+#side h3{margin:0;padding:7px 8px;font-size:inherit;overflow-wrap:anywhere}
+#filter{margin:0 8px 6px;padding:4px 6px;color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,Canvas);border:1px solid var(--vscode-input-border,var(--vscode-panel-border,GrayText));font:inherit}
+#list{flex:1;overflow:auto;padding:0 8px 8px}
+#list h4{margin:8px 0 3px;font-size:inherit;color:var(--vscode-descriptionForeground,GrayText)}
+#list button{display:block;width:100%;margin:0 0 3px;padding:4px 6px;text-align:left;overflow-wrap:anywhere;white-space:normal}
+#list button small{display:block;color:var(--vscode-descriptionForeground,GrayText);font-family:var(--vscode-editor-font-family,monospace)}
+#list button.here{border-color:var(--vscode-focusBorder,Highlight)}
+</style>
+</head>
+<body>
+<div id="tools">
+  <button id="back" title="Back (Alt+Left)" disabled>&#8592;</button><button id="forward" title="Forward (Alt+Right)" disabled>&#8594;</button>
+  <button id="used" title="Where the clicked name is used; without one, the routine in front">Where used</button>
+  <button id="routines" class="vertex-toggle" aria-pressed="false" title="All routines of this source">Routines</button>
+  <button id="overview" class="vertex-toggle" aria-pressed="false" title="Show the whole class from inside">Overview</button>
+  <label title="Right: closer to the code. Left: out of the sphere">Zoom <input id="zoom" type="range" min="-1" max="1" step="0.05" value="0" aria-label="Zoom"></label>
+  <button id="reset" title="Back to the plate in front">Reset</button>
+  <span id="status" role="status"></span>
+</div>
+<div id="main"><div id="view"></div>
+  <div id="side" hidden><h3 id="heading"></h3><input id="filter" type="search" placeholder="Filter" aria-label="Filter the list"><div id="list"></div></div>
+</div>
+<script nonce="{{NONCE}}" src="{{THREE}}"></script>
+<script nonce="{{NONCE}}" src="{{CLASS3D}}"></script>
+<script nonce="{{NONCE}}">
+"use strict";
+const host = acquireVsCodeApi(), $ = id => document.getElementById(id);
+/* The trail is the way taken: every jump puts a plate in front, the ones it came from stand behind it. AT is the plate
+   in front; what lies after it is the way forward. */
+const sources = new Map(), methods = new Map(), groups = new Map(), calls = [];
+let trail = [], at = -1, view = null, picked = null, busy = false, listed = null, step = 0;
+
+function say(text, error) { $("status").textContent = text; $("status").title = text; $("status").classList.toggle("error", !!error); }
+function ask(message, text) {
+  if (busy) return; busy = true; say(text); host.postMessage(message);
+}
+/* A source's routines as the 3D view's model: a sphere for each class, an entry of METHODS for each routine. */
+function learn(source) {
+  const old = sources.get(source.id); if (old && old.lines.length === source.lines.length && old.lines.every((line, i) => line === source.lines[i])) return;
+  sources.set(source.id, source);
+  for (const [key, m] of methods) if (m.id === source.id) { methods.delete(key); m.group.ms.splice(m.group.ms.indexOf(m), 1); }
+  for (const unit of source.units) {
+    if (!groups.has(unit.owner)) groups.set(unit.owner, { c: unit.owner, zcode: source.custom, ms: [] });
+    const group = groups.get(unit.owner), key = source.id + "\n" + unit.key;
+    const m = { k: key, m: unit.name, kind: unit.kind, access: unit.access || "", group, id: source.id, unit }; methods.set(key, m); group.ms.push(m);
+  }
+  for (const [name, group] of groups) if (!group.ms.length) groups.delete(name);
+}
+function sourceOf(m) { return { first: m.unit.first, lines: sources.get(m.id).lines.slice(m.unit.first - 1, m.unit.last) }; }
+function draw() {
+  const place = trail[at]; if (!place) return;
+  try {
+    if (!view) view = vertexClass3d.mount($("view"), THREE, { source: sourceOf, onZoom: value => { $("zoom").value = value; }, onCode: code, onChoose: choose,
+      onOpen: (m, line, column) => host.postMessage({ call: "open", id: m.id, line, column }) });
+    view.setModel({ groups: [...groups.values()], events: calls.filter(call => methods.has(call.u.k) && methods.has(call.v.k)) });
+    view.sync({ step: step++, stack: trail.slice(0, at + 1).map(x => ({ method: x.m, line: x.line })), vars: [], playing: false });
+  } catch (error) { say(error.message, true); throw error; }
+  $("back").disabled = at < 1; $("forward").disabled = at >= trail.length - 1;
+  if (listed === "routines") routines();
+}
+function here() {
+  const m = trail[at].m, info = view && view.info(); picked = null;
+  say(m.group.c + " · " + m.m + " · " + m.group.ms.length + (m.group.ms.length === 1 ? " plate" : " plates") + (info && info.hidden ? " · " + info.hidden + " more only in Routines" : "") + " · Ctrl+click a name to follow it");
+}
+// USE: the plate comes from a where-used list, so it is the one that calls the plate it is opened from.
+function push(m, line, use) {
+  const from = trail[at];
+  if (from && from.m === m) { from.line = line; }
+  else {
+    trail = trail.slice(0, at + 1); trail.push({ m, line }); at++;
+    const call = from && (use ? { u: m, v: from.m } : { u: from.m, v: m });
+    if (call && !calls.some(known => known.u === call.u && known.v === call.v)) calls.push(call);
+  }
+  leaveOverview(); draw(); here();
+}
+function move(to) { if (to < 0 || to >= trail.length) return; at = to; leaveOverview(); draw(); here(); }
+function word(text, column) {
+  const part = /[\w/]/; let a = Math.min(column, text.length), b = a; while (a > 0 && part.test(text[a - 1])) a--; while (b < text.length && part.test(text[b])) b++;
+  return { name: text.slice(a, b), column: a };
+}
+function code(m, line, column, follow) {
+  const hit = word(sources.get(m.id).lines[line - 1] || "", column);
+  if (trail[at].m === m) { trail[at].line = line; draw(); }
+  if (!hit.name) { picked = null; say("Line " + line + ": no name there"); return; }
+  picked = { id: m.id, line, column: hit.column, name: hit.name };
+  if (follow) ask({ call: "go", id: m.id, line, column: hit.column }, "Following " + hit.name + "…");
+  else say(hit.name + " · line " + line + " · Ctrl+click follows it, Where used lists its uses, double-click opens the editor");
+}
+function choose(m, depth) { if (depth >= 0) move(depth); else push(m, m.unit.first); }
+
+function show(kind, title) {
+  listed = kind; $("side").hidden = !kind; $("routines").classList.toggle("on", kind === "routines"); $("routines").setAttribute("aria-pressed", String(kind === "routines"));
+  $("heading").textContent = title || ""; $("list").textContent = "";
+}
+function entry(text, detail, act, marked) {
+  const button = document.createElement("button"); button.textContent = text; button.dataset.text = (text + " " + (detail || "")).toUpperCase(); if (marked) button.className = "here";
+  if (detail) { const small = document.createElement("small"); small.textContent = detail; button.appendChild(small); } button.onclick = act; $("list").appendChild(button);
+}
+function head(text) { const h = document.createElement("h4"); h.textContent = text; $("list").appendChild(h); }
+function filter() { const wanted = $("filter").value.trim().toUpperCase(); for (const button of $("list").querySelectorAll("button")) button.hidden = !button.dataset.text.includes(wanted), button.style.display = button.hidden ? "none" : ""; }
+function routines() {
+  const place = trail[at], source = sources.get(place.m.id), all = [...methods.values()].filter(m => m.id === source.id); show("routines", source.name + " · " + all.length); let owner = "";
+  for (const m of all) { if (m.group.c !== owner) head(owner = m.group.c); entry(m.m, (m.access || m.kind).toLowerCase() + " · line " + m.unit.first, () => push(m, m.unit.first), m === place.m); }
+  filter();
+}
+function places(answer) {
+  show("places", answer.name + " · " + answer.total + (answer.total === 1 ? " use" : " uses")); $("filter").value = "";
+  const part = (title, custom) => { const some = answer.places.map((place, index) => ({ ...place, index })).filter(place => place.custom === custom); if (!some.length) return; head(title + " · " + some.length);
+    for (const place of some) entry(place.object + " · line " + place.line, place.text, () => ask({ call: "place", index: place.index }, "Reading " + place.object + "…")); };
+  part("Own code", true); part("SAP standard", false);
+  if (answer.skipped.length) head(answer.skipped.length + " more in sources VERTEX does not open: " + answer.skipped.join(", "));
+  say(answer.total ? answer.name + ": " + answer.own + " in own code, " + (answer.total - answer.own) + " in SAP standard" : answer.name + ": no uses found");
+}
+function leaveOverview() { if ($("overview").classList.contains("on")) $("overview").onclick(); }
+
+$("back").onclick = () => move(at - 1);
+$("forward").onclick = () => move(at + 1);
+$("used").onclick = () => {
+  const m = trail[at] && trail[at].m; if (!m) return;
+  const target = picked || (m.unit.column || m.kind !== "CODE" && m.kind !== "EVENT" ? { id: m.id, line: m.unit.first, column: m.unit.column, name: m.m } : null);
+  if (!target) { say("Click a name in the code first: this plate is no routine others can call"); return; }
+  ask({ call: "whereUsed", id: target.id, line: target.line, column: target.column }, "Where used: " + target.name + "…");
+};
+$("routines").onclick = () => { if (listed === "routines") show(null); else if (trail[at]) { $("filter").value = ""; routines(); } };
+$("overview").onclick = function () { if (!view) return; const on = view.overview(); this.classList.toggle("on", on); this.setAttribute("aria-pressed", String(on)); };
+$("zoom").oninput = function () { if (view) view.setZoom(Number(this.value)); };
+$("reset").onclick = () => { if (!view) return; leaveOverview(); view.setZoom(0); draw(); here(); };
+$("filter").oninput = filter;
+document.addEventListener("keydown", event => {
+  if (event.altKey && event.key === "ArrowLeft") { event.preventDefault(); move(at - 1); }
+  else if (event.altKey && event.key === "ArrowRight") { event.preventDefault(); move(at + 1); }
+  else if (event.key === "Escape" && listed) show(null);
+});
+window.addEventListener("message", ({ data }) => {
+  busy = false;
+  if (data.kind === "arrive") { learn(data.source);
+    // A source read again brings new routines: the trail keeps those that are still there.
+    trail = trail.map(x => ({ ...x, m: methods.get(x.m.k) })); const front = trail[at]; trail = trail.filter(x => x.m); at = front ? trail.indexOf(front) : trail.length - 1; if (at < 0) at = trail.length - 1;
+    push(methods.get(data.source.id + "\n" + data.key), data.line, data.use); }
+  else if (data.kind === "places") places(data);
+  else if (data.kind === "said") say(data.text);
+  else if (data.kind === "error") say(data.text, true);
+});
+window.addEventListener("error", event => say(event.message, true));
+say("Reading the source…"); host.postMessage({ call: "ready" });
+</script>
+</body>
+</html>

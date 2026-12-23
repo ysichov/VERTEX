@@ -184,15 +184,23 @@ function create(root = () => "") {
     return { session_id: run.run_id, run_id: args.run_id, total_steps: records.length, matches, next_step };
   }
   const number = run_id => numbers.get(run_id) || null;
+  const listed = run => ({ kind: "transpiler", session_id: run.run_id, run_id: run.run_id,
+    name: run.meta.object_name || "Unknown", type: run.meta.object_type || "", created: run.created || "",
+    steps: run.records.length, saved: !!run.folder });
+  // The list entry of each run in the folder, kept while its file's size and times stay the same: a run is read whole.
+  const listCache = new Map();
   function list() {
-    return known().map(id => {
+    const rows = new Map([...runs].map(([run_id, run]) => [run_id, listed({ run_id, ...run })]));
+    for (const { run_id, folder } of kept()) {
+      if (rows.has(run_id)) continue;
       try {
-        const run = get(id);
-        return { kind: "transpiler", session_id: run.run_id, run_id: run.run_id,
-          name: run.meta.object_name || "Unknown", type: run.meta.object_type || "", created: run.created || "",
-          steps: run.records.length, saved: !!run.folder };
-      } catch (_) { return null; }
-    }).filter(Boolean).sort((a, b) => b.created.localeCompare(a.created));
+        const stat = fs.statSync(path.join(folder, RUN_FILE)), signature = stat.size + ":" + stat.mtimeMs + ":" + stat.ctimeMs;
+        let entry = listCache.get(folder);
+        if (entry?.signature !== signature) listCache.set(folder, entry = { signature, item: listed(load(folder)) });
+        rows.set(run_id, { ...entry.item });
+      } catch (_) { listCache.delete(folder); }
+    }
+    return [...rows.values()].sort((a, b) => b.created.localeCompare(a.created));
   }
   function remove(id) {
     const run = get(id);

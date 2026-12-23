@@ -323,7 +323,7 @@ test("the orchestrator catalogs the SAP GUI server alongside VERTEX and ARC-1", 
   assert.equal(mcp.isRunning("GUI<->ABAP Script"),true);
   const catalog=await tools.orchestratorTools({selectedServers:choices});
   assert.equal(catalog.length,8);assert.ok(!catalog.some(t=>t.name==='enable_toolset'));
-  assert.match(tools.mcpNote(),/do not repeat Enter\. Use smd_discover next/i);
+  assert.match(tools.mcpNote(),/answers with status stopped_in_debugger and debugger_session: do not repeat Enter/i);
   assert.equal(tools.external('abap_object_read_file'),true);
   assert.equal(await tools.execute('abap_object_read_file',{}),'ran abap_object_read_file');
   for (const name of ['sap_press','smd_discover','flow']) assert.equal(await tools.execute(name,{}),'ran '+name);

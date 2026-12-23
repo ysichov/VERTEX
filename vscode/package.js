@@ -89,6 +89,8 @@ const required = [
     "extension/resources/vertex-class3d.js",
     "extension/resources/vertex-task-visual.js",
     "extension/pages/visual-debug.html",
+    "extension/pages/code-3d.html",
+    "extension/code-3d.js",
     "extension/node_modules/@mcp-abap-adt/auth-broker/package.json",
     "extension/node_modules/@mcp-abap-adt/auth-broker/COPYING",
     "extension/node_modules/@mcp-abap-adt/auth-broker/LICENSE",

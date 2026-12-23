@@ -25,7 +25,7 @@
     "codex",
     "reviewer"
   ],
-  "version": "0.9.160",
+  "version": "0.9.161",
   "publisher": "YuriiSychov",
   "engines": {
     "vscode": "^1.85.0"
@@ -129,6 +129,10 @@
       {
         "command": "vertex.reachPath",
         "title": "VERTEX: Path to This Line"
+      },
+      {
+        "command": "vertex.open3d",
+        "title": "VERTEX: Open in 3D"
       },
       {
         "command": "vertex.watchVariable",
@@ -1208,6 +1212,11 @@
           "default": "auto",
           "markdownDescription": "The turning VERTEX logo and the waiting scenes (chat, VERTEX Smart Debugger, Tools). A view already open takes a change when it is opened again."
         },
+        "vertex.debug.view3d": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "VERTEX Smart Debugger: show **Flow → 3D** and draw **Constellations** on the graphics card. In the ABAP editor: show **Open in 3D** in the context menu. Off by default, because it is slow on weak machines; Constellations is then drawn in 2D. A view already open takes a change when it is opened again."
+        },
         "vertex.review.storage": {
           "type": "string",
           "enum": [
@@ -1301,6 +1310,11 @@
           "command": "vertex.reachPath",
           "when": "editorLangId == abap",
           "group": "navigation@10"
+        },
+        {
+          "command": "vertex.open3d",
+          "when": "(resourceScheme == vertex-sap || resourceScheme == vertex-source || resourceScheme == file) && editorLangId == abap && config.vertex.debug.view3d",
+          "group": "navigation@6"
         },
         {
           "command": "vertex.watchVariable",
@@ -1554,6 +1568,10 @@
         {
           "command": "vertex.reachPath",
           "when": "false"
+        },
+        {
+          "command": "vertex.open3d",
+          "when": "editorLangId == abap && config.vertex.debug.view3d"
         },
         {
           "command": "vertex.watchVariable",

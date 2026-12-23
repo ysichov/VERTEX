@@ -1,3 +1,31 @@
+## Open in 3D: read code from inside its class
+
+With `vertex.debug.view3d` turned on, the context menu of an ABAP editor in VS Code has **Open in 3D**. It opens a tab with the class or program as a sphere and the routine under the cursor in front, without a debugger or a recording. Ctrl+click a name to follow it, also into SAP standard classes: each jump puts a plate in front of the earlier ones, and **←** takes it away. **Where used** lists the uses, own code first. Double-click a line to open it in the editor.
+
+## Calm stack of windows in 3D
+
+Inside a class, **Flow → 3D** no longer flies from one routine to the next. The running routine is always the front window, and its callers stand behind it, half transparent and dimmer with each level, showing the line of their call. Click a caller to bring it to the front with its own variables. Drag a window by its heading to the left or right to keep it beside the stack.
+
+## SAP & Transpiler Logs opens faster
+
+The list of recordings no longer takes many seconds to appear the first time after VS Code starts: with 63 SAP recordings (90 MB) and 112 transpiler runs, reading it went from about 18 seconds to 1. Opening it again is immediate.
+
+## Debugging from GUI<->ABAP Script no longer hangs
+
+With an updated `sap-gui-mcp.exe`, a press that stops the program in the ABAP Debugger answers at once and names the debugger window; before, that call and all later ones hung. A report recorded with `sap_run_report` is saved again instead of ending with "The debugger did not end with the report". Table rows of the current Smart Debugger are read, and the recording ends with the report, without the steps of leaving it for SE38.
+
+## The DIAG router stays while VS Code is open
+
+With **SAP GUI DIAG** chosen in the SAP tools dropdown, the DIAG router no longer ends after 30 minutes without a SAP GUI logon: it stays as long as a VS Code window is open, so a SAP Logon entry through `127.0.0.1` works at any time. After VS Code closes, or another server is chosen, it ends after 30 minutes without a SAP GUI connection, as before.
+
+## 3D is a setting
+
+**Flow → 3D** in VERTEX Smart Debugger is off by default, because it is slow on weak machines. Constellations is then drawn in 2D as before. To have both back, turn on `vertex.debug.view3d` in VS Code, or **Window → Preferences → VERTEX Smart Debugger** in Eclipse, and open Smart Debugger again.
+
+## VSIX 0.9.161
+
+The VS Code extension version is 0.9.161. The VSIX is built on a separate request.
+
 ## New Claude models
 
 **Claude subscription** in LLM Providers now lists Claude Opus 5.6, Sonnet 5.6, Sonnet 5.5, Haiku 5.5 and Fable 5.2. Until you save your own selection, Haiku 5.5, Sonnet 5.6, Opus 5.6 and Fable 5.2 are ticked, and a new window starts with Haiku 5.5. A saved selection stays as it is. Costs are also shown for Opus 5.6 and Sonnet 5.6.

@@ -1190,6 +1190,9 @@ var PANES=["varsec","flowpane","spacepane","flamepane","impulsepane","class3dpan
 function paneOn(id){return !$(id).hidden;}
 function tabOf(id){return document.querySelector('#panes [data-pane="'+id+'"]');}
 var callMode="callDiagram",callCursor=null;
+// 3D is a setting of the host, off unless switched on: without it Flow has no 3D view and Constellations is drawn in 2D.
+var view3d=window.vertexView3d===true;
+$("class3d").hidden=!view3d;
 function refreshCallModes(){
   var analysis=flowSource()==="analysis";
   $("callStatic").disabled=!staticFlow;
@@ -2405,8 +2408,9 @@ function drawImpulse(){
       if(!impulseAsset){
         $("impulseStatus").textContent="Loading Flow…";
         // The graphics library comes first; without it, or without WebGL, the same view is drawn in 2D.
-        impulseAsset=class3dAsset("three",function(){return !!window.THREE;}).catch(function(error){console.warn("Constellations in 2D:",error.message);})
-          .then(function(){return class3dAsset("class3d",function(){return !!window.vertexClass3d;});}).catch(function(error){console.warn("No source on the plates:",error.message);})
+        // With 3D switched off neither is read.
+        impulseAsset=(view3d?class3dAsset("three",function(){return !!window.THREE;}).catch(function(error){console.warn("Constellations in 2D:",error.message);})
+          .then(function(){return class3dAsset("class3d",function(){return !!window.vertexClass3d;});}).catch(function(error){console.warn("No source on the plates:",error.message);}):Promise.resolve())
           .then(function(){return ask(function(){sdeAsset("impulse");},true);}).then(function(text){
           var tag=document.createElement("script");tag.textContent=String(text);document.head.appendChild(tag);
           if(!window.vertexImpulse)throw new Error("Could not load vertex-impulse.js");
@@ -2489,6 +2493,16 @@ function loadClass3d(){
 }
 /* The values known at a recorded stop, the latest change first: the same stops and the same filters as the list in
    Variables. step is the stop whose statement set the value - the routine's stop before the one it was read at. */
+/* The last stop before I at which FRAME, a caller in the stack of stop I, was running itself: the values known there are
+   the ones a debugger shows for that level. -1 when the recording has no such stop. */
+function class3dFrameStep(i,frame){
+  var tl=flow.timeline||[],stack=tl[i]&&tl[i].stack||[],at=stack.indexOf(frame),deep=stack.length-at;if(at<0)return -1;
+  for(var k=i-1;k>=0;k--){
+    var own=tl[k].stack||[];if(!own.length||own.length>deep)continue;
+    return own.length===deep&&own[0].program===frame.program&&own[0].unit===frame.unit?k:-1;
+  }
+  return -1;
+}
 function class3dValues(i){
   var tl=flow.timeline||[],t=tl[i];
   if(!t||t.stepsOnly)return [];
@@ -2560,6 +2574,12 @@ function syncClass3d(){
       state=class3dState={};
       state.view=window.vertexClass3d.mount($("class3dView"),window.THREE,{
         source:function(m){return state.model.sourceOf(m);},
+        varsOf:function(level){
+          if(state.path)return [];
+          var step=class3dFrameStep(state.at,level.frame),name=level.method.m;
+          $("class3dStatus").textContent=step<0?"No recorded stop of "+name+" before this call":"Variables of "+name+" at its last stop before the call, step "+(step+1);
+          return step<0?[]:class3dValues(step);
+        },
         onZoom:function(value){$("class3dZoom").value=value;},
         onVariable:function(v){if(!state.path&&v.step>=0){if(playing)playing.stop=true;replay(v.step);}},
         onLine:function(m,line){

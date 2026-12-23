@@ -111,7 +111,7 @@ function host(savedState = {}, authOverride, repositoryRead) {
       registerDocumentSymbolProvider: (selector, provider) => { symbols.push({ selector, provider }); return { dispose() {} }; } },
     window: {
       createWebviewPanel() {
-        const panel = { webview: { html: '', onDidReceiveMessage(fn) { panel.receive = fn; }, async postMessage() {} }, onDidDispose() {}, reveal() {} };
+        const panel = { webview: { html: '', asWebviewUri: uri => uri, onDidReceiveMessage(fn) { panel.receive = fn; }, async postMessage() {} }, onDidDispose(fn) { panel.close = fn; }, reveal() {} };
         panels.push(panel); return panel;
       },
       async showTextDocument(document, options) { const editor = { document, get selection() { return document.selection; }, set selection(value) { document.selection = value; } }; this.activeTextEditor = editor; diffs.push(["open", options]); return editor; },
@@ -141,7 +141,7 @@ function host(savedState = {}, authOverride, repositoryRead) {
     auth: authOverride || { currentSystems: () => current, makeClient: async (system, role) => { const client = new ADTClient(); clients.push({ system, role, client }); return client; },
       explain: (system, error) => { explained.push({ system, error }); return error.message === "401" ? "401 ? Password refused. Forget credentials and try again." : error.message; } }
   });
-  return { tools, commands, usedAsks, docAsks, references, warnings, setUsedResult: value => { usedResult = value; }, setActive: editor => { vscode.window.activeTextEditor = editor; }, atcRuns, problems, infos, setAtcResult: value => { atcResult = value; }, unitRuns, testRuns, setUnitResult: value => { unitResult = value; }, documents, writes, diffs, prompts, errors, api, panels, definitions, hovers, typeDefinitions, selectionListeners, symbols,
+  return { tools, vscode, commands, usedAsks, docAsks, references, warnings, setUsedResult: value => { usedResult = value; }, setActive: editor => { vscode.window.activeTextEditor = editor; }, atcRuns, problems, infos, setAtcResult: value => { atcResult = value; }, unitRuns, testRuns, setUnitResult: value => { unitResult = value; }, documents, writes, diffs, prompts, errors, api, panels, definitions, hovers, typeDefinitions, selectionListeners, symbols,
     implementations, clients, explained, repositoryApis, context, baseSystem, setSystems: value => { current = value; },
     switchSystem: value => { selectedSystem = value; if (!current.some(s => s.name === value)) current.push({ ...baseSystem, name: value }); }, mutate: () => { mutateDuringConfirmation = true; },
     fireBreakpoints: change => breakpointListeners.forEach(fn => fn(change)), nativePoints, removedNative, savedState,
@@ -1438,4 +1438,32 @@ test("opening a function group uses the VERTEX Object Navigator without ADT edit
  await h.tools.execute("open_sap_object",{object_type:"FUGR",object_name:"ZHR_FG_0014"});
  assert.deepEqual(JSON.parse(JSON.stringify(h.diffs.at(-1))),["vertex.tools",{type:"FUGR",name:"ZHR_FG_0014",action:"navigator",systemName:"DEV"}]);
  assert.equal(h.documents.length,0);
+});
+
+test("Open in 3D follows a call into an SAP standard class and lists every use, own code first", async t => {
+  const h = host(), read = h.api.execute;
+  h.api.execute = async (tool, args) => {
+    const data = await read.call(h.api, tool, args);
+    if (args.object_name === "ZTEST") return { ...data, source: "CLASS ztest DEFINITION.\n  PUBLIC SECTION.\n    METHODS run.\nENDCLASS.\nCLASS ztest IMPLEMENTATION.\n  METHOD run.\n    cl_std=>factory( ).\n  ENDMETHOD.\nENDCLASS." };
+    if (args.object_name === "CL_STD") return { ...data, source: "CLASS cl_std DEFINITION.\n  PUBLIC SECTION.\n    CLASS-METHODS factory.\nENDCLASS.\nCLASS cl_std IMPLEMENTATION.\n  METHOD factory.\n  ENDMETHOD.\nENDCLASS." };
+    return data;
+  };
+  h.vscode.workspace.getConfiguration = () => ({ get: (key, fallback) => key === "debug.view3d" ? true : fallback });
+  h.vscode.Uri.joinPath = (_base, ...parts) => parts.join("/"); h.vscode.Position = class { constructor(line, character) { Object.assign(this, { line, character }); } };
+  await h.tools.execute("open_sap_object", { object_name: "ZTEST", object_type: "CLAS" });
+  const document = h.documents.at(-1); document.selection = { active: { line: 6, character: 12 } };
+  await h.commands.get("vertex.open3d")();
+  const panel = h.panels.at(-1), sent = []; t.after(() => panel.close());
+  assert.deepEqual(h.errors, []); panel.webview.postMessage = async message => { sent.push(JSON.parse(JSON.stringify(message))); };
+  await panel.receive({ call: "ready" });
+  assert.equal(sent[0].key, "ZTEST → RUN"); assert.equal(sent[0].line, 7);
+  await panel.receive({ call: "go", id: sent[0].source.id, line: 7, column: 14 });
+  assert.equal(sent[1].kind, "arrive", JSON.stringify(sent[1])); assert.equal(sent[1].key, "CL_STD → FACTORY"); assert.equal(sent[1].source.custom, false);
+  h.setUsedResult([{ object: "CL_X", uri: "/sap/bc/adt/oo/classes/cl_std/source/main", line: 6, column: 2, content: "x" }, { object: "ZTEST", uri: "/sap/bc/adt/oo/classes/ztest/source/main", line: 7, column: 4, content: "cl_std=>factory( )." },
+    { object: "ZINC", uri: "/sap/bc/adt/programs/includes/zinc/source/main", line: 1, column: 0, content: "y" }, { object: "ZENH", uri: "/sap/bc/adt/enhancements/zenh", line: 1, column: 0 }]);
+  await panel.receive({ call: "whereUsed", id: sent[1].source.id, line: 6, column: 9 });
+  assert.deepEqual(sent[2].places.map(place => place.object), ["ZTEST", "ZINC", "CL_STD"]);
+  assert.equal(sent[2].total, 3); assert.equal(sent[2].own, 2); assert.deepEqual(sent[2].skipped, ["ZENH"]);
+  await panel.receive({ call: "place", index: 0 });
+  assert.equal(sent[3].key, "ZTEST → RUN"); assert.equal(sent[3].use, true);
 });

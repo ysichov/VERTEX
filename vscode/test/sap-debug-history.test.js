@@ -191,3 +191,16 @@ test("flow replays stack changes across scanned blocks and preserves call graph 
     ]);
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
+
+test("the list filters only what its entries show, not the whole recording", () => {
+  const nodeFs = require("node:fs"), nodePath = require("node:path"), root = nodeFs.mkdtempSync(nodePath.join(require("node:os").tmpdir(), "vertex-sap-list-"));
+  const protection = require("../context-protection"), protect = protection.protect, seen = [];
+  try {
+    const history = require("../sap-debug-history");
+    history.save(nodePath.join(root, "one.vertex-debug.json"), { format: 1, meta: { name: "Z_ONE", type: "PROG", created: "2026-12-23T10:00:00.000Z" }, timeline: [{}, {}], sources: {} });
+    protection.protect = value => { seen.push(value); return protect(value); };
+    const [row] = history.list(root);
+    assert.deepEqual([row.name, row.type, row.created, row.steps], ["Z_ONE", "PROG", "2026-12-23T10:00:00.000Z", 2]);
+    assert.deepEqual(seen, [{ name: "Z_ONE", type: "PROG", created: "2026-12-23T10:00:00.000Z" }]);
+  } finally { protection.protect = protect; nodeFs.rmSync(root, { recursive: true, force: true }); }
+});

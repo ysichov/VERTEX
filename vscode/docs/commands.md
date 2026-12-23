@@ -16,6 +16,8 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
 - **VERTEX: Open Jev** — opens the VERTEX Jev editor tab. The **Jev Decisions** button at the bottom of the chat opens the same tab.
   The panel holds the VERTEX chat, the active SAP-system selector, provider and
   model controls, and the **VERTEX DevTools** button.
+- **VERTEX: Open in 3D** — in the context menu of an ABAP editor, while `vertex.debug.view3d` is on: shows the class or
+  program as a sphere to read and follow its code.
 - **VERTEX DevTools** — opens the unified tools window. Choose an object type,
   enter its name (a name with `*` or `+`, such as `Z_VX*`, lists the objects of that type that
   match; pick one with the mouse or the arrow keys and Enter; a plain name that is not found

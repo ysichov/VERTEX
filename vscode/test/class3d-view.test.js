@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { routineAt, rowOf, arrange, stackOf } = require("../../org.vertex.abap.ui/resources/vertex-class3d.js");
+const { routineAt, rowOf, arrange, stackOf, stackPlace } = require("../../org.vertex.abap.ui/resources/vertex-class3d.js");
 const { build } = require("../../org.vertex.abap.ui/resources/vertex-impulse.js");
 const read = (name) => fs.readFileSync(path.resolve(__dirname, "../..", name), "utf8");
 
@@ -47,6 +47,21 @@ test("The stack of a stop is read outermost first, without the frames the filter
   assert.deepEqual(stackOf(model, undefined), []);
 });
 
+test("Every caller stands farther back and shows a strip of its window above the one before it", () => {
+  for (const eye of [{ x: 0, y: 0.8, d: 5 }, { x: 1.5, y: 0.8, d: 12 }]) {
+    let above = null;
+    for (let k = 0; k <= 4; k++) {
+      const p = stackPlace(k, eye), seen = { x: eye.x + (p.x - eye.x) * p.ratio, y: eye.y + (p.y - eye.y) * p.ratio };
+      if (above) {
+        assert.ok(p.z < above.z);
+        assert.ok(seen.x > above.seen.x);
+        assert.ok(Math.abs(seen.y - above.seen.y - 0.58 * p.ratio) < 1e-9);
+      }
+      above = { z: p.z, seen };
+    }
+  }
+});
+
 test("Both debugger hosts offer the 3D view and ship its files", () => {
   const pages = ["vscode/pages/visual-debug.html", "org.vertex.abap.ui/assistant/visual-debug.html"].map(read);
   assert.equal(pages[0], pages[1]);
@@ -57,4 +72,18 @@ test("Both debugger hosts offer the 3D view and ship its files", () => {
     assert.match(read(file), /vertex-class3d\.js/);
     assert.match(read(file), /three\.min\.js/);
   }
+});
+
+test("A caller chosen in 3D shows the values of its own last stop before the call", () => {
+  const page = read("vscode/pages/visual-debug.html").replace(/\r\n/g, "\n"), from = page.indexOf("function class3dFrameStep(");
+  const code = page.slice(from, page.indexOf("\n}\n", from) + 2), flow = { timeline: [] };
+  const step = new Function("flow", code + "return class3dFrameStep;")(flow);
+  const main = (line) => ({ program: "ZREP", unit: "MAIN", line }), a = (line) => ({ program: "ZREP", unit: "A", line }), b = (line) => ({ program: "ZREP", unit: "B", line });
+  flow.timeline = [[main(1)], [a(5), main(2)], [main(3)], [b(8), main(4)], [a(5), b(9), main(4)]].map((stack) => ({ stack }));
+  const last = flow.timeline[4].stack;
+  assert.equal(step(4, last[1]), 3);
+  assert.equal(step(4, last[2]), 2);
+  assert.equal(step(1, flow.timeline[1].stack[1]), 0);
+  flow.timeline = [[a(5), main(2)], [a(6), main(2)]].map((stack) => ({ stack }));
+  assert.equal(step(1, flow.timeline[1].stack[1]), -1);
 });

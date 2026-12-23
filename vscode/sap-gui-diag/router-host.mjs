@@ -9,9 +9,11 @@
      { token, op: "status" }
      { token, op: "sessions" }                          the sessions of every connection, as read
      { token, op: "send", connection, mode, okcode, field?, text? }
+     { token, op: "hold" }                              answered as status; the router stays while this pipe
+                                                        connection is open
      { token, op: "stop" }
 
-   It exits after VERTEX_DIAG_IDLE minutes (default 30) with no SAP GUI connection, and on stop. Its port is
+   It exits after VERTEX_DIAG_IDLE minutes (default 30) with no SAP GUI connection and no hold, and on stop. Its port is
    VERTEX_DIAG_PORT (default 3296): not the 3298 of sap-ui-automation's own router, so the two do not meet. */
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
@@ -34,13 +36,15 @@ mkdirSync(files.dir, { recursive: true });
 
 /** Open SAP GUI connections, by id. */
 const conns = new Map();
+/** Pipe connections of the VS Code windows that hold the router. A window that ends, or crashes, closes its own. */
+const holders = new Set();
 let next = 0;
 let idle;
 const armIdle = () => {
   if (idle) clearTimeout(idle);
   idle = undefined;
-  if (conns.size || !idleMs) return;
-  idle = setTimeout(() => close(`no SAP GUI connection for ${idleMs / 60_000} min`), idleMs);
+  if (conns.size || holders.size || !idleMs) return;
+  idle = setTimeout(() => close(`no SAP GUI connection and no VS Code window for ${idleMs / 60_000} min`), idleMs);
 };
 
 function connection(target) {
@@ -87,11 +91,21 @@ function sessions() {
   return out;
 }
 
+const status = () => ({ ok: true, pid: process.pid, port, version, connections: [...conns.values()].map((c) => ({ id: c.id, target: c.target, since: c.since })) });
+
+function hold(socket) {
+  holders.add(socket);
+  armIdle();
+  socket.on("close", () => { holders.delete(socket); armIdle(); });
+  socket.write(JSON.stringify(status()) + "\n");
+}
+
 function answer(socket, r) { socket.end(JSON.stringify(r) + "\n"); }
 
 function handle(socket, req) {
   if (!req || req.token !== token) return answer(socket, { ok: false, error: "Wrong VERTEX DIAG router token." });
-  if (req.op === "status") return answer(socket, { ok: true, pid: process.pid, port, version, connections: [...conns.values()].map((c) => ({ id: c.id, target: c.target, since: c.since })) });
+  if (req.op === "status") return answer(socket, status());
+  if (req.op === "hold") return hold(socket);
   if (req.op === "sessions") return answer(socket, { ok: true, sessions: sessions() });
   if (req.op === "stop") { answer(socket, { ok: true, stopped: true }); setImmediate(() => close("stopped on request")); return; }
   if (req.op === "send") {

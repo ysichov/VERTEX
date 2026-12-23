@@ -1,3 +1,55 @@
+## Open in 3D: the 3D view without a recording
+
+`code-3d.js` cuts a source into plates from the parser's statements (no text patterns) and answers the page `pages/code-3d.html`; `vertex.open3d` in `code-workbench.js` gives it documents, definitions and uses. `goToClassMethod` and `sapNavigation` take a `go` callback, so a jump in 3D resolves a name exactly as Ctrl+click in the editor does, SAP standard included. `vertex-class3d.js` gained `onCode`, `onChoose` and `onOpen`; without them Smart Debugger behaves as before. The page's trail feeds the same `stack` the debugger uses.
+
+A source changed after it was read is refused instead of followed by its old line numbers. Uses in objects VERTEX has no address for are counted by name in the list. A click below the last line of a plate no longer counts as a line.
+
+Checked in the built-in browser with the real command over local ABAP files, dark and light. Following a call into a standard class and the where-used order are covered by a test with a stand-in for SAP. Not checked: the VS Code window and a live SAP system. A 2800-line class took 2.3 s to parse in a first measurement. Eclipse has no Open in 3D: this page and its host code are for VS Code only.
+
+## 3D: the stack stands before a still camera
+
+The camera of `vertex-class3d.js` turned to the running plate at every call and flew through the shell to another class. Windows of the stack are now objects of their own in `stage`, in front of the camera; the plates on the sphere are its background, fade there to 28 % and are full again from afar. `stackPlace` puts level k behind the front window so that a heading and one line of it show, whatever the camera distance. The camera distance depends on the greatest window, the cards and the windows pulled aside, never on the running routine. `travel`, `arrive` and `pose` are gone.
+
+A pulled window is a second window of its routine (`side`), so the stack keeps its own. It survives a theme change and goes when a new recording lacks the routine. The pull is measured from the point pressed: measured from the first move, a fast drag left the window behind.
+
+`class3dFrameStep` of `visual-debug.html` finds the last stop at which a caller was running itself; `class3dValues` of that stop gives its cards. In a live session this also reads the recorded stops, not SAP: the **Stack** list remains the way to read a level from SAP. In one recording of `ZVERTEX_DEBUG_LAB` all 319 caller levels had such a stop.
+
+Checked in the built-in browser on a test page with that recording, dark and light, wide and 520 px. Not checked: the VS Code and Eclipse windows, and a live debugger session.
+
+## The recordings list no longer filters whole recordings
+
+`sap-debug-history.list` read each file through `readProtected`, so the privacy filter walked every recorded value to show a name, a date and a step count: 15.7 s of 17.2 s for 63 files (90 MB). The list now filters only the fields it shows; the recordings are filtered when they are written and again when one is opened. A recording without a session ID still goes the old way, because the ID is written into its file. `transpiler-history.list` read every run at every call and the run folder once per run; it now reads the folder once and keeps entries by file size and times, as the SAP list did. Measured on the same data: 17.7 s to 0.94 s the first time, 0.025 s after. Old and new lists are identical there.
+
+Opening a large recording still filters it whole. `execution-logs.test.js` fails before and after ("active is not defined" in its harness). `mcp-toolsets.test.js` still expected the `sap_press` guidance replaced in the entry below; its check is updated.
+
+## A suspended SAP GUI window answers Busy only
+
+SAP GUI returns from `SendVKey` when the debugger opens. `sap_press` of SAP-GUI-MCP then read the pressed window's screen, and on a suspended window that read does not return: a probe during the hang had `Busy` answer in 0.2 s and `Info` not at all. The server works through one request at a time, so `smd_discover` and `sap_sessions` waited behind it, and Claude Code gave up on each after a minute. `StoppedInDebugger` now looks at `Busy` first and returns `stopped_in_debugger` with the new debugger window; both guidance texts in VERTEX name that answer.
+
+`sap_run_report` failed on another wait. After the report it leaves the selection screen for SE38; the pending F8 recorded eight steps of SE38 itself and then waited on its first screen. The files of both failed runs were completed only when the error path left SE38 a second time, so the server now leaves again while the step is pending.
+
+The next run failed on `P_WB_REQUEST_SET` of SE38: Smart Debugger has written table rows as nested JSON since 20-21 December, and `Recording.Row` still expected cells. It now reads them as `sap-gui-java/report.js` does and refuses the old format. `AddLeaving` cuts the editor's steps off the last block, from the last level-1 stop of `RSABAPPROGRAM`; not at `event_end`, since that stop stands before the event's last statement, whose calls would be lost.
+
+Checked live: `sap_run_report` of `ZVERTEX_DEBUG_LAB` with PIPELINE recorded 174 steps, complete, ending on the report's last line. Not checked yet: a live press into the debugger, and a recording started from the VERTEX chat. `test.ps1` of SAP-GUI-MCP fails before and after the change, because its expected list lacks `flow`.
+
+## A VS Code window holds the DIAG router
+
+The router's log showed every start since 2026-12-21 ending with `no SAP GUI connection for 30 min`; a SAP Logon attempt cannot start it, so the entry then found port 3296 closed. The new pipe request `hold` is answered as `status` and keeps its connection open; the idle time runs only with no SAP GUI connection and no holder. The pipe ends with its process, so a crashed window needs no cleanup. `diagRouter` of `mcp-external.js` holds instead of asking `status`, and releases when another server is chosen and in `stop`. A router of older code is replaced through `codeVersion`, as before.
+
+`test/sap-gui-diag-router.test.js` runs the real router with a short idle time. Not checked: VS Code itself and a SAP GUI logon.
+
+When the extension and the MCP server start the router at the same moment, one of the two finds the port taken. `ensure` of `router-client.mjs` then waits up to 2 s for the token file of the router that got the port and uses it when it runs the same code; a port taken by another program is still reported.
+
+## 3D of Flow behind a setting
+
+`window.vertexView3d` tells `visual-debug.html` whether 3D is on: `debugHtml` writes it from `vertex.debug.view3d`, `DebugMonitorView` from the new `DebugPreferences` page. Off, the page hides the 3D button and reads neither `three.min.js` nor `vertex-class3d.js`; without `THREE`, `mount` of `vertex-impulse.js` has no stage and takes its 2D path. The value is read when the page is written, so an open view keeps its mode. Metrics → City is not affected.
+
+Checked in headless Edge: paused 2D frames are pixel-identical to the version before WebGL, in a dark and a light palette and zoomed; the page asks for `impulse` only when 3D is off. The Eclipse sources compile. Not checked: VS Code, Eclipse, a weak machine.
+
+## Prepare VSIX 0.9.161
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
 ## Claude models of December 2026
 
 `CLAUDE_VERSIONS` gained five ids in both hosts; the ids of the 5.6 models were confirmed in the Claude Code 2.1.355 binary, while 2.1.353 does not have them. The rates of Opus 5.6 and Sonnet 5.6 come from the Anthropic pricing page of 2026-12-23, where the older rates are unchanged. No request was sent to the new models.
