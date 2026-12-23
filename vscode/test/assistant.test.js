@@ -678,7 +678,7 @@ test("Codex's model list starts with its weakest model and marks the one config.
 test("Claude's list is versions by full id, the newest of each family on and the weakest first", async () => {
   const list = await assistant.models({ assistant: "claude", extensionPath: extension("claude") });
   assert.deepEqual(list.filter(m => m.on).map(m => m.id),
-    ["claude-haiku-4-5-20251001", "claude-sonnet-5", "claude-opus-5-5", "claude-fable-5-1"]);
+    ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2"]);
   assert.ok(list.every(m => /^claude-/.test(m.id)));
 });
 

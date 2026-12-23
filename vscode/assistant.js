@@ -48,12 +48,17 @@ const APPROVE_SERVER = "vertex_approve";
 // first, so it is what a window picks unless told otherwise. When a new model
 // comes out, add it here.
 const CLAUDE_VERSIONS = [
-  { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5", on: true },
-  { id: "claude-sonnet-5", label: "Claude Sonnet 5", on: true },
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5", on: true },
-  { id: "claude-fable-5-1", label: "Claude Fable 5.1", on: true },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", on: true },
+  { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6", on: true },
+  { id: "claude-opus-5-6", label: "Claude Opus 5.6", on: true },
+  { id: "claude-fable-5-2", label: "Claude Fable 5.2", on: true },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+  { id: "claude-fable-5-1", label: "Claude Fable 5.1" },
+  { id: "claude-sonnet-5", label: "Claude Sonnet 5" },
   { id: "claude-opus-5", label: "Claude Opus 5" },
   { id: "claude-fable-5", label: "Claude Fable 5" },
+  { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5" },
   { id: "claude-opus-4-8", label: "Claude Opus 4.8" },
   { id: "claude-opus-4-7", label: "Claude Opus 4.7" },
   { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },

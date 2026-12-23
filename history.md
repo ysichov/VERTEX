@@ -1,3 +1,7 @@
+## New Claude models
+
+**Claude subscription** in LLM Providers now lists Claude Opus 5.6, Sonnet 5.6, Sonnet 5.5, Haiku 5.5 and Fable 5.2. Until you save your own selection, Haiku 5.5, Sonnet 5.6, Opus 5.6 and Fable 5.2 are ticked, and a new window starts with Haiku 5.5. A saved selection stays as it is. Costs are also shown for Opus 5.6 and Sonnet 5.6.
+
 ## Constellations with WebGL
 
 Constellations in VERTEX Smart Debugger is now drawn by the graphics card: the same glass spheres as in 3D, with the class name on the shell, glowing calls and a starry background. A sphere that is large enough shows its routines as plates with their source. Custom classes are turquoise, SAP classes blue, and orange marks the current call. Click a routine to go inside its class, where **3D** opens at the routine's first step. Double-click a sphere to fly up to it, and again to go inside. Calls run as bright orange lights that grow with the sphere, and in 3D the light keeps running along the current call. Filters, playback, Lightning, labels and tooltips work as before, and Board is unchanged. A window without WebGL keeps the 2D drawing.
@@ -8,7 +12,7 @@ The VS Code extension version is 0.9.160. The VSIX is built on a separate reques
 
 ## Smart Debugger in 3D
 
-**Flow → 3D** in VERTEX Smart Debugger shows a run from inside the class: a glass sphere whose routines are plates with their source. The recording's slider and step buttons move it in **History**, the slider of the static calls in **Static**. A call sends a light along its beam and the camera follows, also into another class. Values stand beside the running routine as cards, the latest change first; click one to go to the step that set it, or a line to go to its next step. **Zoom** follows the running line or leaves the sphere. Available in the VS Code and Eclipse pages; needs WebGL.
+**Flow → 3D** in VERTEX Smart Debugger shows a run from inside the class: a glass sphere whose routines are plates with their source. The recording's slider and step buttons move it in **History**, the slider of the static calls in **Static**. A call sends a light along its beam and the camera follows, also into another class. Values stand beside the running routine as cards, the latest change first; click one to go to the step that set it, or a line to go to its next step. **Zoom** follows the running line or leaves the sphere; zoomed out, the view stands still while the steps go on. Available in the VS Code and Eclipse pages; needs WebGL.
 
 ## More room for file names in Assistant changes
 

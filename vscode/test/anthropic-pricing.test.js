@@ -5,6 +5,8 @@ test('Anthropic standard prices, cache TTL and Haiku prompt threshold', () => {
  assert.equal(priceUsage('claude-haiku-5-5',{input_tokens:100000,output_tokens:10}).cost_usd,0.010005);
  assert.equal(priceUsage('claude-haiku-5-5',{input_tokens:100000,output_tokens:10,cache_read_input_tokens:1}).cost_usd,0.05002505);
  assert.equal(priceUsage('claude-sonnet-5-5',{input_tokens:100,output_tokens:10,cache_read_input_tokens:100,cache_creation_input_tokens:100,cache_creation:{ephemeral_1h_input_tokens:40}}).cost_usd,0.00062);
+ assert.equal(priceUsage('claude-opus-5-6',{input_tokens:100,output_tokens:10,cache_read_input_tokens:100}).cost_usd,0.00062);
+ assert.equal(priceUsage('claude-sonnet-5-6',{input_tokens:100,output_tokens:10,cache_read_input_tokens:100}).cost_usd,0.00031);
  assert.equal(priceUsage('unknown',{input_tokens:1,output_tokens:1}).cost_usd,undefined);
  assert.equal(priceUsage('claude-haiku-5-5',{input_tokens:1,output_tokens:1,cost_usd:0}).cost_usd,0);
 });

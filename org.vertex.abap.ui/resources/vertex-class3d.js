@@ -314,17 +314,19 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
       const was = stack, before = world; playing = !!state.playing; focus = null; stack = state.stack; vars = state.vars || []; const key = stack.map((f) => f.method.k).join("\n"), moved = key !== flowKey; if (moved) cardTop = 0; flowKey = key;
       if (!stack.length) { wake(); return; }
       const group = stack[stack.length - 1].method.group, single = state.step != null && lastStep != null && Math.abs(state.step - lastStep) === 1; lastStep = state.step;
-      if (world && world.group !== group && single && !calm && !playing && zoomNow > -0.45 && !overview && world.near.has(group)) { travel(group); return; }
-      if (trip) trip = null; enter(group); settle(was, single && !!before && before.group === group, moved || world !== before);
+      if (world && world.group !== group && single && !calm && !playing && !held() && !overview && world.near.has(group)) { travel(group); return; }
+      const cut = !!trip; trip = null; enter(group); settle(was, single && !!before && before.group === group, moved || world !== before, cut);
     }
     let lastStep = null;
-    function settle(was, animate, long) {
+    function settle(was, animate, long, fly) {
       const w = world; for (const p of w.list) { p.on = 0; p.line = -1; } for (const e of w.beams.values()) { e.warmTo = 0; if (!e.far) e.row = null; }
       stack.forEach((f, d) => { const p = w.plates.get(f.method); if (!p) return; const row = rowOf(p.source, f.line); p.on = d === stack.length - 1 ? 1 : 0.7; p.line = row; p.end = row < 0 ? -1 : statementEnd(p.source, row); if (row >= 0) aim(p, row); });
       stack.forEach((f, d) => { if (!d) return; const a = stack[d - 1], e = link(w, a.method, f.method); if (!e) return; e.warmTo = 1; e.row = e.a ? rowOf(e.a.source, a.line) : null; });
       if (animate && !calm && was.length !== stack.length) { const deeper = stack.length > was.length, long2 = deeper ? stack : was, e = long2.length > 1 && w.beams.get(long2[long2.length - 2].method.k + "\n" + long2[long2.length - 1].method.k); if (e) { e.pulse = 0; e.u.rev.value = deeper ? 0 : 1; } }
       const live = new Set(stack.map((f) => w.plates.get(f.method)).filter(Boolean)); for (const p of w.list) if (p === running()) { if (!p.sharp || outOfWindow(p)) paintCode(p, true); } else if (p.sharp && !live.has(p)) paintCode(p, false); else if (outOfWindow(p)) paintCode(p, p.sharp);
-      for (const v of vars) v.row = v.from ? rowOf((running() || {}).source, v.from) : -1; deal(); if (!overview) flyTo(pose(running() || w.list[0]), long); wake();
+      for (const v of vars) v.row = v.from ? rowOf((running() || {}).source, v.from) : -1; deal();
+      if (held() && viewR && !fly) { const k = w.R / viewR; for (const o of [eye, a0, a1]) o.p.multiplyScalar(k); } else if (!overview) flyTo(pose(running() || w.list[0]), long);
+      viewR = w.R; wake();
     }
     const outOfWindow = (p) => p.topTo < p.u.base.value || p.topTo + p.n > p.u.base.value + p.u.held.value;
     function statementEnd(source, row) { if (source.numbers) return row; let i = row; while (i < source.lines.length - 1 && i - row < 14 && !/[.]\s*$/.test(source.lines[i].replace(/".*$/, ""))) i++; return i; }
@@ -332,6 +334,8 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
     function scrollTo(p, t) { p.topTo = clamp(t, 0, Math.max(0, p.source.lines.length - p.n)); if (outOfWindow(p)) paintCode(p, p.sharp); wake(); }
 
     // ---------- camera
+    // zoomed out by hand, the view stands still: steps light the plates and do not turn or move the camera; another class is seen from the same place of its sphere
+    const held = () => zoom < -0.04; let viewR = 0;
     const eye = { p: V(0, 0.2, 6), q: new THREE.Quaternion() }, a0 = { p: V(0, 0, 0), q: new THREE.Quaternion() }, a1 = { p: V(0, 0, 0), q: new THREE.Quaternion() }, UP = V(0, 1, 0), X = V(1, 0, 0), mat = new THREE.Matrix4(); let flight = 1, flightT = 1, yaw = 0, pitch = 0, yaw0 = 0, pitch0 = 0, vw = 1, vh = 1, trip = null, free = false;
     const facing = (p, t) => new THREE.Quaternion().setFromRotationMatrix(mat.lookAt(p, t, Math.abs(V(0, 0, 0).subVectors(t, p).normalize().y) > 0.995 ? X : UP)), roomForCards = () => vars.length && vw > 420 ? CW + 0.62 : 0;
     function pose(p) { const side = p === running() ? roomForCards() : 0, t2 = 2 * Math.tan(cam.fov * Math.PI / 360), need = Math.max(p.h * 1.12, (p.w + side) * 1.09 * vh / vw) / t2, t = p.g.localToWorld(V(side / 2, 0, 0)), d = p.g.position.clone().normalize(); return { p: t.clone().addScaledVector(d, -Math.min(need, p.radius + world.R - 1)), t }; }
@@ -339,9 +343,9 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
     function flyTo(o, long, time2) { a1.p.copy(o.p); a1.q.copy(o.q || facing(o.p, o.t)); if (!long && a1.p.distanceTo(flight < 1 ? a1.p : eye.p) < 0.01) return; a0.p.copy(eye.p); a0.q.copy(eye.q); yaw0 = yaw; pitch0 = pitch; flight = 0; flightT = calm ? 0.001 : time2 || (long ? 1.05 : 0.6); wake(); }
     // to another class: out through the shell, up to its sphere, and in - the scene changes where both look the same
     function travel(group) { const n = world.near.get(group), was = stack; trip = { group, was, n }; const at = n.d.clone().multiplyScalar(world.R * 4.4 - n.r * 1.7); flyTo({ p: at, q: facing(V(0, 0, 0), n.d) }, true, 0.95); for (const p of world.list) p.on = 0; vars.slice(); }
-    function arrive() { const { group, n } = trip; trip = null; enter(group); eye.p.copy(n.d).multiplyScalar(-world.R * 1.7); eye.q.copy(a1.q); yaw = pitch = 0; settle([], false, true); flightT = 0.95; free = true; }
+    function arrive() { const { group, n } = trip; trip = null; enter(group); eye.p.copy(n.d).multiplyScalar(-world.R * 1.7); eye.q.copy(a1.q); yaw = pitch = 0; settle([], false, true, true); flightT = 0.95; free = true; }
     function lookAtPlate(p) { focus = p === running() ? null : p; overview = false; if (!p.sharp) paintCode(p, true); flyTo(pose(p), true); }
-    function setZoom(v, snap) { zoom = clamp(v, -1, 1); if (snap && Math.abs(zoom) < 0.04) zoom = 0; if (options.onZoom) options.onZoom(zoom); wake(); }
+    function setZoom(v, snap) { const was = held(); zoom = clamp(v, -1, 1); if (snap && Math.abs(zoom) < 0.04) zoom = 0; if (options.onZoom) options.onZoom(zoom); if (was && !held() && world && !trip && !outside && !overview) flyTo(pose(current() || world.list[0]), true); wake(); }
 
     // ---------- pointer
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let down = null, hovered = null;
@@ -405,7 +409,7 @@ vec4 fin(vec3 e,float a){if(lt<.5)return vec4(e,a);float m=max(e.r,max(e.g,e.b))
       if (raw > 0.034 && raw < 0.5) { if (++slow > 25 && ratio > 0.8) { ratio = Math.max(0.8, ratio * 0.8); slow = 0; size(); } } else slow = Math.max(0, slow - 1);
       if ((performance.now() < awake || playing || trip || flight < 1) && !doc.hidden) frame = requestAnimationFrame(loop);
     }
-    const watch = new ResizeObserver(() => { if (!host.clientWidth) return; size(); if (world && !trip) { if (!overview) flyTo(pose(current() || world.list[0]), true); } if (options.still) return; wake(); }); watch.observe(host);
+    const watch = new ResizeObserver(() => { if (!host.clientWidth) return; size(); if (world && !trip) { if (!overview && !held()) flyTo(pose(current() || world.list[0]), true); } if (options.still) return; wake(); }); watch.observe(host);
     let themed = "", themeTimer = 0; const themeKey = () => { const c = getComputedStyle(host); return ["--vscode-editor-background", "--vscode-editor-foreground", "--vscode-charts-orange", "--vscode-terminal-ansiCyan", "--vscode-editor-font-family"].map((n) => c.getPropertyValue(n)).join("|") + c.backgroundColor; };
     function repaint() { const m = model, st = stack, v = vars; themed = themeKey(); readTheme(); renderer.setClearColor(look.paper, 1); buildSky(); for (const w of worlds.values()) drop(w.g); worlds.clear(); cards.clear(); thread = tie = world = null; if (m) { setModel(m); stack = st; vars = v; if (st.length) { enter(st[st.length - 1].method.group); settle([], false, true); flight = 1; eye.p.copy(a1.p); eye.q.copy(a1.q); } } wake(); }
     const themes = new MutationObserver(() => { clearTimeout(themeTimer); themeTimer = setTimeout(() => { if (alive && themeKey() !== themed) repaint(); }, 60); }); for (const el of [doc.documentElement, doc.body]) themes.observe(el, { attributes: true, attributeFilter: ["class", "style", "data-vscode-theme-id"] });
