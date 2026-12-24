@@ -139,11 +139,7 @@ async function compare(api, other, request, saved, progress, keepGenerated, canc
       const here = numbered(history.feed), nameHere = await namesHere(here.map(e => e.transport));
       const below = pair.fresh.id === "00000" ? here : here.filter(e => Number(e.id) < Number(pair.fresh.id));
       const base = below.find(e => e.transport && !numbers.has(e.transport) && nameHere(e.transport).some(n => known.has(n))) || pair.old;
-      const textOf = history.textOf || (async entry => {
-        if (!entry) { return []; }
-        const source = await api.reviewText(entry, where.cut);
-        return (where.cut ? where.cut(source) : versions.lines(source)) || [];
-      });
+      const textOf = history.textOf || live.linesOf(api, where);
       const [oldLines, newLines] = await Promise.all([base ? textOf(base) : [], textOf(pair.fresh)]);
       const blocks = overwritten(oldLines, newLines, theirLines, skip.ops);
       if (!blocks) { throw new Error("no line in common with the other system's source"); }

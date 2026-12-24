@@ -52,5 +52,7 @@ test("spacing moved inside a line is no change; blanks inside a literal are", ()
   assert.strictEqual(spacingKey('    DATA(lv_grade) = iv_grade.          "ER6K9A0TXC'), spacingKey('DATA(lv_grade) = iv_grade.  "ER6K9A0TXC'));
   assert.notStrictEqual(spacingKey("x = 'a  b'."), spacingKey("x = 'a b'."));
   assert.notStrictEqual(spacingKey("x = |a  { y }|."), spacingKey("x = |a { y }|."));
-  assert.notStrictEqual(spacingKey("data x."), spacingKey("DATA x."));
+  // The Pretty Printer's change of case is no change either; case inside a literal is.
+  assert.strictEqual(spacingKey("data x."), spacingKey("DATA x."));
+  assert.notStrictEqual(spacingKey("x = 'a'."), spacingKey("x = 'A'."));
 });

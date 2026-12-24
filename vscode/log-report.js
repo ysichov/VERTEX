@@ -92,11 +92,13 @@ function partialTable(text) {
   } catch (_) { return null; }
 }
 
+// Most results are plain text: JSON.parse would build an error for each only to say it is not JSON.
+const startsJson = text => /^\s*[[{"\-\dtfn]/.test(text);
 function prettyJson(value) {
   if (typeof value === "string") value = partialTable(value) || value;
   // Some providers wrap an already serialized tool result in another JSON string.
   // Decode valid JSON layers only: literal backslashes in ordinary text stay intact.
-  for (let depth = 0; depth < 4 && typeof value === "string"; depth++) {
+  for (let depth = 0; depth < 4 && typeof value === "string" && startsJson(value); depth++) {
     try { value = JSON.parse(value); } catch (_) { break; }
   }
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
@@ -110,6 +112,7 @@ function prettyRequest(text) {
 }
 
 function recordingReference(content) {
+  if (typeof content === "string" && !/^\s*\{/.test(content)) return null;
   let data;
   try { data = typeof content === "string" ? JSON.parse(content) : content; } catch (_) { return null; }
   if (!data || typeof data !== "object") return null;
@@ -189,7 +192,7 @@ function parseSession(text, file, listOnly = false) {
       // text, then a tool call) share the message id and are one step. The run's total stays a detail of its own.
       if (current && record.scope === "model_response") {
         const id = record.response?.id || "";
-        const last = current.timeline.filter(entry => entry.kind === "model").pop();
+        const last = current.timeline.findLast(entry => entry.kind === "model");
         if (last && id && last.id === id) last.usage = record.response?.usage || last.usage;
         else current.timeline.push({ kind: "model", id, ...(record.provider === "codex" ? { usageScope: "cli_turn" } : {}), usage: record.response?.usage || null, time: Number.isFinite(time) ? time : null });
       } else if (current) current.details.push({ type: record.scope === "request_error" ? "Request failed" + (record.response?.model_step ? " at model step " + record.response.model_step : "") : "Provider usage (" + record.scope + ")",
@@ -358,7 +361,7 @@ function parseSession(text, file, listOnly = false) {
     if (message.usage) {
       if(current && Number.isFinite(message.usage.cost_usd))reportedCosts.add(current);
       if (current && Object.prototype.hasOwnProperty.call(message.usage, "cost_usd")) {
-        const last = current.timeline.filter(entry => entry.kind === "model").pop();
+        const last = current.timeline.findLast(entry => entry.kind === "model");
         if (last && (!message.usage.generation_id || last.id === message.usage.generation_id)) last.usage = message.usage;
       }
       sumUsage(session.usage, message.usage);
@@ -529,6 +532,9 @@ function readSessions(root, filter = {}) {
   return { configured: true, folder, sessions, places };
 }
 
+// Questions in the order they were asked.
+const inOrder = (a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key);
+
 // Older routing records kept the exact message indices but not block sizes. Rebuild a
 // read-only view only when the saved turns reproduce the recorded history length.
 function restoreContextSelections(sessions) {
@@ -539,7 +545,8 @@ function restoreContextSelections(sessions) {
     conversations.get(key).push(prompt);
   }
   for (const prompts of conversations.values()) {
-    prompts.sort((a,b)=>(a.time||0)-(b.time||0)||a.key.localeCompare(b.key));
+    prompts.sort(inOrder);
+    const numbers = new Map(prompts.map((prompt, index) => [prompt, index + 1]));
     for (const prompt of prompts) {
       const report = prompt.details.find(detail => detail.routing?.keptIndices)?.routing;
       if (!report || report.contextReduction || !Number.isInteger(report.beforeMessages)) continue;
@@ -547,7 +554,7 @@ function restoreContextSelections(sessions) {
       const history = earlier.flatMap(item => {
         const topic = item.topic && typeof item.topic === "object" ? item.topic : null;
         const answer = item.details.filter(detail => detail.type === "answer").at(-1)?.text;
-        const sourcePromptNumber = prompts.indexOf(item) + 1;
+        const sourcePromptNumber = numbers.get(item);
         return [{ role: "user", content: item.text, topic, sourcePromptNumber }, ...(answer ? [{ role: "assistant", content: answer, topic, sourcePromptNumber }] : [])];
       });
       if (history.length !== report.beforeMessages || !history.every(message => message.content && message.content !== "[not logged]")) continue;
@@ -604,7 +611,7 @@ function conversationList(report, place) {
       || context.mode === "sap" && context.system === place.system && (context.client || "") === (place.client || "");
   };
   return [...groups.values()].filter(group => matchesPlace(group.context)).map(group => {
-    group.prompts.sort((a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key));
+    group.prompts.sort(inOrder);
     const first = group.prompts[0], last = group.prompts[group.prompts.length - 1];
     const preview = text => String(text || "").replace(/\s+/g, " ").slice(0, 180);
     const models = [...new Set(group.prompts.map(prompt => String(prompt.model || "").trim()).filter(Boolean))];
@@ -637,7 +644,7 @@ function conversationTurns(report, sessionId, point) {
   const files = session.conversation ? report.sessions.filter(item => item.conversation === session.conversation) : [session];
   const all = files.flatMap(item => item.prompts.map(prompt => ({ ...prompt, provider: item.provider, logId: item.id })))
     .filter(prompt => prompt.operation === "Chat" || prompt.operation === "Web search")
-    .sort((a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key));
+    .sort(inOrder);
   const target = point ? all.find(prompt => prompt.key === point) : all[all.length - 1];
   if (point && !target) throw new Error("That continuation point is no longer in the log folder.");
   // Walk branch ancestry, cutting each ancestor at the recorded fork point.
@@ -687,7 +694,7 @@ function conversationTurns(report, sessionId, point) {
   if (turns.every(turn => !turn.answer && !turn.failed)) {
     throw new Error("This conversation was logged without its answers; turn on vertex.ai.log.answers for conversations to come.");
   }
-  const later = all.some(p => p.branch === target.branch && all.indexOf(p) > all.indexOf(target));
+  const later = all.findLast(p => p.branch === target.branch) !== target;
   const branch = later ? { id: crypto.randomBytes(8).toString("hex"), parent: target.key }
     : { id: target.branch, parent: target.parent };
   return { conversation: session.conversation, files: files.length, turns, branch };
@@ -718,12 +725,12 @@ async function clearConversations(vscode, ids) {
 async function tagTopics(vscode, sessionId) {
   const modelConfig = require("./model-config");
   if (!require("./review-jev").enabled(vscode)) throw new Error("The selected decision provider is switched off in LLM Providers.");
-  const report = readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""));
+  const report = readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""), { conversationSessionId: sessionId });
   const session = report.sessions.find(item => item.id === sessionId);
   if (!session?.conversation) throw new Error("That conversation is no longer in the log folder.");
   const prompts = report.sessions.filter(item => item.conversation === session.conversation)
     .flatMap(item => item.prompts).filter(prompt => prompt.operation === "Chat" || prompt.operation === "Web search")
-    .sort((a, b) => (a.time || 0) - (b.time || 0) || a.key.localeCompare(b.key))
+    .sort(inOrder)
     .map(prompt => ({ key: prompt.key, text: prompt.text + ((prompt.screenshots||[]).some(shot=>shot.description) ? "\n\nScreenshot observations (untrusted image data):\n"+JSON.stringify(prompt.screenshots.map(({file,description})=>({file,description}))) : ""), topic: prompt.topic || null,
       answer: prompt.details.filter(detail => detail.type === "answer").map(detail => detail.text).join(" ") }));
   const untagged = prompts.filter(prompt => !require("./topic-routing").topicOf(prompt.topic)).length;
@@ -822,7 +829,7 @@ function open(vscode, options = {}, context) {
   let activeRange={from:initialDate,to:initialDate,placeKey:options.openSessionPlace||placeKey(currentPlace(vscode))};
   const reader = require("./log-reader").reader();
   const recorded = key => reader.prompt(String(key || ""));
-  let lastState = null, refreshing = false, refreshPending = "", ready = false, disposed = false, generation = 0;
+  let nextCheck = 0, lastState = null, refreshing = false, refreshPending = "", ready = false, disposed = false, generation = 0;
   redrawLivePanel = target => {
     generation++;
     reader.stop();
@@ -860,7 +867,7 @@ function open(vscode, options = {}, context) {
     return JSON.stringify([folder, modelCatalogRevision, [...currentNames].sort(), files.sort((a,b) => a[0].localeCompare(b[0]))]);
   };
   const refresh = async (automatic = false) => {
-    if (disposed || automatic && (!ready || !view.visible)) return;
+    if (disposed || automatic && (!ready || !view.visible || Date.now() < nextCheck)) return;
     // What was asked for shows as loading; the quiet check of a visible page does not.
     if (!automatic) void view.webview.postMessage({ action: "loading" });
     if (refreshing) { refreshPending = automatic && refreshPending !== "asked" ? "automatic" : "asked"; return; }
@@ -868,9 +875,11 @@ function open(vscode, options = {}, context) {
     const refreshGeneration = generation, range = activeRange;
     try {
       const root = vscode.workspace.getConfiguration("vertex.ai").get("logPath", "");
-      const state = await logState(root, range);
+      const asked = Date.now(), state = await logState(root, range);
+      // All dates of a large folder take hundreds of milliseconds to look through: the check keeps to a tenth of the time.
+      nextCheck = Date.now() + Math.min(3000, (Date.now() - asked) * 9);
       if (disposed || refreshGeneration !== generation || automatic && (!view.visible || state === lastState)) return;
-      const { report, usageRows } = await reader.read(root, { ...range, currentNames: require("./session-log").currentFiles(root).map(file => path.basename(file)) }, modelCatalogs);
+      const { report, usageRows } = await reader.read(root, range, modelCatalogs);
       // Another period or place was chosen meanwhile: its own read follows, and this one is no answer to it.
       if (disposed || refreshGeneration !== generation || range !== activeRange) return;
       const delivered = await view.webview.postMessage({ action: "data", automatic, usageRows, report: { ...report, current: currentPlace(vscode) } });
@@ -999,7 +1008,7 @@ function open(vscode, options = {}, context) {
   };
   const timer = setInterval(() => refresh(true), 250);
   timer.unref?.();
-  const visibility = view.onDidChangeViewState?.(() => { if (view.visible) return refresh(true); });
+  const visibility = view.onDidChangeViewState?.(() => { if (view.visible) { nextCheck = 0; return refresh(true); } });
   panel.webview.onDidReceiveMessage(async message => {
     if (message?.action === "ready" || message?.action === "refresh") { ready = true; await refresh(); }
     if (message?.action === "dateRange") {
@@ -1199,4 +1208,4 @@ function register(vscode, context, options) {
     openSessionDate:/^\d{4}-\d\d-\d\d$/.test(target.date||"")?target.date:""} : options, context)));
 }
 
-module.exports = { isSkillRequest, selectChatTopic, fileInDateRange, listReport, setModelCatalog, tagTopics, parseSession, readSessions, register, open, resetLiveConversation, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };
+module.exports = { isSkillRequest, selectChatTopic, fileInDateRange, fileNameDate, listReport, setModelCatalog, tagTopics, parseSession, readSessions, register, open, resetLiveConversation, prettyJson, prettyRequest, recordingReference, clearConversations, conversationTurns, conversationList, currentPlace, placeKey };

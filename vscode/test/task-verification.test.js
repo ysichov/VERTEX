@@ -30,66 +30,64 @@ test('recovery is bounded by an actionable decision, completed tools and existin
  assert.equal(checks.canRecover({status:'unverified'},
    {tools:[{tool:'Edit',error:true,arguments:{file_path:'C:/project/view.html'},result:'old_string is not in file'}]},{state:'passed'}),true);
 });
-function decision(t,choice='passed',confidence=0.95){
+function decision(t,implementation=0.95,syntax=0.05){
  let input,operation,finished,scope;
  t.mock.method(require('../ai-accounting'),'begin',(_v,_p,_m,op,given)=>{operation=op;scope=given;return {callbacks:{},decision:value=>{input=value;},finish:value=>{finished=value;},fail(){}};});
- t.mock.method(require('../jev'),'evaluate',async()=>({model:'jev-latest',answers:{check_0:{type:'choice',choice,confidence}},usage:{input_tokens:11,output_tokens:3}}));
+ t.mock.method(require('../jev'),'evaluate',async()=>({model:'jev-latest',answers:{implementation:{type:'noul',noul:implementation},syntax:{type:'noul',noul:syntax}},usage:{input_tokens:11,output_tokens:3}}));
  return ()=>({input,operation,finished,scope});
 }
-test('global verification uses its own operation, completed evidence and actual decision log',async t=>{
+test('change verification asks about the changed code in its own operation and logs the actual decision',async t=>{
  const capture=decision(t);const evidence={changes:[{file:'index.js',before:'const x=1;',after:'const x=2;'}],tools:[{tool:'Edit',result:{changed:true}}]};
  const result=await checks.verifyTask({},'Build','Done',evidence,{connection,logContext:{mode:'folder',folder:'C:/project'}});
- assert.equal(result.status,'passed');assert.equal(result.usage.input_tokens,11);assert.equal(capture().operation,'Change verification with Jev');assert.deepEqual(capture().input.state.tool_evidence.changes[0].hunks[0].after,['const x=2;']);assert.match(capture().finished.plan.answer,/passed/);
- assert.deepEqual(capture().input.state.tool_evidence.changes[0].source,{kind:'after',text:'const x=2;'});
+ assert.equal(result.status,'passed');assert.equal(result.usage.input_tokens,11);assert.equal(capture().operation,'Change verification with Jev');
+ assert.equal(capture().input.state,'<requirements>\nBuild\n</requirements>\n\n<code>\nFile: index.js\nconst x=2;\n</code>');
+ assert.deepEqual(capture().input.questions,checks.CODE_QUESTIONS);assert.match(capture().finished.plan.answer,/passed/);
  assert.deepEqual(capture().scope.context,{mode:'folder',folder:'C:/project'});
 });
 test('large unchanged source is narrowed to changed lines and nearby context',async t=>{
  const capture=decision(t),context='/* context */\n'.repeat(15000);
- await checks.verifyTask({},'Change the colour','Done',{changes:[{file:'view.css',before:context+'color: gray;',after:context+'color: blue;'}]},{connection});
- const change=capture().input.state.tool_evidence.changes[0];
- assert.equal(change.source.kind,'excerpt');assert.equal(change.source.totalCharacters,(context+'color: blue;').length);
- assert.match(change.source.text,/color: blue;/);assert.ok(change.source.text.length<12000);
- assert.deepEqual(change.hunks[0].after,['color: blue;']);
+ await checks.verifyTask({},'Change the colour','Done',{changes:[{file:'view.js',before:context+'colour("gray");',after:context+'colour("blue");'}]},{connection});
+ const {state}=capture().input;
+ assert.match(state,/15001: colour\("blue"\);/);assert.match(state,/14995: \/\* context \*\//);assert.doesNotMatch(state,/14994: /);
+ assert.ok(state.length<12500);
 });
 
 test('pre-review check receives every changed line and excludes unrelated task context and final-answer claims',async t=>{
  const capture=decision(t),body='x'.repeat(800);
  await checks.verifyTask({},'Show dates only for custom range','Build not run',{changes:[{file:'view.js',before:'old',after:body+'\nfrom.hidden = !custom;'}],context:'UNRELATED_HISTORY',hostChecks:{state:'passed'},tools:[]},{connection});
- const state=capture().input.state;assert.equal(state.tool_evidence.changes[0].hunks[0].after[1],'from.hidden = !custom;');assert.doesNotMatch(JSON.stringify(state),/UNRELATED_HISTORY|Build not run/);assert.match(state.stage.completion_checks[0],/Do not assess completion of the whole task/);
+ const {state}=capture().input;assert.match(state,/Show dates only for custom range/);assert.ok(state.includes(body+'\nfrom.hidden = !custom;'));assert.doesNotMatch(state,/UNRELATED_HISTORY|Build not run/);
 });
-test('Jev sees recorded test commands but not unrelated shell diagnostics',async t=>{
+test('Jev judges the code alone: neither commands nor their output are sent',async t=>{
  const capture=decision(t);
  await checks.verifyTask({},'Fix deletion totals','Done',{changes:[{file:'review.js',before:'old',after:'new'}],tools:[
    {tool:'Edit',result:{changed:true}},
    {tool:'Bash',arguments:{command:'node --test vscode/test/review-live.test.js'},result:{code:0,stdout:'25 passed'}},
    {tool:'Bash',arguments:{command:'git status --short'},result:{code:0,stdout:'M review.js'}}
  ]},{connection});
- const proof=capture().input.state.tool_evidence;
- assert.equal(proof.tools.length,2);
- assert.equal(proof.tools[1].result.stdout,'25 passed');
- assert.match(capture().input.state.stage.completion_checks[0],/no built-in checker/);
+ assert.doesNotMatch(JSON.stringify(capture().input),/node --test|25 passed|git status/);
 });
-test('decision input keeps code context but omits unchanged supporting test and documentation source',async t=>{
+test('decision input keeps the code and leaves tests and documentation out',async t=>{
  const capture=decision(t);
  await checks.verifyTask({},'Fix count','Done',{changes:[
    {file:'src/count.js',before:'return 0;',after:'return total;'},
    {file:'test/count.test.js',before:'old test',after:'new test'},
    {file:'history.md',before:'old note',after:'new note'}
  ]},{connection});
- const changes=capture().input.state.tool_evidence.changes;
- assert.equal(changes[0].source.text,'return total;');
- assert.equal(changes[1].source.kind,'omitted');assert.equal(changes[2].source.kind,'omitted');
- assert.ok(changes[1].hunks.length&&changes[2].hunks.length);
+ const {state}=capture().input;
+ assert.match(state,/File: src\/count\.js\nreturn total;/);assert.doesNotMatch(state,/count\.test\.js|new test|history\.md|new note/);
 });
 test('uncertain or unavailable verification stays unverified',async t=>{
- decision(t,'passed',0.5);assert.equal((await checks.verifyTask({},'Build','Done',{}, {connection})).status,'unverified');
+ const evidence={changes:[{file:'a.js',before:'old',after:'new'}]};
+ decision(t,0.5);assert.equal((await checks.verifyTask({},'Build','Done',evidence,{connection})).status,'unverified');
  t.mock.method(require('../review-jev'),'connection',async()=>null);
- const result=await checks.verifyTask({},'Build','Done',{});assert.equal(result.status,'unverified');assert.match(checks.format(result),/Configure an enabled Jev/);
+ const result=await checks.verifyTask({},'Build','Done',evidence);assert.equal(result.status,'unverified');assert.match(checks.format(result),/Configure an enabled Jev/);
+ assert.match(checks.format(await checks.verifyTask({},'Build','Done',{},{connection})),/No changed JavaScript, HTML or ABAP source/);
 });
 test('Jev cannot override failed host checks and cancellation does not become a verdict',async t=>{
- decision(t);assert.equal((await checks.verifyTask({},'Fix','Done',{hostChecks:{state:'failed'}},{connection})).status,'failed');
- const pending=await checks.verifyTask({},'Build','Done',{pending:1},{connection});assert.equal(pending.status,'unverified');assert.equal(pending.host_override,true);
- const controller=new AbortController();controller.abort();await assert.rejects(checks.verifyTask({},'Build','Done',{}, {connection,signal:controller.signal}),/stopped|cancel/i);
+ const changes=[{file:'a.js',before:'old',after:'new'}];
+ decision(t);const failed=await checks.verifyTask({},'Fix','Done',{changes,hostChecks:{state:'failed'}},{connection});assert.equal(failed.status,'failed');assert.equal(failed.jev_status,'passed');
+ const pending=await checks.verifyTask({},'Build','Done',{changes,pending:1},{connection});assert.equal(pending.status,'unverified');assert.equal(pending.host_override,true);
+ const controller=new AbortController();controller.abort();await assert.rejects(checks.verifyTask({},'Build','Done',{changes},{connection,signal:controller.signal}),/stopped|cancel/i);
 });
 test('change verification never sends Markdown and skips a Markdown-only change',async t=>{
  const inputs=[];

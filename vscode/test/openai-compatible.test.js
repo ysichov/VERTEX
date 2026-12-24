@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const api = require("../openai-compatible");
 const modelConfig = require("../model-config");
+const openModelConfig = require("./single-window")(modelConfig.open);
 const assistant = require("../assistant");
 
 test("API provider catalog matches the ABAP-AI-Code key providers", () => {
@@ -98,7 +99,9 @@ test("local LM Studio and Ollama servers are reached over HTTP without a key", a
   try {
     assert.deepEqual(await api.models("ollama-local", "local"), [{ id: "qwen2.5-coder:7b", label: "qwen2.5-coder:7b" }]);
     assert.deepEqual(seen, [undefined, undefined]);
-    await new Promise(resolve => server.close(resolve));
+    // A stopped server takes its open connections with it; the next request finds nobody listening.
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+    await new Promise(resolve => setTimeout(resolve, 50));
     await assert.rejects(api.requestJson("ollama-local", "local", "/models"), /Ollama is (?:installed, but its server does not answer|not installed on this computer)/);
   } finally { api.setLocalBase("ollama-local", ""); }
   assert.equal(api.baseUrl("ollama-local"), "http://localhost:11434/v1");
@@ -108,7 +111,7 @@ test("LLM Providers offers an independent fold control for each model list", () 
   const panel = { onDidDispose() {}, webview: { onDidReceiveMessage: () => {} } };
   const vscode = { ViewColumn: { Active: 1 }, window: { createWebviewPanel: () => panel },
     workspace: { getConfiguration: () => ({ get: (key, fallback) => key === "provider" ? "copilot" : fallback }) } };
-  modelConfig.open(vscode, async () => [], () => "", () => {}, null);
+  openModelConfig(vscode, async () => [], () => "", () => {}, null);
   assert.match(panel.webview.html, /Collapse models/);
   assert.match(panel.webview.html, /s\.expanded = !s\.expanded/);
   assert.match(panel.webview.html, /body\.hidden = !s\.expanded/);
@@ -127,7 +130,7 @@ test("LLM Providers gear opens the logging settings", async () => {
   const vscode = { ViewColumn: { Active: 1 }, commands: { executeCommand: async (...args) => { command = args; } },
     window: { createWebviewPanel: () => panel },
     workspace: { getConfiguration: () => ({ get: (_, fallback) => fallback }) } };
-  modelConfig.open(vscode, async () => [], () => "", () => {}, null);
+  openModelConfig(vscode, async () => [], () => "", () => {}, null);
   await receive({ action: "log-settings" });
   assert.deepEqual(command, ["workbench.action.openSettings", "vertex.ai.log"]);
 });
@@ -143,7 +146,7 @@ test("LLM Providers selects the Codex installation before loading its models", a
     window: { createWebviewPanel: () => panel },
     workspace: { getConfiguration: () => ({ get: (key, fallback) => key in values ? values[key] : fallback,
       update: async (key, value) => { values[key] = value; } }) } };
-  modelConfig.open(vscode, async () => { calls++; return [{ id: "codex-model", label: "Codex" }]; },
+  openModelConfig(vscode, async () => { calls++; return [{ id: "codex-model", label: "Codex" }]; },
     () => "/extension", id => { forgotten = id; }, null);
   assert.match(panel.webview.html, /Run via/);
   assert.match(panel.webview.html, /Choose installation/);
@@ -172,7 +175,7 @@ test("log folder button picks a directory and saves its path", async () => {
       assert.equal(options.canSelectFolders, true); assert.equal(options.canSelectFiles, false); return [folder]; } },
     workspace: { getConfiguration: () => ({ get: (_, fallback) => fallback,
       update: async (key, value) => { saved = [key, value]; } }) } };
-  modelConfig.open(vscode, async () => [], () => "", () => {}, null);
+  openModelConfig(vscode, async () => [], () => "", () => {}, null);
   await receive({ action: "choose-log-folder" });
   assert.deepEqual(saved, ["logPath", "C:\\logs"]);
 });
@@ -526,7 +529,7 @@ test("a picked local server is diagnosed: missing, stopped, empty or ready", asy
   const ready = await diagnose("ollama-local", { request: async () => ({ data: [{ id: "a" }, { id: "b" }] }) });
   assert.equal(ready.state, "ready"); assert.match(ready.text, /2 models/);
   const places = require("../local-servers").places("ollama-local", "/Users/me", {});
-  assert.ok(places.includes("/Applications/Ollama.app") && places.includes("/Users/me/.ollama"));
+  assert.ok(places.includes("/Applications/Ollama.app") && places.includes(require("node:path").join("/Users/me", ".ollama")));
 });
 
 test("a local context-length error says how to load the model with a larger context", async () => {

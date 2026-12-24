@@ -4,6 +4,9 @@
    (have, backends, USES, BACKEND, message, say, recall, remember, TYPES) and nothing else; a page that has no use
    for a part never calls it.
 
+   Beside a table and a review stands the same assistant's panel; its parts are named panel..., because Chat has a say, a
+   recall and a remember of its own.
+
    A page varies a part only where it says so: setupView(root) before the setup page is drawn, missingMatters(use)
    for which missing service is worth a line, USER_KIND for the class say() gives the user's own lines. */
 
@@ -36,6 +39,15 @@ function fillTypes(chosen) {
   });
 }
 
+/* The name the VERTEX DevTools window knows a part by - shared by every page:
+   capitals, no class in front, spaces folded. */
+function partKeyOf(value) {
+  var text = String(value || "").toUpperCase();
+  var at = text.lastIndexOf("=>");
+  if (at >= 0) { text = text.slice(at + 2); }
+  return text.replace(/\s+/g, " ").replace(/\.$/, "").trim();
+}
+
 /* ---------- what this system has: the shared half ---------- */
 
 /* Unknown counts as usable: only a system that said so loses part of the window. */
@@ -50,6 +62,21 @@ function whyMissing(service) {
     return said.handler + " is not active, because " + said.backend + " is not installed";
   }
   return said.handler + " is not active";
+}
+
+/* The answer to /vertex/about, put where the page keeps it: HAVE by service, BACKENDS by tool. Answers what was said, for
+   what a page reads of its own; null when the system said nothing. */
+function readAbout(raw) {
+  var data = null;
+  if (typeof raw === "string" && raw.indexOf("ERROR:") !== 0) {
+    try { data = JSON.parse(raw); } catch (e) { data = null; }
+  }
+  if (data && Array.isArray(data.services)) {
+    have = {};
+    data.services.forEach(function (s) { have[s.name] = s; });
+    (data.backends || []).forEach(function (b) { backends[b.name] = !!b.installed; });
+  }
+  return data;
 }
 
 /* A line under the bar for what the system lacks; a page that says it only
@@ -273,4 +300,138 @@ function fillModels(data) {
   if (data.probeError) { say("error", "VERTEX", data.probeError); }
   for (var k = 0; k < box.options.length; k += 1) { if (box.options[k].value === kept) { box.value = kept; } }
   box.disabled = false;
+}
+
+/* ---------- the assistant's panel of SelecTor and Versions ---------- */
+
+var ASSISTANTS = [["claude", "Claude Code"], ["codex", "Codex"]];
+
+function panelRecall(key) {
+  // Storage can be switched off; the page then simply forgets the choice.
+  try { return window.localStorage.getItem("vertex.assistant." + key) || ""; }
+  catch (e) { return ""; }
+}
+
+function panelRemember(key, value) {
+  try { window.localStorage.setItem("vertex.assistant." + key, value); }
+  catch (e) { /* not kept */ }
+}
+
+function panelSay(kind, who, text, detail) {
+  var log = document.getElementById("chatlog");
+  var box = document.createElement("div");
+  box.className = "msg " + kind;
+  var name = document.createElement("span");
+  name.className = "who";
+  name.textContent = who;
+  box.appendChild(name);
+  var body = document.createElement("div");
+  body.className = "text";
+  body.textContent = text;
+  box.appendChild(body);
+  if (detail) {
+    var did = document.createElement("div");
+    did.className = "did";
+    did.textContent = detail;
+    box.appendChild(did);
+  }
+  log.appendChild(box);
+  log.scrollTop = log.scrollHeight;
+}
+
+/* The panel's first opening: who can be asked, with the last choice kept, and their models. */
+function panelStart() {
+  if (typeof sdeAsk !== "function") {
+    // The page is the same in Eclipse; the host there has no assistant to run.
+    ["ask", "send", "who", "model"].forEach(function (id) {
+      document.getElementById(id).disabled = true;
+    });
+    say("error", "VERTEX", "This host has no assistant yet. It runs in VS Code for now.");
+    return;
+  }
+
+  var who = document.getElementById("who");
+  ASSISTANTS.forEach(function (a) {
+    var option = document.createElement("option");
+    option.value = a[0];
+    option.textContent = a[1];
+    who.appendChild(option);
+  });
+  var kept = recall("who");
+  who.value = ASSISTANTS.some(function (a) { return a[0] === kept; }) ? kept : ASSISTANTS[0][0];
+  askModels();
+  document.getElementById("ask").focus();
+}
+
+/* What is typed, shown as the user's line and on its way: { text, who, model }. Null when nothing is typed, or when there
+   is no model to ask yet. */
+function panelQuestion() {
+  var input = document.getElementById("ask");
+  var text = input.value.trim();
+  if (!text) { return null; }
+  var who = document.getElementById("who");
+  var model = document.getElementById("model");
+  if (model.disabled) {
+    say("error", "VERTEX", "There is no model to ask yet: the list for "
+        + who.options[who.selectedIndex].text + " did not arrive.");
+    return null;
+  }
+  asking = who.options[who.selectedIndex].text;
+  say("user", "You", text);
+  input.value = "";
+  document.getElementById("send").disabled = true;
+  document.getElementById("working").textContent = asking + " is working ...";
+  return { text: text, who: who.value, model: model.value };
+}
+
+/* The host's answer to a question: { data, who }, with the panel ready for the next one. Null for a list of models, which
+   is drawn here. */
+function panelAnswer(raw) {
+  var data;
+  try { data = JSON.parse(raw); }
+  catch (e) { data = { call: "ask", error: "The host answered with something that is not JSON." }; }
+
+  if (data.call === "models") {
+    fillModels(data);
+    return null;
+  }
+
+  var who = (asking || "Assistant") + (data.model ? " · " + data.model : "")
+          + (data.system ? " · " + data.system : "");
+  asking = null;
+  document.getElementById("send").disabled = false;
+  document.getElementById("working").textContent = "";
+  return { data: data, who: who };
+}
+
+/* The panel's controls; the page's openChat and sendAsk do its own part. */
+function panelControls() {
+  document.getElementById("assist").addEventListener("click", function () {
+    var chat = document.getElementById("chat");
+    if (chat.style.display === "flex") { chat.style.display = "none"; } else { openChat(); }
+  });
+
+  document.getElementById("chatclose").addEventListener("click", function () {
+    document.getElementById("chat").style.display = "none";
+  });
+
+  document.getElementById("send").addEventListener("click", sendAsk);
+
+  document.getElementById("ask").addEventListener("keydown", function (e) {
+    // Enter sends; Shift+Enter is a new line in the request.
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendAsk();
+    }
+  });
+
+  document.getElementById("who").addEventListener("change", function (e) {
+    remember("who", e.target.value);
+    askModels();
+  });
+
+  document.getElementById("model").addEventListener("change", function (e) {
+    if (e.target.value === SPECIFY) { specifyVersion(); return; }
+    remember("model." + document.getElementById("who").value, e.target.value);
+  });
 }

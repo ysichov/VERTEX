@@ -349,7 +349,10 @@ test('commands default to the copy, builds default to the real project, and expl
  assert.equal(custom.cwd,fs.realpathSync(elsewhere));assert.equal(fs.realpathSync(custom.stdout.trim()),custom.cwd);assert.equal(custom.target,'directory');assert.equal(asked.length,1);
  assert.equal(steps.filter(step=>step.kind==='use').at(-1).input.cwd,custom.cwd);
  fs.writeFileSync(path.join(project,'source.txt'),'real source');
- await assert.rejects(agent.call('Read',{file_path:path.join(project,'source.txt')}),/outside/);
+ // A file the working copy has not changed is read from the project itself; no other folder is.
+ assert.match((await agent.call('Read',{file_path:path.join(project,'source.txt')})).text,/real source/);
+ fs.writeFileSync(path.join(elsewhere,'other.txt'),'not of the project');
+ await assert.rejects(agent.call('Read',{file_path:path.join(elsewhere,'other.txt')}),/outside/);
  for(const args of [{target:'unknown'},{target:'directory'},{target:'directory',directory:'relative'},{target:'project',directory:elsewhere},{purpose:'unknown'}])await assert.rejects(agent.call('Bash',{command,...args}),/target|purpose|directory/);
 });
 

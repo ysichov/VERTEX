@@ -1,7 +1,7 @@
 "use strict";
 const flowGraph = require("../../org.vertex.abap.ui/resources/vertex-flow-graph.js");
 const test = require("node:test"), assert = require("node:assert/strict"), vm = require("node:vm"), path = require("node:path");
-const page = require("node:fs").readFileSync(path.resolve(__dirname, "../pages/visual-debug.html"), "utf8");
+const page = require("node:fs").readFileSync(path.resolve(__dirname, "../pages/visual-debug.html"), "utf8").replace(/\r\n/g, "\n");
 const part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to));
 // A one-line helper function of the page, by name.
 const line = name => { const at = page.indexOf("function " + name + "("); return page.slice(at, page.indexOf("\n", at) + 1); };

@@ -8,7 +8,7 @@ const chat = require("../chat"), anthropic = require("../anthropic"), workspace 
 test("sidebar line-count question sends the published method in one bounded Anthropic request", async t => {
   let receive, state, raw;
   const panel = { webview: { onDidReceiveMessage: fn => { receive = fn; } }, onDidDispose() {} };
-  const settings = { provider: "anthropic-api", model: "test-model" };
+  const settings = { provider: "anthropic-api", model: "test-model", contextMode: "both" };
   const vscode = { ViewColumn: { Active: 1 }, extensions: { getExtension: () => null },
     workspace: { getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }),
       onDidChangeConfiguration: () => ({ dispose() {} }) },
@@ -41,8 +41,9 @@ test("sidebar line-count question sends the published method in one bounded Anth
   const result = await ask("сколько строк в методе?", { state });
   assert.equal(result.answer, "7 строк."); assert.equal(bodies.length, 1);
   // The tools stay; the method on screen answers the question without a call.
-  assert.deepEqual(bodies[0].tools.map(x => x.name), ["read_sap_object", "submit_vertex_answer"]);
-  assert.ok(Buffer.byteLength(JSON.stringify(bodies[0])) < 10000);
+  assert.deepEqual(bodies[0].tools.map(x => x.name), ["read_sap_object", "list_execution_logs", "open_execution_log", "submit_vertex_answer"]);
+  // The method, the instructions and the tools: a small part of the 400,000 characters of the open class.
+  assert.ok(Buffer.byteLength(JSON.stringify(bodies[0])) < 12000, String(Buffer.byteLength(JSON.stringify(bodies[0]))));
   assert.doesNotMatch(JSON.stringify(bodies[0]), /UNRELATED_FULL_CLASS/);
   assert.match(bodies[0].messages[0].content, /APPEND iv_text/);
 });

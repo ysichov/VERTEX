@@ -1941,15 +1941,6 @@ function modeFor(type) {
   return head === "prog" || head === "incl" ? "calls" : "scheme";
 }
 
-/* The name the VERTEX DevTools window knows a part by - shared by every page:
-   capitals, no class in front, spaces folded. */
-function partKeyOf(value) {
-  var text = String(value || "").toUpperCase();
-  var at = text.lastIndexOf("=>");
-  if (at >= 0) { text = text.slice(at + 2); }
-  return text.replace(/\s+/g, " ").replace(/\.$/, "").trim();
-}
-
 /* The part the Tools window chose, kept for the table and the next scheme. */
 var chosenKey = "";
 var positionAfterDraw = false;
@@ -2806,15 +2797,7 @@ function tookAbout(raw) {
   status("");
   var root = document.getElementById("root");
   if (root.textContent === ABOUT_NOTE) { root.textContent = ""; root.className = ""; }
-  var data = null;
-  if (typeof raw === "string" && raw.indexOf("ERROR:") !== 0) {
-    try { data = JSON.parse(raw); } catch (e) { data = null; }
-  }
-  if (data && Array.isArray(data.services)) {
-    have = {};
-    data.services.forEach(function (s) { have[s.name] = s; });
-    (data.backends || []).forEach(function (b) { backends[b.name] = !!b.installed; });
-  }
+  readAbout(raw);
   applyAbout();
   var then = afterAbout;
   afterAbout = null;

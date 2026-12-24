@@ -782,11 +782,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
       }
       log("  PAIR new=" + pair.fresh.id + " (" + (pair.fresh.transport || "-") + ") old=" + (pair.old ? pair.old.id + " (" + (pair.old.transport || "-") + ")" : "none"));
       if (skip.pair(pair)) { log("SKIP " + label + ": SAP auto-generated code (author " + pair.fresh.author + ")"); continue; }
-      const textOf = dictionary ? dictionary.textOf : async entry => {
-        if (!entry) { return []; }
-        const text = await api.reviewText(entry, where.cut);
-        return (where.cut ? where.cut(text) : versions.lines(text)) || [];
-      };
+      const textOf = dictionary ? dictionary.textOf : linesOf(api, where);
       let [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
       const others = releasedBetween(feed, pair, numbers, copies);
       if (others.length) {
@@ -878,6 +874,13 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
   return payload;
 }
 
+// The reader of a part's versions as lines, cut from its class where it stands in one; no version is no line.
+const linesOf = (api, where) => async entry => {
+  if (!entry) { return []; }
+  const text = await api.reviewText(entry, where.cut);
+  return (where.cut ? where.cut(text) : versions.lines(text)) || [];
+};
+
 /* Whether a saved review still is the request's change, without building it again: each part's pair of versions is
    chosen as a build would choose it and compared with the pair the review was cut from. Only sources that numbers
    cannot settle are read - a part whose new side is the active state (99998), whose text may move without a new
@@ -940,11 +943,7 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
       if (await olderThanHistory(api, p, feed, pair, numbers) && !pair.old) { continue; }
       if (skip.pair(pair)) { continue; }
       const now = versnos(pair);
-      const textOf = history.textOf || async function (entry) {
-        if (!entry) { return []; }
-        const text = await api.reviewText(entry, where.cut);
-        return (where.cut ? where.cut(text) : versions.lines(text)) || [];
-      };
+      const textOf = history.textOf || linesOf(api, where);
       if (!stats) {
         let [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
         const others = releasedBetween(feed, pair, numbers, copies);
@@ -978,4 +977,4 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
 
 module.exports = { soleHolder, wholeBlame, ownerResolver, carryUnread, methodOf, lastLog, build, pairOf, generated, generatedObject, stampLine, stripStamps, commentsOnly, emptySection, maintenanceGenerated, countChanges, staleness,
   // For the comparison with another system (review-compare.js).
-  reviewReads, requestParts, rules, noPair, labelOf, exists };
+  reviewReads, linesOf, requestParts, rules, noPair, labelOf, exists };

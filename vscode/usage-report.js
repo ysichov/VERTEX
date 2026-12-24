@@ -1,9 +1,6 @@
 "use strict";
 const fs=require("fs"),path=require("path"),crypto=require("crypto");
 const fileUsageCache=new Map();
-function fileNameDate(name){const m=/_(\d{4})(\d{2})(\d{2})_\d{6}(?:_[\w.-]+)?\.jsonl$/i.exec(name);return m?m[1]+"-"+m[2]+"-"+m[3]:"";}
-const inRange = (...args) => require("./log-report").fileInDateRange(...args);
-function placeKey(context){if(!context)return"";if(context.mode==="zero")return"zero";if(context.mode==="both")return"both:"+context.folder+"|"+context.system+(context.client?"/"+context.client:"");return context.mode==="folder"?"folder:"+context.folder:context.mode==="sap"?"sap:"+context.system+(context.client?"/"+context.client:""):"";}
 const number=value=>value!==null&&value!==undefined&&value!==""&&Number.isFinite(Number(value))?Number(value):null;
 function costKind(operation,provider,model) {
  return provider==="typesafe-api"||/\bJev\b/i.test(operation||"")||/^(?:jev-|gemini-decision)/i.test(model||"")?"jev":"model";
@@ -35,6 +32,8 @@ function readUsage(root,filter={}){
  const folder=root?path.join(root,"claude_compatible"):"";
  if(!folder||!fs.existsSync(folder))return {configured:!!root,folder,rows:[],errors:[]};
  const cacheKey=path.resolve(folder),cached=fileUsageCache.get(cacheKey)||new Map(),liveFiles=new Set(),rows=new Map(),errors=[];
+ // Loaded here: log-report needs this module for the costs of a session.
+ const {fileInDateRange:inRange,fileNameDate,placeKey}=require("./log-report");
  const currentNames=new Set(filter.currentNames||require("./session-log").currentFiles(root).map(file=>path.basename(file))),requestedPlace=typeof filter.placeKey==="string"?filter.placeKey:"";
  fileUsageCache.set(cacheKey,cached);
  for(const entry of fs.readdirSync(folder,{withFileTypes:true})){

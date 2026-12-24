@@ -7,12 +7,23 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const report = require("../log-report");
+const { load } = require("./fake-dom");
+
+const PAGE = fs.readFileSync(path.join(__dirname, "../../org.vertex.abap.ui/resources/log-report.html"), "utf8");
+// The report page itself, with a host that keeps what the page sends it. rowOf finds a conversation of the list by its title.
+function openPage(globals = {}) {
+  const sent = [], page = load(PAGE, { vertexCanContinue: true, acquireVsCodeApi: () => ({ postMessage: message => sent.push(message), getState() {}, setState() {} }), ...globals });
+  const all = selector => page.document.querySelectorAll(selector);
+  return { page, sent, all, one: selector => page.document.querySelector(selector),
+    show: (data, rest) => page.send({ action: "data", usageRows: [], report: { configured: true, folder: "logs", places: [], ...data }, ...rest }),
+    rowOf: title => all(".conversation-row").find(row => row.querySelector(".conversation-title").title === title || row.querySelector(".preview").textContent === title) };
+}
 
 test("visible log report follows file changes, retries failures and stops polling on disposal", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-live-logs-"));
   const folder = path.join(root, "claude_compatible");
   const posted = [], timers = new Map();
-  let receive, dispose, visibility, configuredRoot = root, reads = 0, rejectRead = false;
+  let receive, dispose, visibility, configuredRoot = root, reads = 0, rejectRead = false, clock = Date.now(), full = { sessions: [] };
   const realRequire = require("node:module").createRequire(path.join(__dirname, "../log-report.js"));
   const fakeFs = { ...fs, readFileSync(file, ...args) {
     if (String(file).endsWith(".jsonl")) {
@@ -26,7 +37,8 @@ test("visible log report follows file changes, retries failures and stops pollin
     return fs.readFileSync(file, ...args);
   } };
   const panel = { visible: true, webview: {
-    postMessage: async message => { posted.push(message); return true; },
+    // What is asked for shows as loading first (log-reader.test.js); the reports are what counts here.
+    postMessage: async message => { if (message.action !== "loading") posted.push(message); return true; },
     onDidReceiveMessage: fn => { receive = fn; }
   }, onDidDispose: fn => { dispose = fn; }, onDidChangeViewState: fn => {
     visibility = fn; return { dispose() { visibility = null; } };
@@ -37,14 +49,19 @@ test("visible log report follows file changes, retries failures and stops pollin
   const sandbox = { module: { exports: {} }, __dirname: path.join(__dirname, ".."),
     require: name => name === "fs" ? fakeFs : name === "./usage-report" ?
       { ...realRequire("./usage-report"), browserEngine: () => "" } :
-      name === "./review-jev" ? { enabled: () => false } : realRequire(name),
-    setInterval: (fn, delay) => { assert.equal(delay, 500); timers.set(1, fn); return 1; },
+      name === "./review-jev" ? { enabled: () => false } :
+      // The reading thread has its own tests (log-reader.test.js); here its work is done in place, on the files of this test.
+      name === "./log-reader" ? { reader: () => ({ stop() {}, close() {}, prompt: async key => full.sessions.flatMap(session => session.prompts).filter(prompt => prompt.key === key).map(prompt => ({ prompt }))[0] || null,
+        read: async (from, filter) => { full = sandbox.module.exports.readSessions(from, filter); return { report: sandbox.module.exports.listReport(full), usageRows: [] }; } }) } : realRequire(name),
+    setInterval: (fn, delay) => { assert.equal(delay, 250); timers.set(1, fn); return 1; },
+    // The check of a slow folder waits longer: the clock moves on between two ticks.
+    Date: class extends Date { constructor(...args) { super(...(args.length ? args : [clock])); } static now() { return clock; } },
     clearInterval: id => timers.delete(id)
   };
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../log-report.js"), "utf8"), sandbox);
   sandbox.module.exports.open(vscode);
-  const tick = async () => { await timers.get(1)?.(); };
+  const tick = async () => { clock += 5000; await timers.get(1)?.(); };
   const write = (name, rows) => fs.writeFileSync(path.join(folder, name),
     rows.map(row => JSON.stringify({ timestamp: "2026-11-19T10:00:00Z", ...row })).join("\n") + "\n");
   try {
@@ -250,13 +267,15 @@ test("reopening a conversation captures Flow before detaching its viewport", () 
   const start = page.indexOf("    conversationState = { id: session.id");
   const end = page.indexOf('    var head = el("div", "conversation-screen-head");', start);
   let attached = true, captured = false;
-  const sandbox = { session: { id: "one" }, requestedMode: "flow", previous: { live: true }, chosenTopic: "all", requestedLive: true,
+  const flowView = { states: { one: { selectedPrompt: "old" } } };
+  const sandbox = { flowView, promptKey: "", session: { id: "one" }, requestedMode: "flow", previous: { live: true }, chosenTopic: "all", requestedLive: true,
     flowDispose() { assert.equal(attached, true); captured = true; },
     conversationScreen: { set textContent(value) { assert.equal(captured, true); attached = false; } } };
   vm.createContext(sandbox);
   vm.runInContext(page.slice(start, end), sandbox);
   assert.equal(sandbox.flowDispose, null);
   assert.equal(attached, false);
+  assert.deepEqual(flowView.states.one, {}, "the live Flow opens on the latest prompt");
 });
 
 test("automatic log updates wait for the Flow detail dialog to close and retain only the latest report", () => {
@@ -268,6 +287,7 @@ test("automatic log updates wait for the Flow detail dialog to close and retain 
     window: { scrollX: 0, scrollY: 10, scrollTo() {}, addEventListener: (name, fn) => { receive = fn; },
       dispatchEvent: event => receive(event) },
     MessageEvent: class MessageEvent { constructor(name, options) { this.data = options.data; } },
+    showLoading() {}, openRequestedConversation() {}, pendingConversationOpen: null, usageRows: [], lastReport: null,
     rememberReading() {}, render: report => rendered.push(report.id), reportMode: "logs",
     waitingDetail: {}, conversationState: null, vscode: { postMessage() {} }
   };
@@ -286,7 +306,7 @@ test("automatic log update keeps the row being read at the same screen position"
   const row={dataset:{sessionId:"old"},getBoundingClientRect:()=>({top:top+shift,bottom:top+shift+30})};
   const sandbox={document:{querySelector:()=>null,querySelectorAll:()=>[row],addEventListener(){}},
     window:{scrollX:0,scrollY:200,scrollTo(){},scrollBy(_x,y){shift-=y;},addEventListener(_name,fn){receive=fn;}},
-    conversationState:null,conversationScreen:{hidden:true},rememberReading(){},render(){top+=45;},reportMode:"logs",
+    conversationState:null,conversationScreen:{hidden:true},showLoading(){},openRequestedConversation(){},pendingConversationOpen:null,rememberReading(){},render(){top+=45;},reportMode:"logs",
     waitingDetail:{},vscode:{postMessage(){}}};
   vm.createContext(sandbox);
   vm.runInContext(page.slice(page.indexOf("  function readingAnchor()"),page.indexOf('  vscode.postMessage({ action: "ready" });')),sandbox);
@@ -299,7 +319,7 @@ test("automatic log update preserves scrolling inside an open conversation", () 
   let receive,pane={scrollTop:320,scrollLeft:40};
   const sandbox={document:{querySelector:selector=>selector.includes("table-scroll")?pane:null,querySelectorAll:()=>[],addEventListener(){}},
     window:{scrollX:0,scrollY:0,scrollTo(){},addEventListener(_name,fn){receive=fn;}},
-    conversationState:{id:"one"},conversationScreen:{hidden:false},rememberReading(){},render(){pane={scrollTop:0,scrollLeft:0};},reportMode:"logs",
+    conversationState:{id:"one"},conversationScreen:{hidden:false},showLoading(){},openRequestedConversation(){},pendingConversationOpen:null,rememberReading(){},render(){pane={scrollTop:0,scrollLeft:0};},reportMode:"logs",
     waitingDetail:{},vscode:{postMessage(){}}};
   vm.createContext(sandbox);
   vm.runInContext(page.slice(page.indexOf("  function readingAnchor()"),page.indexOf('  vscode.postMessage({ action: "ready" });')),sandbox);
@@ -352,7 +372,7 @@ test("unchanged open prompt reuses its detail across automatic refreshes", () =>
 test('chronology renders streamed thinking and text between tool steps',()=>{
   const page=fs.readFileSync(path.join(__dirname,'../../org.vertex.abap.ui/resources/log-report.html'),'utf8');
   const element=label=>({label,children:[],querySelector(){return null;},appendChild(child){this.children.push(child);},addEventListener(type,callback){this[type]=callback;}});
-  const context={section:(label,kind,text)=>({...element(label),kind,text}),Date,Map,Set};
+  const context={section:(label,kind,text)=>({...element(label),kind,text}),questionTimestamp:()=>'',Date,Map,Set};
   vm.createContext(context);
   vm.runInContext(page.slice(page.indexOf('  function chronology('),page.indexOf('  function conversation(')),context);
   const prompt={time:1,details:[],events:[
@@ -367,7 +387,7 @@ test('chronology renders streamed thinking and text between tool steps',()=>{
 
 test('chronology shows model rounds and tools as separate chronological operations',()=>{
   const page=fs.readFileSync(path.join(__dirname,'../../org.vertex.abap.ui/resources/log-report.html'),'utf8');
-  const element=label=>({label,children:[],open:false,querySelector(){return null;},appendChild(child){this.children.push(child);},addEventListener(type,callback){this[type]=callback;}});
+  const element=label=>({label,children:[],open:false,style:{},querySelector(){return null;},appendChild(child){this.children.push(child);},addEventListener(type,callback){this[type]=callback;}});
   const context={section:(label,kind,text)=>({...element(label),kind,text}),el:(tag,kind,text)=>({...element(text),tag,kind}),
     document:{createTextNode:text=>({text})},Date,Map,Set,n:value=>String(value||0),questionTimestamp:()=>"",modelName:()=>"test-model",stepTitle:detail=>detail.name,
     appendToolEntry:(target,detail)=>target.appendChild(element(detail.type))};
@@ -423,7 +443,7 @@ test('skill matches remain identifiable in list reports and can be hidden withou
  assert.equal(list.prompts[0].matchedSkill,undefined);
  const page=fs.readFileSync(path.join(__dirname,'../../org.vertex.abap.ui/resources/log-report.html'),'utf8');
  const context={chat:p=>p.operation==='Chat'||p.operation==='Web search',Set,Object};vm.createContext(context);
- vm.runInContext(page.slice(page.indexOf('  function visibleSkillSession('),page.indexOf('  function openRequestedConversation()')),context);
+ vm.runInContext(page.slice(page.indexOf('  function isSkillRequest('),page.indexOf('  function openRequestedConversation()')),context);
  const child={operation:'Skill match with Jev',relatedTurnId:'skill'};
  const mixed={...list,prompts:[...list.prompts,child]};
  assert.deepEqual(Array.from(context.visibleSkillSession(mixed,false).prompts,p=>p.text),['Explain the build','What happened?']);
@@ -459,13 +479,20 @@ test('question links expose recorded prompt parts in assembly order for older an
   'Prompt · Project root','Prompt · Current request','Tools · available functions']);
 });
 
-test('lazy prompt starts with chronological disclosures instead of repeated legacy sections', () => {
+test('a lazy prompt loads its record once and then shows it, or why it could not', () => {
  const page=fs.readFileSync(path.join(__dirname,'../../org.vertex.abap.ui/resources/log-report.html'),'utf8');
- const element=()=>({children:[],appendChild(child){this.children.push(child);},addEventListener(){}});
- const context={el:element,section:label=>({...element(),label})};vm.createContext(context);
- vm.runInContext(page.slice(page.indexOf('  var waitingDetail = {};'),page.indexOf('  function section(')),context);
- const holder=context.lazyConversation({lazy:true,sections:['User','Task verification with Jev','Task verification with Jev']});
- assert.deepEqual(Array.from(holder.children,entry=>entry.label),['User','Steps (chronological)']);
+ const element=(tag,cls,text='')=>({tag,cls,text,children:[],appendChild(child){this.children.push(child);},set textContent(value){this.children=[];}});
+ const asked=[],context={el:element,vscode:{postMessage:message=>asked.push(message)},conversation:prompt=>element('div','conversation',prompt.details[0])};vm.createContext(context);
+ vm.runInContext(page.slice(page.indexOf('  var waitingDetail = {},'),page.indexOf('  function recognitionText('))+page.slice(page.indexOf('  function lazyConversation('),page.indexOf('\n  function section(')),context);
+ const answer=(key,reply)=>vm.runInContext('(function(key,reply){var waiting=waitingDetail[key];delete waitingDetail[key];waiting.forEach(function(done){done(reply);});})',context)(key,reply);
+ const holder=context.lazyConversation({key:'p1',lazy:true}),second=context.lazyConversation({key:'p1',lazy:true});
+ assert.equal(holder.children[0].text,'Loading…');
+ assert.deepEqual(JSON.parse(JSON.stringify(asked)),[{action:'promptDetail',key:'p1'}],'asked for once');
+ answer('p1',{prompt:{details:['the record']}});
+ for(const shown of [holder,second])assert.deepEqual(Array.from(shown.children,child=>child.text),['the record']);
+ assert.equal(context.lazyConversation({key:'p1',lazy:true}).children[0].text,'the record','kept for the next opening');assert.equal(asked.length,1);
+ const failed=context.lazyConversation({key:'p2',lazy:true});answer('p2',{error:'gone'});
+ assert.deepEqual(Array.from(failed.children,child=>child.text),['gone']);
 });
 
 test('every AI Review round is a chat step of its own, not a technical step of a question',()=>{
@@ -769,7 +796,7 @@ test("Claude Code's steps reach the report page with their arguments, to be draw
   // The page's source: vscode/resources/log-report.html is a copy made at packaging, not kept in git.
   const page = fs.readFileSync(path.join(__dirname, "../../org.vertex.abap.ui/resources/log-report.html"), "utf8");
   assert.match(page, /function drawStep/);
-  assert.match(page, /--vscode-diffEditor-insertedLineBackground/);
+  assert.match(page, /--vscode-diffEditor-insertedTextBackground/);
   assert.doesNotMatch(page, /charts-orange/, "technical entries in a quiet colour");
   assert.doesNotMatch(page, /\.entry[^{}]*\{[^}]*border-left/, "no side bars on log entries");
 });
@@ -876,37 +903,30 @@ test("log Markdown renders formatting while keeping HTML and code inert", () => 
 });
 
 test("closed log conversations and prompts do not render their bodies; search and the technical kind checkboxes filter rows", () => {
-  const page=fs.readFileSync(path.join(__dirname,'../../org.vertex.abap.ui/resources/log-report.html'),'utf8');
-  const node=(tag,cls='',text='')=>({tag,cls,text,value:'',children:[],events:{},style:{},classList:{toggle(){},add(){},remove(){}},
-    appendChild(child){this.children.push(child);return child;},setAttribute(){},removeAttribute(){},addEventListener(name,fn){this.events[name]=fn;}});
-  const content=node('main');let rendered=0,opened=0;
-  const context={content,status:{},selected:new Set(),selectionChanged(){},closeConversation(){},openConversation(){opened++;},window:{},el:node,listState:{query:'',hiddenKinds:{}},
-    document:{getElementById:()=>({value:'',textContent:''}),createTextNode:text=>({text})},time:String,span:()=>'',n:String,newInput:u=>Number(u.input||0)+Number(u.cacheWrite||0),costText:()=>'',promptTime:String,
-    usageText:()=>'',promptPreview:prompts=>prompts[0]?.text||'',conversation(){rendered++;return node('div','conversation');}};
-  vm.createContext(context);
-  vm.runInContext(page.slice(page.indexOf('  var waitingDetail'),page.indexOf('  function section('))+page.slice(page.indexOf('  function sortableHead('),page.indexOf('  var lastReport = null'))+page.slice(page.indexOf('  function render(report)'),page.indexOf('  window.addEventListener("message"')),context);
-  const prompt=(i,operation='Chat')=>({key:'p'+i,time:i,text:'Question '+i,usage:{},operation});
-  const records=context.render({configured:true,folder:'logs',sessions:[
-    {id:'s',provider:'claude',start:1,end:2,models:[],usage:{},prompts:[prompt(1),prompt(2)]},
-    {id:'t',provider:'typesafe-api',start:3,end:4,models:[],usage:{},prompts:[{...prompt(3,'Topic tagging'),text:'Topic tagging with Jev'}]}]});
-  const record=records.find(r=>r.item.id==='s'),body=record.rows[1].children[0];
-  assert.equal(body.children.length,0,'nothing of a closed conversation is built');
-  record.toggle();
-  assert.equal(opened,1,'clicking a conversation opens the full-window screen');
-  assert.equal(body.children.length,0,'the list does not build an inline body');
-  assert.equal(rendered,0,'prompt details remain lazy');
-  const technical=records.find(r=>r.item.id==='t');
-  assert.equal(technical.technical,true);
-  const tools=content.children.find(child=>child.cls==='list-tools'),search=tools.children[0],hide=tools.children[1].children[0];
-  search.value='question 2';search.events.input();
-  assert.equal(record.rows[0].hidden,false);assert.equal(technical.rows[0].hidden,true);
+  const { page, show, all, one, rowOf } = openPage(), now = Date.now();
+  const prompt = (i, operation = "Chat") => ({ key: "p" + i, time: now + i, text: "Question " + i, usage: {}, operation });
+  show({ sessions: [
+    { id: "s", provider: "claude", start: now, end: now, models: [], usage: {}, prompts: [prompt(1), prompt(2)] },
+    { id: "t", provider: "typesafe-api", start: now, end: now, models: [], usage: {}, prompts: [{ ...prompt(3, "Topic tagging"), text: "Topic tagging with Jev" }] }] });
+  const chat = rowOf("Question 1"), technical = rowOf("Topic tagging with Jev"), body = () => chat.nextElementSibling;
+  assert.equal(body().hidden, true); assert.equal(body().querySelector("td").children.length, 0, "nothing of a closed conversation is built");
+  assert.ok(technical.classList.contains("technical"));
+  const search = one("input.log-search"), kind = one("label.kind-filter"), box = kind.querySelector("input");
+  search.value = "question 2"; search.fire("input");
+  assert.equal(chat.hidden, false); assert.equal(technical.hidden, true);
   // The filter names its kind; its count stays in the hover, so nine filters fit on one row.
-  assert.match(tools.children[1].children[1].text,/Topic tagging/);
-  assert.doesNotMatch(tools.children[1].children[1].text,/\(/);
-  assert.match(tools.children[1].title,/Show the 1 technical conversation/);
-  search.value='';search.events.input();hide.checked=false;hide.events.change();
-  assert.equal(record.rows[0].hidden,false);assert.equal(technical.rows[0].hidden,true);
-  assert.match(context.status.textContent,/^1 of 2 conversations/);
+  assert.match(kind.textContent, /Topic tagging/); assert.doesNotMatch(kind.textContent, /\(/);
+  assert.match(kind.title, /Show the 1 technical conversation/);
+  search.value = ""; search.fire("input");
+  assert.equal(technical.hidden, true, "technical conversations are hidden until their kind is asked for");
+  assert.match(one("#status").textContent, /^1 of 2 conversations/);
+  box.checked = true; box.fire("change");
+  assert.equal(technical.hidden, false); assert.equal(chat.hidden, false);
+  assert.equal(one("#conversation-screen").hidden, true);
+  chat.querySelector(".conversation-title").click();
+  assert.equal(one("#conversation-screen").hidden, false, "clicking a conversation opens the full-window screen");
+  assert.equal(body().querySelector("td").children.length, 0, "the list does not build an inline body");
+  assert.equal(all("#content .conversation-row").length, 2);
 });
 
 test('session header model list collects actual models without duplicate aggregate labels',()=>{
@@ -923,7 +943,7 @@ test('session model list shows the model name without the provider route a proxy
 test("a Jev answer reads as a table: what each question was about, the answer, confidence and odds", () => {
   const page = fs.readFileSync(path.join(__dirname, "../../org.vertex.abap.ui/resources/log-report.html"), "utf8");
   const node = (tag, cls = "", text) => ({ tag, cls, text, children: [], appendChild(child) { this.children.push(child); return child; } });
-  const jevTable = new Function("el", page.slice(page.indexOf("  function jevTable("), page.indexOf("  function section(")) + ";return jevTable")(node);
+  const jevTable = new Function("el", page.slice(page.indexOf("  function jevTable("), page.indexOf("  var decisionRunSerial")) + ";return jevTable")(node);
   const questions = { topic_of_2: { type: "choice", instructions: "Which topic does exchange 2 belong to?", criteria: { new: "Starts a new topic", clarify: "Unclear" } } };
   const decision = { state: { exchanges: [{ n: 2, question: "Why does Z_REPORT dump?" }] }, questions };
   const text = require("../jev.js").formatAnswers(questions, { topic_of_2: { type: "choice", choice: "new", confidence: 0.9, probabilities: { new: 0.95, clarify: 0.05 } } }) + "\n\nEstimated cost: $0.0001";
@@ -1023,41 +1043,23 @@ test('the report list excludes review diff bodies while the host retains the ful
 });
 
 test('conversations can be filtered by the folder or SAP system they were held in',()=>{
-  const page=fs.readFileSync(path.join(__dirname,'../../org.vertex.abap.ui/resources/log-report.html'),'utf8');
-  const node=(tag,cls='',text='')=>({tag,cls,text,value:'',children:[],events:{},style:{},classList:{toggle(){},add(){},remove(){}},
-    appendChild(child){this.children.push(child);return child;},setAttribute(){},removeAttribute(){},addEventListener(name,fn){this.events[name]=fn;}});
-  const content=node('main');
-  const context={content,status:{},selected:new Set(),selectionChanged(){},closeConversation(){},window:{},el:node,listState:{query:'',hiddenKinds:{},context:''},
-    document:{getElementById:()=>({value:'',textContent:''}),createTextNode:text=>({text})},time:String,span:()=>'',n:String,newInput:u=>Number(u.input||0)+Number(u.cacheWrite||0),costText:()=>'',promptTime:String,
-    usageText:()=>'',promptPreview:prompts=>prompts[0]?.text||'',conversation(){return node('div','conversation');}};
-  vm.createContext(context);
-  vm.runInContext(page.slice(page.indexOf('  var waitingDetail'),page.indexOf('  function section('))+page.slice(page.indexOf('  function sortableHead('),page.indexOf('  var lastReport = null'))+page.slice(page.indexOf('  function render(report)'),page.indexOf('  window.addEventListener("message"')),context);
-  const prompt=i=>({key:'p'+i,time:i,text:'Question '+i,usage:{},operation:'Chat'});
-  const records=context.render({configured:true,folder:'logs',sessions:[
-    {id:'a',provider:'claude',start:1,end:2,models:[],usage:{},context:{mode:'folder',folder:'C:\\soft\\GitHub\\AVE'},prompts:[prompt(1)]},
-    {id:'b',provider:'claude',start:3,end:4,models:[],usage:{},context:{mode:'sap',system:'A4H',client:'100'},prompts:[prompt(2)]},
-    {id:'c',provider:'claude',start:5,end:6,models:[],usage:{},prompts:[prompt(3)]}]});
-  const tools=content.children.find(child=>child.cls==='list-tools');
-  const select=tools.children.find(child=>child.cls==='log-context');
-  assert.ok(select,'a choice of folders and systems is offered');
+  const {show,one,all,rowOf}=openPage(),now=Date.now();
+  const session=(id,i,context)=>({id,provider:'claude',start:now,end:now,models:[],usage:{},...(context?{context}:{}),prompts:[{key:'p'+i,time:now+i,text:'Question '+i,usage:{},operation:'Chat'}]});
+  show({sessions:[session('a',1,{mode:'folder',folder:'C:\\soft\\GitHub\\AVE'}),session('b',2,{mode:'sap',system:'A4H',client:'100'}),session('c',3)]});
+  const select=all('#content select.log-context').at(-1);
   // The folder shows by its own name, the system with its client, and the unplaced logs stay reachable.
-  assert.deepEqual(select.children.map(option=>option.text),
+  assert.deepEqual(select.options.map(option=>option.textContent),
     ['All folders and systems','AVE (1)','A4H 100 (1)','Without context (1)']);
-  select.value='folder:C:\\soft\\GitHub\\AVE';select.events.change();
-  assert.equal(records.find(r=>r.item.id==='a').rows[0].hidden,false);
-  assert.equal(records.find(r=>r.item.id==='b').rows[0].hidden,true);
-  assert.equal(records.find(r=>r.item.id==='c').rows[0].hidden,true);
-  select.value='none';select.events.change();
-  assert.equal(records.find(r=>r.item.id==='c').rows[0].hidden,false);
-  assert.equal(records.find(r=>r.item.id==='a').rows[0].hidden,true);
-  select.value='';select.events.change();
-  assert.equal(records.every(r=>r.rows[0].hidden===false),true,'all folders and systems shows every conversation');
+  const shown=value=>{select.value=value;select.fire('change');return [1,2,3].filter(i=>!rowOf('Question '+i).hidden);};
+  assert.deepEqual(shown('folder:C:\\soft\\GitHub\\AVE'),[1]);
+  assert.deepEqual(shown('none'),[3]);
+  assert.deepEqual(shown(''),[1,2,3],'all folders and systems shows every conversation');
   // Without a filter the list mixes places, so each row says where it was held.
-  const placeOf=id=>{const all=[];const walk=i=>{all.push(i);(i.children||[]).forEach(walk);};walk(records.find(r=>r.item.id===id).rows[0]);
-    const found=all.find(i=>i.cls==='conversation-place');return found&&found.text;};
-  assert.equal(placeOf('a'),'AVE');
-  assert.equal(placeOf('b'),'A4H 100');
-  assert.equal(placeOf('c'),undefined,'a conversation without a place shows no line');
+  const placeOf=i=>rowOf('Question '+i).querySelector('.conversation-place').textContent;
+  assert.match(placeOf(1),/^AVE/);
+  assert.match(placeOf(2),/^A4H 100/);
+  assert.doesNotMatch(placeOf(3),/AVE|A4H/,'a conversation without a place names none');
+  assert.match(one('#status').textContent,/^3 conversations/);
 });
 
 test("the chat's own list offers only the conversations held where it is working; Session Logs keeps all of them", () => {
@@ -1099,33 +1101,24 @@ test('continuing an older conversation without a place gives the whole conversat
 });
 
 test('internal routing, tagging, recognition and orchestrator selection join their parent with totals, files and lazy details intact',()=>{
- const page=fs.readFileSync(path.join(__dirname,'../../org.vertex.abap.ui/resources/log-report.html'),'utf8');
- const node=(tag,cls='',text='')=>({tag,cls,text,value:'',children:[],events:{},style:{},classList:{toggle(){},add(){},remove(){}},appendChild(c){this.children.push(c);return c;},setAttribute(){},removeAttribute(){},addEventListener(n,f){this.events[n]=f;}});
- const content=node('main'),context={content,status:{},selected:new Set(),selectionChanged(){},closeConversation(){},openConversation(){},window:{},el:node,listState:{query:'',hiddenKinds:{}},document:{getElementById:()=>({value:'',textContent:''}),createTextNode:text=>({text})},time:String,span:()=>'',n:String,newInput:u=>Number(u.input||0)+Number(u.cacheWrite||0),costText:()=>'',promptTime:String,usageText:()=>'',promptPreview:p=>p.find(x=>x.operation==='Chat')?.text||p[0]?.text||'',conversation:()=>node('div')};
- vm.createContext(context);vm.runInContext(page.slice(page.indexOf('  var waitingDetail'),page.indexOf('  function section('))+page.slice(page.indexOf('  function sortableHead('),page.indexOf('  var lastReport = null'))+page.slice(page.indexOf('  function render(report)'),page.indexOf('  window.addEventListener("message"')),context);
- const session=(id,operation,related)=>({id,conversation:id,relatedConversation:related,provider:id,start:1,end:3,usage:{input:10,cost:0.01},prompts:[{key:id+':0',operation,text:id,time:1,usage:{input:10,cost:0.01}}]});
+ const {show,all,rowOf,sent}=openPage(),now=Date.now();
+ const session=(id,operation,related)=>({id,conversation:id,relatedConversation:related,provider:id,start:now,end:now+2,models:[],usage:{input:10,cost:0.01},prompts:[{key:id+':0',operation,text:id,time:now,usage:{input:10,cost:0.01}}]});
  const parent=session('parent','Chat');parent.context={mode:'folder',folder:'C:/project'};
- const routing=session('routing','Topic routing with Jev','parent'),tagging=session('tagging','Topic tagging with Jev','parent'),recognition=session('image','Screenshot recognition','parent');
- routing.usage.costEstimated=1;
- const review=session('review','AI Review','parent');
- const selection=session('selection','Orchestrator tool selection','parent');
- const verification=session('verification','Orchestrator stage verification with Jev','parent');
- const taskCheck=session('task-check','Task verification with Jev','parent');
- const orphan=session('orphan','Screenshot recognition','missing');
+ const routing=session('routing','Topic routing with Jev','parent');routing.usage.costEstimated=1;
+ const linked=[routing,session('tagging','Topic tagging with Jev','parent'),session('image','Screenshot recognition','parent'),session('review','AI Review','parent'),
+  session('selection','Orchestrator tool selection','parent'),session('verification','Orchestrator stage verification with Jev','parent'),session('task-check','Task verification with Jev','parent')];
  const other=session('other','AI Review','parent');other.context={mode:'folder',folder:'C:/other'};
- const check=session('check','Model check');
- const evaluation=session('evaluation','Jev evaluation');
- const records=context.render({configured:true,folder:'logs',sessions:[routing,tagging,recognition,review,selection,verification,taskCheck,orphan,other,check,evaluation,parent]});
- assert.equal(records.length,5,'linked calls merge, orphan and differently placed review remain separate');
- assert.equal(records.find(r=>r.item.id==='orphan').rows[0].hidden,true);
- assert.equal(records.find(r=>r.item.id==='other').rows[0].hidden,true);
- assert.equal(records.find(r=>r.item.id==='check').rows[0].hidden,true);
- assert.equal(records.find(r=>r.item.id==='evaluation').rows[0].hidden,false);
- const group=records.find(r=>r.item.id==='parent').item;
- assert.equal(group.context.folder,'C:/project');assert.equal(group.prompts.length,8);assert.equal(group.usage.input,80);assert.ok(Math.abs(group.usage.cost-0.08)<1e-12);assert.equal(group.usage.costEstimated,1);
- assert.deepEqual(Array.from(group.fileIds).sort(),['image','parent','review','routing','selection','tagging','task-check','verification']);assert.equal(group.prompts.find(p=>p.provider==='image').key,'image:0');
- const tools=content.children.find(c=>c.cls==='list-tools');assert.equal(tools.children.filter(c=>c.cls==='kind-filter').length,2,'only standalone evaluation and model-check filters remain');
- const row=records.find(r=>r.item.id==='parent');row.toggle();assert.equal(row.rows[1].hidden,true);
+ show({sessions:[...linked,session('orphan','Screenshot recognition','missing'),other,session('check','Model check'),session('evaluation','Jev evaluation'),parent]});
+ assert.equal(all('#content .conversation-row').length,4,'linked calls merge, wherever they were held; a call without its parent stands alone');
+ for(const [name,hidden] of [['orphan',true],['check',true],['evaluation',false],['parent',false]])assert.equal(rowOf(name).hidden,hidden,name);
+ const row=rowOf('parent'),numbers=row.querySelectorAll('td.num').map(cell=>cell.textContent);
+ assert.match(row.querySelector('.conversation-place').textContent,/^project/);
+ assert.equal(numbers[2],'90','the tokens of all nine files');
+ assert.deepEqual(all('#content label.kind-filter').map(label=>label.textContent.trim()).sort(),['Jev evaluation','Model check','Screenshot recognition'],'only what stands alone has a filter');
+ const box=row.querySelector('input.select-session');box.checked=true;box.fire('change');
+ const clear=all('button').find(button=>button.id==='clear-conversations');clear.click();
+ assert.deepEqual([...sent.at(-1).ids].sort(),['image','other','parent','review','routing','selection','tagging','task-check','verification'],'all the files of the conversation');
+ assert.equal(row.nextElementSibling.hidden,true);
 });
 
 test('Jev estimates enter report usage once and are marked estimated',()=>{
@@ -1139,14 +1132,16 @@ test('Orchestrator selection log retains the task, decisions, probabilities and 
  try {
   const logs=require('../session-log'),router=require('../orchestrator-plan'),jev=require('../jev');
   const log=logs.create(root,'typesafe-api','fixture',{questions:true,answers:true},router.OPERATION,logs.independentScope());
-  const request=router.input('Read the source',{},[{name:'read_sap_method',description:'Read source',inputSchema:{type:'object'}}]);
-  const answers={tool_0:{type:'choice',choice:'include',confidence:0.9,probabilities:{include:0.95,exclude:0.05}}};
+  // A tool every request has (read_sap_method) needs no decision.
+  const request=router.input('Read the source',{},[{name:'read_sap_method',description:'Read source',inputSchema:{type:'object'}},{name:'sap_transport_changes',description:'Read a request',inputSchema:{type:'object'}}]);
+  assert.deepEqual(Object.keys(request.questions),['tool_1']);
+  const answers={tool_1:{type:'choice',choice:'include',confidence:0.9,probabilities:{include:0.95,exclude:0.05}}};
   log.user('Read the source');log.decision(request);
   log.assistant({model:'jev-latest',usage:{input_tokens:20},text:jev.formatAnswers(request.questions,answers)});
-  log.toolSelection({selected:['read_sap_method'],elapsedMs:12,answers});
+  log.toolSelection({selected:['read_sap_method','sap_transport_changes'],elapsedMs:12,answers});
   const parsed=report.readSessions(root).sessions[0],prompt=parsed.prompts[0];
-  assert.equal(prompt.operation,router.OPERATION);assert.equal(prompt.text,'Read the source');assert.equal(prompt.decision.questions.tool_0.type,'choice');
-  assert.ok(prompt.details.some(d=>d.type===router.OPERATION && /read_sap_method/.test(d.text) && /0.95/.test(d.text)));
+  assert.equal(prompt.operation,router.OPERATION);assert.equal(prompt.text,'Read the source');assert.equal(prompt.decision.questions.tool_1.type,'choice');
+  assert.ok(prompt.details.some(d=>d.type===router.OPERATION && /sap_transport_changes/.test(d.text) && /0.95/.test(d.text)));
   assert.equal(parsed.usage.input,20);
  } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
@@ -1164,7 +1159,7 @@ test('Structured orchestrator plan and stage results appear as log details and r
 });
 
 
-test("review file names open as links while full paths remain visible", () => {
+test("review file names open as links, with the full path on hover", () => {
   const page = fs.readFileSync(path.join(__dirname, "../../org.vertex.abap.ui/resources/log-report.html"), "utf8");
   const el = (tag, cls = "", text = "") => ({ tag, cls, text, children: [], style: {}, appendChild(child) { this.children.push(child); return child; } });
   const messages = [], context = { el, document: { createTextNode: text => ({ text }) }, vscode: { postMessage: message => messages.push(message) } };
@@ -1173,12 +1168,12 @@ test("review file names open as links while full paths remain visible", () => {
 
   const target = el("div"), file = "/project/vscode/test/log-flow.test.js";
   assert.equal(context.drawStep(target, { name: "Review", input: { files: [{ file, decision: "approved" }] } }), true);
+  // The scrolling frame, its table: the columns, the head, then a row for each file.
   const row = target.children[0].children[0].children[2];
-  const [link, fullPath] = row.children[0].children;
+  const [link, ...more] = row.children[0].children;
+  assert.equal(more.length, 0);
   assert.equal(link.text, "log-flow.test.js");
   assert.equal(link.title, "Open " + file);
-  assert.equal(fullPath.tag, "code");
-  assert.equal(fullPath.text, file);
   link.onclick();
   assert.equal(JSON.stringify(messages[0]), JSON.stringify({ action: "openObject", object: { path: file, kind: "file" } }));
 });
@@ -1211,10 +1206,11 @@ test("New in includes historical Claude cache creation and preserves Codex count
   assert.equal(claude.usage.cacheRead, 331350);
   assert.equal(newInput({ input: 76054, cacheWrite: 0 }), 76054);
   assert.equal(newInput({}), 0);
-  assert.match(page, /return newInput\(s.usage\)/);
-  assert.match(page, /return newInput\(p.usage\)/);
-  assert.match(page, /n\(newInput\(s.usage\)\)/);
-  assert.match(page, /n\(newInput\(p.usage\)\)/);
+  // The list shows it: cache creation counts as new input.
+  const { show, rowOf, all } = openPage(), now = Date.now();
+  show({ sessions: [{ ...claude, start: now, end: now, prompts: claude.prompts.map(prompt => ({ ...prompt, time: now, end: now })) }] });
+  const at = all("#content .conversation-table th").findIndex(head => head.textContent.startsWith("New in"));
+  assert.equal(rowOf("Historical question").querySelectorAll("td")[at].textContent, (54415).toLocaleString());
 });
 
 test("live Flow reveals hidden skill requests and resets stale prompt selection", () => {

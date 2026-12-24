@@ -1,3 +1,47 @@
+## Code review: performance and duplicates
+
+The user asked for a review of the code with attention to performance and duplicates, everything found to be fixed. The hand-written sources were scanned with espree: functions with the same tokens or the same shape, windows of seven equal lines, and slow patterns (linear search, sync I/O and JSON.parse in loops). What looked slow was measured on synthetic data before it was changed; most of the scan's 710 linear searches run over short lists and were left.
+
+**Parser thread.** Every `createParser` started a thread that loaded `@abaplint/core` again: 1.7 s warm, 35 s in one cold run, against 10 to 20 ms for the parse itself. Folding parses at every edit. A closed parser now leaves its thread for the next one: one spare, let go after five minutes unused, and not kept when a parse is still running or was cancelled. `terminate()` leaves `threadId` set until the thread has ended, so a cancelled thread would have been taken for one at rest; the parser marks it itself. Eclipse parses in its page and is not affected.
+
+**Session logs.**
+- A tool result that is plain text went through `JSON.parse` up to three times, and each failure built an error. A check of the first character comes first. Parsing one long conversation went from 443 to 103 ms, the list report of 620 sessions from 1064 to 210 ms. The first suspect, `toLocaleString`, was wrong and that change was taken back.
+- `log-reader.js` has actions for the conversation list, continuing a conversation, the Jev requests and the review's task; `shared()` is one thread for the chat and the review. These still read in the extension host. `review-topic.fromLogs` parsed every log there for one ASK Jev.
+- The thread did not know the default log folder, which `configureAccounting` sets in the extension host: without `vertex.ai.logPath` Logs & Cost said that no folder was chosen. The host resolves the folder and names the files being written.
+- The page's check for changes runs every 250 ms and takes a stat of every file in range. It now waits nine times what the last check took, 3 s at most.
+- Tag topics reads the files of its conversation instead of all.
+
+**Review summary.** `summarize` compared every object with every block and every block with every verdict, and ran again after each part of a build: 678 ms for 3200 blocks, now 7 ms with two maps. Compared with the old code on 300 random reviews.
+
+**Duplicates.**
+- `vertex-page.js` has `readAbout`, `partKeyOf` and the assistant's panel of SelecTor and Versions (`panel...`: Chat has a `say`, `recall` and `remember` of its own).
+- `review-jev.js` still declared its own `substitutable`, `retryDelay` and `sleep` above the wrappers of `model-budget.js` that replaced them; `model-budget.js` reads both kinds of limit in one place.
+- `linesOf` in `review-live.js` reads a part's version for the build, the check and the comparison; `countLines` in `code-review-page.js`, `changeCounts` in `versions.html`, `loadedObject` in `local-analysis.js` and `tag` of `sap-fugr.js` each replace two copies. `usage-report.js` takes `placeKey` and `fileNameDate` from `log-report.js`, `global-topics.js` takes `clip` and `own` from `term-cloud.js`.
+- The Vercel web search in `chat.js`, switched off with `if(false&&` since native web search came, is removed.
+
+**Eclipse.** `eclipse/prepare.js` had failed since `log-report.js` requires `log-reader.js`: the logs bundle has no `worker_threads`. `log-reader` and `global-topics` are now host actions there. The copies in `assistant/` had also parted from their sources, in both directions: `assistant.js` and `session-log.js` were older, and `chat.js` was newer, because cb21ec7 put the answer last in the result schema in the generated copy only. That schema is now in `eclipse/chat.js`. The current `assistant.js` requires `antigravity.js`, so `prepare.js` copies it and `AssistantBridge` unpacks it; Eclipse offers no Antigravity to choose. All copies and bundles were regenerated and match their sources, and the plugin's Java compiles with `javac --release 21`. The update site was not built.
+
+Left as they are: requests to SAP during a review build stay one after another, because a stateful client is not shared; the Markdown renderer exists in `chat.html`, `log-report.html` and `sidebar-script.js`; three Eclipse views share about ten lines each.
+
+Checks: after the change the full suite had the 157 failures it had before and no new one; the next section is about those. The assistant's panel of SelecTor and Versions was used in the built-in browser with a stand-in host. Not checked: VS Code itself, Eclipse, and a review build against SAP.
+
+## All tests pass again
+
+The user asked for all failing tests to be fixed: 157 in `vscode/test` and 2 in `eclipse/host-coverage.test.js`. Each was compared with the change that broke it in `git log` and here, to tell an outdated test from a defect.
+
+**Defects found and fixed.**
+- `log-flow.js`: tools lost the link to the reasoning note before them, because the index was cleared before every event (0408293). Notes in a row share the first index, and the tools after them keep it until the next note, model answer or addition of the user.
+- `chat.js`, runs of Claude Code and CodeMie cut by a clarification: the messages a run had streamed stayed in `streamedCalls`, so the next interruption or Stop accounted them again. The run's own `cli_run` result and an accounted interruption now clear them. A Stop or an error in the continuation after a clarification passed by the handler of the first run and left no usage in the log; both now go through `accountFailure`. The old test of this path split the log at a literal `\n` and had never reached its last checks; a new one interrupts twice and then stops.
+- `versions.html` had the rule for commented against new code twice, word for word.
+
+**Outdated tests.** The common causes: the default context is the folder and a SAP test has to ask for SAP; the log tools are offered with every request; Jev decides whether a question needs the Web, and the provider's own search replaced the Vercel Gateway; Jev selects the functions once for a whole plan; recovery is off by default; an Edit whose spaces at the edges differ is applied. Two tests of `topic-routing` and the clarification during a Gateway search were removed with the behaviour they described.
+
+**Test helpers.** `test/fake-dom.js` runs a page's own markup and scripts, instead of comparing pieces of source text; `test/single-window.js` closes the settings window of the previous test. Requests that could reach a provider are replaced: `code-agent` had called one with a made-up key.
+
+**Eclipse.** The lists of `host-coverage.test.js` name the gaps with their reasons: `sdeDiag`, `sdeFolderClasses` and `sdeSaveDebugRecord` are only in VS Code, and the page does without them. `sdeQuietDebugViews` is now in both.
+
+Checks: the full suite has 2303 tests and none fails; two CodeMie tests are skipped on Windows, as before. The 29 Eclipse tests pass. VS Code, Eclipse and SAP were not used; the VSIX and the update site were not built.
+
 ## Prepare VSIX 0.9.163
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.

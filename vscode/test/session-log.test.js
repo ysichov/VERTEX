@@ -114,7 +114,8 @@ test("full VERTEX instructions and context are logged only when requested", () =
 });
 
 test("the minimal log is tokens only: no question, answer, tool call or code", async () => {
-  const { raw, lines } = await session({});
+  // Results are kept unless switched off (vertex.ai.log.toolResults), and bring their calls with them.
+  const { raw, lines } = await session({ toolResults: false });
   assert.deepEqual(lines.map(l => l.type), ["user", "assistant"]);
   assert.doesNotMatch(raw, /SECRET|explain Z_CALC|The answer|read_sap_object/);
   assert.deepEqual(lines[1].message.usage, { input_tokens: 1200, output_tokens: 80, cache_creation_input_tokens: 0, cache_read_input_tokens: 900 });
@@ -279,7 +280,7 @@ test("provider usage is preserved verbatim without creating another assistant re
 test("local result metrics survive logging without retaining Read content", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-metrics-"));
   try {
-    const log = sessionLog.create(root, "test", "metrics", { questions: true, tools: true, toolResults: true, request: true });
+    const log = sessionLog.create(root, "test", "metrics", { questions: true, tools: true, toolResults: false, request: true });
     log.user("question");
     log.request({ instructions: "é", prompt: "😀", tools: [], schema: null });
     log.step({ kind: "use", id: "r", name: "Read", input: { file_path: "/tmp/a" } });
@@ -291,7 +292,7 @@ test("local result metrics survive logging without retaining Read content", () =
     const prompt = require("../log-report").parseSession(raw, log.file).prompts[0];
     assert.equal(prompt.contextSize.bytes, Buffer.byteLength("é😀[]null"));
     const flow = require("../log-flow").summary(prompt);
-    assert.match(flow.eventItems.find(item => item.title === "Read").metrics, /C: \+123 B/);
+    assert.match(flow.eventItems.find(item => item.title === "Read").metrics, /C: \+0\.1 KiB/);
     assert.match(flow.eventItems.find(item => item.title === "Edit").metrics, /Code: \+2 \/ −1 chars · \+6 \/ −4 B/);
     const user = require("../log-flow").chronologicalStages(prompt).find(item => item.kind === "user");
     assert.match(user.metrics, /\+6 \/ −4 B \(1 measured edits\)/);
@@ -412,7 +413,7 @@ test("prepared SAP and external editor sizes support multiline protected JSON", 
 
 test("Claude Code's own steps are logged with the tool option: a command and its output, an edit only counted", () => {
   const root = require("node:fs").mkdtempSync(require("node:path").join(require("node:os").tmpdir(), "vertex-steps-"));
-  const log = require("../session-log").create(root, "claude", "steps", { tools: true });
+  const log = require("../session-log").create(root, "claude", "steps", { tools: true, toolResults: false });
   log.step({ kind: "use", id: "toolu_1", name: "Bash", input: { command: "npm test", description: "Run tests" } });
   log.step({ kind: "result", id: "toolu_1", name: "Bash", content: "ok 12 tests" });
   log.step({ kind: "use", id: "toolu_2", name: "Edit", input: { file_path: "C:\p\a.js", old_string: "secret old\ncode", new_string: "secret new" } });
@@ -498,7 +499,8 @@ test("with toolResults a tool's result is logged as it went to the model, source
   assert.deepEqual(JSON.parse(rows), { rows: [{ SPRAS: "R", DESCRIPTION: "История" }] });
   assert.doesNotMatch(source, /REPORT zx/);
   assert.match(source, /not logged; open the referenced object/);
-  const [summary] = await read({ tools: true });
+  assert.deepEqual(await read({ tools: true }), [rows, source], "on unless switched off");
+  const [summary] = await read({ tools: true, toolResults: false });
   assert.match(summary, /"content":"not logged"/);
 });
 

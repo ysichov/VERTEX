@@ -267,6 +267,15 @@ function fileDiffHtml(file, full=false, readonly=false,page=0){
  const pages=Math.ceil(window.total/1000),mode=full?'full':'compact';
  return `<div class="hunk-tools"><span class="muted">${!file.before?'New file · ':''}Rows ${window.start+1}–${Math.min(window.end,window.total)} of ${window.total} · Page ${page+1} / ${pages}</span><button type="button" class="neutral" data-diff-page="${page-1}" data-diff-view="${mode}"${page===0?' disabled':''}>Previous</button><button type="button" class="neutral" data-diff-page="${page+1}" data-diff-view="${mode}"${page+1>=pages?' disabled':''}>Next</button></div>`+html;
 }
+// How many lines the blocks add, change and delete: a pair of lines at one place that is alike is one changed line.
+function countLines(parts) {
+  return parts.reduce((n, p) => {
+    const oldKeys = objectLineKeys(p.before), newKeys = objectLineKeys(p.after);
+    let changed = 0;
+    for (let i = 0; i < Math.min(p.before.length, p.after.length); i++) if (oldKeys[i].split("\0")[0] === newKeys[i].split("\0")[0] && overlapsEnough(p.before[i], p.after[i])) changed++;
+    return { added: n.added + p.after.length - changed, changed: n.changed + changed, deleted: n.deleted + p.before.length - changed };
+  }, { added: 0, changed: 0, deleted: 0 });
+}
 /* file: a local file's change an assistant asks to make - Allow / Deny instead of Save & Activate; ABAP keywords
    are marked only when abap is true. */
 function reviewHtml(parts, { before, after, objectName, objectType, system, ai = false, file = false, abap = !file }) {
@@ -274,13 +283,7 @@ function reviewHtml(parts, { before, after, objectName, objectType, system, ai =
   const nonce = randomBytes(24).toString("hex");
   const oldLines = before.replace(/\r\n/g, "\n").split("\n");
   const newLines = after.replace(/\r\n/g, "\n").split("\n");
-  const count = parts.reduce((n, p) => {
-    const oldKeys=objectLineKeys(p.before),newKeys=objectLineKeys(p.after);
-    let changed=0;
-    for(let i=0;i<Math.min(p.before.length,p.after.length);i++)if(oldKeys[i].split("\0")[0]===newKeys[i].split("\0")[0]&&overlapsEnough(p.before[i],p.after[i]))changed++;
-    return { added: n.added + p.after.length - changed, changed: n.changed + changed,
-      deleted: n.deleted + p.before.length - changed };
-  }, { added: 0, changed: 0, deleted: 0 });
+  const count = countLines(parts);
   const blocks = hunkSections(parts, newLines, hl, i => i, Infinity, false, false, null, false, !before);
   return `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';"><title>Review ${escape(objectName)}</title><style nonce="${nonce}">
 ${STYLE}${INLINE_DIFF_STYLE}
@@ -320,12 +323,7 @@ function filesReviewHtml(files, { worktree = false, build = "", readonly = null,
   // the folder, a declined file takes a reason that goes back to the assistant, and a file the user changed
   // meanwhile (conflict) cannot be approved.
   const nonce = randomBytes(24).toString("hex");
-  const counts = files.map(f => f.parts.reduce((n, p) => {
-    const oldKeys=objectLineKeys(p.before),newKeys=objectLineKeys(p.after);
-    let changed = 0;
-    for (let i=0;i<Math.min(p.before.length,p.after.length);i++) if (oldKeys[i].split("\0")[0]===newKeys[i].split("\0")[0]&&overlapsEnough(p.before[i],p.after[i])) changed++;
-    return { added: n.added + p.after.length - changed, changed: n.changed + changed, deleted: n.deleted + p.before.length - changed };
-  }, { added: 0, changed: 0, deleted: 0 }));
+  const counts = files.map(f => countLines(f.parts));
   const total = counts.reduce((t, c) => ({ added: t.added + c.added, changed: t.changed + c.changed, deleted: t.deleted + c.deleted }),
     { added: 0, changed: 0, deleted: 0 });
   const blocks = files.reduce((n, f) => n + f.parts.length, 0);

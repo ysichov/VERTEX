@@ -93,3 +93,33 @@ test('unresolved local class loads definitions and implementation only when reac
     assert.ok(analyze(result.sources, target).nodes.some(n => n.text === '42'));
   } finally { await parser.close(); }
 });
+
+test('the parser thread serves the next analysis, and one that was cancelled does not', async () => {
+  const { Worker } = require('node:worker_threads'), started = [];
+  const post = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (...args) { started.push(this); return post.apply(this, args); };
+  const source = id => ({ id, name: 'ZTEST', objectName: 'ZTEST', objectType: 'PROG', text: 'REPORT ztest.\nWRITE 1.' });
+  try {
+    const first = createParser();
+    assert.equal((await first.parse(source('a'))).source.id, 'a');
+    await first.close();
+    await assert.rejects(first.parse(source('late')), /closed/);
+    let cancelled = false;
+    const second = createParser(() => cancelled);
+    assert.equal((await second.parse(source('b'))).source.id, 'b');
+    assert.equal(started[1], started[0]);
+    cancelled = true;
+    // Long enough for the check of a cancelled parse, every 100 ms, to come first.
+    const long = { ...source('c'), text: 'REPORT ztest.\n' + 'x = y + 1.\n'.repeat(60000) };
+    await assert.rejects(second.parse(long), /cancelled/);
+    await second.close();
+    const third = createParser();
+    assert.equal((await third.parse(source('d'))).source.id, 'd');
+    assert.notEqual(started[3], started[0]);
+    // Two at once have a thread each.
+    const fourth = createParser();
+    assert.equal((await fourth.parse(source('e'))).source.id, 'e');
+    assert.notEqual(started[4], started[3]);
+    await third.close(); await fourth.close();
+  } finally { Worker.prototype.postMessage = post; }
+});

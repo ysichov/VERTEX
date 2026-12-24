@@ -29,18 +29,19 @@ function page(host) {
       focus() {}
     };
   }
-  const elements = {};
+  const elements = {}, body = element("body");
   const calls = [];
   let waiting = null;
   const globals = {
     document: {
-      getElementById(id) { return elements[id] || (elements[id] = element("div")); },
+      getElementById(id) { return elements[id] || (elements[id] = Object.assign(element("div"), { parentNode: body })); },
+      body, documentElement: body, scrollingElement: body,
       createElement: element,
       createTextNode: text => ({ textContent: text })
     },
     sdeLoad: (...args) => calls.push(["load", ...args]),
     sdeReview: (...args) => calls.push(["review", ...args]),
-    sdeTake: () => waiting
+    sdeTake: () => waiting, requestAnimationFrame: fn => fn()
   };
   if (host !== "eclipse") {
     globals.sdeAsk = (...args) => calls.push(["ask", ...args]);
@@ -131,13 +132,14 @@ test("a review plan opens the request, its review, then the object in it", () =>
                            part_type: "", version: "", review_object: METHOD, review_type: "METH" }));
   answer({ object: "devk900578", type: "tr", scope: true, parts: [
     { class: "", unit: "ZCL_AVE_POPUP", name: "ZCL_AVE_POPUP", part_type: "CLAS" }] });
-  assert.deepEqual(calls[1], ["review", "DEVK900578", "", "", ""]);
+  // The request, its object, then who, Blame, the version compared from and the switches of the review: none set.
+  assert.deepEqual(calls[1], ["review", "DEVK900578", "", "", "", "", "", "", ""]);
   assert.equal(context.mode, "R");
   answer({ request: "devk900578", table: true, saved: true, saved_at: "20260913150000",
            saved_by: "DEVELOPER", reviewers: [], history: [],
            objects: [{ objtype: "METH", obj_name: METHOD, display_name: "ZCL_AVE_POPUP=>BUILD_LAYOUT",
                        hunks: 1, inserted: 1, deleted: 0, modified: 0, approved: 0, declined: 0, open: 1 }] });
-  assert.deepEqual(calls[2], ["review", "DEVK900578", "", METHOD, "METH"]);
+  assert.deepEqual(calls[2], ["review", "DEVK900578", "", METHOD, "METH", "", "", "", ""]);
 });
 
 test("an answer about something else drops the rest of the plan", () => {

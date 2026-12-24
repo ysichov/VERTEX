@@ -195,49 +195,28 @@ test("Zero context always tags topics with Jev but sends the complete chat histo
  } finally { await ask.dispose(); }
 });
 
-test('Zero context direct weather search keeps chat history without project or SAP access', async t => {
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-zero-web-')), logs=require('../session-log');
- t.after(()=>{logs.reset();fs.rmSync(root,{recursive:true,force:true});});logs.reset('zero-web');
- const topic={id:'topic_0001',label:'Search',scope:'zero'};
- t.mock.method(require('../review-jev'),'enabled',()=>true);
- t.mock.method(require('../topic-routing'),'route',async()=>({topic,report:{status:'routed',basis:'jev'}}));
- t.mock.method(compatible,'models',async()=>[{id:'web',label:'Web',capabilities:{tools:true}}]);
- const requests=[];
- t.mock.method(compatible,'ask',async request=>{requests.push(request);return {model:'web',plan:{answer:request.webSearch?'Found with source':'Ordinary answer'}};});
- const vscode=fakeVscode({provider:'vercel-api',model:'web',logPath:root,'log.questions':true,'log.answers':true});
- const ask=chat.create(vscode,{editorContext:()=>assert.fail('No editor context')},{start:()=>assert.fail('No MCP')},{get:async()=>null});
+test('Zero context Web search sends the question alone and its answer joins the chat history', async t => {
+ const answered=[],requests=[];
+ t.mock.method(compatible,'openaiWebSearch',async request=>{answered.push(request);return {model:'web',plan:{answer:'Found with source'}};});
+ t.mock.method(compatible,'ask',async request=>{requests.push(request);return {model:'web',plan:{answer:'Ordinary answer'}};});
+ const ask=chat.create(fakeVscode({provider:'openai-api',model:'web'}),{editorContext:()=>assert.fail('No editor context')},{start:()=>assert.fail('No MCP')},{get:async()=>null});
  try {
-  await ask('Earlier question',{contextMode:'zero'});
-   const result=await ask('Какая погода в Ромнах?',{contextMode:'zero',state:{workspace:'PRIVATE_WORKSPACE',git_review:{text:'PRIVATE_DIFF'}}});
-  assert.equal(result.topic.id,topic.id);assert.equal(requests[1].webSearch,true);assert.deepEqual(requests[1].tools,[]);
-  assert.match(requests[1].prompt,/Earlier question[\s\S]*Ordinary answer/);assert.doesNotMatch(requests[1].prompt,/PRIVATE_WORKSPACE|PRIVATE_DIFF/);
-   await ask('Follow-up',{contextMode:'zero'});assert.match(requests[2].prompt,/Какая погода в Ромнах\?[\s\S]*Found with source[\s\S]*Follow-up/);
-  const sessions=require('../log-report').readSessions(root).sessions;
-  assert.ok(sessions.some(s=>s.prompts.some(p=>p.operation==='Web search')));
+  await ask('Earlier question',{contextMode:'zero',web:false});
+  const result=await ask('Какая погода в Ромнах?',{contextMode:'zero',web:true,state:{workspace:'PRIVATE_WORKSPACE',git_review:{text:'PRIVATE_DIFF'}}});
+  assert.equal(result.answer,'Found with source');assert.equal(answered.length,1);
+  assert.equal(answered[0].prompt,'Какая погода в Ромнах?');
+  await ask('Follow-up',{contextMode:'zero',web:false});
+  assert.match(requests[1].prompt,/Earlier question[\s\S]*Ordinary answer[\s\S]*Какая погода в Ромнах\?[\s\S]*Found with source[\s\S]*Follow-up/);
  } finally {await ask.dispose();}
 });
 
-test('Zero context Web search accepts a clarification during the request', async t => {
- let started,release;const waiting=new Promise(resolve=>{started=resolve;}),requests=[];
- t.mock.method(compatible,'models',async()=>[{id:'web',label:'Web',capabilities:{tools:true}}]);
- t.mock.method(compatible,'ask',async request=>{
-  requests.push(request);
-  if(requests.length===1){started();await new Promise(resolve=>{release=resolve;});}
-  return {model:'web',plan:{answer:requests.length===1?'First result':'Updated result'},usage:{input_tokens:3}};
- });
- const ask=chat.create(fakeVscode({provider:'vercel-api',model:'web'}),{editorContext:()=>assert.fail('No editor')},null,{get:async()=>null});
- try {
-  const pending=ask('Search the web for ABAP',{contextMode:'zero'});await waiting;
-  assert.equal(ask.interject('Focus on current sources'),true);release();
-  const result=await pending;assert.equal(result.answer,'Updated result');assert.equal(result.usage.input_tokens,6);
-  assert.match(requests[1].webQuery,/Focus on current sources/);assert.match(requests[1].prompt,/First result/);
- } finally {await ask.dispose();}
-});
 
 test('Claude-compatible providers keep Web requests in the normal chat and enable native web tools', async t => {
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-native-web-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const vscode=fakeVscode({provider:'codemie',model:'fixture'});vscode.workspace.workspaceFolders=[{uri:{scheme:'file',fsPath:root}}];
  let received;
+ t.mock.method(assistant,'executableFor',async()=>'codemie');
+ t.mock.method(require('../web-intent'),'decide',async()=>({web:true,status:'decided'}));
  t.mock.method(assistant,'ask',async request=>{received=request;return {model:'fixture',plan:{answer:'Found'}};});
  const ask=chat.create(vscode,{schemas:[],instructions:'',editorContext:()=>null},{token:'test',start:async()=>({url:'http://127.0.0.1:1/mcp'}),registerTools:()=>({route:'/chat',dispose(){}})},{get:async()=>null});
  try {
@@ -246,15 +225,15 @@ test('Claude-compatible providers keep Web requests in the normal chat and enabl
  } finally {await ask.dispose();}
 });
 
-test('Zero context Web requests use Vercel regardless of the chat provider, reject screenshots, and honour web:false', async t => {
- const vscode=fakeVscode({provider:'openai-api',model:'fixture'});let calls=0,received;
- t.mock.method(compatible,'models',async id=>[{id:id==='vercel-api'?'gateway':'fixture',capabilities:{tools:true}}]);
- t.mock.method(compatible,'ask',async request=>{calls++;received=request;return {model:request.model,plan:{answer:request.webSearch?'Found':'Ordinary'}};});
- const ask=chat.create(vscode,{editorContext:()=>assert.fail('No editor')},null,{get:async()=>null});
+test('a provider without a Web search names those that have one, and web:false stays an ordinary question', async t => {
+ let calls=0;
+ t.mock.method(compatible,'models',async()=>[{id:'fixture',capabilities:{tools:true}}]);
+ t.mock.method(compatible,'ask',async request=>{calls++;assert.ok(!request.webSearch);return {model:request.model,plan:{answer:'Ordinary'}};});
+ const ask=chat.create(fakeVscode({provider:'mistral-api',model:'fixture'}),{editorContext:()=>assert.fail('No editor')},null,{get:async()=>null});
  try {
-  assert.equal((await ask('Найди в интернете новости',{contextMode:'zero'})).answer,'Found');assert.equal(received.assistant,'vercel-api');assert.equal(received.model,'gateway');
-  await assert.rejects(ask('Search the web',{contextMode:'zero',images:[{media_type:'image/png',data:'abcd'}]}),/Remove screenshots/);
-  assert.equal((await ask('Найди в интернете новости',{contextMode:'zero',web:false})).answer,'Ordinary');assert.equal(calls,2);
+  await assert.rejects(ask('Найди в интернете новости',{contextMode:'zero',web:true}),/Web search is available with Claude Code, CodeMie, Codex, Gemini API or OpenAI API/);
+  assert.equal(calls,0,'nothing is asked of a provider that cannot search');
+  assert.equal((await ask('Найди в интернете новости',{contextMode:'zero',web:false})).answer,'Ordinary');assert.equal(calls,1);
  } finally {await ask.dispose();}
 });
 
@@ -316,11 +295,11 @@ for(const fixed of [true,false])test(`Jev sends a rejected exact Edit back for o
  t.mock.method(assistant,'ask',async options=>{
    calls++;if(calls===2){assert.match(options.prompt,/old_string is not/);assert.match(options.prompt,/Read, Glob, Grep, Edit, Write and Bash are available/);assert.match(options.instructions,/one host-controlled recovery/);}
    await served.call({},'Read',{file_path:'index.js'});
-   try{await served.call({},'Edit',{file_path:'index.js',old_string:calls===2&&fixed?'const value = 1;':'   const value = 1;',new_string:'const value = 2;'});}catch(error){assert.match(error.message,/old_string is not/);}
+   try{await served.call({},'Edit',{file_path:'index.js',old_string:calls===2&&fixed?'const value = 1;':'const value = 3;',new_string:'const value = 2;'});}catch(error){assert.match(error.message,/old_string is not/);}
    return {model:'test',plan:{answer:calls===2&&fixed?'Fixed':'Edit failed',navigation:null,build_command:''},usage:{input_tokens:10,output_tokens:2}};
  });
  t.mock.method(require('../task-verification'),'verifyTask',async()=>{decisions++;return {status:decisions===2&&fixed?'passed':'failed',checks:[{check:'Requested edit',status:decisions===2&&fixed?'passed':'failed'}]};});
- const vscode=fakeVscode({provider:'codex-subscription',model:'test',logPath:root});vscode.workspace.workspaceFolders=[{uri:{scheme:'file',fsPath:root}}];
+ const vscode=fakeVscode({provider:'codex-subscription',model:'test',logPath:root,automaticRecovery:true});vscode.workspace.workspaceFolders=[{uri:{scheme:'file',fsPath:root}}];
  const ask=chat.create(vscode,{schemas:[],editorContext:()=>null},server,{get:async()=>null});
  try{const result=await ask('Change value to 2',{contextMode:'folder'});assert.equal(calls,2);assert.equal(decisions,2);assert.equal(result.usage.input_tokens,20);assert.equal(result.taskVerification.status,fixed?'passed':'failed');assert.equal(fs.readFileSync(file,'utf8').includes('value = 2'),fixed);
  if(!fixed){
@@ -548,7 +527,7 @@ for (const fix of [true, false]) test(`host checks run before review and permit 
     calls++;
     if(calls===2)assert.match(options.prompt,/no-undef.*missing/);
     await served.call({},'Read',{file_path:'index.js'});
-    await served.call({},'Write',{file_path:'index.js',content:calls===2&&fix?'const x = 2;':'missing();'});
+    await served.call({},'Write',{file_path:'index.js',content:calls===2&&fix?'const x = 2;':'missing('+calls+');'});
     return {plan:{answer:'Done',build_command:''},model:'test-model',usage:{input_tokens:10,output_tokens:2}};
   });
   const ask=chat.create(vscode,{schemas:[],editorContext:()=>null},server,{get:async()=>null});
@@ -593,7 +572,7 @@ test("MF0 enabled catalog models reach the chat selector", async () => {
 
 test("local loaded-model lists remain live instead of using persisted catalogs",async t=>{
  let calls=0;t.mock.method(compatible,'models',async()=>{calls++;return [{id:'local',loaded:true}];});
- const memory={get(){throw Error('Local catalog must not use persistent cache');},update(){throw Error('Local catalog must not be saved');}};
+ const memory={get(key,fallback){assert.doesNotMatch(key,/catalog|models/i,'Local catalog must not use persistent cache');return fallback;},update(){throw Error('Local catalog must not be saved');}};
  const ask=chat.create(fakeVscode({provider:'lmstudio-local'}),{schemas:[]},null,null,null,null,memory);
  await ask.listModels();await ask.listModels();assert.equal(calls,2);
 });
@@ -608,7 +587,7 @@ test("the VS Code chat sends the conversation so far, and a new conversation sta
   });
   const tools = { schemas: [], instructions: "", editorContext: () => null };
   const server = { start: async () => ({ url: "http://127.0.0.1:1/mcp" }), token: "t" };
-  const ask = chat.create(fakeVscode({ provider: "claude-subscription", model: "haiku" }), tools, server);
+  const ask = chat.create(fakeVscode({ provider: "claude-subscription", contextMode: "both", model: "haiku" }), tools, server);
 
   assert.equal((await ask("show Z_CALC")).answer, "Answer 1");
   await ask("and the second method?");
@@ -772,12 +751,12 @@ test("a generic debug request cannot call the SAP debugger", async t => {
   });
   const tools = { schemas: ["run_abap_transpiler", "debug_start", "debug_wait"].map(name => ({ name, inputSchema: {} })),
     instructions: "", editorContext: () => null, execute: async name => ({ name }) };
-  const ask = chat.create(fakeVscode({ provider: "claude-subscription", model: "sonnet" }), tools,
+  const ask = chat.create(fakeVscode({ provider: "claude-subscription", contextMode: "sap", model: "sonnet" }), tools,
     { start: async () => ({ url: "http://127.0.0.1:1/mcp" }), token: "t" });
   await ask("Найди ошибку в Z_CALC дебаггером");
-  assert.deepEqual(calls[0].tools, ["run_abap_transpiler"]);
+  assert.deepEqual(calls[0].tools, ["run_abap_transpiler", "list_execution_logs", "open_execution_log"]);
   await ask("Запусти Z_CALC в SAP debugger");
-  assert.deepEqual(calls[1].tools, ["run_abap_transpiler", "debug_start", "debug_wait"]);
+  assert.deepEqual(calls[1].tools, ["run_abap_transpiler", "debug_start", "debug_wait", "list_execution_logs", "open_execution_log"]);
 });
 
 test("a new conversation accepts a request while an old SAP debug wait is still running", async t => {
@@ -813,11 +792,11 @@ test("the VERTEX chat routes Copilot through VS Code with its SAP tools", async 
   });
   const tools = { schemas: [{ name: "read_sap_object", description: "Read", inputSchema: {} }],
     instructions: "Read SAP", editorContext: () => null, execute: async () => ({ source: "ok" }) };
-  const ask = chat.create(fakeVscode({ provider: "copilot", model: "" }), tools,
+  const ask = chat.create(fakeVscode({ provider: "copilot", contextMode: "sap", model: "" }), tools,
     { start: async () => { throw new Error("Copilot must not start an MCP server"); } });
   assert.equal((await ask("explain this class")).answer, "Done");
   assert.equal(received.model, "model-one");
-  assert.deepEqual(received.tools.map(tool => tool.name), ["read_sap_object"]);
+  assert.deepEqual(received.tools.map(tool => tool.name), ["read_sap_object", "list_execution_logs", "open_execution_log"]);
   assert.deepEqual(await received.callTool("read_sap_object", {}), { source: "ok" });
 });
 
@@ -832,14 +811,14 @@ test("the VERTEX chat routes a key provider through its API with SAP tools", asy
   });
   const tools = { schemas: [{ name: "read_sap_object", description: "Read", inputSchema: {} }],
     instructions: "Read SAP", editorContext: () => null, execute: async () => ({ source: "ok" }) };
-  const ask = chat.create(fakeVscode({ provider: "groq-api", model: "" }), tools,
+  const ask = chat.create(fakeVscode({ provider: "groq-api", contextMode: "sap", model: "" }), tools,
     { start: async () => { throw new Error("API provider must not start an MCP server"); } },
     { get: async key => key === "vertex.provider.groq-api.apiKey" ? "secret" : null });
   assert.equal((await ask("explain this class")).answer, "Done");
   assert.equal(received.assistant, "groq-api");
   assert.equal(received.apiKey, "secret");
   assert.equal(received.model, "groq-test");
-  assert.deepEqual(received.tools.map(tool => tool.name), ["read_sap_object"]);
+  assert.deepEqual(received.tools.map(tool => tool.name), ["read_sap_object", "list_execution_logs", "open_execution_log"]);
 });
 
 test("debug secrets are removed from model prompts and tool results while live values stay intact",async t=>{
@@ -888,7 +867,8 @@ test("every direct model round is a separate Anthropic-format log entry", async 
   const dir = path.join(root, "claude_compatible");
   const file = fs.readdirSync(dir).find(name => name.endsWith(".jsonl"));
   const lines = fs.readFileSync(path.join(dir, file), "utf8").trim().split("\n").map(JSON.parse);
-  assert.deepEqual(lines.map(line => line.type), ["user", "vertex_context_size", "assistant", "assistant"]);
+  // Decisions about the question (Web, topic) are logged around it.
+  assert.deepEqual(lines.map(line => line.type).filter(type => !/decision|topic_routing/.test(type)), ["user", "vertex_context_size", "assistant", "assistant"]);
   const answers = lines.filter(line => line.type === "assistant");
   assert.deepEqual(answers.map(line => line.message.usage.output_tokens), [2, 3]);
   assert.equal(answers[1].message.content[0].text, "Done");
@@ -903,7 +883,7 @@ test("a selected fragment from an external ADT editor is sent to VERTEX chat", a
   const tools = { schemas: [], instructions: "", execute: async () => ({}), editorContext: () => ({
     selected_fragment: { text: "TYPES: BEGIN OF ty_part.", path: "C:\\work\\zcl_test.clas.abap", language: "abap", start_line: 15, end_line: 15 }
   }) };
-  const ask = chat.create(fakeVscode({ provider: "claude-subscription", model: "haiku" }), tools,
+  const ask = chat.create(fakeVscode({ provider: "claude-subscription", contextMode: "sap", model: "haiku" }), tools,
     { start: async () => ({ url: "http://127.0.0.1:1/mcp" }), token: "t" });
   await ask("а выделенная часть кода");
   assert.match(prompt, /Selected code fragment/);
@@ -931,9 +911,9 @@ test("a question about the open SAP code uses the tab source without a redundant
     return { plan: { answer: "Visible program.", navigation: null }, model: "haiku", usage: null };
   });
   const tools = { schemas: [{ name: "read_sap_object", inputSchema: {} }], instructions: "SAP tools",
-    editorContext: () => ({ system_name: "ALC", object_type: "PROG", object_name: "ZVERTEX_DEBUG_LAB",
+    editorContext: () => ({ system_name: "A4H", object_type: "PROG", object_name: "ZVERTEX_DEBUG_LAB",
       source: "REPORT zvertex_debug_lab.\nSTART-OF-SELECTION." }) };
-  const ask = chat.create(fakeVscode({ provider: "claude-subscription", model: "haiku" }), tools,
+  const ask = chat.create(fakeVscode({ provider: "claude-subscription", contextMode: "sap", model: "haiku" }), tools,
     { start: async () => ({ url: "http://127.0.0.1:1/mcp" }), token: "t" });
   await ask("что видишь");
   assert.match(request.prompt, /Active SAP editor source/);
@@ -958,8 +938,8 @@ test("the chat reads the active local ABAP document without a SAP system", async
   assert.equal((await ask("можешь прочитать этот код?")).answer, "It calls ZCL_CALC.");
   assert.match(request.prompt, /REPORT zvertex_debug_lab/);
   assert.match(request.prompt, /NEW zcl_calc/);
-  assert.match(request.instructions, /No SAP system is configured/);
-  assert.deepEqual(request.tools, []);
+  assert.match(request.instructions, /SAP repository operations are not enabled for this request/);
+  assert.deepEqual(request.tools, ["list_execution_logs", "open_execution_log"]);
 });
 
 test("the chat reads the whole ABAP source another extension's editor holds, not a fragment of it", async (t) => {
@@ -993,7 +973,7 @@ test("an active UML view is sent as diagram context and is analysed without requ
     return { plan: { answer: "The package has one implementation relationship." }, model: "haiku", usage: null };
   });
   const tools = { schemas: [], instructions: "", editorContext: () => null };
-  const ask = chat.create(fakeVscode({ provider: "claude-subscription", model: "haiku" }), tools,
+  const ask = chat.create(fakeVscode({ provider: "claude-subscription", contextMode: "sap", model: "haiku" }), tools,
     { start: async () => ({ url: "http://127.0.0.1:1/mcp" }), token: "t" });
   await ask("UML видишь?", { state: { vertex_view: { type: "DEVC", name: "Z_AVE", view: "uml",
     object_count: 2, uml: { nodes: [{ name: "ZCL_A", kind: "class", methods: ["RUN"] },
@@ -1014,7 +994,7 @@ test("the package Navigator gives the assistant its loaded objects and asks for 
   });
   const tools = { schemas: [{ name: "read_sap_object", description: "Read SAP source", inputSchema: {} }],
     instructions: "SAP tools", editorContext: () => null };
-  const ask = chat.create(fakeVscode({ provider: "claude-subscription", model: "haiku" }), tools,
+  const ask = chat.create(fakeVscode({ provider: "claude-subscription", contextMode: "sap", model: "haiku" }), tools,
     { start: async () => ({ url: "http://127.0.0.1:1/mcp" }), token: "t" });
   await ask("Что делается в пакете?", { state: { workspace: { name: "Z_RIG", type: "DEVC" },
     vertex_view: { view: "navigator", name: "Z_RIG", type: "DEVC", loaded_nodes: [
@@ -1024,7 +1004,7 @@ test("the package Navigator gives the assistant its loaded objects and asks for 
   assert.match(request.prompt, /ZVERTEX_DEBUG_LAB/);
   assert.match(request.instructions, /read a small representative set of sources/);
   assert.match(request.instructions, /do not merely open the Navigator/);
-  assert.deepEqual(request.tools, ["read_sap_object"]);
+  assert.deepEqual(request.tools, ["read_sap_object", "list_execution_logs", "open_execution_log"]);
 });
 
 test("a question about the visible method keeps the tools and is told to answer from the screen", async (t) => {
@@ -1038,13 +1018,13 @@ test("a question about the visible method keeps the tools and is told to answer 
     { name: "read_sap_object", description: "read", inputSchema: {} },
     { name: "open_sap_object", description: "open", inputSchema: {} }
   ] };
-  const ask = chat.create(fakeVscode({ provider: "claude-subscription", model: "haiku" }), tools,
+  const ask = chat.create(fakeVscode({ provider: "claude-subscription", contextMode: "both", model: "haiku" }), tools,
     { start: async () => ({ url: "http://127.0.0.1:1/mcp" }), token: "t" });
   await ask("кратко: что делает метод?", { state: { selected_fragment: { kind: "visible_part",
     text: "METHOD add_cr_diag. APPEND iv_text TO mt_cr_diag. ENDMETHOD." } } });
   // A window on screen no longer takes the tools away; the model is told to
   // answer from what it shows and not to read the object again.
-  assert.deepEqual(available, ["search_sap_objects", "read_sap_object", "open_sap_object"]);
+  assert.deepEqual(available, ["search_sap_objects", "read_sap_object", "open_sap_object", "list_execution_logs", "open_execution_log"]);
   assert.match(told, /answer from it and do not read the object again/);
 });
 
@@ -1309,12 +1289,11 @@ test('commit message generation is isolated and supplies no action tools',async 
 });
 
 test('Web mode bypasses local editor, worktree and SAP context',async t=>{
- t.mock.method(compatible,'models',async()=>[{id:'web',label:'Web',capabilities:{tools:true}}]);let received;
- t.mock.method(compatible,'ask',async options=>{received=options;return {model:'web',plan:{answer:'Answer with source'}};});
- const vscode=fakeVscode({provider:'vercel-api',model:'web'});
- const ask=chat.create(vscode,{editorContext(){throw Error('No editor context');},schemas:[{name:'read_sap_object'}]},{start(){throw Error('No MCP');}},{get:async()=>null});
- const answer=await ask('ABAP benchmarks',{web:true,state:{git_review:{text:'PRIVATE_DIFF'},selected_fragment:{text:'PRIVATE_SOURCE'}}});
- assert.equal(answer.navigation,null);assert.equal(received.webSearch,true);assert.deepEqual(received.tools,[]);assert.equal(received.webQuery,'ABAP benchmarks');assert.doesNotMatch(received.prompt,/PRIVATE_DIFF|PRIVATE_SOURCE/);
+ let received;
+ t.mock.method(compatible,'geminiWebSearch',async options=>{received=options;return {model:'web',plan:{answer:'Answer with source'}};});
+ const ask=chat.create(fakeVscode({provider:'gemini-api',model:'web'}),{editorContext(){throw Error('No editor context');},schemas:[{name:'read_sap_object'}]},{start(){throw Error('No MCP');}},{get:async()=>null});
+ const answer=await ask('ABAP benchmarks',{web:true,contextMode:'both',state:{git_review:{text:'PRIVATE_DIFF'},selected_fragment:{text:'PRIVATE_SOURCE'}}});
+ assert.equal(answer.navigation,null);assert.equal(answer.answer,'Answer with source');assert.equal(received.prompt,'ABAP benchmarks');assert.equal(received.tools,undefined);
 });
 
 test('commit header metadata reports actual model and cost separately for repeated generations',async t=>{
@@ -1329,10 +1308,10 @@ test('failed commit generation retains reported charge metadata',async t=>{
 });
 
 test('natural-language Web request bypasses local and SAP context without a checkbox',async t=>{
- t.mock.method(compatible,'models',async()=>[{id:'web',label:'Web',capabilities:{tools:true}}]);let received;
- t.mock.method(compatible,'ask',async options=>{received=options;return {model:'web',plan:{answer:'Found'}};});
- const ask=chat.create(fakeVscode({provider:'vercel-api',model:'web'}),{editorContext(){throw Error('No SAP context');},schemas:[]},{},{get:async()=>null});
- await ask('Найди в интернете ABAP benchmarks',{state:{git_review:{text:'PRIVATE_DIFF'}}});assert.equal(received.webSearch,true);assert.doesNotMatch(received.prompt,/PRIVATE_DIFF/);
+ let received;t.mock.method(require('../web-intent'),'decide',async()=>({web:true,status:'decided'}));
+ t.mock.method(compatible,'openaiWebSearch',async options=>{received=options;return {model:'web',plan:{answer:'Found'}};});
+ const ask=chat.create(fakeVscode({provider:'openai-api',model:'web'}),{editorContext(){throw Error('No SAP context');},schemas:[]},{},{get:async()=>null});
+ assert.equal((await ask('Найди в интернете ABAP benchmarks',{state:{git_review:{text:'PRIVATE_DIFF'}}})).answer,'Found');assert.equal(received.prompt,'Найди в интернете ABAP benchmarks');
 });
 test('explicit SAP and Folder modes select context, and text-only models can read supplied source',async t=>{
  t.mock.method(compatible,'models',async()=>[{id:'text',label:'Text',capabilities:{tools:false}}]);let received;
@@ -1475,12 +1454,12 @@ test('Stop of a CLI run logs the tokens of its finished messages, not "no usage"
   assert.doesNotMatch(text,/reported no usage/);assert.doesNotMatch(text,/Estimated cost/,'a Claude subscription has no bill to estimate');
   // The final assistant message must carry the actual tokens, not all zeros.
   const lines=text.split('\n').filter(l=>l.trim()).map(l=>JSON.parse(l));
-  const assistant=lines.filter(l=>l.type==='assistant' && l.message?.usage).pop();
-  assert.ok(assistant,'final assistant message with usage not found');
-  assert.equal(assistant.message.usage.input_tokens,2,'input_tokens must be 2, not 0');
-  assert.equal(assistant.message.usage.output_tokens,8,'output_tokens must be 8, not 0');
-  assert.equal(assistant.message.usage.cache_read_input_tokens,100,'cache_read must be 100, not 0');
-  assert.equal(assistant.message.usage.cache_creation_input_tokens,50,'cache_write must be 50, not 0');
+  const last=lines.filter(l=>l.type==='assistant' && l.message?.usage).pop();
+  assert.ok(last,'final assistant message with usage not found');
+  assert.equal(last.message.usage.input_tokens,2,'input_tokens must be 2, not 0');
+  assert.equal(last.message.usage.output_tokens,8,'output_tokens must be 8, not 0');
+  assert.equal(last.message.usage.cache_read_input_tokens,100,'cache_read must be 100, not 0');
+  assert.equal(last.message.usage.cache_creation_input_tokens,50,'cache_write must be 50, not 0');
 });
 
 test('a stopped CodeMie run gets a list-price estimate the usage report attributes to its messages', () => {
@@ -1628,11 +1607,11 @@ test('Jev failure blocks execution and Stop cancels initial selection after the 
  t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(compatible,'ask',async options=>{if(options.structuredResult)return {plan:jsonPlan()};executions++;return {plan:stageReport('unexpected')};});
  t.mock.method(router,'select',async()=>{throw new Error('decision unavailable');});
- let ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),routingTools(),null,{});
+ let ask=chat.create(fakeVscode({provider:'openrouter-api',contextMode:'sap',model:'weak'}),routingTools(),null,{});
  await assert.rejects(ask('user question'),/decision unavailable/);ask.dispose();
  const started=new Promise(resolve=>ready=resolve);
  t.mock.method(router,'select',async(_v,_q,_c,_t,options)=>{ready();await new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('stopped')),{once:true}));});
- ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),routingTools(),null,{});
+ ask=chat.create(fakeVscode({provider:'openrouter-api',contextMode:'sap',model:'weak'}),routingTools(),null,{});
  const pending=ask('user question');await started;ask.stop();assert.equal((await pending).stopped,true);assert.equal(executions,0);ask.dispose();
 });
 test('Other MCP modes do not invoke JSON planning or Jev selection',async t=>{
@@ -1676,11 +1655,13 @@ test('saved historical screenshots keep file references without attaching their 
  assert.equal(received.images,undefined);assert.match(received.prompt,/C:\/logs\/session\/screenshot-1.png/);assert.doesNotMatch(received.prompt,/PRIVATE_IMAGE_BYTES/);
  assert.match(received.prompt,/Do not claim to see image pixels/);
 });
-test('stale manual topic options cannot override Full history',async t=>{
+test('Full history sends everything, whatever topic Jev or an old option names',async t=>{
  let received;t.mock.method(assistant,'ask',async options=>{received=options;return {plan:{answer:'Answer'},model:'test'};});
- t.mock.method(require('../topic-routing'),'route',()=>assert.fail('Full history must not route'));
+ // A topic is still assigned; only Auto filters the history by it.
+ const topic={id:'topic_0002',label:'Other task',scope:'s'},first={id:'topic_0001',label:'First task',scope:'s'};
+ t.mock.method(require('../topic-routing'),'route',async()=>({topic,history:[],report:{status:'routed',basis:'jev',topic,keptIndices:[]}}));
  const ask=chat.create(fakeVscode({provider:'claude-subscription',model:'test'}),{schemas:[],instructions:'',editorContext:()=>null},{start:async()=>({url:'http://127.0.0.1:1/mcp'}),token:'t'});
- ask.restoreConversation([{question:'First task',answer:'FIRST_MARKER'},{question:'Other task',answer:'OTHER_MARKER'}]);
+ ask.restoreConversation([{question:'First task',answer:'FIRST_MARKER',topic:first},{question:'Other task',answer:'OTHER_MARKER',topic}]);
  await ask('New question',{topicId:'topic_0006',routeTopics:false});assert.match(received.prompt,/FIRST_MARKER/);assert.match(received.prompt,/OTHER_MARKER/);
 });
 
@@ -1724,28 +1705,56 @@ test('live log contains the question while screenshot recognition is pending and
  }finally{await ask.dispose();logger.reset();fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('clarifications preserve and total usage across interrupted CodeMie model rounds', async t => {
+test('a clarification totals the usage and cost of both CodeMie runs when the first one still finishes', async t => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-clarification-cost-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   let ask,release,started;const waiting=new Promise(resolve=>{started=resolve;});let calls=0;
   const tool={name:'read_evidence',description:'read',inputSchema:{type:'object',properties:{}}};
   const tools={schemas:[tool],instructions:'',editorContext:()=>null,execute:async()=>({ok:true})};
+  t.mock.method(assistant,'executableFor',async()=>'codemie');
   t.mock.method(assistant,'ask',async options=>{
     calls++;
     if(calls===1){started();await new Promise(resolve=>{release=resolve;});return {model:'claude-fable-5-2',plan:{answer:'First draft'},usage:{input_tokens:12,output_tokens:4},cost:0.002};}
     return {model:'claude-fable-5-2',plan:{answer:'Refined'},usage:{input_tokens:8,output_tokens:3},cost:0.001};
   });
-  const vscode=fakeVscode({provider:'codemie',model:'claude-fable-5-2',logPath:root,'log.questions':true,'log.answers':true});
+  const vscode=fakeVscode({provider:'codemie',model:'claude-fable-5-2',logPath:root,'log.questions':true,'log.answers':true,showCodemieCost:true});
   ask=chat.create(vscode,tools,{start:async()=>({url:'http://127.0.0.1:1/mcp'}),token:'test'});
   const pending=ask('Inspect the existing logic');await waiting;
   assert.equal(ask.interject('Use a different interpretation'),true);
   release();const result=await pending;
   assert.equal(result.answer,'Refined');assert.equal(result.usage.input_tokens,20);assert.equal(result.usage.output_tokens,7);assert.equal(result.cost,0.003);
-  const records=fs.readFileSync(fs.readdirSync(path.join(root,'claude_compatible')).map(name=>path.join(root,'claude_compatible',name))[0],'utf8').trim().split('\\n').map(JSON.parse);
+  const records=fs.readFileSync(fs.readdirSync(path.join(root,'claude_compatible')).map(name=>path.join(root,'claude_compatible',name))[0],'utf8').trim().split('\n').map(line=>JSON.parse(line));
   const usage=records.filter(record=>record.type==='assistant'&&record.message?.usage).map(record=>record.message.usage);
-  assert.deepEqual(usage.map(value=>[value.input_tokens,value.output_tokens]),[[12,4],[8,3]]);
-  assert.equal(usage.reduce((sum,value)=>sum+(value.cost_usd||0),0),0.003);
-  assert.equal(records.filter(record=>record.type==='vertex_provider_response'&&record.scope==='request_interrupted_by_user').length,1);
+  assert.deepEqual(usage.map(value=>[value.input_tokens,value.output_tokens]),[[20,7]]);
+  await ask.dispose();
+});
+test('each CodeMie run is accounted once when clarifications interrupt it and the request is then stopped', async t => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-interrupted-cost-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const tool={name:'read_evidence',description:'read',inputSchema:{type:'object',properties:{}}};
+  const tools={schemas:[tool],instructions:'',editorContext:()=>null,execute:async()=>({ok:true})};
+  const runs=[];let wake;const reached=count=>runs.length>=count?Promise.resolve():new Promise(resolve=>{wake=()=>{if(runs.length>=count)resolve();};});
+  t.mock.method(assistant,'executableFor',async()=>'codemie');
+  // Every run streams one finished message and is cut before its own result.
+  t.mock.method(assistant,'ask',options=>new Promise((_resolve,reject)=>{
+    const usage={input_tokens:10*(runs.length+1),output_tokens:runs.length+1};
+    options.onProviderResponse({provider:'codemie',scope:'model_response',response:{id:'message-'+runs.length,model:'claude-haiku-5-5',usage}});
+    options.signal.addEventListener('abort',()=>reject(new Error('The run was stopped.')),{once:true});
+    runs.push(usage);wake?.();
+  }));
+  const vscode=fakeVscode({provider:'codemie',model:'claude-haiku-5-5',logPath:root,'log.questions':true,'log.answers':true});
+  const ask=chat.create(vscode,tools,{start:async()=>({url:'http://127.0.0.1:1/mcp'}),token:'test'});
+  const pending=ask('Inspect the existing logic').catch(error=>error);
+  await reached(1);assert.equal(ask.interject('Use a different interpretation'),true);
+  await reached(2);assert.equal(ask.interject('And a shorter answer'),true);
+  await reached(3);assert.equal(ask.stop(),true);await pending;
+  const folder=path.join(root,'claude_compatible');
+  const records=fs.readFileSync(path.join(folder,fs.readdirSync(folder)[0]),'utf8').trim().split('\n').map(line=>JSON.parse(line));
+  const responses=records.filter(record=>record.type==='vertex_provider_response');
+  assert.equal(responses.filter(record=>record.scope==='request_interrupted_by_user').length,2);
+  assert.deepEqual(records.filter(record=>record.type==='assistant'&&record.message?.usage?.input_tokens).map(record=>[record.message.usage.input_tokens,record.message.usage.output_tokens]),
+    [[10,1],[20,2],[30,3]]);
+  assert.deepEqual(responses.filter(record=>record.scope==='cli_run').map(record=>Object.values(record.response.modelUsage)[0].inputTokens),[10,20,30]);
   await ask.dispose();
 });
 
@@ -1878,30 +1887,34 @@ test('CLI planning has no endpoint or action tools; execution receives only the 
  let endpointTools;const tools=routingTools();tools.instructions='RAW_SERVER_GUIDANCE write_evidence';tools.execute=async name=>'result:'+name;
  const server={token:'t',start:async()=>({url:'http://127.0.0.1:1/mcp'}),registerTools:options=>{endpointTools=options;return {route:'/selected',dispose(){}};}};
  t.mock.method(assistant,'ask',async options=>{if(options.structuredResult){assert.deepEqual(options.tools,[]);assert.equal(options.url,undefined);assert.equal(options.workDir,undefined);return {plan:jsonPlan()};}assert.doesNotMatch(options.instructions,/RAW_SERVER_GUIDANCE|write_evidence/);assert.deepEqual(options.tools,['read_evidence']);assert.deepEqual(endpointTools.tools.map(t=>t.name),['read_evidence']);assert.equal((await endpointTools.call(null,'read_evidence',{})).content[0].text,'"result:read_evidence"');await assert.rejects(endpointTools.call(null,'write_evidence',{}),/unavailable/);return {plan:stageReport('done'),model:'test'};});
- const ask=chat.create(fakeVscode({provider:'claude-subscription',model:'test'}),tools,server,{});assert.equal((await ask('user question')).answer,'done');ask.dispose();
+ const ask=chat.create(fakeVscode({provider:'claude-subscription',contextMode:'sap',model:'test'}),tools,server,{});assert.equal((await ask('user question')).answer,'done');ask.dispose();
 });
 for(const native of [false,true])test((native?'CLI':'API')+' follows the JSON stages without model-controlled transitions',async t=>{
- const routing=require('../orchestrator-plan');let selections=0,served,toolCalls=[];
+ const routing=require('../orchestrator-plan');let selections=0,served,toolCalls=[];const verified=[];
  t.mock.method(routing,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
  const schemas=[{name:'read_evidence',inputSchema:{type:'object'}},{name:'read_dependencies',inputSchema:{type:'object'}},{name:'run_atc_check',annotations:{readOnlyHint:true},inputSchema:{type:'object'}}];
- const tools={schemas,instructions:'',editorContext:()=>null,orchestrator:()=>true,orchestratorTools:async()=>schemas,execute:async(name,args)=>{toolCalls.push({name,args});return {id:'ZCL_TEST'};}};
- t.mock.method(routing,'select',async(_v,task,context,candidates,options)=>{if(options.decideMode)return {tools:[],executionMode:'staged',permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api',usage:{input_tokens:1}};selections++;if(selections===2){assert.equal(task,'Inspect dependencies of ZCL_TEST');assert.match(JSON.stringify(context),/ZCL_TEST/);assert.deepEqual(options.permissions,{write:false,execute:false});}return {tools:[candidates[selections===1?0:1],candidates[2]],permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api',usage:{input_tokens:3}};});
+ const tools={schemas,instructions:'',editorContext:()=>null,orchestrator:()=>true,orchestratorServers:()=>[],orchestratorTools:async()=>schemas,execute:async(name,args)=>{toolCalls.push({name,args});return {id:'ZCL_TEST'};}};
+ t.mock.method(routing,'select',async(_v,task,context,candidates,options)=>{selections++;assert.ok(options.decideMode);return {tools:candidates.filter(tool=>schemas.some(own=>own.name===tool.name)),executionMode:'staged',permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api',usage:{input_tokens:1}};});
+ t.mock.method(routing,'verifyStage',async(_v,_task,stage,report)=>{verified.push([stage.id,report.answer]);return {status:'passed',model:'jev-latest',usage:{input_tokens:3}};});
  const server={token:'t',start:async()=>({url:'http://127.0.0.1:1/mcp'}),registerTools:set=>{served=set;return {route:'/planned',dispose(){}};}};
+ // Claude Code writes the plan as text; an API provider returns it structured.
+ const planned=plan=>({plan:native?{answer:JSON.stringify(plan)}:plan});
  const execute=async options=>{
-  if(options.structuredResult && options.schema.properties.stages)return {plan:{goal:'Investigate changes',stages:[{id:1,task:'Find the changed object',operation:'discover',depends_on:[],completion_checks:['Object identified']},{id:2,task:'Inspect dependencies of ZCL_TEST',operation:'inspect',depends_on:[1],completion_checks:['Dependencies verified']}]}};
+  if(options.structuredResult && options.schema.properties.stages)return planned({goal:'Investigate changes',stages:[{id:1,task:'Find the changed object',operation:'discover',depends_on:[],completion_checks:['Object identified']},{id:2,task:'Inspect dependencies of ZCL_TEST',operation:'inspect',depends_on:[1],completion_checks:['Dependencies verified']}]});
   if(options.structuredResult){assert.deepEqual(options.tools,[]);assert.match(options.prompt,/Found ZCL_TEST/);assert.match(options.prompt,/Dependencies verified/);return {plan:{answer:'Dependencies verified',navigation:null,build_command:''}};}
   const stage=options.schema.properties.stage_id.enum[0];
   const call=native?async(name,args)=>JSON.parse((await served.call(null,name,args)).content[0].text):options.callTool;
   const name=stage===1?'read_evidence':'read_dependencies';
-  assert.deepEqual((native?options.tools:options.tools.map(t=>t.name)),[name]);
+  // One set for the whole plan, without the check that would execute something.
+  assert.deepEqual((native?options.tools:options.tools.map(t=>t.name)),['read_evidence','read_dependencies']);
   if(stage===2)assert.match(options.prompt,/ZCL_TEST/);
   await call(name,{});await assert.rejects(call('run_atc_check',{}),/unavailable/);
   return {plan:stageReport(stage===1?'Found ZCL_TEST':'Dependencies verified',stage),model:'test'};
  };
  t.mock.method(native?assistant:compatible,'ask',execute);
- const ask=chat.create(fakeVscode({provider:native?'claude-subscription':'openrouter-api',model:'test'}),tools,server,{});
- const result=await ask('Investigate changes without executing anything');assert.equal(selections,2);assert.deepEqual(toolCalls.map(t=>t.name),['read_evidence','read_dependencies']);assert.equal(result.planner.usage.input_tokens,7);assert.equal(result.answer,'Dependencies verified');ask.dispose();
+ const ask=chat.create(fakeVscode({provider:native?'claude-subscription':'openrouter-api',contextMode:'sap',model:'test'}),tools,server,{});
+ const result=await ask('Investigate changes without executing anything');assert.equal(selections,1,'Jev selects the functions once for the whole plan');assert.deepEqual(verified,[[1,'Found ZCL_TEST'],[2,'Dependencies verified']]);assert.deepEqual(toolCalls.map(t=>t.name),['read_evidence','read_dependencies']);assert.equal(result.planner.usage.input_tokens,7);assert.equal(result.answer,'Dependencies verified');ask.dispose();
 });
 
 test('Textual stage announcements cannot start Jev or execute actions without a JSON plan',async t=>{
@@ -1910,7 +1923,7 @@ test('Textual stage announcements cannot start Jev or execute actions without a 
  t.mock.method(routing,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(routing,'select',async(_v,_q,_c,_t,options)=>{decisions++;assert.ok(options.decideMode);return {tools:[],executionMode:'staged',permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api'};});
  t.mock.method(compatible,'ask',async options=>{assert.deepEqual(options.tools,[]);return {plan:{answer:'First I will find transports, then compare versions'}};});
- const ask=chat.create(fakeVscode({provider:'openai-api',model:'test'}),routingTools(),null,{});
+ const ask=chat.create(fakeVscode({provider:'openai-api',contextMode:'sap',model:'test'}),routingTools(),null,{});
  await assert.rejects(ask('Investigate changes'),/valid JSON stage plan/);assert.equal(decisions,1);ask.dispose();
 });
 
@@ -1918,7 +1931,8 @@ test('A stage exceeding six actions is cancelled and summarized as blocked inste
  const routing=require('../orchestrator-plan');let actions=0,selections=0;
  t.mock.method(routing,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
- t.mock.method(routing,'select',async(_v,_task,_context,tools,options)=>{if(options.decideMode)return {tools:[],executionMode:'staged',permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api'};selections++;return {tools:[tools[0]],permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api',usage:{input_tokens:1}};});
+ t.mock.method(routing,'select',async(_v,_task,_context,tools,options)=>{selections++;assert.ok(options.decideMode);return {executionMode:'staged',tools:tools.filter(tool=>tool.name==='read_evidence'),permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api',usage:{input_tokens:1}};});
+ t.mock.method(routing,'verifyStage',async()=>({status:'unverified',model:'jev-latest',usage:{}}));
  const tools=routingTools();tools.execute=async()=>{actions++;return 'read result';};
  t.mock.method(compatible,'ask',async options=>{
   if(options.structuredResult && options.schema.properties.stages)return {plan:jsonPlan()};
@@ -1926,7 +1940,7 @@ test('A stage exceeding six actions is cancelled and summarized as blocked inste
   for(let i=0;i<7;i++)await options.callTool('read_evidence',{i});
   return {plan:stageReport('must not reach')};
  });
- const ask=chat.create(fakeVscode({provider:'openai-api',model:'test'}),tools,null,{});const result=await ask('Investigate changes');assert.equal(actions,6);assert.equal(selections,1);assert.match(result.answer,/action limit/);ask.dispose();
+ const ask=chat.create(fakeVscode({provider:'openai-api',contextMode:'sap',model:'test'}),tools,null,{});const result=await ask('Investigate changes');assert.equal(actions,6);assert.equal(selections,1);assert.match(result.answer,/action limit/);ask.dispose();
 });
 
 test('an explicit build without tests runs through Bash without requiring source edits',async t=>{
@@ -1953,13 +1967,13 @@ test('an explicit build without tests runs through Bash without requiring source
  const result=await ask('Build the VSIX now without tests',{contextMode:'folder'});
  assert.match(result.answer,/Built example/);
  assert.equal(fs.readFileSync(path.join(root,'example.vsix'),'utf8'),'packaged');
- assert.match(received.instructions,/purpose=build: it defaults to the real project folder/);
+ assert.match(received.instructions,/must run through Bash with purpose=build in the real project or user-selected directory/);
  assert.match(received.instructions,/skip optional test suites/);
  assert.match(received.instructions,/regardless of its language or build system/);
  assert.match(received.instructions,/do not assume Node, PowerShell, VSIX or any particular project/);
  assert.doesNotMatch(received.instructions,/do not run them in the working copy/);
  assert.ok(received.prompt.includes('END_OF_RULES'));
- assert.ok(received.prompt.includes(path.join(root,'actual-logs','claude_compatible')));
+ assert.ok(received.prompt.includes(JSON.stringify(path.join(root,'actual-logs','claude_compatible'))));
  assert.match(received.prompt,/current_file/);assert.match(received.prompt,/configured_root/);
  assert.match(received.instructions,/Never claim a rule is absent from a partial read/);
  assert.match(received.instructions,/Explicit user instructions and later corrections override project defaults/);
@@ -1972,6 +1986,7 @@ test('CLI assistants use the same host-controlled command targets instead of a s
  t.mock.method(require('../agent-worktree'),'open',async()=>({folder:root,top:root,cwd:copyDir,refresh:async()=>[],changes:async()=>[],remove:async()=>{}}));
  let endpoint,seen=[];
  const server={token:'test',start:async()=>({url:'http://127.0.0.1:1/mcp'}),registerTools:options=>{endpoint=options;return {route:'/targets',dispose(){}};}};
+ t.mock.method(assistant,'executableFor',async()=>'test-cli');
  t.mock.method(assistant,'ask',async options=>{
   seen.push(options.assistant);assert.equal(options.localTools,true);
   const result=JSON.parse((await endpoint.call(null,'Bash',{purpose:'build',command:process.platform==='win32'?'(Get-Location).Path':'pwd'})).content[0].text);
@@ -2002,8 +2017,9 @@ test('host edit completion and a subsequent Bash command clear the edit scene',a
  const updates=[];await chat.create(vscode,{schemas:[],instructions:'',editorContext:()=>null},null,{get:async()=>null})('Edit then inspect',{contextMode:'folder',onProgress:update=>updates.push(update)});
  const edit=updates.findIndex(update=>update.kind==='edit');assert.ok(edit>=0);
  const search=updates.findIndex(update=>update.kind==='search');assert.ok(search>=0);assert.equal(updates[search+1].kind,null,'search result restores the waiting logo');
- assert.equal(updates[edit+1].kind,null,'edit result clears the helix');
- assert.equal(updates.find(update=>/— Bash/.test(update.status||'')).kind,'tooling','Bash uses the local tool scene');
+ // The helix stays a moment after the edit, so a run of edits does not flicker; the next tool takes its place at once.
+ assert.equal(updates.slice(edit+1).find(update=>Object.hasOwn(update,'kind')).kind,'tooling','the next tool clears the helix');
+ assert.equal(updates.find(update=>/: Bash/.test(update.status||'')).kind,'tooling','Bash uses the local tool scene');
  assert.equal(fs.readFileSync(path.join(root,'a.txt'),'utf8'),'after');
 });
 

@@ -201,10 +201,15 @@ const PARTIAL_MARK = "VERTEX-REVIEW-PARTIAL ";
 function summarize(payload) {
   const objects = [], reviewers = [], history = [], developers = [];
   if (payload) {
+    // Looked up by object and by block: a build summarizes again after every part, and a large request has thousands of blocks.
+    const grouped = (rows, keyOf) => { const found = new Map(); list(rows).forEach(row => { const key = keyOf(row); if (found.has(key)) { found.get(key).push(row); } else { found.set(key, [row]); } }); return found; };
+    const objectKey = row => up(row.OBJTYPE) + "\n" + up(row.OBJ_NAME), actionKey = row => up(row.HUNK_KEY);
+    const byObject = grouped(payload.HUNKS, objectKey), byHunk = grouped(payload.HUNK_ACTIONS, actionKey);
+    const hunksOf = s => byObject.get(objectKey(s)) || [], actionsOf = h => byHunk.get(actionKey(h)) || [];
     reportObjects(payload.OBJ_STATS).forEach(s => {
       let approved = 0, declined = 0;
-      list(payload.HUNKS).filter(h => up(h.OBJTYPE) === up(s.OBJTYPE) && up(h.OBJ_NAME) === up(s.OBJ_NAME)).forEach(h => {
-        list(payload.HUNK_ACTIONS).filter(a => up(a.HUNK_KEY) === up(h.HUNK_KEY)).forEach(a => {
+      hunksOf(s).forEach(h => {
+        actionsOf(h).forEach(a => {
           if (up(a.ACTION) === "A") { approved++; } else if (up(a.ACTION) === "D") { declined++; }
         });
       });
@@ -214,7 +219,7 @@ function summarize(payload) {
       const rowsOf = a => (Number(a.INS_COUNT) || 0) + (Number(a.MOD_COUNT) || 0) + (Number(a.DEL_COUNT) || 0);
       const blamed = list(s.BT_AUTHORS).filter(a => up(a.AUTHOR) && up(a.AUTHOR) !== "SAP*" && rowsOf(a)).sort((a, b) => rowsOf(b) - rowsOf(a));
       const owners = blamed.length ? blamed : [s];
-      const writers = [...new Set(list(payload.HUNKS).filter(h => up(h.OBJTYPE) === up(s.OBJTYPE) && up(h.OBJ_NAME) === up(s.OBJ_NAME))
+      const writers = [...new Set(hunksOf(s)
         .map(h => up(h.AUTHOR) || up(s.AUTHOR)).concat(list(s.BT_AUTHORS).map(a => up(a.AUTHOR)), blamed.length ? [] : [up(s.AUTHOR)]))];
       /* An interface's part is its section include, ZIF_X=====...IU, versioned as REPS: it is shown as the interface
          it is, among Interfaces, not as a program. */
@@ -241,8 +246,8 @@ function summarize(payload) {
       return d;
     };
     reportObjects(payload.OBJ_STATS).forEach(s => {
-      const hunks = list(payload.HUNKS).filter(h => up(h.OBJTYPE) === up(s.OBJTYPE) && up(h.OBJ_NAME) === up(s.OBJ_NAME));
-      const verdict = h => (list(payload.HUNK_ACTIONS).find(a => up(a.HUNK_KEY) === up(h.HUNK_KEY)) || {}).ACTION;
+      const hunks = hunksOf(s);
+      const verdict = h => (actionsOf(h)[0] || {}).ACTION;
       const authors = list(s.BT_AUTHORS);
       if (authors.length) {
         authors.forEach(a => { const d = dev(up(a.AUTHOR), up(a.AUTHOR_NAME));
@@ -558,10 +563,12 @@ async function write(api, resource, body, io, progress, cancelled) {
       const objectKey = item => up(item.OBJTYPE).toUpperCase() + "~" + up(item.OBJ_NAME).trim().toUpperCase();
       const chosenHunk = item => selected.has(objectKey(item));
       const keepHunk = item => !chosenHunk(item);
+      // A hunk key is the object's type, its name - which may hold a ~ - and the block's number.
+      const keepState = states => list(states).filter(k => { const parts = up(k.HUNK_KEY).split("~"); return keepHunk({ OBJTYPE: parts[0], OBJ_NAME: parts.slice(1, -1).join("~") }); });
       const oldStates = list(old.USER_STATES).map(u => Object.assign({}, u, {
-        APPROVED: list(u.APPROVED).filter(k => keepHunk({ OBJTYPE: up(k.HUNK_KEY).split("~")[0], OBJ_NAME: up(k.HUNK_KEY).split("~").slice(1, -1).join("~") })),
-        DECLINED: list(u.DECLINED).filter(k => keepHunk({ OBJTYPE: up(k.HUNK_KEY).split("~")[0], OBJ_NAME: up(k.HUNK_KEY).split("~").slice(1, -1).join("~") })),
-        NOTES: list(u.NOTES).filter(k => keepHunk({ OBJTYPE: up(k.HUNK_KEY).split("~")[0], OBJ_NAME: up(k.HUNK_KEY).split("~").slice(1, -1).join("~") }))
+        APPROVED: keepState(u.APPROVED),
+        DECLINED: keepState(u.DECLINED),
+        NOTES: keepState(u.NOTES)
       }));
       const keepDiff = d => keepHunk({ OBJTYPE: d.KEY && d.KEY.OBJTYPE, OBJ_NAME: d.KEY && d.KEY.OBJNAME });
       const merged = Object.assign({}, old, built, {

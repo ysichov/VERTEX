@@ -1885,15 +1885,7 @@ function askAbout(then) {
 function tookAbout(raw) {
   askingAbout = false;
   status("");
-  var data = null;
-  if (typeof raw === "string" && raw.indexOf("ERROR:") !== 0) {
-    try { data = JSON.parse(raw); } catch (e) { data = null; }
-  }
-  if (data && Array.isArray(data.services)) {
-    have = {};
-    data.services.forEach(function (s) { have[s.name] = s; });
-    (data.backends || []).forEach(function (b) { backends[b.name] = !!b.installed; });
-  }
+  readAbout(raw);
   applyAbout();
   var then = afterAbout;
   afterAbout = null;
@@ -1972,7 +1964,6 @@ var BACKEND = [
    comes out is a SelecTor like any other: every filter, chip and slot can be
    changed by hand afterwards. */
 
-var ASSISTANTS = [["claude", "Claude Code"], ["codex", "Codex"]];
 // The class say() gives the user's own lines here (vertex-page.js writes one when a model version is checked).
 var USER_KIND = "user";
 
@@ -1981,38 +1972,9 @@ var USER_KIND = "user";
 var asking = null;
 var chatOpened = false;
 
-function recall(key) {
-  // Storage can be switched off; the page then simply forgets the choice.
-  try { return window.localStorage.getItem("vertex.assistant." + key) || ""; }
-  catch (e) { return ""; }
-}
-
-function remember(key, value) {
-  try { window.localStorage.setItem("vertex.assistant." + key, value); }
-  catch (e) { /* not kept */ }
-}
-
-function say(kind, who, text, detail) {
-  var log = document.getElementById("chatlog");
-  var box = document.createElement("div");
-  box.className = "msg " + kind;
-  var name = document.createElement("span");
-  name.className = "who";
-  name.textContent = who;
-  box.appendChild(name);
-  var body = document.createElement("div");
-  body.className = "text";
-  body.textContent = text;
-  box.appendChild(body);
-  if (detail) {
-    var did = document.createElement("div");
-    did.className = "did";
-    did.textContent = detail;
-    box.appendChild(did);
-  }
-  log.appendChild(box);
-  log.scrollTop = log.scrollHeight;
-}
+function recall(key) { return panelRecall(key); }
+function remember(key, value) { panelRemember(key, value); }
+function say(kind, who, text, detail) { panelSay(kind, who, text, detail); }
 
 function openChat() {
   document.getElementById("chat").style.display = "flex";
@@ -2022,26 +1984,7 @@ function openChat() {
   }
   chatOpened = true;
 
-  if (typeof sdeAsk !== "function") {
-    // The page is the same in Eclipse; the host there has no assistant to run.
-    ["ask", "send", "who", "model"].forEach(function (id) {
-      document.getElementById(id).disabled = true;
-    });
-    say("error", "VERTEX", "This host has no assistant yet. It runs in VS Code for now.");
-    return;
-  }
-
-  var who = document.getElementById("who");
-  ASSISTANTS.forEach(function (a) {
-    var option = document.createElement("option");
-    option.value = a[0];
-    option.textContent = a[1];
-    who.appendChild(option);
-  });
-  var kept = recall("who");
-  who.value = ASSISTANTS.some(function (a) { return a[0] === kept; }) ? kept : ASSISTANTS[0][0];
-  askModels();
-  document.getElementById("ask").focus();
+  panelStart();
 }
 
 /* What is on screen now, as the assistant is told it: names and settings,
@@ -2069,40 +2012,15 @@ function pageState() {
 
 function sendAsk() {
   if (asking) { return; }
-  var input = document.getElementById("ask");
-  var text = input.value.trim();
-  if (!text) { return; }
-  var who = document.getElementById("who");
-  var model = document.getElementById("model");
-  if (model.disabled) {
-    say("error", "VERTEX", "There is no model to ask yet: the list for "
-        + who.options[who.selectedIndex].text + " did not arrive.");
-    return;
-  }
-  asking = who.options[who.selectedIndex].text;
-  say("user", "You", text);
-  input.value = "";
-  document.getElementById("send").disabled = true;
-  document.getElementById("working").textContent = asking + " is working ...";
-  sdeAsk(who.value, model.value, text, JSON.stringify(pageState()));
+  var asked = panelQuestion();
+  if (asked) { sdeAsk(asked.who, asked.model, asked.text, JSON.stringify(pageState())); }
 }
 
 // Invoked by the host with a model list or an answer.
 function sdeAssistant(raw) {
-  var data;
-  try { data = JSON.parse(raw); }
-  catch (e) { data = { call: "ask", error: "The host answered with something that is not JSON." }; }
-
-  if (data.call === "models") {
-    fillModels(data);
-    return;
-  }
-
-  var who = (asking || "Assistant") + (data.model ? " · " + data.model : "")
-          + (data.system ? " · " + data.system : "");
-  asking = null;
-  document.getElementById("send").disabled = false;
-  document.getElementById("working").textContent = "";
+  var answer = panelAnswer(raw);
+  if (!answer) { return; }
+  var data = answer.data, who = answer.who;
 
   if (data.error) {
     say("error", who, data.error);
@@ -2193,34 +2111,7 @@ document.getElementById("expand").addEventListener("click", function () {
   document.getElementById("app").classList.remove("collapsed");
 });
 
-document.getElementById("assist").addEventListener("click", function () {
-  var chat = document.getElementById("chat");
-  if (chat.style.display === "flex") { chat.style.display = "none"; } else { openChat(); }
-});
-
-document.getElementById("chatclose").addEventListener("click", function () {
-  document.getElementById("chat").style.display = "none";
-});
-
-document.getElementById("send").addEventListener("click", sendAsk);
-
-document.getElementById("ask").addEventListener("keydown", function (e) {
-  // Enter sends; Shift+Enter is a new line in the request.
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    sendAsk();
-  }
-});
-
-document.getElementById("who").addEventListener("change", function (e) {
-  remember("who", e.target.value);
-  askModels();
-});
-
-document.getElementById("model").addEventListener("change", function (e) {
-  if (e.target.value === SPECIFY) { specifyVersion(); return; }
-  remember("model." + document.getElementById("who").value, e.target.value);
-});
+panelControls();
 
 var INITIAL = /*INIT*/null/*INIT*/;
 /* A window may open on a whole state rather than a table name - Run Select

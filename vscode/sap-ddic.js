@@ -8,6 +8,7 @@
 const fs = require("fs");
 const path = require("path");
 const { tokenize } = require("./value-origin-tokens");
+const { tag } = require("./sap-fugr");
 
 const up = value => String(value || "").toUpperCase();
 const BUILT_IN = new Set(["I", "INT8", "F", "P", "C", "N", "D", "T", "X", "STRING", "XSTRING", "DECFLOAT16", "DECFLOAT34",
@@ -168,8 +169,6 @@ async function readDictionary(query, start, known = new Set()) {
   return [...types.values(), ...domains.values()];
 }
 
-const escape = value => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const tag = (name, value) => value === undefined || value === null || String(value) === "" ? "" : "<" + name + ">" + escape(value) + "</" + name + ">";
 const number = value => String(Number(value || 0)).padStart(6, "0");
 // ABAP Dictionary names D16N/D34N as the numeric decimal float types. The
 // bundled abaplint DDIC reader recognizes their ABAP names instead.

@@ -19,7 +19,7 @@ test("execution manager lists, opens and deletes selected SAP and transpiler rec
   const sourceCode=fs.readFileSync(path.join(__dirname,"../extension.js"),"utf8");
   const start=sourceCode.indexOf('vscode.commands.registerCommand("vertex.openSapDebugRuns"');
   const end=sourceCode.indexOf('vscode.commands.registerCommand("vertex.knownEvidenceSessions"',start);
-  vm.runInNewContext(sourceCode.slice(start,end).trim().replace(/,$/,""),{vscode,context:{globalStorageUri:{fsPath:root}},fs,path,__dirname:path.join(__dirname,".."),sapDebugRunsPanel:null,transpilerHistory:history,
+  vm.runInNewContext(sourceCode.slice(start,end).trim().replace(/,$/,""),{vscode,context:{globalStorageUri:{fsPath:root}},fs,path,__dirname:path.join(__dirname,".."),sapDebugRunsPanel:null,transpilerHistory:history,active:()=>({error:"No SAP system"}),
    require:name=>name.startsWith("./")?require(path.join(__dirname,"..",name)):require(name),dbg:{discardRecording:id=>discarded.push(id)},openVisualDebug:async(...args)=>opened.push(args)});
   await commands.get("vertex.openSapDebugRuns")();await receive({action:"ready"});
   const rows=posted.at(-1).runs;assert.equal(rows.length,2);assert.deepEqual(new Set(rows.map(r=>r.kind)),new Set(["sap","transpiler"]));

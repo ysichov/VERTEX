@@ -1936,8 +1936,9 @@ async function readFunctionGroup({ sourceAt, query, modules: listModules }, grou
   return { group, sources };
 }
 
+// An element of abapGit's XML; a value that is empty has none. sap-ddic.js writes its files with it too.
 const escape = value => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const tag = (name, value) => value === undefined || value === null || value === "" ? "" : "<" + name + ">" + escape(value) + "</" + name + ">";
+const tag = (name, value) => value === undefined || value === null || String(value) === "" ? "" : "<" + name + ">" + escape(value) + "</" + name + ">";
 
 /* The parameters of a module of a local function group, from the <group>.fugr.xml beside its <group>.fugr.<module>.abap:
    abapGit keeps a module's interface there, not in its source. [] when the file is no module or no XML is beside it. */
@@ -2056,7 +2057,7 @@ function applyModuleDefaults(outputRoot, defaults) {
   }
 }
 
-module.exports = { moduleParameters, applyModuleDefaults, groupOf, includesIn, moduleSignature, moduleBody, readFunctionGroup, groupXml, mainProgram };
+module.exports = { moduleParameters, applyModuleDefaults, groupOf, includesIn, moduleSignature, moduleBody, readFunctionGroup, groupXml, mainProgram, tag };
 
 },
 function(module,exports,__vertexRequire){
@@ -106337,11 +106338,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
       }
       log("  PAIR new=" + pair.fresh.id + " (" + (pair.fresh.transport || "-") + ") old=" + (pair.old ? pair.old.id + " (" + (pair.old.transport || "-") + ")" : "none"));
       if (skip.pair(pair)) { log("SKIP " + label + ": SAP auto-generated code (author " + pair.fresh.author + ")"); continue; }
-      const textOf = dictionary ? dictionary.textOf : async entry => {
-        if (!entry) { return []; }
-        const text = await api.reviewText(entry, where.cut);
-        return (where.cut ? where.cut(text) : versions.lines(text)) || [];
-      };
+      const textOf = dictionary ? dictionary.textOf : linesOf(api, where);
       let [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
       const others = releasedBetween(feed, pair, numbers, copies);
       if (others.length) {
@@ -106433,6 +106430,13 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
   return payload;
 }
 
+// The reader of a part's versions as lines, cut from its class where it stands in one; no version is no line.
+const linesOf = (api, where) => async entry => {
+  if (!entry) { return []; }
+  const text = await api.reviewText(entry, where.cut);
+  return (where.cut ? where.cut(text) : versions.lines(text)) || [];
+};
+
 /* Whether a saved review still is the request's change, without building it again: each part's pair of versions is
    chosen as a build would choose it and compared with the pair the review was cut from. Only sources that numbers
    cannot settle are read - a part whose new side is the active state (99998), whose text may move without a new
@@ -106495,11 +106499,7 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
       if (await olderThanHistory(api, p, feed, pair, numbers) && !pair.old) { continue; }
       if (skip.pair(pair)) { continue; }
       const now = versnos(pair);
-      const textOf = history.textOf || async function (entry) {
-        if (!entry) { return []; }
-        const text = await api.reviewText(entry, where.cut);
-        return (where.cut ? where.cut(text) : versions.lines(text)) || [];
-      };
+      const textOf = history.textOf || linesOf(api, where);
       if (!stats) {
         let [oldLines, newLines] = await Promise.all([textOf(pair.old), textOf(pair.fresh)]);
         const others = releasedBetween(feed, pair, numbers, copies);
@@ -106533,7 +106533,7 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
 
 module.exports = { soleHolder, wholeBlame, ownerResolver, carryUnread, methodOf, lastLog, build, pairOf, generated, generatedObject, stampLine, stripStamps, commentsOnly, emptySection, maintenanceGenerated, countChanges, staleness,
   // For the comparison with another system (review-compare.js).
-  reviewReads, requestParts, rules, noPair, labelOf, exists };
+  reviewReads, linesOf, requestParts, rules, noPair, labelOf, exists };
 
 },
 function(module,exports,__vertexRequire){
@@ -107147,10 +107147,15 @@ const PARTIAL_MARK = "VERTEX-REVIEW-PARTIAL ";
 function summarize(payload) {
   const objects = [], reviewers = [], history = [], developers = [];
   if (payload) {
+    // Looked up by object and by block: a build summarizes again after every part, and a large request has thousands of blocks.
+    const grouped = (rows, keyOf) => { const found = new Map(); list(rows).forEach(row => { const key = keyOf(row); if (found.has(key)) { found.get(key).push(row); } else { found.set(key, [row]); } }); return found; };
+    const objectKey = row => up(row.OBJTYPE) + "\n" + up(row.OBJ_NAME), actionKey = row => up(row.HUNK_KEY);
+    const byObject = grouped(payload.HUNKS, objectKey), byHunk = grouped(payload.HUNK_ACTIONS, actionKey);
+    const hunksOf = s => byObject.get(objectKey(s)) || [], actionsOf = h => byHunk.get(actionKey(h)) || [];
     reportObjects(payload.OBJ_STATS).forEach(s => {
       let approved = 0, declined = 0;
-      list(payload.HUNKS).filter(h => up(h.OBJTYPE) === up(s.OBJTYPE) && up(h.OBJ_NAME) === up(s.OBJ_NAME)).forEach(h => {
-        list(payload.HUNK_ACTIONS).filter(a => up(a.HUNK_KEY) === up(h.HUNK_KEY)).forEach(a => {
+      hunksOf(s).forEach(h => {
+        actionsOf(h).forEach(a => {
           if (up(a.ACTION) === "A") { approved++; } else if (up(a.ACTION) === "D") { declined++; }
         });
       });
@@ -107160,7 +107165,7 @@ function summarize(payload) {
       const rowsOf = a => (Number(a.INS_COUNT) || 0) + (Number(a.MOD_COUNT) || 0) + (Number(a.DEL_COUNT) || 0);
       const blamed = list(s.BT_AUTHORS).filter(a => up(a.AUTHOR) && up(a.AUTHOR) !== "SAP*" && rowsOf(a)).sort((a, b) => rowsOf(b) - rowsOf(a));
       const owners = blamed.length ? blamed : [s];
-      const writers = [...new Set(list(payload.HUNKS).filter(h => up(h.OBJTYPE) === up(s.OBJTYPE) && up(h.OBJ_NAME) === up(s.OBJ_NAME))
+      const writers = [...new Set(hunksOf(s)
         .map(h => up(h.AUTHOR) || up(s.AUTHOR)).concat(list(s.BT_AUTHORS).map(a => up(a.AUTHOR)), blamed.length ? [] : [up(s.AUTHOR)]))];
       /* An interface's part is its section include, ZIF_X=====...IU, versioned as REPS: it is shown as the interface
          it is, among Interfaces, not as a program. */
@@ -107187,8 +107192,8 @@ function summarize(payload) {
       return d;
     };
     reportObjects(payload.OBJ_STATS).forEach(s => {
-      const hunks = list(payload.HUNKS).filter(h => up(h.OBJTYPE) === up(s.OBJTYPE) && up(h.OBJ_NAME) === up(s.OBJ_NAME));
-      const verdict = h => (list(payload.HUNK_ACTIONS).find(a => up(a.HUNK_KEY) === up(h.HUNK_KEY)) || {}).ACTION;
+      const hunks = hunksOf(s);
+      const verdict = h => (actionsOf(h)[0] || {}).ACTION;
       const authors = list(s.BT_AUTHORS);
       if (authors.length) {
         authors.forEach(a => { const d = dev(up(a.AUTHOR), up(a.AUTHOR_NAME));
@@ -107504,10 +107509,12 @@ async function write(api, resource, body, io, progress, cancelled) {
       const objectKey = item => up(item.OBJTYPE).toUpperCase() + "~" + up(item.OBJ_NAME).trim().toUpperCase();
       const chosenHunk = item => selected.has(objectKey(item));
       const keepHunk = item => !chosenHunk(item);
+      // A hunk key is the object's type, its name - which may hold a ~ - and the block's number.
+      const keepState = states => list(states).filter(k => { const parts = up(k.HUNK_KEY).split("~"); return keepHunk({ OBJTYPE: parts[0], OBJ_NAME: parts.slice(1, -1).join("~") }); });
       const oldStates = list(old.USER_STATES).map(u => Object.assign({}, u, {
-        APPROVED: list(u.APPROVED).filter(k => keepHunk({ OBJTYPE: up(k.HUNK_KEY).split("~")[0], OBJ_NAME: up(k.HUNK_KEY).split("~").slice(1, -1).join("~") })),
-        DECLINED: list(u.DECLINED).filter(k => keepHunk({ OBJTYPE: up(k.HUNK_KEY).split("~")[0], OBJ_NAME: up(k.HUNK_KEY).split("~").slice(1, -1).join("~") })),
-        NOTES: list(u.NOTES).filter(k => keepHunk({ OBJTYPE: up(k.HUNK_KEY).split("~")[0], OBJ_NAME: up(k.HUNK_KEY).split("~").slice(1, -1).join("~") }))
+        APPROVED: keepState(u.APPROVED),
+        DECLINED: keepState(u.DECLINED),
+        NOTES: keepState(u.NOTES)
       }));
       const keepDiff = d => keepHunk({ OBJTYPE: d.KEY && d.KEY.OBJTYPE, OBJ_NAME: d.KEY && d.KEY.OBJNAME });
       const merged = Object.assign({}, old, built, {
@@ -107715,11 +107722,7 @@ async function compare(api, other, request, saved, progress, keepGenerated, canc
       const here = numbered(history.feed), nameHere = await namesHere(here.map(e => e.transport));
       const below = pair.fresh.id === "00000" ? here : here.filter(e => Number(e.id) < Number(pair.fresh.id));
       const base = below.find(e => e.transport && !numbers.has(e.transport) && nameHere(e.transport).some(n => known.has(n))) || pair.old;
-      const textOf = history.textOf || (async entry => {
-        if (!entry) { return []; }
-        const source = await api.reviewText(entry, where.cut);
-        return (where.cut ? where.cut(source) : versions.lines(source)) || [];
-      });
+      const textOf = history.textOf || live.linesOf(api, where);
       const [oldLines, newLines] = await Promise.all([base ? textOf(base) : [], textOf(pair.fresh)]);
       const blocks = overwritten(oldLines, newLines, theirLines, skip.ops);
       if (!blocks) { throw new Error("no line in common with the other system's source"); }

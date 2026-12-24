@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { detect } = require("../model-detection");
+const openModelConfig = require("./single-window")(require("../model-config").open);
 test("discovery distinguishes models that answer, models that fail, and missing providers", async () => {
   const progress = [];
   const result = await detect([{id:"one"},{id:"missing"}], async id => {
@@ -24,11 +25,10 @@ test("stopping discovery keeps checked results and leaves untested models unchan
   assert.equal(result.results[0].rows[1].on,undefined);
 });
 test("the LLM settings page script compiles and uses the existing button theme", () => {
-  const { open } = require("../model-config");
   let page;
   const vscode = { ViewColumn: { Active: 1 }, workspace: { getConfiguration: () => ({ get: (_,fallback) => fallback }) },
     window: { createWebviewPanel: () => (page = { webview: { postMessage() {}, onDidReceiveMessage() {} }, onDidDispose() {} }) } };
-  open(vscode,async () => [], () => "", () => {}, {});
+  openModelConfig(vscode,async () => [], () => "", () => {}, {});
   const code = page.webview.html.match(/<script nonce="[^"]+">([\s\S]*)<\/script>/)[1];
   new (require("node:vm").Script)(code);
   assert.match(page.webview.html,/textContent: scanningProvider === p.id/);
@@ -42,7 +42,7 @@ test("the settings host scans only the requested provider and rejects global sca
   const asked = [];
   const vscode = { ViewColumn: { Active: 1 }, workspace: { getConfiguration: () => ({ get: (_,fallback) => fallback }) },
     window: { createWebviewPanel: () => ({ webview: { postMessage() {}, onDidReceiveMessage(fn) { handler=fn; } }, onDidDispose() {} }) } };
-  require("../model-config").open(vscode, async id => { asked.push(id); return []; }, () => "", () => {}, {});
+  openModelConfig(vscode, async id => { asked.push(id); return []; }, () => "", () => {}, {});
   await handler({action:"detect"});
   await handler({action:"detect",provider:"unknown"});
   assert.deepEqual(asked,[]);
@@ -53,7 +53,7 @@ test("checking shows progress next to the provider, and finishes with its result
   let panel, onMessage;
   const vscode = { ViewColumn: { Active: 1 }, workspace: { getConfiguration: () => ({ get: (_,fallback) => fallback }) },
     window: { createWebviewPanel: () => (panel = { webview: { postMessage() {}, onDidReceiveMessage() {} }, onDidDispose() {} }) } };
-  require("../model-config").open(vscode, async () => [], () => "", () => {}, {});
+  openModelConfig(vscode, async () => [], () => "", () => {}, {});
   const ids = new Map(), nodes = [], messages = [];
   class Element {
     constructor() { this.children=[]; this.listeners={}; nodes.push(this); }
@@ -135,7 +135,7 @@ test('Copy error writes the complete text and URL to the host clipboard',async()
  const vscode={ViewColumn:{Active:1},ConfigurationTarget:{Global:1},workspace:{getConfiguration:(()=>{const v={};return()=>({get:(k,f)=>k in v?v[k]:f,update:async(k,x)=>{v[k]=x;}});})()},
   env:{clipboard:{async writeText(text){copied=text;}}},
   window:{createWebviewPanel:()=>({webview:{postMessage(m){posts.push(m);},onDidReceiveMessage(fn){handler=fn;}},onDidDispose(){}})} };
- require('../model-config').open(vscode,async()=>[],()=>'',()=>{},{});
+ openModelConfig(vscode,async()=>[],()=>'',()=>{},{});
  const text='Vercel · model\n403 require credit card\nhttps://vercel.com/account/billing?next=models&source=check';
  await handler({action:'copy-error',text});
  assert.equal(copied,text);assert.deepEqual(posts.at(-1),{errorCopied:true});
@@ -168,7 +168,7 @@ test('single model check probes only the requested model',async t=>{
  t.mock.method(require('../model-detection'),'probe',async(_,__,id,model)=>{calls.push([id,model]);});
  const vscode={ViewColumn:{Active:1},ConfigurationTarget:{Global:1},workspace:{getConfiguration:(()=>{const v={};return()=>({get:(k,f)=>k in v?v[k]:f,update:async(k,x)=>{v[k]=x;}});})()},
   window:{createWebviewPanel:()=>({webview:{postMessage(m){posts.push(m);},onDidReceiveMessage(fn){handler=fn;}},onDidDispose(){}})}};
- require('../model-config').open(vscode,async()=>[{id:'a'},{id:'b'}],()=>'',()=>{},{});
+ openModelConfig(vscode,async()=>[{id:'a'},{id:'b'}],()=>'',()=>{},{});
  await handler({action:'detect-model',provider:'vercel-api',model:'b'});
  assert.deepEqual(calls,[['vercel-api','b']]);
  assert.deepEqual(posts.at(-1),{modelCheck:{provider:'vercel-api',model:'b',available:true}});
@@ -186,7 +186,7 @@ test('repeated bulk checks reuse successful checks, including a single-model che
  t.mock.method(require('../model-detection'),'probe',async(_,__,id,model)=>calls.push(model));
  const vscode={ViewColumn:{Active:1},ConfigurationTarget:{Global:1},workspace:{getConfiguration:(()=>{const v={};return()=>({get:(k,f)=>k in v?v[k]:f,update:async(k,x)=>{v[k]=x;}});})()},
  window:{createWebviewPanel:()=>({webview:{postMessage(){},onDidReceiveMessage(fn){handler=fn;}},onDidDispose(){}})}};
- require('../model-config').open(vscode,async()=>[{id:'a'},{id:'b'}],()=>'',()=>{},{});
+ openModelConfig(vscode,async()=>[{id:'a'},{id:'b'}],()=>'',()=>{},{});
  await handler({action:'detect-model',provider:'vercel-api',model:'a'});
  await handler({action:'detect',provider:'vercel-api'});
  await handler({action:'detect',provider:'vercel-api'});
@@ -239,7 +239,7 @@ test('checks persist per key across windows, including failures and interrupted 
  t.mock.method(require('../model-detection'),'probe',async(_,__,id,model)=>{calls.push(model);if(model==='b')throw new Error('429');if(model==='c')dispose();});
  const posts=[];let handler;
  const vscode={ViewColumn:{Active:1},ConfigurationTarget:{Global:1},workspace:{getConfiguration:(()=>{const v={};return()=>({get:(k,f)=>k in v?v[k]:f,update:async(k,x)=>{v[k]=x;}});})()},window:{createWebviewPanel:()=>({webview:{postMessage(m){posts.push(m);},onDidReceiveMessage(fn){handler=fn;}},onDidDispose(fn){dispose=fn;}})}};
- const open=()=>require('../model-config').open(vscode,async()=>['a','b','c','d'].map(id=>({id})),()=>'',()=>{},secrets);
+ const open=()=>openModelConfig(vscode,async()=>['a','b','c','d'].map(id=>({id})),()=>'',()=>{},secrets);
  open();await handler({action:'detect',provider:'openrouter-api'});assert.deepEqual(calls,['a','b','c']);
  assert.equal(posts.filter(p=>p.checkedRow).length,3);
  open();await handler({action:'load',provider:'openrouter-api'});
@@ -256,7 +256,7 @@ test('group check probes only that model provider and returns its scope',async t
  let handler;const calls=[],posts=[];
  t.mock.method(require('../model-detection'),'probe',async(_,__,id,model)=>calls.push(model));
  const vscode={ViewColumn:{Active:1},ConfigurationTarget:{Global:1},workspace:{getConfiguration:(()=>{const v={};return()=>({get:(k,f)=>k in v?v[k]:f,update:async(k,x)=>{v[k]=x;}});})()},window:{createWebviewPanel:()=>({webview:{postMessage(m){posts.push(m);},onDidReceiveMessage(fn){handler=fn;}},onDidDispose(){}})}};
- require('../model-config').open(vscode,async()=>[{id:'openai/a'},{id:'google/b'},{id:'openai/c'}],()=>'',()=>{},{});
+ openModelConfig(vscode,async()=>[{id:'openai/a'},{id:'google/b'},{id:'openai/c'}],()=>'',()=>{},{});
  await handler({action:'detect',provider:'openrouter-api',group:'openai'});
  assert.deepEqual(calls,['openai/a','openai/c']);const result=posts.at(-1).detection.results[0];assert.equal(result.group,'openai');assert.equal(result.total,2);
 });
@@ -264,7 +264,7 @@ test('group check probes only that model provider and returns its scope',async t
 test('OpenRouter Free group check never probes paid or known-unavailable models',async t=>{
  let handler;const calls=[],posts=[];t.mock.method(require('../model-detection'),'probe',async(_,__,id,model)=>calls.push(model));
  const vscode={ViewColumn:{Active:1},ConfigurationTarget:{Global:1},workspace:{getConfiguration:(()=>{const v={};return()=>({get:(k,f)=>k in v?v[k]:f,update:async(k,x)=>{v[k]=x;}});})()},window:{createWebviewPanel:()=>({webview:{postMessage(m){posts.push(m);},onDidReceiveMessage(fn){handler=fn;}},onDidDispose(){}})}};
- require('../model-config').open(vscode,async()=>[{id:'openai/free',free:true},{id:'openai/paid',free:false},{id:'google/free',free:true},{id:'openai/unavailable',free:true,available:false}],()=>'',()=>{},{});
+ openModelConfig(vscode,async()=>[{id:'openai/free',free:true},{id:'openai/paid',free:false},{id:'google/free',free:true},{id:'openai/unavailable',free:true,available:false}],()=>'',()=>{},{});
  await handler({action:'detect',provider:'openrouter-api',group:'openai',filter:'free'});assert.deepEqual(calls,['openai/free']);assert.equal(posts.at(-1).detection.results[0].filtered,true);
 });
 
@@ -285,7 +285,7 @@ test('Check and add retains successful Claude availability across reopening',asy
  const vscode={ViewColumn:{Active:1},ConfigurationTarget:{Global:1},workspace:{getConfiguration:()=>({get:(_,f)=>f,update:async()=>{}})},
  window:{createWebviewPanel:()=>({webview:{postMessage:m=>posts.push(m),onDidReceiveMessage:fn=>{handler=fn;}},onDidDispose(){}})}};
  const secrets={get:async k=>saved.get(k),store:async(k,v)=>saved.set(k,v)};
- const open=()=>require('../model-config').open(vscode,async()=>[{id:'claude-fable-5-2'}],()=>'',()=>{},secrets);
+ const open=()=>openModelConfig(vscode,async()=>[{id:'claude-fable-5-2'}],()=>'',()=>{},secrets);
  open();await handler({action:'check',provider:'claude',model:'claude-fable-5-2'});
  const result=posts.find(m=>m.probed);assert.ok(result);assert.equal(result.probed.available,true);
  assert.ok([...saved.values()].some(v=>JSON.parse(v)['claude-fable-5-2']?.available===true));

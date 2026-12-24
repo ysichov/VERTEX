@@ -29,12 +29,16 @@ const given = {
 const missing = host => pageNeeds.filter(name => !given[host].has(name));
 
 test('VS Code gives every sde* function the page uses, but those only Eclipse needs', () => {
-  // sdeQuietDebugViews hides Eclipse's own debugger windows; sdeRevealStop moves the editor, which VS Code does itself.
-  assert.deepEqual(missing('vscode'), ['sdeQuietDebugViews', 'sdeRevealStop']);
+  // sdeRevealStop moves the editor, which VS Code does itself.
+  assert.deepEqual(missing('vscode'), ['sdeRevealStop']);
 });
 
-test('Eclipse gives every sde* function the page uses', () => {
-  assert.deepEqual(missing('eclipse'), []);
+test('Eclipse gives every sde* function the page uses, but the known gaps', () => {
+  assert.deepEqual(missing('eclipse'), [
+    'sdeDiag', // the DIAG button is hidden without it
+    'sdeFolderClasses', // classes of the open VS Code folder; the page checks that it is there
+    'sdeSaveDebugRecord', // called only with autoSaveSapRecording, which VS Code alone sets
+  ]);
 });
 
 test('Eclipse answers every debug command the page sends, but the known gaps', () => {

@@ -12,7 +12,7 @@ const routing = require("./topic-routing"), cloud = require("./term-cloud");
 const VERSION = 2, BATCH = 8, NEAREST = 7, RECENT = 3, KNOWN = 0.7, TITLE = 90, ABOUT = 200, ANSWER = 1000;
 const TITLES = 40; // Topics in one request for titles.
 const READ_SIZE = 30000, READ_COUNT = 12; // One reading: characters of questions and answers, and conversations.
-const clip = (text, size) => String(text || "").replace(/\s+/g, " ").trim().slice(0, size);
+const { clip, own } = cloud;
 
 /* ---- The conversations of the logs ---- */
 
@@ -174,7 +174,6 @@ function move(root, part, topic) {
 
 /* ---- What a conversation was about: the chat model ---- */
 
-const own = (map, key) => Object.hasOwn(map, key) ? map[key] : undefined;
 const unread = (conversation, data) => { const known = own(data.conversations, conversation.id)?.questions || {}; return conversation.questions.filter(question => !Object.hasOwn(known, question.key)); };
 const weight = question => question.text.length + question.answer.length;
 /* The next text to read: from each conversation its first questions not read yet, in order. A long conversation goes on

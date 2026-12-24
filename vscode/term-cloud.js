@@ -180,4 +180,4 @@ function separate(cloud, name) {
   cloud.terms[key] = { same: null, ...(group === undefined ? {} : { group }), by: "user" };
 }
 
-module.exports = { SORTED, empty, recordedIn, merged, groupsOf, similar, toCompare, sameRequest, joined, toSort, inherited, groupRequest, sorted, place, groupPrompt, learnGroups, parsed, renameGroup, mergeGroup, moveTerm, separate };
+module.exports = { clip, own, SORTED, empty, recordedIn, merged, groupsOf, similar, toCompare, sameRequest, joined, toSort, inherited, groupRequest, sorted, place, groupPrompt, learnGroups, parsed, renameGroup, mergeGroup, moveTerm, separate };

@@ -1,5 +1,5 @@
 "use strict";
-const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),vm=require("node:vm"),usage=require("../usage-report");
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),vm=require("node:vm"),usage=require("../usage-report"),{load}=require("./fake-dom");
 test('activity subtables keep model and Jev usage and totals separate',()=>{
  const result=usage.aggregate([{provider:'codex',model:'gpt',operation:'Chat',input:100,output:10,cacheRead:20,cost:null},
   {provider:'typesafe-api',model:'jev',operation:'Topic routing with Jev',costKind:'jev',input:7,output:2,cacheRead:0,cost:0.001,estimated:true}]);
@@ -28,16 +28,14 @@ test('usage report dates include both period boundaries and keep model changes s
 });
 
 test('usage report calendar periods filter and navigate in its webview',()=>{
- const elements=new Map();class Element{constructor(){this.value='';this.textContent='';this.children=[];}replaceChildren(...items){this.children=items;}appendChild(item){this.children.push(item);}add(item){this.children.push(item);}addEventListener(name,fn){this[name]=fn;}querySelector(selector){return get(selector.match(/"(.*?)"/)[1]==='period'?'period':selector.match(/"(.*?)"/)[1]);}}
- const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};let receive;
- const html=usage.html('n'),script=html.match(/<script nonce="n">([\s\S]*?)<\/script>/)[1];
- vm.runInNewContext(script,{document:{getElementById:get,createElement:()=>new Element()},window:{addEventListener:(name,fn)=>receive=fn},acquireVsCodeApi:()=>({postMessage(){}}),Option:function(text,value){this.text=text;this.value=value;}});
- receive({data:{data:{configured:true,folder:'logs',rows:[{provider:'vercel-api',model:'a',time:new Date(2026,10,7,12).getTime(),input:10,output:2,cost:0.1}]}}});
- assert.match(get('total').textContent,/12 tokens/);get('from').value='2026-11-08';get('from').onchange();assert.match(get('total').textContent,/0 tokens/);
- get('to').value='2026-11-07';get('to').onchange();assert.match(get('error').textContent,/on or before/);
- get('period').value='month';get('period').onchange();get('from').value='2024-03-01';get('to').value='2024-03-31';get('previous').onclick();assert.equal(get('from').value,'2024-02-01');assert.equal(get('to').value,'2024-02-29');get('next').onclick();assert.equal(get('to').value,'2024-03-31');
- get('period').value='year';get('from').value='2024-01-01';get('previous').onclick();assert.equal(get('from').value,'2023-01-01');assert.equal(get('to').value,'2023-12-31');
- get('period').value='all';get('period').onchange();assert.equal(get('from').value,'');assert.equal(get('next').disabled,true);
+ const page=load(usage.html('n'),{acquireVsCodeApi:()=>({postMessage(){}})}),get=id=>page.document.getElementById(id),date=name=>page.document.querySelector('[data-date="'+name+'"]');
+ const set=(name,value,event='change')=>{date(name).value=value;if(event)date(name).fire(event);};
+ page.send({data:{configured:true,folder:'logs',rows:[{provider:'vercel-api',model:'a',time:new Date(2026,10,7,12).getTime(),input:10,output:2,cost:0.1}]}});
+ set('period','all');assert.match(get('total').textContent,/12 tokens/);set('from','2026-11-08');assert.match(get('total').textContent,/0 tokens/);
+ set('to','2026-11-07');assert.match(get('error').textContent,/on or before/);
+ set('period','month');set('from','2024-03-01',null);set('to','2024-03-31',null);date('previous').click();assert.equal(date('from').value,'2024-02-01');assert.equal(date('to').value,'2024-02-29');date('next').click();assert.equal(date('to').value,'2024-03-31');
+ set('period','year',null);set('from','2024-01-01',null);date('previous').click();assert.equal(date('from').value,'2023-01-01');assert.equal(date('to').value,'2023-12-31');
+ set('period','all');assert.equal(date('from').value,'');assert.equal(date('next').disabled,true);
 });
 
 test('streaming native model calls are not doubled by the final CLI run and aggregate message',()=>{

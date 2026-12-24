@@ -23,7 +23,7 @@ const timeline = [stop(5, { p_prec: "", lv_rate: 0, lv_scenario: "", lv_total: 0
 
 function steps() {
   const context = vm.createContext({ flow: { timeline } });
-  vm.runInContext(part("function recordSteps(){", "function withRecordFormula(data){"), context);
+  vm.runInContext(part("function recordSteps(){", "function withRecordFormula("), context);
   return vm.runInContext("recordSteps()", context);
 }
 
@@ -37,7 +37,7 @@ test("the record gives each stop the whole set of values, built from the changes
 test("a stop read without values does not make the change: the statement after the last stop read does", () => {
   const unread = line => ({ at: { url: "zx.prog.abap", line }, cur: { owner: "ZX", name: "START-OF-SELECTION" }, stack: [{ program: "ZX" }] });
   const context = vm.createContext({ flow: { timeline: [stop(5, { ls_result: { AMOUNT: 0 } }), stop(6, {}), unread(7), stop(7, { ls_result: { AMOUNT: 7 } })] } });
-  vm.runInContext(part("function recordSteps(){", "function withRecordFormula(data){"), context);
+  vm.runInContext(part("function recordSteps(){", "function withRecordFormula("), context);
   const all = vm.runInContext("recordSteps()", context);
   const source = ["REPORT zx.", "", "", "", "WRITE 1.", "ls_result-amount = 7.", "WRITE 2."].join("\n");
   const result = build({ variable: "LS_RESULT-AMOUNT", steps: all, sources: { "zx.prog.abap": source } });

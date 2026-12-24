@@ -1,5 +1,6 @@
 "use strict";
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),{groupModels}=require('../model-capabilities');
+const openModelConfig = require('./single-window')(require('../model-config').open);
 test('Vercel model groups preserve sorting, filtering and original row identity',()=>{
  const models=[{id:'openai/expensive',pricing:{input:'0.00001'},on:true},{id:'google/hidden',available:false},{id:'openai/free',pricing:{input:'0'},on:false},{id:'google/gemini',pricing:{input:'0.000002'},on:true},{id:'constructor/test'},{id:'unprefixed'}];
  const groups=groupModels(models,'inputPrice',false,true);assert.deepEqual(groups.map(g=>g.label),['constructor','Google','OpenAI','Other']);assert.deepEqual(groups.find(g=>g.id==='openai').models.map(m=>m.id),['openai/free','openai/expensive']);assert.equal(groups.find(g=>g.id==='google').models.length,1);assert.equal(groups.find(g=>g.id==='openai').models[1],models[0]);
@@ -14,7 +15,7 @@ test('Vercel grouped view folds groups and preserves selection through layout ch
   querySelectorAll(){return [];}showModal(){this.open=true;}close(){this.open=false;}
  }
  const vnode={ViewColumn:{Active:1},workspace:{getConfiguration:()=>({get:(key,fallback)=>key==='provider'?'vercel-api':fallback})},window:{createWebviewPanel:()=>panel={webview:{onDidReceiveMessage(){},postMessage(){}},onDidDispose(){}}}};
- require('../model-config').open(vnode,async()=>[],()=>'',()=>{},{});
+ openModelConfig(vnode,async()=>[],()=>'',()=>{},{});
  for(const id of ['tree','save','stop-detection','choose-log-folder','log-settings','said','error-dialog','error-text','error-copy-status','copy-dialog-error','close-error','close-model-info','model-info-dialog','model-info-title','model-info-id','model-info-text']){const node=new Element();node.id=id;}
  const script=panel.webview.html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];vm.runInNewContext(script,{document:{getElementById:id=>ids.get(id),createElement:tag=>new Element(tag),createTextNode:text=>({textContent:text})},window:{addEventListener:(name,fn)=>receive=fn},acquireVsCodeApi:()=>({postMessage(){}})});
  const rows=[{id:'openai/a',label:'A',on:true,description:'Specialized model description from API',contextWindow:200,pricing:{input:'0.2'}},{id:'google/b',label:'B',on:false,contextWindow:300,pricing:{input:'0.3'}},{id:'openai/c',label:'C',on:true,contextWindow:100,pricing:{input:'0.1'}},{id:'google/d',label:'D',on:true,contextWindow:50,pricing:{input:'0.1'}}];receive({data:{provider:'vercel-api',rows}});
@@ -50,23 +51,20 @@ test('Vercel grouped view folds groups and preserves selection through layout ch
  const orRows=[{id:'openai/free',label:'Free A',free:true,on:false},{id:'google/free',label:'Free B',free:true,on:false,available:false},{id:'google/paid',label:'Paid',free:false,on:true}];
  receive({data:{provider:'openrouter-api',rows:orRows}});
  const orNodes=()=>walk(ids.get('body-openrouter-api'));
- orNodes().find(n=>n.textContent==='Free').events.click();
- assert.ok(orNodes().some(n=>n.textContent==='Models: 3 \u00b7 Shown: 1 \u00b7 Selected: 1'));
- orNodes().find(n=>n.textContent==='Select all').events.click();assert.equal(orRows[0].on,true);assert.equal(orRows[2].on,true);
- orNodes().find(n=>n.textContent==='By provider').events.click();assert.equal(orNodes().find(n=>n.tag==='table').children.filter(n=>n.tag==='tbody').length,1);
- assert.equal(orNodes().some(n=>n.className==='group-sort-controls'),false);
- orNodes().find(n=>n.textContent==='All').events.click();assert.equal(orNodes().find(n=>n.tag==='table').children.filter(n=>n.tag==='tbody').length,2);
- orNodes().find(n=>n.textContent==='Free').events.click();
- orNodes().find(n=>n.textContent==='Collapse all').events.click();
- orNodes().find(n=>n.textContent==='All').events.click();
+ const shows=text=>assert.ok(orNodes().some(n=>n.textContent===text),text);
+ const hide=on=>{const box=orNodes().find(n=>n.title==='Hide unavailable models');box.checked=on;box.events.change();};
+ shows('Models: 3 \u00b7 Shown: 2 \u00b7 Selected: 1');
+ assert.equal(orNodes().some(n=>n.textContent==='Free'),false,'every provider filters with Hide unavailable alone');
  const orGroups=()=>orNodes().find(n=>n.tag==='table').children.filter(n=>n.tag==='tbody');
+ orNodes().find(n=>n.textContent==='By provider').events.click();assert.equal(orGroups().length,2);
+ hide(false);shows('Models: 3 \u00b7 Shown: 3 \u00b7 Selected: 1');
+ orNodes().find(n=>n.textContent==='Collapse all').events.click();
+ hide(true);
  assert.ok(orGroups().every(group=>group.children.slice(1).every(row=>row.hidden)));
  orNodes().find(n=>n.textContent==='Expand all').events.click();
  assert.ok(orGroups().every(group=>group.children.slice(1).every(row=>!row.hidden)));
- orNodes().find(n=>n.textContent==='Clear all').events.click();assert.ok(orRows.every(r=>!r.on));
  orNodes().find(n=>n.textContent==='Select all').events.click();assert.equal(orRows[0].on,true);assert.equal(orRows[1].on,false);assert.equal(orRows[2].on,true);
  orNodes().find(n=>n.textContent==='Clear all').events.click();assert.ok(orRows.every(r=>!r.on));
- orNodes().find(n=>n.textContent==='Free').events.click();orNodes().find(n=>n.textContent==='Select all').events.click();assert.equal(orRows[0].on,true);assert.equal(orRows[2].on,false);orNodes().find(n=>n.textContent==='Clear all').events.click();assert.ok(orRows.every(r=>!r.on));
 
  const ocRows=[{id:'jev-1.13-free',label:'Jev (Decision API)',modelProvider:'typesafe',modelKind:'decision',free:true,on:true},{id:'gpt-6-sol',label:'GPT',modelProvider:'openai',on:false,free:false}];
  receive({data:{provider:'opencode-api',rows:ocRows}});
@@ -80,7 +78,6 @@ test('Vercel grouped view folds groups and preserves selection through layout ch
  assert.ok(ocGroups().every(group=>group.children.slice(1).every(row=>row.hidden)));
  ocNodes().find(n=>n.textContent==='Expand all').events.click();
  assert.ok(ocGroups().every(group=>group.children.slice(1).every(row=>!row.hidden)));
- ocNodes().find(n=>n.textContent==='Free').events.click();assert.equal(ocGroups().length,1);
  ocNodes().find(n=>n.textContent==='All models').events.click();
  assert.equal(ocNodes().some(n=>n.textContent==='Collapse all'),false);
 
@@ -89,10 +86,10 @@ test('Vercel grouped view folds groups and preserves selection through layout ch
 test('OpenRouter follows Vercel and offers the shared grouping controls outside API providers',()=>{
  let panel;
  const vscode={ViewColumn:{Active:1},workspace:{getConfiguration:()=>({get:(key,fallback)=>key==='provider'?'openrouter-api':fallback})},window:{createWebviewPanel:()=>panel={webview:{onDidReceiveMessage(){},postMessage(){}},onDidDispose(){}}}};
- require('../model-config').open(vscode,async()=>[],()=>'',()=>{},{});
+ openModelConfig(vscode,async()=>[],()=>'',()=>{},{});
  const script=panel.webview.html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
  const init=JSON.parse(script.match(/const INIT = (.*);/)[1]);
  const index=init.providers.findIndex(p=>p.id==='vercel-api');assert.equal(init.providers[index+1].id,'openrouter-api');assert.equal(init.providers.filter(p=>p.id==='openrouter-api').length,1);
  assert.match(script,/\["vercel-api", "openrouter-api", "opencode-api", "typesafe-api"\]\.includes\(p.id\)/);
- assert.match(script,/\["vercel-api","openrouter-api","opencode-api"\]\.includes\(id\)&&s.grouped/);
+ assert.match(script,/\["vercel-api","openrouter-api","opencode-api","mf0-api"\]\.includes\(id\)&&s.grouped/);
 });

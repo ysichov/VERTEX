@@ -1272,15 +1272,6 @@ function isCurrent(p) {
 
 /* Only containers need expansion. Keep the scope as the resource's object and
    pass VRSD keys unchanged as part/ptype, padding included. */
-/* The name the VERTEX DevTools window knows a part by - shared by every page:
-   capitals, no class in front, spaces folded. */
-function partKeyOf(value) {
-  var text = String(value || "").toUpperCase();
-  var at = text.lastIndexOf("=>");
-  if (at >= 0) { text = text.slice(at + 2); }
-  return text.replace(/\s+/g, " ").replace(/\.$/, "").trim();
-}
-
 function keyOfPart(p) {
   if (/^(CPUB|CPRO|CPRI)$/.test(p.part_type)) { return p.part_type; }
   return partKeyOf(p.part_type === "METH" ? p.unit : p.name);
@@ -1679,15 +1670,6 @@ function vertexPairRun(ops, dels, adds) {
   if ((oldCommented > oldActive && newActive > newCommented) || (newCommented > newActive && oldActive > oldCommented)) {
     return pairs;
   }
-  // Detect when old code was commented out and new code was added: they are separate blocks, not to be aligned.
-  // A commented block has most lines starting with *, while active code rarely does.
-  var oldCommented = oldLines.filter(function (line) { return /^\s*\*/.test(line); }).length;
-  var newCommented = newLines.filter(function (line) { return /^\s*\*/.test(line); }).length;
-  var oldActive = n - oldCommented, newActive = m - newCommented;
-  // If one side is mostly commented and the other is mostly active, treat them as separate blocks.
-  if ((oldCommented > oldActive && newActive > newCommented) || (newCommented > newActive && oldActive > oldCommented)) {
-    return pairs;
-  }
   // Bound fuzzy work, not correctness by returning to the greedy Standard algorithm.
   // Huge mixed rewrites remain separate removals/additions rather than misleading matches.
   if (n * m > 262144) { return pairs; }
@@ -2037,6 +2019,22 @@ var SIDE_CHOICES = [["Inline", "The change in one column"],
 var COMPACT_CHOICES = [["Compact", "Only the changes and three lines around them"],
                        ["Full", "The whole source"]];
 
+// Lines added and deleted, for the bar over a difference.
+function changeCounts(data) {
+  var counts = document.createElement("span");
+  counts.className = "counts";
+  var ins = document.createElement("span");
+  ins.className = "ins";
+  ins.textContent = "+" + data.added;
+  var del = document.createElement("span");
+  del.className = "del";
+  del.textContent = "−" + data.deleted;
+  counts.appendChild(ins);
+  counts.appendChild(document.createTextNode(" "));
+  counts.appendChild(del);
+  return counts;
+}
+
 function renderDiff(data) {
   var ops = data.ops || [];
   var root = document.getElementById("root");
@@ -2057,18 +2055,7 @@ function renderDiff(data) {
                    : fromText + " → " + asVersion(data.to);
   bar.appendChild(what);
 
-  var counts = document.createElement("span");
-  counts.className = "counts";
-  var ins = document.createElement("span");
-  ins.className = "ins";
-  ins.textContent = "+" + data.added;
-  var del = document.createElement("span");
-  del.className = "del";
-  del.textContent = "−" + data.deleted;
-  counts.appendChild(ins);
-  counts.appendChild(document.createTextNode(" "));
-  counts.appendChild(del);
-  bar.appendChild(counts);
+  bar.appendChild(changeCounts(data));
 
   bar.appendChild(segmented(COMPACT_CHOICES, compact ? 0 : 1, function (index) {
     compact = index === 0;
@@ -2839,18 +2826,7 @@ function renderReviewPart(data) {
     bar.appendChild(copy);
   });
 
-  var counts = document.createElement("span");
-  counts.className = "counts";
-  var ins = document.createElement("span");
-  ins.className = "ins";
-  ins.textContent = "+" + data.added;
-  var del = document.createElement("span");
-  del.className = "del";
-  del.textContent = "−" + data.deleted;
-  counts.appendChild(ins);
-  counts.appendChild(document.createTextNode(" "));
-  counts.appendChild(del);
-  bar.appendChild(counts);
+  bar.appendChild(changeCounts(data));
 
   bar.appendChild(segmented(REVIEW_DIFF_CHOICES, vertexDiff ? 1 : 0, function (index) {
     vertexDiff = index === 1; renderReviewPart(data);
@@ -3945,15 +3921,7 @@ function askAbout(then) {
 function tookAbout(raw) {
   askingAbout = false;
   status("");
-  var data = null;
-  if (typeof raw === "string" && raw.indexOf("ERROR:") !== 0) {
-    try { data = JSON.parse(raw); } catch (e) { data = null; }
-  }
-  if (data && Array.isArray(data.services)) {
-    have = {};
-    data.services.forEach(function (s) { have[s.name] = s; });
-    (data.backends || []).forEach(function (b) { backends[b.name] = !!b.installed; });
-  }
+  var data = readAbout(raw);
   if (data && typeof data.user === "string") { loggedOn = data.user; }
   applyAbout();
   var then = afterAbout;
@@ -4024,7 +3992,6 @@ var BACKEND = [
    Each step waits for the answer of the one before it, because what the next
    click is on only exists once that answer is on screen. */
 
-var ASSISTANTS = [["claude", "Claude Code"], ["codex", "Codex"]];
 // The class say() gives the user's own lines here (vertex-page.js writes one when a model version is checked).
 var USER_KIND = "user";
 
@@ -4091,38 +4058,9 @@ function newConversation() {
 var showing = { view: "" };
 var pending = null;
 
-function recall(key) {
-  // Storage can be switched off; the page then simply forgets the choice.
-  try { return window.localStorage.getItem("vertex.assistant." + key) || ""; }
-  catch (e) { return ""; }
-}
-
-function remember(key, value) {
-  try { window.localStorage.setItem("vertex.assistant." + key, value); }
-  catch (e) { /* not kept */ }
-}
-
-function say(kind, who, text, detail) {
-  var log = document.getElementById("chatlog");
-  var box = document.createElement("div");
-  box.className = "msg " + kind;
-  var name = document.createElement("span");
-  name.className = "who";
-  name.textContent = who;
-  box.appendChild(name);
-  var body = document.createElement("div");
-  body.className = "text";
-  body.textContent = text;
-  box.appendChild(body);
-  if (detail) {
-    var did = document.createElement("div");
-    did.className = "did";
-    did.textContent = detail;
-    box.appendChild(did);
-  }
-  log.appendChild(box);
-  log.scrollTop = log.scrollHeight;
-}
+function recall(key) { return panelRecall(key); }
+function remember(key, value) { panelRemember(key, value); }
+function say(kind, who, text, detail) { panelSay(kind, who, text, detail); }
 
 function openChat() {
   document.getElementById("chat").style.display = "flex";
@@ -4148,26 +4086,7 @@ function openChat() {
     }
   } catch (e) { /* no saved conversation */ }
 
-  if (typeof sdeAsk !== "function") {
-    // The page is the same in Eclipse; the host there has no assistant to run.
-    ["ask", "send", "who", "model"].forEach(function (id) {
-      document.getElementById(id).disabled = true;
-    });
-    say("error", "VERTEX", "This host has no assistant yet. It runs in VS Code for now.");
-    return;
-  }
-
-  var who = document.getElementById("who");
-  ASSISTANTS.forEach(function (a) {
-    var option = document.createElement("option");
-    option.value = a[0];
-    option.textContent = a[1];
-    who.appendChild(option);
-  });
-  var kept = recall("who");
-  who.value = ASSISTANTS.some(function (a) { return a[0] === kept; }) ? kept : ASSISTANTS[0][0];
-  askModels();
-  document.getElementById("ask").focus();
+  panelStart();
 }
 
 /* Where the window is now, as the assistant is told it: names and keys,
@@ -4231,46 +4150,24 @@ function sendAsk() {
   if (asking) { return; }
   var input = document.getElementById("ask");
   var text = input.value.trim();
-  if (!text) { return; }
   if (/^new conversation[.!]?$/i.test(text)) { newConversation(); return; }
-  var who = document.getElementById("who");
-  var model = document.getElementById("model");
-  if (model.disabled) {
-    say("error", "VERTEX", "There is no model to ask yet: the list for "
-        + who.options[who.selectedIndex].text + " did not arrive.");
-    return;
-  }
-  asking = who.options[who.selectedIndex].text;
-  say("user", "You", text);
-  input.value = "";
-  document.getElementById("send").disabled = true;
-  document.getElementById("working").textContent = asking + " is working ...";
+  var asked = panelQuestion();
+  if (!asked) { return; }
   var state = pageState();
   state.conversation = conversation.slice();
   state.review_instructions = document.getElementById("presettext").value;
   conversation.push({ role: "user", content: text, state: pageState(), review_instructions: state.review_instructions });
   remember("review.conversation", JSON.stringify(conversation));
   document.getElementById("newconversation").disabled = true;
-  sdeAsk(who.value, model.value, text, JSON.stringify(state));
+  sdeAsk(asked.who, asked.model, asked.text, JSON.stringify(state));
 }
 
 // Invoked by the host with a model list or an answer.
 function sdeAssistant(raw) {
-  var data;
-  try { data = JSON.parse(raw); }
-  catch (e) { data = { call: "ask", error: "The host answered with something that is not JSON." }; }
-
-  if (data.call === "models") {
-    fillModels(data);
-    return;
-  }
-
-  var who = (asking || "Assistant") + (data.model ? " · " + data.model : "")
-          + (data.system ? " · " + data.system : "");
-  asking = null;
+  var answer = panelAnswer(raw);
+  if (!answer) { return; }
+  var data = answer.data, who = answer.who;
   document.getElementById("newconversation").disabled = false;
-  document.getElementById("send").disabled = false;
-  document.getElementById("working").textContent = "";
 
   if (data.error) {
     conversation.push({ role: "assistant", content: "Request failed: " + data.error });
@@ -4480,38 +4377,12 @@ document.getElementById("user").addEventListener("keydown", function (e) {
   if (e.key === "Enter") { findRequests(); }
 });
 
-document.getElementById("assist").addEventListener("click", function () {
-  var chat = document.getElementById("chat");
-  if (chat.style.display === "flex") { chat.style.display = "none"; } else { openChat(); }
-});
-
-document.getElementById("chatclose").addEventListener("click", function () {
-  document.getElementById("chat").style.display = "none";
-});
-
-document.getElementById("send").addEventListener("click", sendAsk);
+panelControls();
 document.getElementById("newconversation").addEventListener("click", newConversation);
 document.getElementById("reviewpreset").addEventListener("change", selectReviewPreset);
 document.getElementById("savepreset").addEventListener("click", saveReviewPreset);
 document.getElementById("deletepreset").addEventListener("click", deleteReviewPreset);
 
-document.getElementById("ask").addEventListener("keydown", function (e) {
-  // Enter sends; Shift+Enter is a new line in the request.
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    sendAsk();
-  }
-});
-
-document.getElementById("who").addEventListener("change", function (e) {
-  remember("who", e.target.value);
-  askModels();
-});
-
-document.getElementById("model").addEventListener("change", function (e) {
-  if (e.target.value === SPECIFY) { specifyVersion(); return; }
-  remember("model." + document.getElementById("who").value, e.target.value);
-});
 document.getElementById("root").addEventListener("contextmenu", function (event) {
   if (selectedDiffText()) { event.preventDefault(); askSelection(); }
 });

@@ -2,6 +2,20 @@
 
 The VS Code extension version is 0.9.163. The VSIX is built on a separate request.
 
+## Faster analyses, logs and reviews
+
+The first analysis after opening VS Code still loads the ABAP grammar; the ones after it no longer do. Metrics, Calls, Scheme, UML, code folding, Path to This Line and usage analysis of an object read for the first time start about 1.7 seconds sooner.
+
+The chat's list of saved conversations, continuing one of them, the Jev request history and **ASK Jev** in a Git review read the logs in a thread of their own, so VS Code stays responsive with thousands of log files. The Logs & Cost list is drawn faster, and with **All dates** of a large folder the open page looks for changes every few seconds instead of four times a second.
+
+The summary of a saved review with thousands of blocks no longer delays each step of a build.
+
+**Logs & Cost** shows the logs again when no log folder is chosen: since 2026-12-23 it asked for a folder although VERTEX keeps its own.
+
+In **Flow**, the heading of a group of tools opens the reasoning before them again; since 2026-11-23 it opened nothing.
+
+When you add an instruction while Claude Code or CodeMie is answering, the usage and cost of the interrupted run are counted once, also after a second addition. If you then press Stop, the last run is counted too.
+
 ## Your edits and the assistant's in one file
 
 In a file with Windows line ends, a change you made while the assistant's change to it waited for review was taken for an overlap, even elsewhere in the file, and the chat stopped with "Decide that review first". Line ends no longer count: the two changes are merged and the file keeps its line ends. The same line changed on both sides is still an overlap, and yours is not overwritten.

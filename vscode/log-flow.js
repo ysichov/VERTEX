@@ -112,8 +112,13 @@
     const reviews = calls.filter(d => d.name === "Review");
     const jev = details.map((detail, index) => ({ ...detail, detailIndex: index })).filter(d => /Jev|Skill search|Orchestrator|Recovery:/i.test(d.type || ""));
     if (!jev.length && prompt.decision) jev.push({ type: prompt.decision.web_intent ? "Web intent (Jev)" : "Jev decision", section: "Model answer" });
-    const eventTime = index => (prompt.events || []).find(event => event.detail === index)?.time || prompt.time || 0;
-    const resultOf = call => details.find(d => d.type === "tool result" && d.tool_id === call.tool_id);
+    // The first of each counts, as the log is read in order.
+    const first = pairs => { const found = new Map(); for (const [key, value] of pairs) if (!found.has(key)) found.set(key, value); return found; };
+    const eventOf = first((prompt.events || []).map(event => [event.detail, event]));
+    const results = first(details.filter(d => d.type === "tool result").map(d => [d.tool_id, d]));
+    const callAt = first(details.map((d, index) => [d.tool_id, index]).filter(([, index]) => details[index].type === "tool"));
+    const eventTime = index => eventOf.get(index)?.time || prompt.time || 0;
+    const resultOf = call => results.get(call.tool_id);
     const stateOf = call => {
       const result = resultOf(call), text = result?.text || "";
       if (/automatic checks: FAILED/.test(text)) return "failed";
@@ -129,21 +134,24 @@
     const probability = choice && answerText.split(/\r?\n/).find(line => line.startsWith(choice + ": "))?.slice(choice.length + 2) || "";
     let toolNumber = 0;
     const stepItems = timeline.filter(item => item.kind === "tool").map(item => {
-      const call = calls.find(d => d.tool_id === item.tool_id);
+      const at = callAt.get(item.tool_id), call = details[at];
       const input = call?.input || {};
       const detail = input.file_path || input.pattern || input.description || input.command || "Recorded call";
       return { kind: "tool", label: "Tool " + (++toolNumber) + " · " + (call?.name || "unknown"),
-        detail: String(detail).replace(/\s+/g, " ").slice(0, 100), time: eventTime(details.indexOf(call)) };
+        detail: String(detail).replace(/\s+/g, " ").slice(0, 100), time: eventTime(at ?? -1) };
     });
-    let noteEventIndex = null, notePreview = "", modelRound = 0;
+    // Notes in a row are one group, named by the first; the tools after them belong to it until the next note.
+    let noteEventIndex = null, notePreview = "", inNotes = false, modelRound = 0;
     const eventItems = (prompt.events || []).map((event, order) => {
       if (event.kind === "note") {
-        if (noteEventIndex === null) noteEventIndex = order;
+        if (!inNotes) noteEventIndex = order;
+        inNotes = true;
         const text = (prompt.operation === "Screenshot recognition" ? recognitionText(event.model?.text) : String(event.model?.text || "")).replace(/\s+/g, " ").trim();
         notePreview = String(event.model?.text || "").split(/\r?\n/).map(line => line.trim()).find(Boolean)?.slice(0, 110) || "";
         return { kind: "note", title: "Thinking", time: event.time || prompt.time || 0, order,
           preview: text.slice(0, 600), noteEventIndex, notePreview, state: "recorded" };
       }
+      inNotes = false;
       // Provider responses are model-processing steps. Hiding them makes tool calls
       // look as if they happened before the model was started.
       if (event.kind === "model") {
@@ -185,11 +193,12 @@
           label: [modelName(prompt), outcome, ...tokenInfo].join(" · "),
           state: "recorded" };
       }
-      noteEventIndex = null;
-      if (event.kind === "user_interjection") return { kind: "user_interjection", title: "User addition",
-        time: event.time || prompt.time || 0, order, preview: event.text || "Question text not logged",
-        label: event.state === "sent" ? "Added to the next model request" : "Queued · not yet sent to the model", state: "recorded" };
-      noteEventIndex = null;
+      if (event.kind === "user_interjection") {
+        noteEventIndex = null;
+        return { kind: "user_interjection", title: "User addition",
+          time: event.time || prompt.time || 0, order, preview: event.text || "Question text not logged",
+          label: event.state === "sent" ? "Added to the next model request" : "Queued · not yet sent to the model", state: "recorded" };
+      }
       const detail = details[event.detail];
       const input = detail?.input || {};
       const toolName = detail?.name || event.tool || "Tool";
@@ -257,7 +266,8 @@
         } else {
           let answer = result?.text || "";
           let data = answer;
-          for (let depth = 0; depth < 4 && typeof data === "string"; depth++) {
+          // Most results are plain text: a failed JSON.parse of each was most of a long list's cost.
+          for (let depth = 0; depth < 4 && typeof data === "string" && /^\s*[[{"\-\dtfn]/.test(data); depth++) {
             try { data = JSON.parse(data); } catch { break; }
           }
           if (detail.name === "Read" && !result?.failed) data = result?.text || "";

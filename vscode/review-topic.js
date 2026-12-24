@@ -74,6 +74,6 @@ function taskForFiles(report,folder,files){
 }
 function fromLogs(vscode,folder,files){
   const root=vscode.workspace.getConfiguration("vertex.ai").get("logPath","");
-  return taskForFiles(require("./log-report").readSessions(root),folder,files);
+  return require("./log-reader").shared().task(root,folder,files);
 }
 module.exports={taskForFiles,fromLogs};

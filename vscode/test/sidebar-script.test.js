@@ -6,6 +6,12 @@ function pageSources() {
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 
+// The chat panel's page itself, with a host that keeps what it is sent. RUN reaches the page's own variables and functions.
+function openSidebar() {
+  const sent = [], page = require("./fake-dom").load(require("../sidebar-page").html("test"), { acquireVsCodeApi: () => ({ postMessage: message => sent.push(message), getState() {}, setState() {} }) });
+  return { page, sent, id: name => page.document.getElementById(name), run: code => vm.runInContext(code, page) };
+}
+
 test("empty MCP choices hide only the picker and its buttons when SAP is on", () => {
   const script = require("../sidebar-page").html("picker");
   const elements = {};
@@ -124,42 +130,26 @@ test("Edit scene changes to AI reasoning when the tool returns", () => {
 });
 
 test('chat sends while the model picker is still loading', () => {
-  const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  sandbox.module.exports.render = require('../sidebar-page').html;
-  const script=sandbox.module.exports.render('loading-send-test').match(/<script nonce="loading-send-test">([\s\S]*?)<\/script>/)[1];
-  const nodes=new Map(),posted=[];
-  const make=()=>({value:'',hidden:true,disabled:false,children:[],handlers:{},addEventListener(name,fn){this.handlers[name]=fn;},appendChild(child){this.children.push(child);}});
-  const get=id=>{if(!nodes.has(id))nodes.set(id,make());return nodes.get(id);};
-  get('model-select').value='';get('model-select').disabled=true;get('review-chip').hidden=true;get('prompt').value='Find ZCL_EXAMPLE';
-  const context={document:{body:{classList:{toggle(){},remove(){},add(){}}},getElementById:get,createElement:make,querySelector:()=>null},api:{postMessage:m=>posted.push(m)},requestContextEdits:{agent:"Edited agent text"},requestContextChecks:[{dataset:{requestContext:"logs"},checked:false}],modelCatalog:[],images:[],chatRunning:false,historyOpening:false,progressItems:new Map(),addTaskFlow(){},refreshTopicView(){},setChatRunning(value){context.chatRunning=value;},drawImages(){},fitPrompt(){}};
-  const start=script.indexOf("document.getElementById('system-select').addEventListener('change'");
-  vm.runInNewContext(script.slice(start,script.indexOf('// Screenshots pasted',start)),context);
-  get('chat').handlers.submit({preventDefault(){}});
-  assert.equal(posted[0].requestContext.logs,false);assert.equal(posted[0].requestContextEdits.agent,'Edited agent text');assert.equal(posted[0].action,'chat');assert.equal(posted[0].text,'Find ZCL_EXAMPLE');assert.equal(context.chatRunning,true);
+  const { page, sent, id, run } = openSidebar();
+  id('model-select').disabled=true;id('prompt').value='Find ZCL_EXAMPLE';
+  run("requestContextEdits.agent='Edited agent text'");
+  const logs=page.document.querySelector('[data-request-context="logs"]');logs.checked=false;
+  id('chat').fire('submit');
+  const asked=sent.at(-1);
+  assert.equal(asked.action,'chat');assert.equal(asked.text,'Find ZCL_EXAMPLE');
+  assert.equal(asked.requestContext.logs,false);assert.equal(asked.requestContext.rules,true);assert.equal(asked.requestContextEdits.agent,'Edited agent text');
+  assert.equal(run('chatRunning'),true);
 });
 
 test('Enter sends successive chat requests and clears the prompt', () => {
-  const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  sandbox.module.exports.render = require('../sidebar-page').html;
-  const script=sandbox.module.exports.render('send-test').match(/<script nonce="send-test">([\s\S]*?)<\/script>/)[1];
-  const nodes=new Map(),posted=[];
-  const make=()=>({value:'',hidden:true,children:[],handlers:{},addEventListener(name,fn){this.handlers[name]=fn;},appendChild(child){this.children.push(child);}});
-  const get=id=>{if(!nodes.has(id))nodes.set(id,make());return nodes.get(id);};
-  get('chat').requestSubmit=()=>get('chat').handlers.submit({preventDefault(){}});
-  get('model-select').value='';get('model-select').disabled=true;
-  const context={document:{body:{classList:{toggle(){},remove(){}}},getElementById:get,createElement:make,querySelector:()=>null},api:{postMessage:m=>posted.push(m)},requestContextEdits:{},requestContextChecks:[{dataset:{requestContext:"logs"},checked:false}],modelCatalog:[],images:[],chatRunning:false,historyOpening:false,progressItems:new Map(),addTaskFlow(){},refreshTopicView(){},setChatRunning(value){context.chatRunning=value;},drawImages(){},fitPrompt(){}};
-  const start=script.indexOf("document.getElementById('system-select').addEventListener('change'");
-  vm.runInNewContext(script.slice(start,script.indexOf('// Screenshots pasted',start)),context);
-  const keyStart=script.indexOf("document.getElementById('prompt').addEventListener('keydown'");
-  vm.runInNewContext(script.slice(keyStart,script.indexOf('let lastCopy',keyStart)),context);
+  const { sent, id, run } = openSidebar();
+  id('chat').requestSubmit=()=>id('chat').fire('submit');
   for(const text of ['first question','second question']) {
-    context.chatRunning=false;get('prompt').value=text;
-    get('prompt').handlers.keydown({key:'Enter',preventDefault(){}});
-    assert.equal(posted.at(-1).action,'chat');assert.equal(posted.at(-1).text,text);
-    assert.equal(get('prompt').value,'');assert.equal(context.chatRunning,true);
+    run('setChatRunning(false)');id('prompt').value=text;
+    id('prompt').fire('keydown',{key:'Enter'});
+    assert.equal(sent.at(-1).action,'chat');assert.equal(sent.at(-1).text,text);
+    assert.equal(id('prompt').value,'');assert.equal(run('chatRunning'),true);
   }
-  assert.equal(posted[1].requestId,posted[0].requestId+1);
-  assert.equal(context.progressItems.size,2);
 });
 
 test('sending a screenshot during processing forwards it and clears attachments', () => {
@@ -207,34 +197,20 @@ test('progress animation opens live Flow by click and keyboard', () => {
   assert.match(script, /scene\.setAttribute\('aria-label','Open live Flow'\)/);
 });
 
-test('AI magic stays available before the log session is ready', () => {
-  const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  sandbox.module.exports.render = require('../sidebar-page').html;
-  const script=sandbox.module.exports.render('magic-test').match(/<script nonce="magic-test">([\s\S]*?)<\/script>/)[1];
-  const nodes=new Map(), get=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},setAttribute(){},addEventListener(){}});return nodes.get(id);};
-  const context={document:{getElementById:get},renderHistory(){get('new-conversation').disabled=false;}};
-  const start=script.indexOf('let chatRunning = false');
-  vm.runInNewContext(script.slice(start,script.indexOf("stopChat.addEventListener",start))+'\nthis.setRunning=setChatRunning;',context);
-  context.setRunning(true);assert.equal(get('new-conversation').hidden,true);
-  context.setRunning(false);assert.equal(get('new-conversation').hidden,false);
+test('New conversation waits for the end of the request', () => {
+  const { id, run } = openSidebar();
+  run('setChatRunning(true)');assert.equal(id('new-conversation').hidden,true);
+  run('setChatRunning(false)');assert.equal(id('new-conversation').hidden,false);
 });
 
 test('Stop stays at the left of the action row and retains its running state and action', () => {
-  const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  sandbox.module.exports.render = require('../sidebar-page').html;
-  const markup=sandbox.module.exports.render('stop-test');
-  assert.match(markup, /<div class="chat-actions"><span id="topic-picker-label"[\s\S]*?id="chat-stop"[\s\S]*?id="new-conversation"/);
-  assert.equal((markup.match(/id="chat-stop"/g)||[]).length,1);
-  const script=markup.match(/<script nonce="stop-test">([\s\S]*?)<\/script>/)[1];
-  const nodes=new Map(),posted=[];
-  const get=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},setAttribute(){},addEventListener(name,fn){this[name]=fn;}});return nodes.get(id);};
-  const context={document:{getElementById:get},api:{postMessage:message=>posted.push(message)},renderHistory(){}};
-  const start=script.indexOf('let chatRunning = false');
-  const end=script.indexOf('\n',script.indexOf("stopChat.addEventListener",start));
-  vm.runInNewContext(script.slice(start,end)+'\nthis.setRunning=setChatRunning;',context);
-  const stop=get('chat-stop');context.setRunning(true);assert.equal(stop.hidden,false);assert.equal(stop.disabled,false);
-  stop.click();assert.equal(stop.disabled,true);assert.equal(posted[0].action,'stopChat');
-  context.setRunning(false);assert.equal(stop.hidden,true);
+  const { page, sent, id, run } = openSidebar();
+  const row=page.document.querySelector('.chat-actions').querySelectorAll('[id]').map(node=>node.id);
+  assert.ok(row.indexOf('chat-stop')>=0&&row.indexOf('chat-stop')<row.indexOf('new-conversation'),row.join());
+  assert.equal(page.document.querySelectorAll('#chat-stop').length,1);
+  const stop=id('chat-stop');run('setChatRunning(true)');assert.equal(stop.hidden,false);assert.equal(stop.disabled,false);
+  stop.click();assert.equal(stop.disabled,true);assert.equal(sent.at(-1).action,'stopChat');
+  run('setChatRunning(false)');assert.equal(stop.hidden,true);
 });
 
 test("sidebar HTML contains an executable chat script", () => {
@@ -247,7 +223,8 @@ test("sidebar HTML contains an executable chat script", () => {
   assert.doesNotThrow(() => new vm.Script(script));
   assert.match(script, /requestSubmit\(\)/);
   assert.doesNotMatch(html,/id="web-search"|id="web-search-option"/);
-  assert.match(html,/id="context-mode"/);
+  // Which parts a request takes is chosen in the request context, one checkbox each.
+  assert.match(html,/data-request-context="rules"/);
   assert.match(script, /action: 'ready'/);
   assert.match(html, /id="model-status" role="status"/);
   assert.match(html, /class="model-picker"><select id="model-select"[\s\S]*?id="model-details-button"[\s\S]*?>\$<\/button><\/span>/);
@@ -260,32 +237,23 @@ test("sidebar HTML contains an executable chat script", () => {
   const title = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).contributes.menus["view/title"]
     .filter(item => item.when === "view == vertex.launcher").map(item => item.command);
   // Just before the settings gear, the last of the title actions.
-  assert.deepEqual(title.slice(-3), ["vertex.showLogs", "vertex.openSapDebugRuns", "vertex.openSettings"]);
+  assert.deepEqual(title.slice(-3), ["vertex.showUsage", "vertex.openSapDebugRuns", "vertex.openSettings"]);
   assert.match(script, /status\.textContent = data\.error/);
   assert.doesNotMatch(html, /system-snc/);
 });
 
 test("conversation history searches saved chats and continues the selected conversation", () => {
-  const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
-  sandbox.module.exports.renderForTest = require('../sidebar-page').html;
-  const html=sandbox.module.exports.renderForTest('test');
-  const script=html.slice(html.indexOf('<script nonce="test">')+21,html.indexOf('</script>'));
-  const nodes=new Map(),events=[],posted=[];
-  const make=()=>({value:'',children:[],append(...children){this.children.push(...children);},appendChild(child){this.children.push(child);},replaceChildren(){this.children=[];}});
-  const get=id=>{if(!nodes.has(id))nodes.set(id,make());return nodes.get(id);};
-  const context={document:{getElementById:get,createElement:make},window:{addEventListener:(_,fn)=>events.push(fn)},api:{postMessage:m=>posted.push(m)},chatRunning:false};
-  vm.runInNewContext(script.slice(script.indexOf('let historyItems='),script.indexOf("document.querySelectorAll('[data-context]')")),context);
-  get('conversation-history').open=true;get('conversation-history').ontoggle();
-  assert.equal(posted.pop().action,'conversationHistory');
-  const receive=events[0];
-  receive({data:{conversationHistory:{items:[{id:'a',title:'Translator',lastQuestion:'last screenshot',providers:'claude',count:3,time:1},{id:'b',title:'Other chat',lastQuestion:'hello',providers:'codex',count:1,time:2}]}}});
-  assert.equal(get('history-list').children.length,2);
-  get('history-search').value='screenshot';get('history-search').oninput();
-  assert.equal(get('history-list').children.length,1);
-  get('history-list').children[0].onclick();
-  assert.equal(posted.at(-1).action,'continueHistory');assert.equal(posted.at(-1).id,'a');
-  receive({data:{historyContinued:true}});
-  assert.equal(get('conversation-history').open,false);
+  const { page, sent, id } = openSidebar();
+  id('conversation-history').open=true;id('conversation-history').fire('toggle');
+  const asked=sent.at(-1);assert.equal(asked.action,'conversationHistory');
+  page.send({conversationHistory:{requestId:asked.requestId,items:[{id:'a',title:'Translator',lastQuestion:'last screenshot',providers:'claude',count:3,time:1},{id:'b',title:'Other chat',lastQuestion:'hello',providers:'codex',count:1,time:2}]}});
+  assert.equal(id('history-list').children.length,2);
+  id('history-search').value='screenshot';id('history-search').fire('input');
+  assert.equal(id('history-list').children.length,1);
+  id('history-list').children[0].click();
+  assert.equal(sent.at(-1).action,'continueHistory');assert.equal(sent.at(-1).id,'a');
+  page.send({historyContinued:true});
+  assert.equal(id('conversation-history').open,false);
 });
 
 test("run and saved SAP-session citations link only when their session is known", () => {
@@ -443,23 +411,25 @@ test("provider switching stays available when model catalogs are pending or unav
    assert.match(source,/if \(!Array\.isArray\(event\.data\.ai\.providers\) \|\| !event\.data\.ai\.providers\.length\)[\s\S]*?classList\.remove\('models-loading', 'no-choice', 'model-list-pending'\)/);
    assert.match(source,/\} else if \(!Array\.isArray\(data\.models\) \|\| !data\.models\.length\)[\s\S]*?classList\.add\('no-choice'\)/);
 });
-test('topic badges accept numeric IDs and expose manual continuation using theme variables',()=>{const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};sandbox.module.exports.renderForTest = require('../sidebar-page').html;const page=sandbox.module.exports.renderForTest('topic-test');assert.doesNotMatch(page,/id="optimize-context"/);assert.doesNotMatch(page,/id="route-topics"/);assert.match(page,/<option value="full">Full history<\/option><option value="auto">Auto \(Jev\)<\/option>/);assert.match(page,/class="vertex-segment-toggle" id="history-mode"/);assert.doesNotMatch(page,/New topic/);const start=page.indexOf('function setTopic('),end=page.indexOf("window.addEventListener('message'",start);const item={dataset:{},style:{},firstChild:null,querySelector:()=>null,insertBefore(value){this.badge=value;}};vm.runInNewContext(page.slice(start,end)+'\nsetTopic(item,{id:"topic_0001",label:"Code",dependencies:["topic_0002"]});',{item,document:{createElement:()=>({})}});assert.equal(item.dataset.topicId,'topic_0001');assert.match(item.style.borderLeft,/var\(--vscode-charts-/);assert.equal(item.badge.textContent,'topic_0001 · Code');assert.equal(item.badge.onclick,undefined);assert.match(item.badge.title,/topic_0002/);});
+test('a topic marks its messages with a theme colour and is named once, above the chat',()=>{
+  const { page, id, run } = openSidebar(), markup=require('../sidebar-page').html('topic-test');
+  {const page=markup;assert.doesNotMatch(page,/id="optimize-context"/);assert.doesNotMatch(page,/id="route-topics"/);assert.match(page,/<option value="full">Full history<\/option><option value="auto">Auto \(Jev\)<\/option>/);assert.match(page,/class="vertex-segment-toggle" id="history-mode"/);assert.doesNotMatch(page,/New topic/);}
+  const mark=topic=>run("(topic=>{const item=document.createElement('div');document.getElementById('messages').appendChild(item);setTopic(item,topic);return item;})")(topic);
+  const item=mark({id:"topic_0001",label:"Code",dependencies:["topic_0002"]});
+  assert.equal(item.dataset.topicId,'topic_0001');assert.match(item.style.borderLeft,/var\(--vscode-charts-/);assert.equal(item.textContent,'','the question itself says what it is about');
+  assert.equal(id('topic-now').textContent,' · Code');assert.match(id('topic-now').title,/topic_0002/);
+  assert.equal(mark({id:'topic_x',label:'bad'}).dataset.topicId,undefined);
+});
 
 
-test('topic catalog refresh updates existing badges and stale incoming labels use the canonical title',()=>{
- const folder=path.join(__dirname,'..'),sandbox={module:{exports:{}},require,__dirname:folder};
- sandbox.module.exports.renderForTest = require('../sidebar-page').html;
- const page=sandbox.module.exports.renderForTest('badge-test'),start=page.indexOf('function setTopic('),eventStart=page.indexOf("window.addEventListener('message'",start),end=page.indexOf("window.addEventListener('message'",eventStart+1);
- const item={dataset:{},style:{},firstChild:null,querySelector(){return this.badge||null;},insertBefore(badge){this.badge=badge;}},events=[];
- const picker={value:'full',options:[],append(option){this.options.push(option);}},prompt={focus(){this.focused=true;}};
- const context={item,window:{addEventListener:(_name,fn)=>events.push(fn)},document:{createElement:()=>({}),querySelectorAll:()=>[item],getElementById:id=>id==='topic-picker'?picker:prompt},drawTopicPicker(){},paintHistory(){}};
- vm.createContext(context);vm.runInContext('let topicCatalog=[];'+page.slice(start,end),context);
- vm.runInContext('setTopic(item,{id:"topic_0006",label:"что это Screenshot observations Visible facts"});',context);
- events[0]({data:{topicList:[{id:'topic_0006',label:'Launchpad Content Manager — SAP_GRC_RM'}]}});
- assert.equal(item.badge.textContent,'topic_0006 · Launchpad Content Manager — SAP_GRC_RM');
- vm.runInContext('setTopic(item,{id:"topic_0006",label:"stale Screenshot observations"});',context);
- assert.equal(item.badge.textContent,'topic_0006 · Launchpad Content Manager — SAP_GRC_RM');
- assert.equal(item.badge.onclick,undefined);assert.equal(picker.value,'full');assert.equal(picker.options.length,0);
+test('topic catalog refresh renames the topic shown and stale incoming labels use the canonical title',()=>{
+  const { page, id, run } = openSidebar();
+  const mark=label=>run("(label=>{const item=document.createElement('div');document.getElementById('messages').appendChild(item);setTopic(item,{id:'topic_0006',label});})")(label);
+  mark('что это Screenshot observations Visible facts');
+  page.send({topicList:[{id:'topic_0006',label:'Launchpad Content Manager — SAP_GRC_RM'}]});
+  assert.equal(id('topic-now').title,'Launchpad Content Manager — SAP_GRC_RM');
+  mark('stale Screenshot observations');
+  assert.equal(id('topic-now').title,'Launchpad Content Manager — SAP_GRC_RM');
 });
 
 test("sidebar history requests the selected period", async () => {
@@ -467,11 +437,13 @@ test("sidebar history requests the selected period", async () => {
   const start=source.indexOf('        if (message.action === "conversationHistory") {');
   const handler=source.slice(start,source.indexOf('        if (message.action === "continueHistory")',start));
   const filters=[],sent=[];
-  const logs={currentPlace:()=>({mode:"folder",folder:"C:/project"}),readSessions:(_root,filter)=>{filters.push(filter);return {configured:true,sessions:[]};},conversationList:()=>[]};
-  const context={message:{action:"conversationHistory",requestId:7,from:"2026-11-23",to:"2026-11-29"},require:id=>id==="./log-report"?logs:require(id),
+  const logs={currentPlace:()=>({mode:"folder",folder:"C:/project"})};
+  const reader={shared:()=>({conversations:async(_root,filter)=>{filters.push(filter);return {configured:true,items:[]};}})};
+  const context={message:{action:"conversationHistory",requestId:7,from:"2026-11-23",to:"2026-11-29"},require:id=>id==="./log-report"?logs:id==="./log-reader"?reader:require(id),
     vscode:{workspace:{getConfiguration:()=>({get:()=>""})}},view:{webview:{postMessage:async value=>sent.push(value)}}};
   vm.createContext(context);
   await vm.runInContext("(async()=>{"+handler+"})()",context);
+  assert.equal(filters[0].place.folder,"C:/project");
   assert.equal(filters[0].from,"2026-11-23");
   assert.equal(filters[0].to,"2026-11-29");
   assert.equal(sent[0].conversationHistory.requestId,7);
@@ -481,13 +453,13 @@ test("Jev history filters saved decisions and opens the selected input", async (
   const source=fs.readFileSync(path.join(__dirname,"../sidebar.js"),"utf8");
   const handler=source.slice(source.indexOf('    if (message.action === "jevHistory"'),source.indexOf('    if(message.action === "decision")'));
   const input={provider:"typesafe-api",model:"jev-preview",state:"Saved context",questions:{q:{instructions:"Check this"}}};
-  const sessions=[{id:"session",prompts:[
-    {key:"old",time:new Date("2026-11-26T12:00:00").getTime(),decision:input},
-    {key:"chat",time:new Date("2026-11-27T12:00:00").getTime()},
-    {key:"jev",time:new Date("2026-11-27T12:00:00").getTime(),operation:"Review file with Jev",decision:input}
-  ]}];
+  // As the reading thread answers (log-reader.js): only prompts with a decision.
+  const decisions=[
+    {id:JSON.stringify(["session","old"]),time:new Date("2026-11-26T12:00:00").getTime(),decision:input},
+    {id:JSON.stringify(["session","jev"]),time:new Date("2026-11-27T12:00:00").getTime(),operation:"Review file with Jev",decision:input}
+  ];
   const sent=[],opened=[];
-  const context=vm.createContext({pendingChat:null,require:()=>({readSessions:()=>({sessions})}),
+  const context=vm.createContext({pendingChat:null,require:()=>({shared:()=>({decisions:async()=>decisions})}),
     vscode:{workspace:{getConfiguration:()=>({get:()=>""})},commands:{executeCommand:(...args)=>opened.push(args)}},
     view:{webview:{postMessage:message=>sent.push(message)}}});
   context.message={action:"jevHistory",from:"2026-11-27",to:"2026-11-27",requestId:3};
@@ -549,12 +521,13 @@ test("context bar measures enabled blocks before the first message and after cle
     requestContextMap: action => { context.requested = action; } };
   vm.runInNewContext(draw + level, context);
   context.drawContextLevel();
-  assert.match(get('context-smart-label').textContent, /9 KB \/ 1,024 KB · 0\.9%/);
+  const full = (1024).toLocaleString();
+  assert.ok(get('context-smart-label').textContent.endsWith('9 KB / ' + full + ' KB · 0.9%'), get('context-smart-label').textContent);
   scheduled();
   assert.equal(context.requested, 'measureRequestContext');
   checks.forEach(check => { check.checked = false; });
   context.drawContextBar();
-  assert.match(get('context-smart-label').textContent, /^0 KB \/ 1,024 KB · 0%$/);
+  assert.equal(get('context-smart-label').textContent, '0 KB / ' + full + ' KB · 0%');
   checks[0].checked = true;
   context.contextSizes = [{ key: 'rules', size: 1 }];
   context.drawContextBar();

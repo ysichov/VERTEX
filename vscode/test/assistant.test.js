@@ -980,7 +980,7 @@ test('streamed tool intent does not claim an edit when tools are controlled by t
   await assistant.ask(common(spawn,'claude',{localTools,onProgress:update=>updates.push(update),onStep:step=>steps.push(step)}));
   assert.equal(steps.length,0,'an announced stream block did not execute a host tool');
   const kinds=updates.filter(update=>Object.hasOwn(update,'kind')).map(update=>update.kind);
-  assert.deepEqual(kinds,localTools?[]:['edit',null]);
+  assert.deepEqual(kinds,localTools?[]:['edit','tooling']);
  }
 });
 

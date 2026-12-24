@@ -1425,8 +1425,9 @@ async function readFunctionGroup({ sourceAt, query, modules: listModules }, grou
   return { group, sources };
 }
 
+// An element of abapGit's XML; a value that is empty has none. sap-ddic.js writes its files with it too.
 const escape = value => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const tag = (name, value) => value === undefined || value === null || value === "" ? "" : "<" + name + ">" + escape(value) + "</" + name + ">";
+const tag = (name, value) => value === undefined || value === null || String(value) === "" ? "" : "<" + name + ">" + escape(value) + "</" + name + ">";
 
 /* The parameters of a module of a local function group, from the <group>.fugr.xml beside its <group>.fugr.<module>.abap:
    abapGit keeps a module's interface there, not in its source. [] when the file is no module or no XML is beside it. */
@@ -1545,7 +1546,7 @@ function applyModuleDefaults(outputRoot, defaults) {
   }
 }
 
-module.exports = { moduleParameters, applyModuleDefaults, groupOf, includesIn, moduleSignature, moduleBody, readFunctionGroup, groupXml, mainProgram };
+module.exports = { moduleParameters, applyModuleDefaults, groupOf, includesIn, moduleSignature, moduleBody, readFunctionGroup, groupXml, mainProgram, tag };
 
 },
 function(module,exports,__vertexRequire){

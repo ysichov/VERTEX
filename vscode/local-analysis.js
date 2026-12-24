@@ -178,11 +178,14 @@ function create(vscode, primary, object, files = null) {
     editor.selection = new vscode.Selection(at, at);
     editor.revealRange(new vscode.Range(at, at), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   }
-  return { object, primary, find, request, openSource, documentObject: document => {
-    const found = sourceObject(document);
-    return found && documents.get(found.object_type + ":" + found.object_name) === document ? found : null;
-  } };
+  return { object, primary, find, request, openSource, documentObject: loadedObject(documents) };
 }
+
+// The object of a document the analysis has loaded as that object, else null. DOCUMENTS is by type and name.
+const loadedObject = documents => document => {
+  const found = sourceObject(document);
+  return found && documents.get(found.object_type + ":" + found.object_name) === document ? found : null;
+};
 
 // What the analysis reads of a local object: its document's text, as a read from SAP answers it, with no includes.
 const localReader = find => () => async ({ object_name, object_type }) => {
@@ -235,10 +238,7 @@ async function createPackage(vscode, folder) {
       const document = await find(args.name, args.type || "CLAS");
       return create(vscode, document, sourceObject(document)).openSource(args);
     },
-    documentObject: document => {
-      const found = sourceObject(document);
-      return found && documents.get(found.object_type + ":" + found.object_name) === document ? found : null;
-    }
+    documentObject: loadedObject(documents)
   };
 }
 

@@ -2,7 +2,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("vm");
-const { rows, open } = require("../system-table");
+const { rows, open: openTable } = require("../system-table");
+const open = require("./single-window")(openTable);
 
 const fakeVscode = (systems, active = "") => {
   const updates = [];

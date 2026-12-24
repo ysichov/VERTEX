@@ -200,7 +200,7 @@ test("the SelecTor endpoint serves its own tool and leaves the review on /mcp al
     assert.deepEqual(own.body.result.tools.map(t => t.name), ["sap_table_layout"]);
     const review = await post("/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" });
     assert.deepEqual(review.body.result.tools.map(t => t.name),
-                     ["sap_transport_changes", "sap_transport_diff"]);
+                     ["sap_bsp_list", "sap_bsp_read", "sap_bsp_find_text", "sap_bsp_search", "sap_transport_changes", "sap_transport_diff"]);
     const called = await post("/selector", { jsonrpc: "2.0", id: 3, method: "tools/call",
       params: { name: "sap_table_layout", arguments: { table: "SFLIGHT", join: ["SCARR"] } } });
     assert.match(called.body.result.content[0].text, /t1~carrname/);

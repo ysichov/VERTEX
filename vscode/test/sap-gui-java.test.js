@@ -55,7 +55,7 @@ test("the tools and their arguments are those of sap-gui-mcp.exe", async () => {
 test("the running SAP GUI for Java and its own Java are found in the process list", () => {
   const found = sapGuiProcess(() => "  101 /usr/bin/other\n 69965 /Applications/SAPGUI 8.10rev10.app/Contents/MacOS/SAPGUI\n");
   assert.deepEqual(found, { pid: "69965", app: "/Applications/SAPGUI 8.10rev10.app",
-    bin: "/Applications/SAPGUI 8.10rev10.app/Contents/Resources/jre/Contents/Home/bin" });
+    bin: require("node:path").join("/Applications/SAPGUI 8.10rev10.app", "Contents/Resources/jre/Contents/Home/bin") });
   assert.equal(sapGuiProcess(() => " 1 /sbin/launchd\n"), null);
 });
 

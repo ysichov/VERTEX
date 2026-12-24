@@ -23,21 +23,20 @@ test("new review code keeps its text but has no green line fill or plus markers"
   assert.ok(side.every(row=>row.children.every(cell=>!cell.className.includes("ins"))));
 });
 
-test("VERTEX aligns a commented block without skipping repeated assignments",()=>{
+test("VERTEX aligns a commented block and keeps it apart from the code added with it",()=>{
   // Greedy pairing takes the later exact line and loses the following two correspondences.
   const old=['  ls_final-prop_rem_allow = <lfs_proposed>-current_bal.',
     '* ls_final-prop_rem_allow = <lfs_proposed>-proposed_bal.', 'ELSE.'];
-  const next=['*'+old[0], '*'+old[1], '*'+old[2], old[0]];
-  const ops=old.map(text=>({op:'-',text})).concat(next.map(text=>({op:'+',text})));
-  const original=JSON.stringify(ops);
+  const block=operations(old,old.map(text=>'*'+text));
   context.vertexDiff=true;
-  assert.equal(JSON.stringify(context.pairAll(ops)),JSON.stringify({3:0,4:1,5:2}));
-  const rows=context.diffTable(ops).children[0].children;
-  assert.deepEqual(rows.map(row=>row.className),['mod','mod','mod','ins']);
-  assert.deepEqual(rows.map(row=>row.children[0].textContent),['1','2','3','4']);
-  assert.deepEqual(rows.slice(0,3).map(row=>row.children[2].children.find(x=>x.className==='wins').textContent),['*','*','*']);
-  const side=context.sideTable(ops,true).children.at(-1).children;
-  assert.equal(side.length,4);
+  assert.equal(JSON.stringify(context.pairAll(block)),JSON.stringify({3:0,4:1,5:2}));
+  const rows=context.diffTable(block).children[0].children;
+  assert.deepEqual(rows.map(row=>row.className),['mod','mod','mod']);
+  assert.deepEqual(rows.map(row=>row.children[2].children.find(x=>x.className==='wins').textContent),['*','*','*']);
+  // Commented out, and other code written in its place: two blocks, not lines that became one another.
+  const ops=operations(old,old.map(text=>'*'+text).concat(old[0])),original=JSON.stringify(ops);
+  assert.equal(JSON.stringify(context.pairAll(ops)),'{}');
+  assert.deepEqual(context.diffTable(ops).children[0].children.map(row=>row.className),['del','del','del','ins','ins','ins','ins']);
   context.vertexDiff=false;
   assert.equal(JSON.stringify(context.pairAll(ops)),JSON.stringify({6:0}));
   assert.equal(JSON.stringify(ops),original,'rendering must not rewrite saved operations');
@@ -45,11 +44,12 @@ test("VERTEX aligns a commented block without skipping repeated assignments",()=
 
 test("VERTEX handles uncommenting, insertions, deletions and unrelated lines",()=>{
   context.vertexDiff=true;
-  const ops=[{op:'-',text:'*IF x.'},{op:'-',text:'** old comment'},
-    {op:'+',text:'new completely unrelated statement'}, {op:'+',text:'IF x.'},{op:'+',text:'* old comment'}];
-  assert.equal(JSON.stringify(context.pairAll(ops)),JSON.stringify({3:0,4:1}));
-  assert.equal(JSON.stringify(context.pairAll([{op:'-',text:'removed'}])), '{}');
-  assert.equal(JSON.stringify(context.pairAll([{op:'+',text:'added'}])), '{}');
+  const pairs=(old,next)=>JSON.stringify(context.pairAll(operations(old,next)));
+  assert.equal(pairs(['*IF x.','** old comment'],['IF x.','* old comment']),JSON.stringify({2:0,3:1}));
+  assert.equal(pairs(['lv_amount = 1.','lv_price = 2.'],['WRITE / completely_unrelated.','lv_amount = 10.','lv_price = 2.']),JSON.stringify({3:0,4:1}));
+  assert.equal(pairs(['*IF x.','** old comment'],['new completely unrelated statement','IF x.','* old comment']),'{}','mostly commented against mostly active: separate blocks');
+  assert.equal(pairs(['removed'],[]),'{}');
+  assert.equal(pairs([],['added']),'{}');
 });
 
 // Repeated allowance branches, inline annotations, blanks and already-commented assignments.
@@ -103,7 +103,7 @@ test('VERTEX renders all 68 allowance lines in order, with only the added commen
 test('VERTEX aligns 68 and 256 repeated lines around an insertion without the old 4096 fallback',()=>{
   context.vertexDiff=true;
   for (const size of [68,256]) {
-    const old=allowanceBlock(size),next=old.map(text=>'*'+text);
+    const old=allowanceBlock(size).map(text=>text||'  CONTINUE.'),next=old.map(text=>text+' "n');
     next.splice(20,0,'WRITE / z_unique_diagnostic_message.');
     next.push(old[0]); // The greedy algorithm would jump to this exact duplicate.
     const ops=operations(old,next),expected=Object.fromEntries(old.map((_,i)=>[size+i+(i>=20?1:0),i]));

@@ -272,12 +272,12 @@ async function openCommitReview(vscode, folder, commit) {
   const visible=()=>showHidden.get(folder)?changes:changes.filter(c=>!isHidden(c.file));
   const hiddenCount=()=>changes.filter(c=>isHidden(c.file)).length;
   let files = makeFiles(visible());
-  require("./review-jev").bind(vscode,panel,message=>{
+  require("./review-jev").bind(vscode,panel,async message=>{
     const context=jevContext(files,message,title);
     if(!context)return null;
     if(message._topicTask===undefined){
       const paths=message.scope==="review"?files.map(file=>file.path):[files.find(file=>file.id===message.file)?.path].filter(Boolean);
-      message._topicTask=require("./review-topic").fromLogs(vscode,folder,paths);
+      message._topicTask=await require("./review-topic").fromLogs(vscode,folder,paths);
     }
     context.task=message._topicTask;
     return context;

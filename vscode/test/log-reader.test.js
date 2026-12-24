@@ -25,6 +25,32 @@ test("the thread gives the list, and a prompt's full record with its place when 
   assert.equal((await reader.read(root, { from: "2026-11-05", to: "2026-11-05", currentNames: [] }, new Map())).report.sessions.length, 1);
 });
 
+test("the chat's lists, a conversation to continue and the review's task are read in the thread too", async t => {
+  const root = logs(t, ["2026-11-01", "2026-11-05"]), reader = require("../log-reader").reader(); t.after(() => reader.close());
+  const place = { mode: "folder", folder: "c:\\demo" };
+  const { configured, items } = await reader.conversations(root, { place, from: "", to: "" });
+  assert.equal(configured, true); assert.deepEqual(items.map(item => item.title), ["Question 1", "Question 0"]);
+  assert.deepEqual((await reader.conversations(root, { place, from: "2026-11-01", to: "2026-11-01" })).items.map(item => item.title), ["Question 0"]);
+  assert.deepEqual((await reader.conversations(root, { place: { mode: "sap", system: "A4H" }, from: "", to: "" })).items, []);
+  const found = await reader.turns(root, items[0].id);
+  assert.deepEqual(found.turns.map(turn => [turn.question, turn.answer]), [["Question 1", "Answer 1"]]);
+  await assert.rejects(reader.turns(root, "gone"), /no longer in the log folder/);
+  assert.equal(await reader.task(root, "c:\\demo", ["src/none.abap"]), "");
+  const folder = path.join(root, "claude_compatible"), base = { timestamp: "2026-11-06T10:00:00Z", vertex_operation: "Topic routing with Jev", vertex_conversation: "c9" };
+  fs.writeFileSync(path.join(folder, "gemini-api_20261106_100000_9.jsonl"), [{ type: "vertex_decision", input: { provider: "gemini-api", model: "g", questions: { route: { instructions: "Which topic?" } } } }, { type: "user", message: { role: "user", content: "Routed" } }].map(row => JSON.stringify({ ...base, ...row })).join("\n") + "\n");
+  const [decision, ...more] = await reader.decisions(root, { from: "", to: "" });
+  assert.equal(more.length, 0); assert.equal(decision.text, "Routed"); assert.equal(decision.id, JSON.stringify(["gemini-api_20261106_100000_9", "gemini-api_20261106_100000_9:0"])); assert.equal(decision.operation, "Topic routing with Jev"); assert.equal(decision.decision.questions.route.instructions, "Which topic?");
+});
+
+test("without a chosen folder the thread reads the default one, which only this side knows", async t => {
+  const root = logs(t, ["2026-11-01"]), sessionLog = require("../session-log"), reader = require("../log-reader").reader(); t.after(() => { sessionLog.configureAccounting(null); reader.close(); });
+  const storage = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-log-default-")); t.after(() => fs.rmSync(storage, { recursive: true, force: true }));
+  fs.cpSync(root, path.join(storage, "ai-logs"), { recursive: true });
+  sessionLog.configureAccounting({ globalStorageUri: { fsPath: storage } });
+  const { report } = await reader.read("", { from: "", to: "" }, new Map());
+  assert.equal(report.configured, true); assert.equal(report.sessions.length, 1);
+});
+
 test("a stopped read ends as stopped and the next one answers", async t => {
   const root = logs(t, ["2026-11-01", "2026-11-05"]), reader = require("../log-reader").reader(); t.after(() => reader.close());
   const first = reader.read(root, { from: "", to: "" }, new Map()); reader.stop();

@@ -1,6 +1,6 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
-const flow = require("../log-flow"), logs = require("../log-report");
+const flow = require("../log-flow"), logs = require("../log-report"), { load } = require("./fake-dom");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 
 // Model browser clamping: an empty/new viewport cannot retain a scroll offset.
@@ -206,7 +206,7 @@ test("Flow preserves the panel model selection while retaining exact response me
   assert.match(steps.find(item => item.kind === "request").title, /^gpt-6\.1-sol request/);
   assert.match(steps.find(item => item.kind === "model").label, /^gpt-6\.1-sol ·/);
   const host = flowHost(), dispose = flow.mount(host.root, session, { state: {} });
-  assert.ok(host.elements.some(node => node.tagName === "STRONG" && node.textContent === "gpt-6.1-sol · processing"));
+  assert.ok(host.elements.some(node => node.tagName === "STRONG" && node.textContent === "Round 1: gpt-6.1-sol"));
   assert.ok(!host.elements.some(node => /2026-09-29/.test(node.textContent || "")));
   dispose();
   const old = flow.summary({ model: "custom-v2", events: [{ kind: "model" }] });
@@ -253,16 +253,15 @@ test("Thinking cards use their available body for multiline previews, not a trun
   assert.match(page, /\.flow-node\.flow-thinking-note \.flow-step-preview \{ -webkit-line-clamp: 10; color: var\(--vscode-charts-purple/);
 });
 
-test("Context keeps long prompt headings within their own lanes", () => {
+test("Context gives each prompt a row and keeps a long question on one line", () => {
   const prompts = ["First " + "a".repeat(200), "Second " + "b".repeat(200)]
     .map((text, index) => ({ key: String(index), time: index + 1, operation: "Chat", text }));
-  const host = flowHost(), dispose = flow.mount(host.root, { prompts }, { state: { view: "context" } });
-  const lanes = host.elements.filter(node => node.className === "flow-lane" && node.parent);
-  assert.deepEqual(lanes.map(lane => [lane.style.left, lane.style.width]), [["16px", "260px"], ["296px", "260px"]]);
-  assert.deepEqual(lanes.map(lane => lane.children[0].children[0].title), prompts.map(prompt => prompt.text));
+  const page = load('<div id="root"></div>'), root = page.document.getElementById("root"), dispose = flow.mount(root, { prompts }, { state: { view: "context" } });
+  const rows = root.querySelectorAll(".flow-cards-row");
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(row => row.querySelector(".q").textContent.includes("a".repeat(100)) ? "First" : row.querySelector(".q").textContent.includes("b".repeat(100)) ? "Second" : ""), ["First", "Second"]);
+  assert.match(page.document.getElementById("flow-cards-style").textContent, /\.flow-cards-head\{[^}]*white-space:nowrap;overflow:hidden[^}]*\}[\s\S]*\.flow-cards-head \.q\{overflow:hidden;text-overflow:ellipsis;/);
   dispose();
-  const page = fs.readFileSync(path.join(__dirname, "../../org.vertex.abap.ui/resources/log-report.html"), "utf8");
-  assert.match(page, /\.flow-lane-heading strong \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
 });
 
 test("Step draws directional chronological connections in the non-WebGL host", () => {
@@ -509,7 +508,8 @@ test("Step round headers total recorded costs, Read bytes and measured changes w
   const rounds = host.elements.filter(node => node.className?.includes("flow-step-node") && node.className.includes("model"));
   const first = rounds[0].children.find(node => node.className === "flow-usage").textContent;
   assert.match(first, /Cost ≈ \$0\.001/);
-  assert.match(first, /Read C: 123 B \(1\/2\)/);
+  // Every tool that returned something counts, not Read alone: one of the three has a measured size.
+  assert.match(first, /Results: 0\.1 KiB \(1\/3\)/);
   assert.match(first, /Code: \+5 \/ −2 chars \(1\/1\)/);
   assert.ok(!rounds[1].children.some(node => node.className === "flow-usage"), "no cost is shown for an unattributable CLI aggregate");
   dispose();
@@ -517,12 +517,12 @@ test("Step round headers total recorded costs, Read bytes and measured changes w
 
 test("Step keeps Read totals when the round has no cost data", () => {
   const prompt = { text: "Read", model: "model", details: [
-    { type: "tool", name: "Read", tool_id: "r" }, { type: "tool result", tool_id: "r", resultBytes: 12 }
+    { type: "tool", name: "Read", tool_id: "r" }, { type: "tool result", tool_id: "r", resultBytes: 1536 }
   ], events: [{ kind: "model" }, { kind: "tool", detail: 0 }, { kind: "tool_result", detail: 1 }] };
   prompt.flow = flow.summary(prompt);
   const host = flowHost(), dispose = flow.mount(host.root, { prompts: [prompt] }, { state: {} });
   const round = host.elements.find(node => node.children?.[0]?.textContent === "Round 1: model");
-  assert.equal(round.children.find(node => node.className === "flow-usage").textContent, "Read C: 12 B (1/1)");
+  assert.equal(round.children.find(node => node.className === "flow-usage").textContent, "Results: 1.5 KiB (1/1)");
   dispose();
 });
 
@@ -531,8 +531,8 @@ test("live list reports update round totals as tool results arrive without expos
     const details = [
       { type: "tool", name: "Read", tool_id: "r1" }, { type: "tool", name: "Read", tool_id: "r2" },
       { type: "tool", name: "Write", tool_id: "w" },
-      { type: "tool result", tool_id: "r1", resultBytes: 100, text: "private source" },
-      { type: "tool result", tool_id: "r2", resultBytes: 200 },
+      { type: "tool result", tool_id: "r1", resultBytes: 1024, text: "private source" },
+      { type: "tool result", tool_id: "r2", resultBytes: 2048 },
       { type: "tool result", tool_id: "w", changeCounts: { added: 5, removed: 2, addedBytes: 7, removedBytes: 3 } }
     ];
     const events = [{ kind: "model", model: { usage: { estimated_cost_usd: 0.001 } } },
@@ -541,8 +541,8 @@ test("live list reports update round totals as tool results arrive without expos
     const prompt = { key: "chat", operation: "Chat", model: "model", text: "Fix", open: true, details: details.slice(0, 3 + count), events };
     return logs.listReport({ sessions: [{ prompts: [prompt] }] }).sessions[0];
   };
-  for (const [count, expected] of [[0, /Cost ≈ \$0\.001/], [1, /Read C: 100 B \(1\/2\)/],
-    [3, /Read C: 300 B \(2\/2\).*Code: \+5 \/ −2 chars \(1\/1\).*\+7 \/ −3 B \(1\/1\)/]]) {
+  for (const [count, expected] of [[0, /Cost ≈ \$0\.001/], [1, /Results: 1\.0 KiB \(1\/3\)/],
+    [3, /Results: 3\.0 KiB \(2\/3\).*Code: \+5 \/ −2 chars \(1\/1\).*\+7 \/ −3 B \(1\/1\)/]]) {
     const session = snapshot(count);
     assert.equal(session.prompts[0].details, undefined);
     const host = flowHost(), dispose = flow.mount(host.root, session, { state: {} });
@@ -795,7 +795,9 @@ test("tool cards prefer paired results to requests, including Bash output and un
   const host = flowHost(), dispose = flow.mount(host.root, { prompts: [prompt] }, { state: {} });
   const bash = host.elements.find(node => node.className?.includes("flow-operation") && node.children.some(child => /Exit code: 0/.test(child.textContent || "")));
   assert.ok(bash);
-  assert.doesNotMatch(bash.children.map(child => child.textContent).join(" "), /secret-command|Run checks/);
+  // The command itself is shown, then what came of it; its description would say the same again.
+  assert.match(bash.children.map(child => child.textContent).join(" "), /Command: \$ secret-command .*Result: Exit code: 0/);
+  assert.doesNotMatch(bash.children.map(child => child.textContent).join(" "), /Run checks/);
   dispose();
 });
 
@@ -996,7 +998,7 @@ test("graph index preserves verification retries, Jev and review without bodies"
     {type:"tool result",tool_id:"v1",text:"VERTEX automatic checks: FAILED",failed:true},
     {type:"tool",name:"Verification",tool_id:"v2"},
     {type:"tool result",tool_id:"v2",text:"VERTEX automatic checks: PASSED"},
-    {type:"answer",text:"large answer body"},{type:"tool",name:"Review",tool_id:"review"}
+    {type:"answer",text:"The answer. "+"large answer body ".repeat(100)},{type:"tool",name:"Review",tool_id:"review"}
   ],timeline:[{kind:"model",usageScope:"cli_turn"}],events:[{kind:"detail",detail:0,time:2},{kind:"tool",detail:1,time:3},
     {kind:"tool",detail:2,time:4},{kind:"tool_result",detail:3,time:5},{kind:"tool",detail:4,time:6},{kind:"tool_result",detail:5,time:7},
     {kind:"detail",detail:6,time:8},{kind:"tool",detail:7,time:9}]};
@@ -1004,7 +1006,8 @@ test("graph index preserves verification retries, Jev and review without bodies"
   assert.equal(index.details,undefined);assert.equal(index.timeline,undefined);
   assert.deepEqual(index.flow.checks.map(c=>c.state),["failed","passed"]);
   assert.equal(index.flow.tools,1);assert.equal(index.flow.cliTurns,1);
-  assert.doesNotMatch(JSON.stringify(index.flow),/sensitive|secret|large answer/);
+  assert.doesNotMatch(JSON.stringify(index.flow),/sensitive|secret/);
+  const answer=index.flow.eventItems.find(item=>item.title==="Response");assert.match(answer.preview,/^The answer\./);assert.equal(answer.preview.length,180,"an answer is shown by its beginning only");
   const steps=flow.chronologicalStages(index);
   assert.equal(steps.length,7);
   assert.deepEqual(steps.filter(s=>s.title.startsWith("Verification")).map(s=>s.state),["failed","passed"]);

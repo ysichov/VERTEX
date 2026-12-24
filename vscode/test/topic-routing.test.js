@@ -14,65 +14,53 @@ test('topic comparisons include bounded initial context and explain answer follo
  const c=contextOf(q);assert.equal(c.label,'курс гривны сегодня?');assert.deepEqual(c.initial,{question:'курс гривны сегодня?',answer:'Не могу проверить курс.'});
  assert.equal(c.latest.question,'Какая валюта?');assert.match(q.instructions,/why the assistant gave its answer/);
 });
-test('uncertain unrelated decisions assign a topic while preserving full history',async t=>{
+test('an unrelated topic leaves the context of a request another topic surely continues, and a new topic starts fresh',async t=>{
  const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');
  t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));
  t.mock.method(accounting,'begin',()=>({callbacks:{},decision(){},finish(){},fail(){}}));
- let unrelated={choice:'unrelated',confidence:0.38,probabilities:{unrelated:0.59,same:0.33,dependency:0.08}},other={choice:'same'};
- t.mock.method(jev,'evaluate',async(_p,_k,_m,_s,questions)=>({answers:questions.continue_previous?{continue_previous:{choice:other.choice==='same'?'topic_0002':'new'}}:{compare_topic_0001:unrelated,compare_topic_0002:other}}));
- for(const answer of [unrelated,{choice:'unrelated'},{choice:'unrelated',probabilities:{unrelated:0.9},confidence:0.2},{choice:'unrelated',probabilities:{unrelated:NaN}}]){
+ let unrelated,other={choice:'same'};
+ t.mock.method(jev,'evaluate',async()=>({answers:{compare_topic_0001:unrelated,compare_topic_0002:other}}));
+ for(const answer of [{choice:'unrelated',confidence:0.38,probabilities:{unrelated:0.59,same:0.33,dependency:0.08}},{choice:'unrelated'},{choice:'unrelated',probabilities:{unrelated:0.9},confidence:0.2},{choice:'unrelated',probabilities:{unrelated:NaN}}]){
   unrelated=answer;const result=await routing.route({},'почему не можешь найти курс?',h,scope);
-  assert.equal(result.topic.id,'topic_0002');assert.deepEqual(result.topic.dependencies,['topic_0001']);assert.equal(result.report.topic.id,result.topic.id);
-  assert.equal(result.report.basis,'jev_uncertain');assert.match(result.report.reason,/full history retained/i);
-  assert.deepEqual(result.history,h);assert.deepEqual(result.report.keptIndices,[0,1,2,3]);
+  assert.equal(result.topic.id,'topic_0002');assert.deepEqual(result.topic.dependencies,[]);assert.equal(result.report.topic.id,result.topic.id);
+  assert.equal(result.report.status,'routed');assert.equal(result.report.basis,'jev');
+  assert.deepEqual(result.history,h.slice(2));assert.deepEqual(result.report.keptIndices,[2,3]);
  }
  other={choice:'unrelated',probabilities:{unrelated:0.9},confidence:0.9};
  const noMatch=await routing.route({},'почему не можешь найти курс?',h,scope);
  assert.equal(noMatch.topic.id,'topic_0003');assert.equal(noMatch.topic.label,'почему не можешь найти курс?');
- assert.deepEqual(noMatch.topic.dependencies,['topic_0001','topic_0002']);assert.deepEqual(noMatch.history,h);
+ assert.deepEqual(noMatch.topic.dependencies,[]);assert.deepEqual(noMatch.history,[]);
  other={choice:'dependency'};
  const dependency=await routing.route({},'Different task needing context',h,scope);
- assert.equal(dependency.topic.id,'topic_0003');assert.deepEqual(dependency.history,h);
- unrelated={choice:'unrelated',confidence:0.9,probabilities:{unrelated:0.9}};other={choice:'same'};
- const certain=await routing.route({},'follow-up',h,scope);assert.equal(certain.topic.id,'topic_0002');assert.deepEqual(certain.history,h);
+ assert.equal(dependency.topic.id,'topic_0003');assert.deepEqual(dependency.topic.dependencies,['topic_0002']);assert.deepEqual(dependency.history,h.slice(2));
 });
-test('uncertainty preserves legacy unassigned exchanges and backfills a selected previous topic',async t=>{
+test('a request that continues an exchange without a topic gives it one and leaves unrelated topics out',async t=>{
  const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');
  t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));
  t.mock.method(accounting,'begin',()=>({callbacks:{},decision(){},finish(){},fail(){}}));
- t.mock.method(jev,'evaluate',async(_p,_k,_m,_s,questions)=>({answers:questions.continue_previous?{continue_previous:{choice:'previous'}}:{compare_topic_0001:{choice:'unrelated'},compare_topic_0002:{choice:'unrelated'},compare_previous:{choice:'same'}}}));
+ t.mock.method(jev,'evaluate',async()=>({answers:{compare_topic_0001:{choice:'unrelated'},compare_topic_0002:{choice:'unrelated'},compare_previous:{choice:'same'}}}));
  const history=[...h,{role:'user',content:'Legacy request'},{role:'assistant',content:'Legacy answer'}];
  const result=await routing.route({},'Follow-up',history,scope);
  assert.equal(result.topic.id,'topic_0003');assert.equal(result.topic.label,'Legacy request');
- assert.deepEqual(result.backfillIndices,[4,5]);assert.deepEqual(result.history,history);assert.deepEqual(result.report.keptIndices,[0,1,2,3,4,5]);
+ assert.deepEqual(result.backfillIndices,[4,5]);assert.deepEqual(result.history,history.slice(4));assert.deepEqual(result.report.keptIndices,[4,5]);
 });
-test('short requests choose among topics using the full protected previous exchange',async t=>{
+test('a short request is judged in one call that carries the start and the end of the previous answer',async t=>{
  const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');
  t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));
- let audits=0,calls=0,first='unrelated',second='topic_0002';
+ let audits=0,calls=0,first='same';
  t.mock.method(accounting,'begin',()=>{audits++;return{callbacks:{},decision(){},finish(){},fail(){}};});
- const answer='Start '+ 'x'.repeat(900) +' END_OF_FULL_ANSWER';
- const history=[...h.slice(0,2),{role:'user',content:'Previous question',topic:topic('topic_0002','Previous')},{role:'assistant',content:answer,topic:topic('topic_0002','Previous')}];
+ const history=[...h.slice(0,2),{role:'user',content:'Previous question',topic:topic('topic_0002','Previous')},{role:'assistant',content:'START_OF_ANSWER '+'x'.repeat(25000)+' END_OF_ANSWER',topic:topic('topic_0002','Previous')}];
  t.mock.method(jev,'evaluate',async(_p,_k,_m,state,questions)=>{
-  calls++;
-  if(questions.continue_previous){assert.equal(state.previous.question,'Previous question');assert.equal(state.previous.answer,answer);assert.equal(questions.continue_previous.type,'choice');assert.deepEqual(Object.keys(questions.continue_previous.criteria),['topic_0001','topic_0002','new']);assert.match(questions.continue_previous.instructions,/assistant answer/);if(second==='error')throw Error('second pass failed');return {answers:{continue_previous:{choice:second}}};}
+  calls++;assert.deepEqual(Object.keys(questions),['compare_topic_0001','compare_topic_0002']);
+  const {latest,startingContext}=contextOf(questions.compare_topic_0002);
+  assert.equal(startingContext,true);assert.equal(latest.question,'Previous question');
+  assert.match(latest.answer,/^START_OF_ANSWER[\s\S]*END_OF_ANSWER$/);assert.ok(latest.answer.length<=700);
   return {answers:{compare_topic_0001:{choice:'unrelated',probabilities:{unrelated:0.9}},compare_topic_0002:{choice:first,probabilities:{unrelated:0.9}}}};
  });
  let result=await routing.route({},'смотри сейчас',history,scope);
- assert.equal(result.topic.id,'topic_0002');assert.equal(result.report.secondPass.status,'routed');assert.deepEqual(result.history,history);assert.equal(calls,2);assert.equal(audits,2);
- second='new';result=await routing.route({},'новая задача',history,scope);assert.equal(result.topic.id,'topic_0003');assert.deepEqual(result.history,history);
- second='error';result=await routing.route({},'проверь',history,scope);assert.equal(result.topic.id,'topic_0003');assert.equal(result.report.secondPass.status,'fallback');assert.deepEqual(result.history,history);
- first='same';second='topic_0001';calls=0;result=await routing.route({},'продолжай',history,scope);assert.equal(result.topic.id,'topic_0001');assert.equal(calls,2);assert.deepEqual(result.history,history);
- first='unrelated';calls=0;result=await routing.route({},'a '.repeat(100),history,scope);assert.equal(result.topic.id,'topic_0003');assert.equal(calls,1);
-});
-test('oversized previous exchange skips the second pass and keeps history',async t=>{
- const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');
- t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));
- t.mock.method(accounting,'begin',()=>({callbacks:{},decision(){},finish(){},fail(){}}));
- let calls=0;t.mock.method(jev,'evaluate',async()=>{calls++;return {answers:{compare_topic_0001:{choice:'unrelated',probabilities:{unrelated:0.9}}}};});
- const history=[{role:'user',content:'Old',topic:topic('topic_0001','Old')},{role:'assistant',content:'x'.repeat(25000),topic:topic('topic_0001','Old')}];
- const result=await routing.route({},'смотри',history,scope);
- assert.equal(calls,1);assert.equal(result.report.secondPass.status,'skipped');assert.equal(result.topic.id,'topic_0002');assert.deepEqual(result.history,history);
+ assert.equal(result.topic.id,'topic_0002');assert.deepEqual(result.history,history.slice(2));assert.equal(calls,1);assert.equal(audits,1);
+ first='unrelated';result=await routing.route({},'новая задача',history,scope);
+ assert.equal(result.topic.id,'topic_0003');assert.deepEqual(result.history,[]);assert.equal(calls,2);
 });
 test('first request creates a topic without calling Jev',async t=>{
  t.mock.method(require('../review-jev'),'connection',async()=>assert.fail('No connection needed'));
@@ -82,7 +70,7 @@ test('first request creates a topic without calling Jev',async t=>{
  assert.equal(result.history,history);assert.equal(result.report.beforeMessages,0);
  assert.equal(result.report.reason,'No previous topics to compare; full history retained.');
 });
-test('Jev accounting, cancellation, fallback, and bounded request',async t=>{let audits=0;const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));t.mock.method(accounting,'begin',()=>{audits++;return{callbacks:{},decision(){},finish(){},fail(){}};});t.mock.method(jev,'evaluate',async(_p,_k,_m,_s,qs)=>({model:'jev-test',usage:{input_tokens:12},answers:Object.fromEntries(Object.keys(qs).map(k=>[k,{choice:k==='compare_topic_0001'?'same':'unrelated',probabilities:{unrelated:0.9},confidence:0.9}]))}));const r=await routing.route({},'Explain code',h,scope);assert.equal(r.topic.id,'topic_0001');assert.equal(r.report.usage.input_tokens,12);assert.equal(audits,2);const oversized=await routing.route({},'x'.repeat(30000),h,scope);assert.equal(oversized.history,h);assert.match(oversized.report.reason,/bounded/);assert.equal(audits,2);});
+test('Jev accounting, cancellation, fallback, and bounded request',async t=>{let audits=0;const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));t.mock.method(accounting,'begin',()=>{audits++;return{callbacks:{},decision(){},finish(){},fail(){}};});t.mock.method(jev,'evaluate',async(_p,_k,_m,_s,qs)=>({model:'jev-test',usage:{input_tokens:12},answers:Object.fromEntries(Object.keys(qs).map(k=>[k,{choice:k==='compare_topic_0001'?'same':'unrelated',probabilities:{unrelated:0.9},confidence:0.9}]))}));const r=await routing.route({},'Explain code',h,scope);assert.equal(r.topic.id,'topic_0001');assert.equal(r.report.usage.input_tokens,12);assert.equal(audits,1);const oversized=await routing.route({},'x'.repeat(30000),h,scope);assert.equal(oversized.history,h);assert.match(oversized.report.reason,/bounded/);assert.equal(audits,1);});
 test('separate comparisons select dependencies and the most recent of multiple matches',async t=>{
  const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');
  t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));
@@ -97,7 +85,7 @@ test('separate comparisons select dependencies and the most recent of multiple m
  choices=['same','same'];result=await routing.route({},'follow-up',h,scope);
  assert.equal(result.topic.id,'topic_0002');assert.deepEqual(result.topic.dependencies,['topic_0001']);assert.deepEqual(result.history,h);
  choices=['unrelated','unrelated'];result=await routing.route({},'follow-up',h,scope);
- assert.equal(result.topic.id,'topic_0003');assert.deepEqual(result.history,h);assert.equal(result.report.secondPass.status,'fallback');
+ assert.equal(result.topic.id,'topic_0003');assert.deepEqual(result.topic.dependencies,[]);assert.deepEqual(result.history,[]);
 });
 test('multiple matches use last exchange, not catalog order; invalid decisions retain full history',async t=>{
  const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');
@@ -249,25 +237,20 @@ test('low-confidence previous route assigns one topic to the trailing unassigned
  assert.equal(result.topic.id,'topic_0003');
  assert.equal(result.report.status,'routed');
  assert.deepEqual(result.backfillIndices,[4,5,6,7]);
- assert.deepEqual(result.history,history);
+ assert.deepEqual(result.history,history.slice(4));
 });
 
-test('a question Jev cannot place still leaves out the topics it ruled out', () => {
+test('a question Jev cannot place keeps the whole history and invents no topic', () => {
   const topics = routing.catalog(h, scope);
-  // The route is uncertain, but the verdict on each topic is not: only what was skipped is dropped.
-  const pruned = routing.apply('and that?', h, scope, topics,
+  const unplaced = routing.apply('and that?', h, scope, topics,
     { route: { choice: 'clarify' }, need_topic_0001: { choice: 'skip' }, need_topic_0002: { choice: 'keep' } });
-  assert.equal(pruned.topic, null, 'a topic nobody is sure of is not invented');
-  assert.equal(pruned.unplaced, true);
-  assert.deepEqual(pruned.keptIndices, [2, 3]);
-  assert.deepEqual(pruned.history.map(m => m.content), ['Language pair English French', 'LANGUAGE_ANSWER']);
-  // Uncertainty about a topic still keeps it: only a confident skip removes anything.
-  const unsure = routing.apply('and that?', h, scope, topics,
-    { route: { choice: 'clarify' }, need_topic_0001: { choice: 'clarify' }, need_topic_0002: { choice: 'keep' } });
-  assert.deepEqual(unsure.keptIndices, [0, 1, 2, 3]);
+  assert.equal(unplaced.topic, null, 'a topic nobody is sure of is not invented');
+  assert.equal(unplaced.unplaced, true);
+  assert.deepEqual(unplaced.keptIndices, [0, 1, 2, 3]);
+  assert.deepEqual(unplaced.history, h);
 });
 
-test('replays the Providers screenshot misroute: uncertain routing keeps only relevant context', async t => {
+test('the Providers screenshot misroute: an uncertain verdict keeps its topic, a sure one leaves its topic out', async t => {
   const description='The screenshot shows a dark interface with a table. The visible column headings are “Prompts” and “Providers.” One row is visible: “1” and “codex · typesafe-api · g…”.';
   const logTopic=topic('topic_0001','опиши логику добавления провайдеров и ллм в логе');
   const chatTopic=topic('topic_0002','Если Jev не в основном чате, а как вспомогательная утилита можно ее не писать там?');
@@ -283,26 +266,20 @@ test('replays the Providers screenshot misroute: uncertain routing keeps only re
     {role:'user',content:'Release transport',topic:unrelatedTopic},
     {role:'assistant',content:'Transport released.',topic:unrelatedTopic}
   ];
-  const question='Я просил убрать jev из списка моделей основного чата';
-  const topics=routing.catalog(history,scope);
-  assert.match(topics[0].visualEvidence,/Providers.*codex · typesafe-api/);
-  const answers={route:{choice:'topic_0003',confidence:0.36,probabilities:{topic_0001:0,topic_0002:0.41,topic_0003:0.49}},
-    need_topic_0001:{choice:'skip',confidence:0.89},need_topic_0002:{choice:'keep',confidence:0.46},
-    need_topic_0003:{choice:'keep',confidence:0.91},need_topic_0004:{choice:'skip',confidence:0.9}};
-  assert(!routing.apply(question,history,scope,topics,answers).history.includes(history[0]),'the recorded Jev verdict alone drops the screenshot');
+  assert.match(routing.catalog(history,scope)[0].visualEvidence,/Providers.*codex · typesafe-api/);
   const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');
   t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));
   t.mock.method(accounting,'begin',()=>({callbacks:{},decision(){},finish(){},fail(){}}));
-  t.mock.method(jev,'evaluate',async(_p,_k,_m,state)=>{
-    assert.match(state.topics.find(item=>item.id==='topic_0001').visualEvidence,/Providers.*codex · typesafe-api/);
-    return {model:'jev-test',usage:{},answers};
-  });
-  const result=await routing.route({},question,history,scope);
+  // The topic the request is about was called unrelated, at 49% and with little confidence.
+  t.mock.method(jev,'evaluate',async()=>({model:'jev-test',usage:{},answers:{
+    compare_topic_0001:{choice:'unrelated',confidence:0.89,probabilities:{unrelated:0.92}},
+    compare_topic_0002:{choice:'unrelated',confidence:0.36,probabilities:{same:0.41,dependency:0.1,unrelated:0.49}},
+    compare_topic_0003:{choice:'dependency',confidence:0.91},compare_topic_0004:{choice:'unrelated',confidence:0.9,probabilities:{unrelated:0.9}}}}));
+  const result=await routing.route({},'Я просил убрать jev из списка моделей основного чата',history,scope);
   assert.equal(result.report.status,'routed');
-  assert.equal(result.topic.id,'topic_0005');
-  assert.match(result.report.reason,/created a new topic/);
-  assert.deepEqual(result.history,history.slice(0,4));
-  assert.deepEqual(result.report.keptIndices,[0,1,2,3]);
+  assert.equal(result.topic.id,'topic_0002');assert.deepEqual(result.topic.dependencies,['topic_0003']);
+  assert.deepEqual(result.history,history.slice(2,6));
+  assert.deepEqual(result.report.keptIndices,[2,3,4,5]);
 });
 
 test('a short, uncertain follow-up keeps the full history instead of an empty one', async t => {
@@ -316,24 +293,11 @@ test('a short, uncertain follow-up keeps the full history instead of an empty on
   t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));
   t.mock.method(accounting,'begin',()=>({callbacks:{},decision(){},finish(){},fail(){}}));
   t.mock.method(jev,'evaluate',async()=>({model:'jev-test',usage:{},answers:{
-    route:{choice:'clarify',confidence:0.3},
-    need_topic_0001:{choice:'skip',confidence:0.8},need_topic_0002:{choice:'skip',confidence:0.8}}}));
+    compare_topic_0001:{choice:'unrelated',confidence:0.3},compare_topic_0002:{choice:'unrelated',confidence:0.3}}}));
   const result=await routing.route({},'исправь',history,scope);
   assert.deepEqual(result.history,history,'a short uncertain request must not lose the previous exchange');
-  assert.equal(result.topic.id,'topic_0003');
-  assert.match(result.report.reason,/full history retained/i);
-});
-test('a pull that overwrote the last task stays in the same topic even if Jev chooses new',async t=>{
- const original=topic('topic_0001','Fix Z_TR_VOCAB_EN_FILL declarations');
- const history=[{role:'user',content:'Z_TR_VOCAB_EN_FILL declarations do not compile',topic:original},{role:'assistant',content:'The corrections are ready for review.',topic:original}];
- const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');
- t.mock.method(review,'connection',async()=>({key:'fixture',model:'jev-test'}));
- t.mock.method(accounting,'begin',()=>({callbacks:{},decision(){},finish(){},fail(){}}));
- t.mock.method(jev,'evaluate',async()=>({model:'jev-test',usage:{},answers:{route:{choice:'new',confidence:0.91},need_topic_0001:{choice:'skip'}}}));
- const result=await routing.route({},'я встречным pull затер последним коммитом - исправь плиз',history,scope);
- assert.equal(result.topic.id,'topic_0001');
- assert.deepEqual(result.history,history);
- assert.equal(result.report.basis,'previous-task-continuation');
+  assert.equal(result.topic.id,'topic_0002','it continues the most recent topic');
+  assert.deepEqual(result.topic.dependencies,['topic_0001']);
 });
 test('a low-confidence correction stays in its only retained previous topic',async t=>{
  const current=topic('topic_0001','Skip EN to UK in the report'),other=topic('topic_0002','Other review');
@@ -346,7 +310,7 @@ test('a low-confidence correction stays in its only retained previous topic',asy
  const result=await routing.route({},'А зачем ты сделал сообщение? Просто пропускай.',history,scope);
  assert.equal(result.topic.id,'topic_0001');
  assert.equal(result.report.status,'routed');
- assert.deepEqual(result.history,history);
+ assert.deepEqual(result.history,history.slice(2));
 });
 test('doubtful unrelated topics are dropped when probabilities favour unrelated or another topic confidently continues',async t=>{
  const review=require('../review-jev'),jev=require('../jev'),accounting=require('../ai-accounting');

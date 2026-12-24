@@ -167,7 +167,7 @@ test("ASK AI opens the review in the main chat: its rounds are chat steps and Di
       onDidChangeWorkspaceFolders: () => disposable, workspaceFolders: [] }
   };
   const ask = Object.assign(async () => assert.fail("the review must not ask the main chat"), {
-    state: () => ({ contextMode: "folder", contextFolder: "/project" }), plannerState: () => ({}), topics: () => [],
+    state: () => ({ contextMode: "folder", contextFolder: "/project", providers: [{ id: "claude" }] }), plannerState: () => ({}), topics: () => [],
     decisionModels: async () => ({ models: [], selected: {} }), listModels: async () => ({ models: [] }),
     reviewChanges: async (prompt, options) => { runs.push({ prompt, options }); return { answer: "Finding " + runs.length, model: "reviewer" }; }
   });

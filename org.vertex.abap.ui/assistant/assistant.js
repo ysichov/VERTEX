@@ -27,6 +27,7 @@ const TOKEN_VAR = "VERTEX_WINDOW_TOKEN";
 const ASSISTANTS = {
   claude: { label: "Claude Code", extension: "anthropic.claude-code" },
   codex: { label: "Codex", extension: "openai.chatgpt" },
+  antigravity: { label: "Google Antigravity", extension: "" },
   // EPAM CodeMie: Claude Code run through the CodeMie CLI's codemie-claude, which signs in with the
   // profile codemie setup made and passes Claude Code's own options through.
   codemie: { label: "CodeMie CLI", extension: "" }
@@ -90,6 +91,7 @@ function describe(id) {
 /** The executable inside the assistant's extension, or an error saying why not. */
 function locate(id, extensionPath) {
   const assistant = describe(id);
+  if (id === "antigravity") { return require("./antigravity").locate(); }
   if (id === "codemie") { return codemieBinary("codemie-claude"); }
   if (!extensionPath) {
     if (id === "claude" || id === "codex") {
@@ -258,6 +260,7 @@ function profileFor(vscode, id, home) {
 // command, nothing for a provider VERTEX asks itself.
 async function executableFor(vscode, id, extensionPath) {
   if (id === "claude" || id === "codex") { return resolveAssistant(vscode, id, extensionPath); }
+  if (id === "antigravity") { return require("./antigravity").locate(vscode.workspace.getConfiguration("vertex.ai").get("antigravityPath", "")); }
   if (id === "codemie") { return locate("codemie", ""); }
   return undefined;
 }
@@ -292,6 +295,7 @@ function codexBinary(root) {
 async function models(options) {
   const id = options.assistant;
   describe(id);
+  if (id === "antigravity") { return require("./antigravity").models(options); }
   if (id === "claude") {
     if (!options.executable) { locate(id, options.extensionPath); }
     return CLAUDE_VERSIONS;
@@ -435,6 +439,7 @@ function configuredCodexModel(codexHome) {
  * schema, tools (names on the endpoint), spawn and timeout for tests.
  */
 async function ask(options) {
+  if (options.assistant === "antigravity") { return require("./antigravity").ask(options); }
   const assistant = describe(options.assistant);
   const file = options.executable || locate(options.assistant, options.extensionPath);
   if ((options.images || []).length && !claudeLike(options.assistant) && options.assistant !== "codex") {
@@ -652,6 +657,13 @@ async function ask(options) {
       if (options.assistant === "codex" && codexPending.trim() && onData) onData("\n");
     } finally {
       flushStreamNote();
+      // A stopped or failed Codex run never completes the reasoning it was writing; the panel showed it, so the log keeps it.
+      for (const [id, text] of codexReasons) {
+        if (!loggedCodexReasons.has(id)) {
+          loggedCodexReasons.add(id);
+          options.onStep?.({ kind: "note", id: runId + ":reasoning:" + id, note: "thinking", text });
+        }
+      }
     }
     if (claudeLike(options.assistant) && options.onProviderResponse) {
       let response = resultEvent;

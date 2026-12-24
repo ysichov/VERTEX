@@ -162,29 +162,63 @@ function parseSource(source) {
 }
 
 function createParser(cancelled = () => false) {
-  const { Worker } = require('worker_threads');
-  const worker = new Worker(__filename);
-  let serial = 0;
+  const worker = takeWorker();
+  let serial = 0, waiting = 0, closed = false, stopped = false;
+  const stop = () => { stopped = true; void worker.terminate(); };
   return {
     parse(source) {
+      if (closed) return Promise.reject(new Error('This local ABAP parser is closed.'));
       return new Promise((resolve, reject) => {
         const id = ++serial;
+        waiting++;
         const finish = (error, result) => {
+          waiting--;
           clearInterval(poll); clearTimeout(timeout);
           worker.off('message', message); worker.off('error', failed); worker.off('exit', exited);
           error ? reject(error) : resolve(result);
         };
         const message = reply => { if (reply.id === id) finish(reply.error ? new Error(reply.error) : null, reply.result); };
-        const failed = error => finish(error);
-        const exited = code => finish(new Error('Local ABAP parser stopped (' + code + ').'));
-        const poll = setInterval(() => { if (cancelled()) { finish(new Error('Value origin cancelled.')); void worker.terminate(); } }, 100);
-        const timeout = setTimeout(() => { finish(new Error('Local ABAP parser exceeded its time limit.')); void worker.terminate(); }, 120000);
+        const failed = error => { stopped = true; finish(error); };
+        const exited = code => { stopped = true; finish(new Error('Local ABAP parser stopped (' + code + ').')); };
+        const poll = setInterval(() => { if (cancelled()) { finish(new Error('Value origin cancelled.')); stop(); } }, 100);
+        const timeout = setTimeout(() => { finish(new Error('Local ABAP parser exceeded its time limit.')); stop(); }, 120000);
         worker.on('message', message); worker.once('error', failed); worker.once('exit', exited);
         worker.postMessage({ id, source });
       });
     },
-    close: () => worker.terminate()
+    // A thread still parsing would answer the next analysis, and one being stopped still looks alive: only one at rest is kept.
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      if (waiting || stopped) await worker.terminate(); else await keepWorker(worker);
+    }
   };
+}
+
+/* Loading the ABAP grammar takes a new thread well over a second, more than most objects take to parse. The thread a
+   closed parser leaves is therefore kept for the next analysis - one at most, and not longer than SPARE_TIME unused. */
+const SPARE_TIME = 5 * 60 * 1000;
+let spare = null;
+function dropSpare() {
+  if (!spare) return null;
+  const { worker, timer, gone } = spare;
+  spare = null;
+  clearTimeout(timer); worker.off('error', gone); worker.off('exit', gone);
+  return worker;
+}
+function takeWorker() {
+  const worker = dropSpare();
+  if (worker) { worker.ref(); return worker; }
+  return new (require('worker_threads').Worker)(__filename);
+}
+function keepWorker(worker) {
+  // threadId is -1 once a thread has ended.
+  if (spare || worker.threadId < 0) return worker.terminate();
+  const gone = () => { if (spare?.worker === worker) dropSpare(); };
+  worker.on('error', gone); worker.on('exit', gone);
+  const timer = setTimeout(() => { void dropSpare()?.terminate(); }, SPARE_TIME);
+  timer.unref(); worker.unref();
+  spare = { worker, timer, gone };
 }
 
 const { isMainThread, parentPort } = require('worker_threads');

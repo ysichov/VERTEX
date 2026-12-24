@@ -66,7 +66,7 @@ test("VS Code's Tools window carries every page with the shared code put in", ()
 });
 
 test("VS Code's single-page window puts the shared code in, as extension.js reads a page", () => {
-  const source = fs.readFileSync(path.join(__dirname, "..", "extension.js"), "utf8");
+  const source = fs.readFileSync(path.join(__dirname, "..", "extension.js"), "utf8").replace(/\r\n/g, "\n");
   const body = name => { const start = source.indexOf("function " + name + "("); return source.slice(start, source.indexOf("\n}\n", start) + 2); };
   // pageHtml requires the extension's own modules (motion.js, vertex-logo.js) by relative path.
   const context = vm.createContext({ fs, path, PAGES: RESOURCES, SHIM: "", SERVICES: require(path.join(RESOURCES, "tool-routes.js")).SERVICES, JSON, String,

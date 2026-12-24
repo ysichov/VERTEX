@@ -13,29 +13,22 @@ const BYTES_PER_TOKEN = 4.24; // Measured on VERTEX orchestrator packets: 110,67
 const windows = new Map();
 
 function key(provider, model) { return String(provider) + "\u0000" + String(model); }
-function limits(vscode, provider) {
+// The numbers entered for a provider's models under one name of vertex.ai.modelConfig; an unusable one is no limit.
+function entered(vscode, provider, name) {
   const all = vscode?.workspace?.getConfiguration?.("vertex.ai")?.get("modelConfig", {}) || {};
-  const own = all[provider];
-  return own && own.limits && typeof own.limits === "object" && !Array.isArray(own.limits) ? own.limits : {};
+  const own = all[provider]?.[name];
+  return own && typeof own === "object" && !Array.isArray(own) ? own : {};
 }
+const positive = value => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+function limits(vscode, provider) { return entered(vscode, provider, "limits"); }
 /** The budget entered for this model, or 0 when none: 0 means every request goes out at once. */
-function budget(vscode, provider, model) {
-  const value = Number(limits(vscode, provider)[model]);
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
+function budget(vscode, provider, model) { return positive(limits(vscode, provider)[model]); }
 /* A tier can state two limits and enforce both independently: input tokens per minute and requests
    per minute, and a provider may publish only one of them. A few large requests break the first, a
    stream of small ones breaks the second, so each model carries both numbers and a request waits
    for whichever is not ready. A number left out is simply not enforced here. */
-function callLimits(vscode, provider) {
-  const all = vscode?.workspace?.getConfiguration?.("vertex.ai")?.get("modelConfig", {}) || {};
-  const own = all[provider];
-  return own && own.calls && typeof own.calls === "object" && !Array.isArray(own.calls) ? own.calls : {};
-}
-function callBudget(vscode, provider, model) {
-  const value = Number(callLimits(vscode, provider)[model]);
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
+function callLimits(vscode, provider) { return entered(vscode, provider, "calls"); }
+function callBudget(vscode, provider, model) { return positive(callLimits(vscode, provider)[model]); }
 function estimateTokens(payload) {
   return Math.ceil(Buffer.byteLength(typeof payload === "string" ? payload : JSON.stringify(payload ?? ""), "utf8") / BYTES_PER_TOKEN);
 }

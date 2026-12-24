@@ -143,12 +143,8 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
         if (from && to && from > to) throw new Error("The start date must be on or before the end date.");
         const start = from ? new Date(from + "T00:00:00").getTime() : -Infinity;
         const end = to ? new Date(to + "T23:59:59.999").getTime() : Infinity;
-        const report = require("./log-report").readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""), {from,to});
-        const entries = report.sessions.flatMap(session => session.prompts.filter(prompt =>
-          prompt.decision && prompt.time >= start && prompt.time <= end
-        ).flatMap(prompt => prompt.skillDecisions?.length
-          ? prompt.skillDecisions.map((decision,index)=>({id:JSON.stringify([session.id,prompt.key,index]),prompt,decision}))
-          : [{id:JSON.stringify([session.id,prompt.key]),prompt,decision:prompt.decision}]));
+        const entries = (await require("./log-reader").shared().decisions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""), {from,to}))
+          .filter(entry => entry.time >= start && entry.time <= end);
         if (message.action === "continueJevHistory") {
           const entry = entries.find(item => item.id === message.id);
           if (!entry) throw new Error("That Jev request is no longer in the log.");
@@ -156,12 +152,12 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
           await view.webview.postMessage({historyContinued:true});
           return;
         }
-        const items = entries.map(({id,prompt,decision}) => ({
-          id, time:prompt.time,
-          decisionType: decision.questions?.vsix_version || /^Skill match/i.test(prompt.operation) ? "Skill match"
-            : /^Review\b/i.test(prompt.operation) ? "Review"
-            : /^Topic\b/i.test(prompt.operation) ? "Topic"
-            : (prompt.operation || "Jev request").replace(/ with Jev$/i,""), title:decision.questions?.vsix_version ? "VSIX version decision" : prompt.text || prompt.operation || "Jev request",
+        const items = entries.map(({id,time,operation,text,decision}) => ({
+          id, time,
+          decisionType: decision.questions?.vsix_version || /^Skill match/i.test(operation) ? "Skill match"
+            : /^Review\b/i.test(operation) ? "Review"
+            : /^Topic\b/i.test(operation) ? "Topic"
+            : (operation || "Jev request").replace(/ with Jev$/i,""), title:decision.questions?.vsix_version ? "VSIX version decision" : text || operation || "Jev request",
           lastQuestion:Object.values(decision.questions || {}).map(question=>question.instructions).join(" "),
           count:Object.keys(decision.questions || {}).length,
           providers:[decision.provider,decision.model].filter(Boolean).join(" · ")
@@ -443,14 +439,13 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
         if (message.action === "conversationHistory") {
           const requestId = Number(message.requestId) || 0;
           try {
-            const logs = require("./log-report"), place = logs.currentPlace(vscode);
+            const place = require("./log-report").currentPlace(vscode);
             const validDate = value => /^\d{4}-\d\d-\d\d$/.test(value || "") ? value : "";
             const from = validDate(message.from), to = validDate(message.to);
             if (from && to && from > to) throw new Error("The start date must be on or before the end date.");
-            const report = logs.readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""), { place, listOnly: true, from, to });
-            const items = logs.conversationList(report, place);
+            const { configured, items } = await require("./log-reader").shared().conversations(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""), { place, from, to });
             await view.webview.postMessage({ conversationHistory: { requestId, items,
-              message: report.configured ? (items.length ? "" : "No conversations for this period.")
+              message: configured ? (items.length ? "" : "No conversations for this period.")
                 : "Choose a log folder in Session Logs to save and continue conversations." } });
           } catch (error) { await view.webview.postMessage({ conversationHistory: { requestId, items: [], message: error.message } }); }
           return;
@@ -462,13 +457,10 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
         if (message.action === "continueHistory") {
           try {
             if (pendingChat) throw new Error("Stop or finish the current request first.");
-            const logs = require("./log-report");
             const id = String(message.id || "");
             const timing = restoreTimer(vscode, "restore " + id);
-            const report = logs.readSessions(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""), { conversationSessionId: id });
+            const found = await require("./log-reader").shared().turns(vscode.workspace.getConfiguration("vertex.ai").get("logPath", ""), id);
             timing.step("read log");
-            const found = logs.conversationTurns(report, id);
-            timing.step("turns");
             Object.defineProperty(found, "timing", { value: timing });
             try { await vscode.commands.executeCommand("vertex.continueConversation", found); }
             finally { timing.done(); }

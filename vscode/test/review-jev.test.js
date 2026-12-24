@@ -9,7 +9,7 @@ async function setup(){
  service.configure(secrets);await profiles.save(secrets,"typesafe-api","TEST","synthetic-key");
  return {values,data,secrets,vscode,changeConfiguration:event=>configurationListener?.(event)};
 }
-function result(){return {model:"jev-1.14.0",elapsedMs:120,usage:{input_tokens:100},answers:Object.fromEntries(Object.entries(service.questions).map(([id,q])=>[id,{type:"choice",choice:Object.keys(q.criteria)[0],probabilities:{[Object.keys(q.criteria)[0]]:0.9}}]))};}
+function result(implementation=0.9,syntax=0.1){return {model:"jev-1.14.0",elapsedMs:120,usage:{input_tokens:100},answers:{implementation:{type:"noul",noul:implementation},syntax:{type:"noul",noul:syntax}}};}
 test("ASK Jev requires a saved active key and an enabled provider/model without a prior paid check",async()=>{
  const env=await setup();assert.equal((await service.connection(env.vscode)).model,"jev-latest");
  await service.rememberSuccess("synthetic-key","jev-latest");assert.equal((await service.connection(env.vscode)).model,"jev-latest");
@@ -18,64 +18,54 @@ test("ASK Jev requires a saved active key and an enabled provider/model without 
  env.values.modelConfig["typesafe-api"].enabled=["jev-latest"];env.values.modelConfig["typesafe-api"].off=true;assert.equal(await service.connection(env.vscode),null);
  env.values.modelConfig["typesafe-api"].off=false;env.data.clear();assert.equal(await service.connection(env.vscode),null);
 });
-test("ASK Jev asks for context and auto-approval probability with only the selected diff",async t=>{
+test("ASK Jev asks whether the task is met and the syntax is sound, with only the selected diff",async t=>{
  const env=await setup();await service.rememberSuccess("synthetic-key","jev-latest");let calls=0;
  t.mock.method(require("../ai-accounting"),"begin",()=>({callbacks:{},finish(){},fail(){}}));
  t.mock.method(require("../jev"),"evaluate",async(provider,key,model,state,questions)=>{
-  calls++;assert.equal(provider,"typesafe-api");assert.equal(key,"synthetic-key");assert.equal(Object.keys(questions).length,3);
-  assert.deepEqual(state.block.before,context().blocks[0].before);assert.equal(state.otherFiles,undefined);assert.equal(state.block.hiddenSource,undefined);return result();
+  calls++;assert.equal(provider,"typesafe-api");assert.equal(key,"synthetic-key");assert.deepEqual(Object.keys(questions),["implementation","syntax"]);
+  assert.match(state,/<code>\nFile: ZCL_TEST\n- total = amount\.\n\+ total = total \+ amount\.\n<\/code>$/);assert.doesNotMatch(state,/not selected|must not send|LOOP AT/);return result();
  });
  const input=context();input.otherFiles="not selected";input.blocks[0].hiddenSource="must not send";
- const answer=await service.assess(env.vscode,input);assert.equal(calls,1);assert.equal(answer.rows.length,3);assert.equal(answer.rows[1].label,"Задача выполнена?");assert.equal(answer.rows[1].answer,"Да");assert.equal(answer.rows[2].label,"Auto-approve likelihood");assert.equal(answer.rows[2].answer,"90%");assert.equal(answer.rows[2].likelihood,0.9);
+ const answer=await service.assess(env.vscode,input);assert.equal(calls,1);
+ assert.deepEqual(answer.rows.map(row=>[row.label,row.answer,row.probability]),[[service.codeReviewQuestions.implementation.instructions,"Yes",0.9],[service.codeReviewQuestions.syntax.instructions,"No",0.9]]);
  await assert.rejects(service.assess(env.vscode,{blocks:[...context().blocks,...context().blocks]}),/one current diff block/);
 });
 test("review-level Jev receives the topic's user requests and all changed blocks",async t=>{
  const env=await setup();let seen;
  t.mock.method(require("../ai-accounting"),"begin",()=>({callbacks:{},decision(){},finish(){},fail(){}}));
- t.mock.method(require("../jev"),"evaluate",async(_provider,_key,_model,state,questions)=>{
-  seen={state,questions};return {model:"jev-test",elapsedMs:1,usage:{},answers:Object.fromEntries(Object.entries(questions).map(([id,q])=>[id,{choice:Object.keys(q.criteria)[0],probabilities:{[Object.keys(q.criteria)[0]]:0.9}}]))};
- });
+ t.mock.method(require("../jev"),"evaluate",async(_provider,_key,_model,state)=>{seen=state;return result();});
  const input={...context(),scope:"review",task:"1. Show percent progress for 20000 entries\n2. Improve the existing program",blocks:[context().blocks[0],{...context().blocks[0],block:2,after:["progress = percent."]}]};
  const answer=await service.assess(env.vscode,input);
- assert.equal(seen.state.scope,"review");assert.equal(seen.state.blocks.length,2);
- assert.equal(seen.state.task,input.task);assert.deepEqual(Object.keys(seen.questions),["context","completed","autoapprove"]);
- assert.match(seen.questions.completed.instructions,/latest actionable request/);
- assert.match(seen.questions.completed.instructions,/do not require already implemented work to reappear/);
- assert.equal(answer.rows[1].label,"Задача выполнена?");assert.equal(answer.scope,"review");
+ assert.ok(seen.startsWith("<requirements>\n"+input.task+"\n</requirements>"));
+ assert.match(seen,/\+ total = total \+ amount\.[\s\S]*\+ progress = percent\./);
+ assert.equal(answer.scope,"review");assert.equal(answer.taskProvided,true);assert.equal(answer.rows.length,2);
 });
-test("whole-review Jev assesses files separately and expands insufficient context",async t=>{
+test("whole-review Jev assesses files separately and answers for each",async t=>{
  const env=await setup();const calls=[];
  t.mock.method(require("../ai-accounting"),"begin",()=>({callbacks:{},decision(){},finish(){},fail(){}}));
- t.mock.method(require("../jev"),"evaluate",async(_provider,_key,_model,state,questions)=>{
-  calls.push(state);const insufficient=state.object==="a.js"&&!state.primary_file;
-  return {model:"jev-test",elapsedMs:1,usage:{},answers:Object.fromEntries(Object.entries(questions).map(([id,q])=>[id,{choice:id==="context"&&insufficient?"insufficient":Object.keys(q.criteria)[0],probabilities:id==="autoapprove"?{yes:state.object==="b.js"?0.7:0.8,no:state.object==="b.js"?0.3:0.2}:{[Object.keys(q.criteria)[0]]:0.9}}]))};
- });
+ t.mock.method(require("../jev"),"evaluate",async(_provider,_key,_model,state)=>{calls.push(state);return result(/File: b\.js/.test(state)?0.3:0.9);});
  const block=context().blocks[0];const input={...context(),scope:"review",task:"Improve both files",blocks:[{...block,file:"a.js"},{...block,file:"b.js"}]};
  const answer=await service.assess(env.vscode,input);
- assert.equal(calls.length,3);assert.deepEqual(calls.map(call=>call.blocks.map(block=>block.file)),[["a.js"],["a.js","b.js"],["b.js"]]);
- assert.equal(answer.files,2);assert.equal(answer.expanded,1);assert.equal(answer.rows.at(-1).answer,"70%");
+ assert.deepEqual(calls.map(state=>state.match(/File: \S+/g)),[["File: a.js"],["File: b.js"]]);
+ assert.equal(answer.files,2);assert.deepEqual(answer.rows.map(row=>[row.label.split(" · ")[0],row.answer,row.probability]),[["a.js","Yes",0.9],["a.js","No",0.9],["b.js","No",0.7],["b.js","No",0.9]]);
 });
-test("whole-review completion reflects partial and failed files",async t=>{
- const env=await setup();
+test("the weakest part answers for a file too long for one decision",async t=>{
+ const env=await setup();let call=0;
  t.mock.method(require("../ai-accounting"),"begin",()=>({callbacks:{},decision(){},finish(){},fail(){}}));
- let second="partial";
- t.mock.method(require("../jev"),"evaluate",async(_provider,_key,_model,state,questions)=>({model:"jev-test",elapsedMs:1,usage:{},answers:Object.fromEntries(Object.entries(questions).map(([id,q])=>[id,{choice:id==="completed"&&state.object==="b.js"?second:Object.keys(q.criteria)[0],probabilities:{yes:0.8,no:0.2}}]))}));
- const block=context().blocks[0],input={...context(),scope:"review",task:"Change both files",blocks:[{...block,file:"a.js"},{...block,file:"b.js"}]};
- let answer=await service.assess(env.vscode,input);
- assert.equal(answer.rows.find(row=>row.label==="Задача выполнена?").answer,"Частично");
- second="no";answer=await service.assess(env.vscode,input);
- assert.equal(answer.rows.find(row=>row.label==="Задача выполнена?").answer,"Нет");
+ t.mock.method(require("../jev"),"evaluate",async()=>++call===1?result(0.9,0.1):result(0.2,0.8));
+ const block={...context().blocks[0],file:"a.js",after:["x".repeat(50000)]};
+ const answer=await service.assess(env.vscode,{...context(),scope:"file",task:"Change the file",blocks:[block,{...block,block:2}]});
+ assert.equal(call,2);assert.equal(answer.files,1);assert.equal(answer.parts,2);
+ assert.deepEqual(answer.rows.map(row=>[row.answer,row.probability]),[["No",0.8],["Yes",0.8]]);
 });
 test("whole-review Jev accepts a diff above the former 90000-character limit",async t=>{
  const env=await setup();let calls=0;
  t.mock.method(require("../ai-accounting"),"begin",()=>({callbacks:{},decision(){},finish(){},fail(){}}));
- t.mock.method(require("../jev"),"evaluate",async(_provider,_key,_model,_state,questions)=>{
-  calls++;return {model:"jev-test",elapsedMs:1,usage:{},answers:Object.fromEntries(Object.entries(questions).map(([id,q])=>[id,{choice:Object.keys(q.criteria)[0],probabilities:id==="autoapprove"?{yes:0.8,no:0.2}:{[Object.keys(q.criteria)[0]]:0.9}}]))};
- });
+ t.mock.method(require("../jev"),"evaluate",async()=>{calls++;return result();});
  const block=context().blocks[0],blocks=Array.from({length:28},(_,index)=>({...block,file:`src/file${index}.js`,after:["x".repeat(4000)]}));
  assert.ok(JSON.stringify(blocks).length>90000);
  const answer=await service.assess(env.vscode,{...context(),scope:"review",blocks});
- assert.equal(calls,28);assert.equal(answer.files,28);assert.equal(answer.rows.at(-1).answer,"80%");
+ assert.equal(calls,28);assert.equal(answer.files,28);assert.equal(answer.rows.length,56);
 });
 test("ASK Jev availability resynchronizes when the decision model changes",async()=>{
  const env=await setup();let dispose;const posts=[];

@@ -25,7 +25,7 @@ function stamp(date) {
        + p(date.getHours()) + p(date.getMinutes()) + p(date.getSeconds());
 }
 
-function readHeader(file) {
+function readHeader(file, conversationOnly = false) {
   let descriptor;
   try {
     descriptor=fs.openSync(file,"r");
@@ -46,14 +46,16 @@ function readHeader(file) {
         let record;
         try{record=JSON.parse(line);}catch(_){continue;}
         if(!header)header=record;
-        if(record.vertex_context)return {...header,vertex_context:record.vertex_context};
+        if(conversationOnly && typeof record.vertex_conversation === "string") return record;
+        if(!conversationOnly && record.vertex_context)return {...header,vertex_context:record.vertex_context};
       }
     }
     if(pending.length&&length<limit){
       try{
         const record=JSON.parse(pending.toString("utf8"));
         if(!header)header=record;
-        if(record.vertex_context)return {...header,vertex_context:record.vertex_context};
+        if(conversationOnly && typeof record.vertex_conversation === "string") return record;
+        if(!conversationOnly && record.vertex_context)return {...header,vertex_context:record.vertex_context};
       }catch(_){/* An actively written last line may be incomplete. */}
     }
     return header;
