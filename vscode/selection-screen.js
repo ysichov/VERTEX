@@ -62,8 +62,8 @@ function literal(token) {
   return { value: up(text), name: true };
 }
 /* What follows a keyword, as written: a literal, or a name with its components (SY-DATUM). */
-function after(ts, keyword) {
-  const i = find(ts, keyword);
+function after(ts, keyword, from = 0) {
+  const i = find(ts, keyword, from);
   if (i < 0 || !ts[i + 1]) return null;
   let j = i + 1, token = ts[j];
   if (token.value === "-" && ts[j + 1] && ts[j + 1].kind === "number") return { value: "-" + ts[j + 1].value };
@@ -100,7 +100,7 @@ function declaredTypes(list) {
 }
 
 function selectionScreen(text) {
-  const list = statements(text), types = declaredTypes(list), elements = [];
+  const list = statements(text), types = declaredTypes(list), elements = [], tabbed = new Set();
   let otherScreen = 0;
   for (const { tokens: ts, line, start } of list) {
     const first = at(ts, 0);
@@ -108,12 +108,15 @@ function selectionScreen(text) {
       if (has(ts, "BEGIN", "OF", "SCREEN")) { otherScreen++; continue; }
       if (has(ts, "END", "OF", "SCREEN")) { otherScreen = Math.max(0, otherScreen - 1); continue; }
       if (otherScreen) continue;
+      if (has(ts, "BEGIN", "OF", "TABBED", "BLOCK")) tabbed.add(at(ts, find(ts, "BLOCK") + 1));
       if (has(ts, "BEGIN", "OF", "TABBED", "BLOCK") || has(ts, "TAB") || find(ts, "PUSHBUTTON") >= 0 || has(ts, "FUNCTION", "KEY")
         || find(ts, "INCLUDE") >= 0) { elements.push({ kind: "note", line, text: ts.map(t => t.value).join(" ") }); continue; }
       if (has(ts, "BEGIN", "OF", "BLOCK")) {
         elements.push({ kind: "block", line, name: at(ts, find(ts, "BLOCK") + 1), frame: has(ts, "WITH", "FRAME"), title: textAfter(ts, "TITLE") });
         continue;
       }
+      // A tabbed block is a note, not a block that was opened: its END OF BLOCK closes nothing here.
+      if (has(ts, "END", "OF", "BLOCK") && tabbed.delete(at(ts, find(ts, "BLOCK") + 1))) continue;
       if (has(ts, "END", "OF", "BLOCK")) { elements.push({ kind: "end-block", line }); continue; }
       if (has(ts, "BEGIN", "OF", "LINE")) { elements.push({ kind: "line", line }); continue; }
       if (has(ts, "END", "OF", "LINE")) { elements.push({ kind: "end-line", line }); continue; }
@@ -152,14 +155,15 @@ function selectionScreen(text) {
       if (!name || ts[1].kind !== "word") continue;
       const type = types.get(forField.split("-")[0]) || "";
       const numeric = NUMERIC.includes(type);
-      const def = after(ts, "DEFAULT"), to = find(ts, "TO");
-      const high = to > find(ts, "DEFAULT") && find(ts, "DEFAULT") >= 0 ? literal(ts[to + 1]) : null;
+      const def = after(ts, "DEFAULT"), high = def ? after(ts, "TO", find(ts, "DEFAULT")) : null;
       const option = find(ts, "OPTION") >= 0 ? at(ts, find(ts, "OPTION") + 1) : high ? "BT" : "EQ";
       const sign = find(ts, "SIGN") >= 0 ? at(ts, find(ts, "SIGN") + 1) : "I";
       elements.push({ kind: "select-option", line, start, name, for: forField, type, numeric,
         upper: !numeric && !has(ts, "LOWER", "CASE"), obligatory: find(ts, "OBLIGATORY") >= 0, hidden: find(ts, "NO-DISPLAY") >= 0,
         noIntervals: has(ts, "NO", "INTERVALS"), noExtension: find(ts, "NO-EXTENSION") >= 0,
-        default: def ? { sign, option, low: def.value, high: high ? high.value : "" } : null });
+        // A DEFAULT that is a name (SY-DATUM) has no value here: the bound stays empty and the name goes beside it.
+        default: def ? { sign, option, low: def.name ? "" : def.value, high: high && !high.name ? high.value : "",
+          ...(def.name ? { lowDefault: def.value } : {}), ...(high && high.name ? { highDefault: high.value } : {}) } : null });
     }
   }
   return { elements };

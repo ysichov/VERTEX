@@ -1,3 +1,7 @@
+## Selection screen of a transpiler run: three corrections
+
+A parameter whose DEFAULT is a name, such as `DEFAULT sy-datum`, keeps that DEFAULT when its field is left empty, also when it is OBLIGATORY. SELECT-OPTIONS with such a DEFAULT show the name as a hint and keep it while the row is unchanged; if you change the row, fill in that value too. `SELECT-OPTIONS ... DEFAULT -5 TO -1` runs with its negative upper value. Fields after a tabbed block stay inside the frame around it.
+
 ## Logs & Cost no longer freezes VS Code
 
 Reading a long period, such as **All dates**, now runs in the background, with the turning VERTEX logo while it loads. A newly chosen period replaces the one still loading. The first read of a large log folder still takes time.

@@ -960,6 +960,13 @@ with a `sender` hook added to the relay and VERTEX's own `diag/inject.js`. Its
 licence text is `vendor/sap-ui-automation-diag/LICENSE`; provenance is in
 `vendor/sap-ui-automation-diag/REVISION`.
 
+## open-abap-gui (design reference)
+
+The selection screen model in `selection-screen.js` follows the one in
+`open-abap/open-abap-gui` (`converter/src/passes/collect-selection-screens`), under MIT,
+Copyright (c) 2022 Heliconia Labs. It is written anew on VERTEX's own tokenizer; no
+open-abap-gui file is shipped. Licence text: `licenses/open-abap-gui-MIT.txt`.
+
 ## Additional licence texts
 
 `licenses/abaplint-MIT.txt` contains the MIT licence for abaplint; it is retained

@@ -555,6 +555,9 @@ function setRanges(file, document, given) {
       const option = String(row.option || (row.high ? "BT" : "EQ")).toUpperCase(), sign = String(row.sign || "I").toUpperCase();
       if (!["EQ", "NE", "GT", "GE", "LT", "LE", "BT", "NB", "CP", "NP"].includes(option) || !["I", "E"].includes(sign))
         throw new Error("SELECT-OPTIONS " + range.name + ": " + sign + " " + option + " is no range row.");
+      const named = row.lowDefault || row.highDefault;
+      if (named) throw new Error("SELECT-OPTIONS " + range.name + ": the row was changed, and the value of " + named + " is known only in the run. Fill in the "
+        + (row.lowDefault ? "lower" : "upper") + " value too.");
       return `${name}.get().sign.set(${JSON.stringify(sign)});${name}.get().option.set(${JSON.stringify(option)});` +
         `${name}.get().low.set(${value(row.low)});${name}.get().high.set(${value(row.high)});abap.statements.append({source: ${name}});`;
     });

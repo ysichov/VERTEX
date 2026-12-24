@@ -7,11 +7,18 @@ var RANGE_OPTIONS=["EQ","NE","GT","GE","LT","LE","BT","NB","CP","NP"];
 function screenText(text,texts){if(!text)return "";if(text.symbol)return texts.symbols&&texts.symbols[text.symbol]||"TEXT-"+text.symbol;
   if(text.literal!=null)return text.literal;return text.name||"";}
 function readRange(range){var rows=[];range.querySelectorAll(".range-row").forEach(function(row){var f=function(n){var el=row.querySelector('[data-f="'+n+'"]');return el?el.value:"";};
-  if(f("low")===""&&f("high")==="")return;rows.push({sign:f("sign"),option:f("option"),low:f("low"),high:f("high")});});return rows;}
+  var one={sign:f("sign"),option:f("option"),low:f("low"),high:f("high")};
+  // A bound left empty whose DEFAULT is a name keeps that name.
+  ["low","high"].forEach(function(n){var el=row.querySelector('[data-f="'+n+'"]');if(el&&defaultStands(el))one[n+"Default"]=el.getAttribute("data-default-name");});
+  if(one.low===""&&one.high===""&&!one.lowDefault&&!one.highDefault)return;rows.push(one);});return rows;}
+/* The range as the program's DEFAULT with a name (SY-DATUM) has it, untouched: it is not sent, and that DEFAULT stands. */
+function rangeStands(range){var rows=readRange(range),was=JSON.parse(range.getAttribute("data-default-row")||"null");
+  return !!was&&rows.length===1&&["sign","option","low","high","lowDefault","highDefault"].every(function(n){return (rows[0][n]||"")===(was[n]||"");});}
 function rangeRow(range,element,row){var line=document.createElement("div");line.className="range-row";
   var pick=function(name,values,value){var select=document.createElement("select");select.setAttribute("data-f",name);
     values.forEach(function(v){var o=document.createElement("option");o.value=v;o.textContent=v;select.appendChild(o);});select.value=value;return select;};
-  var field=function(name,value){var input=document.createElement("input");input.type="text";input.setAttribute("data-f",name);input.value=value||"";return input;};
+  var field=function(name,value){var input=document.createElement("input");input.type="text";input.setAttribute("data-f",name);input.value=value||"";
+    var named=row&&row[name+"Default"];if(named){input.placeholder=named;input.setAttribute("data-default-name",named);}return input;};
   line.append(pick("sign",["I","E"],row&&row.sign||"I"),pick("option",element.noIntervals?RANGE_OPTIONS.filter(function(o){return o!=="BT"&&o!=="NB";}):RANGE_OPTIONS,row&&row.option||"EQ"),field("low",row&&row.low));
   if(!element.noIntervals){var to=document.createElement("span");to.textContent=" to ";line.append(to,field("high",row&&row.high));}
   if(!element.noExtension){var remove=document.createElement("button");remove.textContent="\u00d7";remove.title="Remove this row";
@@ -44,8 +51,9 @@ function drawScreen(box,screen,kept){var texts=screen.texts||{},parents=[box],la
       if(e.length)input.maxLength=e.length+(e.decimals?2:0);
       var keptValue=kept["p:"+e.name];input.value=typeof keptValue==="string"?keptValue:(e.defaultName?"":e.default||"");
       // In a line of the screen a parameter has no text of its own: the line's COMMENT names it, as in SAP.
-      if(e.defaultName)input.placeholder=e.default;if(here().className==="screen-line")item.append(input);else item.append(caption,input);here().appendChild(item);return;}
+      if(e.defaultName){input.placeholder=e.default;input.setAttribute("data-default-name",e.default);}if(here().className==="screen-line")item.append(input);else item.append(caption,input);here().appendChild(item);return;}
     if(e.kind==="select-option"){var range=document.createElement("div");range.className="screen-range";range.setAttribute("data-range",e.name);
+      if(e.default&&(e.default.lowDefault||e.default.highDefault))range.setAttribute("data-default-row",JSON.stringify(e.default));
       if(e.obligatory)range.setAttribute("data-obligatory",label(e.name));
       var head=document.createElement("div");head.className="screen-label";head.textContent=label(e.name)+(e.obligatory?" *":"");range.appendChild(head);
       var add=document.createElement("button");add.className="range-add";add.textContent="+ row";add.hidden=!!e.noExtension;
@@ -54,9 +62,12 @@ function drawScreen(box,screen,kept){var texts=screen.texts||{},parents=[box],la
       rows.slice(0,e.noExtension?1:rows.length).forEach(function(r){rangeRow(range,e,r);});here().appendChild(range);}
   });
 }
+/* A field left empty whose DEFAULT is a name (SY-DATUM): its value is known only in the run, so the field is not sent and
+   the program's own DEFAULT stands. */
+function defaultStands(input){return input.hasAttribute("data-default-name")&&input.value==="";}
 /* The obligatory fields left empty, as SAP refuses to run with them. */
 function missingObligatory(){var missing=[];document.querySelectorAll('#local-selection [data-obligatory]').forEach(function(el){
-  var empty=el.hasAttribute("data-range")?!readRange(el).length:!String(el.value||"").trim();if(empty)missing.push(el.getAttribute("data-obligatory"));});return missing;}
+  var empty=el.hasAttribute("data-range")?!readRange(el).length:!defaultStands(el)&&!String(el.value||"").trim();if(empty)missing.push(el.getAttribute("data-obligatory"));});return missing;}
 
 /* A method's or a function module's screen: its parameters - a field, a structure's fields, a table as a grid - and its
    named variants. The page gives debug(command, args) for the variants and failed(error) to say what went wrong. */

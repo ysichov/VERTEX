@@ -42,6 +42,71 @@ test("the screen's elements in their order: a chain taken apart, another screen 
   assert.equal(run.scenariosFor({ getText: () => PROGRAM })[0].default, "R_B");
 });
 
+test("a negative upper DEFAULT, and a tabbed block's END OF BLOCK leaving the frame around it open", () => {
+  const elements = selectionScreen(`REPORT zsel.
+DATA gv_n TYPE i.
+SELECTION-SCREEN BEGIN OF BLOCK b1 WITH FRAME.
+SELECTION-SCREEN BEGIN OF TABBED BLOCK t1 FOR 10 LINES.
+SELECTION-SCREEN TAB (20) tab1 USER-COMMAND u1 DEFAULT SCREEN 101.
+SELECTION-SCREEN END OF BLOCK t1.
+SELECT-OPTIONS s_n FOR gv_n DEFAULT -5 TO -1.
+SELECTION-SCREEN END OF BLOCK b1.
+`).elements;
+  assert.deepEqual(elements.map(e => e.kind), ["block", "note", "note", "select-option", "end-block"]);
+  assert.deepEqual(elements[3].default, { sign: "I", option: "BT", low: "-5", high: "-1" });
+});
+
+test("a field left empty whose DEFAULT is a name is not sent, and not missed when OBLIGATORY", () => {
+  const read = name => fs.readFileSync(path.join(__dirname, "../pages", name), "utf8");
+  const input = (name, value, defaultName) => { const attributes = { "data-parameter": name, "data-obligatory": name };
+    if (defaultName) attributes["data-default-name"] = defaultName;
+    return { value, type: "text", hasAttribute: key => key in attributes, getAttribute: key => attributes[key] }; };
+  const inputs = [input("P_DATE", "", "SY-DATUM"), input("P_GIVEN", "20261224", "SY-DATUM"), input("P_EMPTY", "")];
+  const document = { querySelectorAll: () => inputs };
+  const ui = new Function("document", read("selection-screen-ui.js") + ";return {missingObligatory,defaultStands};")(document);
+  assert.deepEqual(ui.missingObligatory(), ["P_EMPTY"]);
+  const page = read("program-window.html"), body = page.slice(page.indexOf("function selection(){"), page.indexOf("function executeWith("));
+  const box = { querySelectorAll: selector => selector === "[data-parameter]" ? inputs : [] };
+  const sent = new Function("$", "defaultStands", "entryEditors", body + ";return selection();")(() => box, ui.defaultStands, null);
+  assert.deepEqual(sent.$parameters, { P_GIVEN: "20261224", P_EMPTY: "" });
+  assert.match(read("visual-debug.html"), /if\(!defaultStands\(input\)\)selection\.\$parameters/);
+});
+
+test("SELECT-OPTIONS with a name as DEFAULT: untouched it is not sent, a changed row without its value is refused", async () => {
+  const program = `REPORT zsel.
+DATA gv_d TYPE d.
+SELECT-OPTIONS s_d FOR gv_d DEFAULT sy-datum TO '99991231'.
+START-OF-SELECTION.
+  IF s_d[ 1 ]-low = sy-datum.
+    WRITE / 'today'.
+  ENDIF.
+  WRITE / lines( s_d ).
+`;
+  const row = selectionScreen(program).elements[0].default;
+  assert.deepEqual(row, { sign: "I", option: "BT", low: "", high: "99991231", lowDefault: "SY-DATUM" });
+  const read = name => fs.readFileSync(path.join(__dirname, "../pages", name), "utf8");
+  const ui = new Function(read("selection-screen-ui.js") + ";return {readRange,rangeStands};")();
+  const field = (value, name) => ({ value, hasAttribute: () => !!name, getAttribute: () => name });
+  const range = (low, high) => { const fields = { sign: field("I"), option: field("BT"), low: field(low, "SY-DATUM"), high: field(high) };
+    return { getAttribute: () => JSON.stringify(row), querySelectorAll: () => [{ querySelector: selector => fields[/"(\w+)"/.exec(selector)[1]] }] }; };
+  assert.equal(ui.rangeStands(range("", "99991231")), true);
+  assert.equal(ui.rangeStands(range("20260101", "99991231")), false);
+  assert.equal(ui.rangeStands(range("", "20261231")), false);
+  for (const page of ["program-window.html", "visual-debug.html"]) assert.match(read(page), /if\(!rangeStands\(\w+\)\)\w+\.\$ranges/);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-screen-"));
+  try {
+    const file = path.join(folder, "zsel.prog.abap");
+    fs.writeFileSync(file, program);
+    const document = { uri: { scheme: "file", fsPath: file }, getText: () => program, isDirty: false };
+    const vscode = { workspace: { getWorkspaceFolder: () => undefined },
+      window: { createOutputChannel: () => ({ append() {}, appendLine() {}, hide() {}, show() {} }) } };
+    const untouched = await run.launch(vscode, false, { document, trace: true, selection: { $ranges: {} } });
+    assert.match(untouched.output, /^today\s+1/);
+    await assert.rejects(run.launch(vscode, false, { document, trace: true,
+      selection: { $ranges: { S_D: ui.readRange(range("", "20261231")) } } }), /SY-DATUM is known only in the run/);
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
 test("selection texts and text symbols, from abapGit's text pool and from ADT", () => {
   const pool = textPoolOf("<TPOOL><item><ID>I</ID><KEY>001</KEY><ENTRY>Main block</ENTRY></item>" +
     "<item><ID>S</ID><KEY>P_NAME</KEY><ENTRY>        Customer name</ENTRY></item></TPOOL>");

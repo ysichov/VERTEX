@@ -112,9 +112,9 @@ function showList(text){var split=splitResults(text);$("screen").hidden=true;$("
   $("mode").textContent="List";}
 function selection(){var box=$("local-selection"),out={};
   box.querySelectorAll('input[type="radio"]:checked').forEach(function(input){out[input.name]=input.value;});
-  var ranges=box.querySelectorAll("[data-range]");if(ranges.length){out.$ranges={};ranges.forEach(function(r){out.$ranges[r.getAttribute("data-range")]=readRange(r);});}
+  var ranges=box.querySelectorAll("[data-range]");if(ranges.length){out.$ranges={};ranges.forEach(function(r){if(!rangeStands(r))out.$ranges[r.getAttribute("data-range")]=readRange(r);});}
   var given=box.querySelectorAll("[data-parameter]");if(given.length){out.$parameters={};
-    given.forEach(function(input){out.$parameters[input.getAttribute("data-parameter")]=input.type==="checkbox"?(input.checked?"X":""):input.value;});}
+    given.forEach(function(input){if(!defaultStands(input))out.$parameters[input.getAttribute("data-parameter")]=input.type==="checkbox"?(input.checked?"X":""):input.value;});}
   if(entryEditors)out.$entry=readEntry();
   return out;}
 function executeWith(values){if(running)return;if(entryBlocked){status(entryBlocked,true);return;}var missing=values?[]:missingObligatory();

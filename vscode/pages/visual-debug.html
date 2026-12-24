@@ -4260,9 +4260,9 @@ $("run").onclick=function(){
   if(INITIAL.local){var runId=++localRunSequence,selection={};document.querySelectorAll('#local-selection input[type="radio"]:checked').forEach(function(input){selection[input.name]=input.value;});
     if(entryEditors)selection.$entry=readEntry();
     var ranges=document.querySelectorAll('#local-selection [data-range]');if(ranges.length){selection.$ranges={};
-      ranges.forEach(function(range){selection.$ranges[range.getAttribute("data-range")]=readRange(range);});}
+      ranges.forEach(function(range){if(!rangeStands(range))selection.$ranges[range.getAttribute("data-range")]=readRange(range);});}
     var given=document.querySelectorAll('#local-selection [data-parameter]');if(given.length){selection.$parameters={};
-      given.forEach(function(input){selection.$parameters[input.getAttribute("data-parameter")]=input.type==="checkbox"?(input.checked?"X":""):input.value;});}
+      given.forEach(function(input){if(!defaultStands(input))selection.$parameters[input.getAttribute("data-parameter")]=input.type==="checkbox"?(input.checked?"X":""):input.value;});}
     flow={edges:{},nodes:{},order:[]};flowPath=[];localVarCache={};recordedOpen={};recordedPages={};replayAt=null;recKey="";localEnded=false;localFetching=false;drawPos();
     $("stats").textContent="";waitState("Transpiling and running to the first breakpoint.");$("bse-workspace").hidden=true;
     notice("");debug("run",{selection:selection}).then(function(result){
