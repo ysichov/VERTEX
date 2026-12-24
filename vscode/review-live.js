@@ -8,6 +8,7 @@
 // its class. The diff is the line diff of the Versions window; blocks are cut by AVE's own walk.
 
 const versions = require("./versions-front");
+const { nameAuthors } = require("./review-authors");
 const aveDiff = require("./ave-diff");
 
 // ZCL_VX_REVIEW_STATS=>FROM_DIFF: in each run of changes a deleted line pairs with the first unpaired inserted one it
@@ -89,7 +90,7 @@ function classify(adds, dels) {
 const num = e => e.id === "00000" ? 99999 : Number(e.id);
 const blameEntry = (e, text) => ({ TEXT: text, AUTHOR: e.owner || e.author, AUTHOR_NAME: "", DATUM: String(e.time || "").slice(0, 10),
   ZEIT: String(e.time || "").slice(11, 19), VERSNO_TEXT: e.id === "00000" ? "Active" : String(Number(e.id)),
-  KORRNUM: e.transport || "", TASK: e.transport || "", TASK_TEXT: "" });
+  KORRNUM: e.transport || "", TASK: e.transport || "", TASK_TEXT: "", ...(e.among ? { AMONG: e.among } : {}) });
 // Preserve every initial occurrence, and move a replacement to the end.
 function blameList() {
   const entries = [], positions = new Map();
@@ -116,7 +117,7 @@ function blameList() {
 // VRSD, in the system's time as E070's is, as AVE takes it. The feed's time is ADT's, in its own zone, and compared
 // with E070 it put a task released an hour before a copy after it.
 function ownerResolver(api, object, method, stamp) {
-  const heads = new Map(), tasksOfK = new Map(), owners = new Map();
+  const heads = new Map(), tasksOfK = new Map(), owners = new Map(), copied = new Map();
   const digits = value => String(value || "").replace(/\D/g, "");
   let stamps = null;
   const timeOf = async entry => {
@@ -146,7 +147,19 @@ function ownerResolver(api, object, method, stamp) {
     }
     return tasksOfK.get(k);
   };
-  return async entry => {
+  // The request a version was written under: a transport of copies read back to the one it copies; "" for a task.
+  const requestOf = async t => {
+    const h = await head(t);
+    if (!h || h.TRFUNCTION === "K") { return h ? t : ""; }
+    if (h.TRFUNCTION !== "T") { return ""; }
+    if (!copied.has(t)) {
+      const merg = (await api.query("SELECT obj_name FROM e071 WHERE trkorr = " + sqlText(t)
+        + " AND pgmid = 'CORR' AND object = 'MERG'", 1)).values[0];
+      copied.set(t, merg ? String(merg.OBJ_NAME).slice(0, 10) : "");
+    }
+    return copied.get(t);
+  };
+  const ownerOf = async entry => {
     const t = entry.transport;
     if (!t) { return entry.author; }
     const key = t + "|" + entry.time;
@@ -155,12 +168,7 @@ function ownerResolver(api, object, method, stamp) {
       const h = await head(t);
       if (h && (h.TRFUNCTION === "S" || h.TRFUNCTION === "R") && h.AS4USER) { owner = h.AS4USER; by = t; }
       else if (h && (h.TRFUNCTION === "K" || h.TRFUNCTION === "T")) {
-        let k = t;
-        if (h.TRFUNCTION === "T") {
-          const merg = (await api.query("SELECT obj_name FROM e071 WHERE trkorr = " + sqlText(t)
-            + " AND pgmid = 'CORR' AND object = 'MERG'", 1)).values[0];
-          k = merg ? String(merg.OBJ_NAME).slice(0, 10) : "";
-        }
+        const k = await requestOf(t);
         if (k) {
           const list = await tasks(k), at = await timeOf(entry);
           // A version of the request or a copy of it holds what its released tasks hand over: an open task's work is
@@ -174,6 +182,15 @@ function ownerResolver(api, object, method, stamp) {
     entry.ownerBy = owners.get(key).by;
     return owners.get(key).owner;
   };
+  // The tasks holding the object that were released after BEFORE, the request's version below ENTRY, and by ENTRY: whose
+  // work ENTRY brings, first released first.
+  ownerOf.handedOver = async (before, entry) => {
+    const k = entry.transport ? await requestOf(entry.transport) : "";
+    if (!k) { return []; }
+    const from = before ? await timeOf(before) : "", to = await timeOf(entry);
+    return (await tasks(k)).filter(c => c.released && c.user && c.at > from && c.at <= to).reverse();
+  };
+  return ownerOf;
 }
 
 // An object that only one developer's S/R tasks of the request hold (E071) is that developer's, every changed line of
@@ -260,8 +277,19 @@ async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers, copies) {
   const range = feed.filter(e => num(e) >= lo && num(e) <= hi && (e === pair.old || !numbers || numbers.has(e.transport) || foreign.has(e)))
     .sort((a, b) => num(a) - num(b));
   const map = [], deleted = [];
-  for (const e of range) { if (!foreign.has(e)) { e.owner = await ownerOf(e); } }
-  if (new Set(range.slice(pair.old ? 1 : 0).filter(e => !foreign.has(e)).map(e => e.owner)).size <= 1) {
+  /* A version that brings the released tasks of several developers holds the work of all of them: its lines say whose
+     they may be (AMONG), and nameAuthors settles them. */
+  let before = null;
+  for (const e of range) {
+    if (foreign.has(e)) { continue; }
+    e.owner = await ownerOf(e);
+    if (e !== pair.old && ownerOf.handedOver) {
+      const handed = await ownerOf.handedOver(before, e), users = [...new Set(handed.map(c => c.user))];
+      if (users.length > 1) { e.among = users; e.ownerBy += "; it holds " + handed.map(c => c.task + " " + c.user).join(" and "); }
+    }
+    before = e;
+  }
+  if (!range.some(e => e.among) && new Set(range.slice(pair.old ? 1 : 0).filter(e => !foreign.has(e)).map(e => e.owner)).size <= 1) {
     ops.forEach(o => { if (o.op === "+") { map.push(blameEntry(pair.fresh, o.text)); } else if (o.op === "-") { deleted.push(blameEntry(pair.fresh, o.text)); } });
     return { map, deleted };
   }
@@ -610,6 +638,9 @@ const ignored = { object: generatedObject, pair: generated, ops: stripStamps,
   text: (p, pair, oldLines, newLines) => (!pair.old && commentsOnly(newLines)) || maintenanceGenerated(newLines)
     || (["CPUB", "CPRO", "CPRI"].includes(p.ptype) && emptySection(newLines) && emptySection(oldLines)) };
 
+const everything = { object: () => false, pair: () => false, text: () => false, ops: ops => ops };
+const rules = keepGenerated => keepGenerated ? everything : ignored;
+
 // A part without a pair is listed, never dropped without a word.
 const noPair = open => open ? "no version of this part, and no active state"
   : "the request is released and holds no version of this part; the active state belongs to later work";
@@ -687,7 +718,7 @@ const versnos = pair => ({ fresh: pair.fresh.id === "00000" ? "99998" : pair.fre
 
 async function buildNow(api, request, progress, withBlame, keepGenerated, onPart, selectedKeys, entries) {
   api = reviewReads(api);
-  const skip = keepGenerated ? { object: () => false, pair: () => false, text: () => false, ops: ops => ops } : ignored;
+  const skip = rules(keepGenerated);
   progress("reading what " + request + " holds ...");
   const payload = { TRKORR: request, OBJ_STATS: [], HUNKS: [], DIFF_DATA: [], HUNK_ACTIONS: [], USER_STATES: [], THREADS: [], HISTORY: [] };
 
@@ -716,7 +747,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
     const label = labelOf(p);
     log("PART " + p.ptype + " " + label);
     if (skip.object(p)) { log("SKIP " + label + ": generated class or function group main program"); continue; }
-    let where, pair, ops, blame, stampKey = null;
+    let where, pair, ops, blame, stampKey = null, named = new Map();
     try {
       // A data element, domain or table: VRSD's history and VERTEX's ABAP for the text, where ADT keeps none.
       where = await versions.partOf(api, p.type, p.object, p.part, p.ptype);
@@ -781,6 +812,16 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
         progress((at + 1) + " of " + parts.length + ": " + labelOf(p) + " - who wrote which line ...");
         blame = await blameOf(api, feed, pair, ops, textOf, ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey), numbers, copies);
         log("  BLAME " + feed.filter(e => e.owner).map(e => e.id + " " + (e.transport || "-") + " = " + e.owner + (e.ownerBy ? " by " + e.ownerBy : "")).join(", "));
+        const said = await nameAuthors(ops, blame, async names => new Map((await inLists(api, "SELECT trkorr, as4user FROM e070 WHERE trkorr", names, 1000))
+          .map(r => [String(r.TRKORR), String(r.AS4USER)])));
+        if (said) {
+          named = said.blocks;
+          log("  COMMENTS " + (said.requests.join(", ") || "name no developer") + "; "
+            + said.named + " line(s) named by them");
+          if (said.unnamed.length) { log("  UNNAMED " + said.unnamed.length + " line(s) no change comment names, given to the task released last:"); }
+          said.unnamed.slice(0, 20).forEach(text => log("    " + text));
+          if (said.unnamed.length > 20) { log("    ... and " + (said.unnamed.length - 20) + " more"); }
+        }
       }
       if (!pair.fresh.owner) { pair.fresh.owner = await ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey)(pair.fresh); }
     } catch (error) {
@@ -803,7 +844,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
       const adds = block.filter(o => o.op === "+").map(o => o.text), dels = block.filter(o => o.op === "-").map(o => o.text);
       const plus = adds.length, minus = dels.length;
       const kind = classify(adds, dels);
-      const hunkAuthor = blockAuthor(adds, authors, pair.fresh.owner || pair.fresh.author);
+      const hunkAuthor = named.get(r.op_from) || blockAuthor(adds, authors, pair.fresh.owner || pair.fresh.author);
       if (kind === "changed") { hMod++; } else if (kind === "added") { hIns++; } else { hDel++; }
       payload.HUNKS.push({ HUNK_KEY: p.ptype + "~" + p.part + "~" + (i + 1), OBJTYPE: p.ptype, OBJ_NAME: p.part, CLASS_NAME: p.className,
         DISPLAY_NAME: display, HUNK_NO: i + 1, START_LINE: r.start_line, CHANGE_COUNT: plus + minus, CHANGE_KIND: kind,
@@ -844,7 +885,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
    { changed: [{ name, reason }], unchecked: [{ name, reason }] }; a part that cannot be read is unchecked, not fine. */
 async function staleness(api, request, saved, progress, keepGenerated, cancelled) {
   api = reviewReads(api);
-  const skip = keepGenerated ? { object: () => false, pair: () => false, text: () => false, ops: ops => ops } : ignored;
+  const skip = rules(keepGenerated);
   const say = progress || (() => {});
   /* A released request is history: its versions no longer change, and its pair is taken from its own versions only, so
      later work of other requests cannot move it. Nothing to check - and checking cost a read of every part's feed. */
@@ -935,4 +976,6 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
   return { changed, unchecked };
 }
 
-module.exports = { soleHolder, wholeBlame, ownerResolver, carryUnread, methodOf, lastLog, build, pairOf, generated, generatedObject, stampLine, stripStamps, commentsOnly, emptySection, maintenanceGenerated, countChanges, staleness };
+module.exports = { soleHolder, wholeBlame, ownerResolver, carryUnread, methodOf, lastLog, build, pairOf, generated, generatedObject, stampLine, stripStamps, commentsOnly, emptySection, maintenanceGenerated, countChanges, staleness,
+  // For the comparison with another system (review-compare.js).
+  reviewReads, requestParts, rules, noPair, labelOf, exists };

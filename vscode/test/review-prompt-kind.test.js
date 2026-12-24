@@ -27,6 +27,7 @@ test("technical documentation prompt keeps diff evidence and ends with TR detail
     assert.match(prompt, /^Review the provided ABAP change diff and generate concise technical documentation in English/);
     /* VERTEX CHANGE BEGIN: codemie / claude-haiku-5-5 */
     assert.match(prompt, /Created objects:/);
+    assert.match(prompt, /If the diff contains no completely new object, omit this section entirely/);
     assert.match(prompt, /A dependency is not a changed object unless its implementation or definition is modified/);
     assert.match(prompt, /\+ amount = new_price \* 2\./);
     assert.match(prompt, /- amount = old_price\./);

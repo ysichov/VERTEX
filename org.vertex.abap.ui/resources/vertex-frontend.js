@@ -201,7 +201,7 @@ async function request(api, resource, progress, cancelled = () => false) {
     // Versions, the review of a request and the finding of requests, for the same host: read over ADT here too.
     if (/^\/sap\/bc\/adt\/vertex\/(versions|review)\//.test(url.pathname) || url.pathname === '/sap/bc/adt/vertex/requests') {
       return await __vertexRequire(1547).request(api, resource)
-        ?? await __vertexRequire(1553).request(api, resource, progress, api.reviewIo ? await api.reviewIo() : undefined);
+        ?? await __vertexRequire(1554).request(api, resource, progress, api.reviewIo ? await api.reviewIo() : undefined);
     }
     return null;
   }
@@ -456,23 +456,23 @@ async function request(api, resource, progress, cancelled = () => false) {
       // Depth was enforced before reading targets. Recomputing it on the
       // aggregated Classes graph loses routine levels and can drop real calls.
       for(const e of links)edges.push(e.text);
-      const palette=__vertexRequire(1556).palette;
+      const palette=__vertexRequire(1558).palette;
       const colors=Object.entries(palette).map(([kind,[fill,stroke]])=>'classDef '+kind+' fill:'+fill+',stroke:'+stroke);
       return { ...base, mode, depth:callDepth, steps: ids.size, places, mermaid: 'flowchart TD\n' + [...nodes, ...new Set(edges),...colors].join('\n') };
     }
     if (chosen.length !== 1) throw new Error('Pick one method to draw its logic diagram.');
     // Logic's depth: the levels inside the routine shown, deeper blocks folded; 1 when the page names none.
     const logicDepth = Number.isFinite(requestedDepth) && requestedDepth > 0 ? Math.min(99, Math.floor(requestedDepth)) : 1;
-    const drawn = __vertexRequire(1557).scheme(chosen[0], url.searchParams.get('expand') || '', false, logicDepth);
+    const drawn = __vertexRequire(1559).scheme(chosen[0], url.searchParams.get('expand') || '', false, logicDepth);
     // Reachability: the path to each drawn line inside its METHOD or FORM (reach-path.js), for the page to light up on a click.
     const reach = ['METHOD', 'FORM'].includes(chosen[0].unitType)
-      ? __vertexRequire(1559).reachLines(chosen[0].source.aceStatements, Object.values(drawn.nodeLines)) : null;
+      ? __vertexRequire(1561).reachLines(chosen[0].source.aceStatements, Object.values(drawn.nodeLines)) : null;
     // The source the routine is written in: its include when a program keeps it in one - where a node click opens.
     const written = chosen[0].source.programInclude ? { name: chosen[0].source.programInclude, type: api.local ? 'PROG' : 'INCL' } : null;
     return { ...base, mode, unit: wanted || name, unit_type: chosen[0].unitType, ...drawn, reach, ...(written ? { writtenIn: written } : {}),
-      logicMermaid:__vertexRequire(1557).scheme(chosen[0], url.searchParams.get('expand') || '',true,logicDepth).mermaid,
+      logicMermaid:__vertexRequire(1559).scheme(chosen[0], url.searchParams.get('expand') || '',true,logicDepth).mermaid,
       // Logic's Code view: the routine's lines as written, folded to the same depth.
-      code:__vertexRequire(1557).codeView(chosen[0], url.searchParams.get('expand') || '', logicDepth) };
+      code:__vertexRequire(1559).codeView(chosen[0], url.searchParams.get('expand') || '', logicDepth) };
   } finally { clearInterval(pulse);if(parser)await parser.close(); }
 }
 // The object an ADT source address belongs to, and the address of its source: what where-used names is a place in a
@@ -504,7 +504,7 @@ async function backward(api, resource, progress = () => {}, cancelled = () => fa
   if (!/^\/sap\/bc\/adt\//.test(start.url)) throw new Error('Backward Usage Analysis needs the ADT source of the object.');
   const breakpoints = String(params.get('breakpoints') || '').split(',').filter(Boolean).map(Number);
   const { parseSource } = __vertexRequire(23);
-  const { customerObject } = __vertexRequire(1562);
+  const { customerObject } = __vertexRequire(1564);
   const sources = new Map();
   const sourceOf = (url, name, type) => {
     if (!sources.has(url)) {
@@ -529,13 +529,13 @@ async function backward(api, resource, progress = () => {}, cancelled = () => fa
     return { places, skipped };
   };
   const first = await sourceOf(start.url, start.name, start.type);
-  const result = await __vertexRequire(1563).analyze({ source: first, line: Number(params.get('line')) || 1, variable: upper(params.get('variable')) }, {
+  const result = await __vertexRequire(1565).analyze({ source: first, line: Number(params.get('line')) || 1, variable: upper(params.get('variable')) }, {
     callers: routine => whereUsed(routine.source, routine.line, routine.column),
     uses: attribute => whereUsed(attribute.source, attribute.line, attribute.column),
     breakpointAt: (id, line) => id === start.url && breakpoints.includes(line),
     ask: points => api.askBreakpoint(points)
   });
-  return { backward: result, page: __vertexRequire(1563).page(result) };
+  return { backward: result, page: __vertexRequire(1565).page(result) };
 }
 
 // A reviewer's action or the save of a review built from ADT, for a host that sends every request here (Eclipse's
@@ -545,14 +545,14 @@ async function write(api, resource, body, progress) {
   // Run Select: the SELECT at the cursor of the editor's text, decided as VS Code decides it (select-query.run).
   if (new URL(resource, 'https://sap.invalid').pathname === '/sap/bc/adt/vertex/runselect') {
     const command = JSON.parse(String(body));
-    return __vertexRequire(1564).run(api, String(command.text), Number(command.offset), command.values);
+    return __vertexRequire(1566).run(api, String(command.text), Number(command.offset), command.values);
   }
   if (new URL(resource, 'https://sap.invalid').pathname === '/sap/bc/adt/vertex/reach') {
     const command = JSON.parse(String(body));
-    return __vertexRequire(1559).build(String(command.text), Number(command.offset), Number(command.line), command);
+    return __vertexRequire(1561).build(String(command.text), Number(command.offset), Number(command.line), command);
   }
   if (!/^\/sap\/bc\/adt\/vertex\/review\//.test(new URL(resource, 'https://sap.invalid').pathname)) { return null; }
-  return __vertexRequire(1553).write(api, resource, body, api.reviewIo ? await api.reviewIo() : undefined, progress);
+  return __vertexRequire(1554).write(api, resource, body, api.reviewIo ? await api.reviewIo() : undefined, progress);
 }
 
 module.exports = { request, write, backward, sourceAddress, declarations, metric, analysisUnits, invalidate };
@@ -105563,7 +105563,8 @@ var require=__vertexRequire;
 // its class. The diff is the line diff of the Versions window; blocks are cut by AVE's own walk.
 
 const versions = __vertexRequire(1547);
-const aveDiff = __vertexRequire(1551);
+const { nameAuthors } = __vertexRequire(1551);
+const aveDiff = __vertexRequire(1553);
 
 // ZCL_VX_REVIEW_STATS=>FROM_DIFF: in each run of changes a deleted line pairs with the first unpaired inserted one it
 // has common characters with - a modified line; the rest are inserted or deleted; a run of blank lines counts for nothing.
@@ -105644,7 +105645,7 @@ function classify(adds, dels) {
 const num = e => e.id === "00000" ? 99999 : Number(e.id);
 const blameEntry = (e, text) => ({ TEXT: text, AUTHOR: e.owner || e.author, AUTHOR_NAME: "", DATUM: String(e.time || "").slice(0, 10),
   ZEIT: String(e.time || "").slice(11, 19), VERSNO_TEXT: e.id === "00000" ? "Active" : String(Number(e.id)),
-  KORRNUM: e.transport || "", TASK: e.transport || "", TASK_TEXT: "" });
+  KORRNUM: e.transport || "", TASK: e.transport || "", TASK_TEXT: "", ...(e.among ? { AMONG: e.among } : {}) });
 // Preserve every initial occurrence, and move a replacement to the end.
 function blameList() {
   const entries = [], positions = new Map();
@@ -105671,7 +105672,7 @@ function blameList() {
 // VRSD, in the system's time as E070's is, as AVE takes it. The feed's time is ADT's, in its own zone, and compared
 // with E070 it put a task released an hour before a copy after it.
 function ownerResolver(api, object, method, stamp) {
-  const heads = new Map(), tasksOfK = new Map(), owners = new Map();
+  const heads = new Map(), tasksOfK = new Map(), owners = new Map(), copied = new Map();
   const digits = value => String(value || "").replace(/\D/g, "");
   let stamps = null;
   const timeOf = async entry => {
@@ -105701,7 +105702,19 @@ function ownerResolver(api, object, method, stamp) {
     }
     return tasksOfK.get(k);
   };
-  return async entry => {
+  // The request a version was written under: a transport of copies read back to the one it copies; "" for a task.
+  const requestOf = async t => {
+    const h = await head(t);
+    if (!h || h.TRFUNCTION === "K") { return h ? t : ""; }
+    if (h.TRFUNCTION !== "T") { return ""; }
+    if (!copied.has(t)) {
+      const merg = (await api.query("SELECT obj_name FROM e071 WHERE trkorr = " + sqlText(t)
+        + " AND pgmid = 'CORR' AND object = 'MERG'", 1)).values[0];
+      copied.set(t, merg ? String(merg.OBJ_NAME).slice(0, 10) : "");
+    }
+    return copied.get(t);
+  };
+  const ownerOf = async entry => {
     const t = entry.transport;
     if (!t) { return entry.author; }
     const key = t + "|" + entry.time;
@@ -105710,12 +105723,7 @@ function ownerResolver(api, object, method, stamp) {
       const h = await head(t);
       if (h && (h.TRFUNCTION === "S" || h.TRFUNCTION === "R") && h.AS4USER) { owner = h.AS4USER; by = t; }
       else if (h && (h.TRFUNCTION === "K" || h.TRFUNCTION === "T")) {
-        let k = t;
-        if (h.TRFUNCTION === "T") {
-          const merg = (await api.query("SELECT obj_name FROM e071 WHERE trkorr = " + sqlText(t)
-            + " AND pgmid = 'CORR' AND object = 'MERG'", 1)).values[0];
-          k = merg ? String(merg.OBJ_NAME).slice(0, 10) : "";
-        }
+        const k = await requestOf(t);
         if (k) {
           const list = await tasks(k), at = await timeOf(entry);
           // A version of the request or a copy of it holds what its released tasks hand over: an open task's work is
@@ -105729,6 +105737,15 @@ function ownerResolver(api, object, method, stamp) {
     entry.ownerBy = owners.get(key).by;
     return owners.get(key).owner;
   };
+  // The tasks holding the object that were released after BEFORE, the request's version below ENTRY, and by ENTRY: whose
+  // work ENTRY brings, first released first.
+  ownerOf.handedOver = async (before, entry) => {
+    const k = entry.transport ? await requestOf(entry.transport) : "";
+    if (!k) { return []; }
+    const from = before ? await timeOf(before) : "", to = await timeOf(entry);
+    return (await tasks(k)).filter(c => c.released && c.user && c.at > from && c.at <= to).reverse();
+  };
+  return ownerOf;
 }
 
 // An object that only one developer's S/R tasks of the request hold (E071) is that developer's, every changed line of
@@ -105815,8 +105832,19 @@ async function blameOf(api, feed, pair, ops, textOf, ownerOf, numbers, copies) {
   const range = feed.filter(e => num(e) >= lo && num(e) <= hi && (e === pair.old || !numbers || numbers.has(e.transport) || foreign.has(e)))
     .sort((a, b) => num(a) - num(b));
   const map = [], deleted = [];
-  for (const e of range) { if (!foreign.has(e)) { e.owner = await ownerOf(e); } }
-  if (new Set(range.slice(pair.old ? 1 : 0).filter(e => !foreign.has(e)).map(e => e.owner)).size <= 1) {
+  /* A version that brings the released tasks of several developers holds the work of all of them: its lines say whose
+     they may be (AMONG), and nameAuthors settles them. */
+  let before = null;
+  for (const e of range) {
+    if (foreign.has(e)) { continue; }
+    e.owner = await ownerOf(e);
+    if (e !== pair.old && ownerOf.handedOver) {
+      const handed = await ownerOf.handedOver(before, e), users = [...new Set(handed.map(c => c.user))];
+      if (users.length > 1) { e.among = users; e.ownerBy += "; it holds " + handed.map(c => c.task + " " + c.user).join(" and "); }
+    }
+    before = e;
+  }
+  if (!range.some(e => e.among) && new Set(range.slice(pair.old ? 1 : 0).filter(e => !foreign.has(e)).map(e => e.owner)).size <= 1) {
     ops.forEach(o => { if (o.op === "+") { map.push(blameEntry(pair.fresh, o.text)); } else if (o.op === "-") { deleted.push(blameEntry(pair.fresh, o.text)); } });
     return { map, deleted };
   }
@@ -106165,6 +106193,9 @@ const ignored = { object: generatedObject, pair: generated, ops: stripStamps,
   text: (p, pair, oldLines, newLines) => (!pair.old && commentsOnly(newLines)) || maintenanceGenerated(newLines)
     || (["CPUB", "CPRO", "CPRI"].includes(p.ptype) && emptySection(newLines) && emptySection(oldLines)) };
 
+const everything = { object: () => false, pair: () => false, text: () => false, ops: ops => ops };
+const rules = keepGenerated => keepGenerated ? everything : ignored;
+
 // A part without a pair is listed, never dropped without a word.
 const noPair = open => open ? "no version of this part, and no active state"
   : "the request is released and holds no version of this part; the active state belongs to later work";
@@ -106242,7 +106273,7 @@ const versnos = pair => ({ fresh: pair.fresh.id === "00000" ? "99998" : pair.fre
 
 async function buildNow(api, request, progress, withBlame, keepGenerated, onPart, selectedKeys, entries) {
   api = reviewReads(api);
-  const skip = keepGenerated ? { object: () => false, pair: () => false, text: () => false, ops: ops => ops } : ignored;
+  const skip = rules(keepGenerated);
   progress("reading what " + request + " holds ...");
   const payload = { TRKORR: request, OBJ_STATS: [], HUNKS: [], DIFF_DATA: [], HUNK_ACTIONS: [], USER_STATES: [], THREADS: [], HISTORY: [] };
 
@@ -106271,7 +106302,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
     const label = labelOf(p);
     log("PART " + p.ptype + " " + label);
     if (skip.object(p)) { log("SKIP " + label + ": generated class or function group main program"); continue; }
-    let where, pair, ops, blame, stampKey = null;
+    let where, pair, ops, blame, stampKey = null, named = new Map();
     try {
       // A data element, domain or table: VRSD's history and VERTEX's ABAP for the text, where ADT keeps none.
       where = await versions.partOf(api, p.type, p.object, p.part, p.ptype);
@@ -106336,6 +106367,16 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
         progress((at + 1) + " of " + parts.length + ": " + labelOf(p) + " - who wrote which line ...");
         blame = await blameOf(api, feed, pair, ops, textOf, ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey), numbers, copies);
         log("  BLAME " + feed.filter(e => e.owner).map(e => e.id + " " + (e.transport || "-") + " = " + e.owner + (e.ownerBy ? " by " + e.ownerBy : "")).join(", "));
+        const said = await nameAuthors(ops, blame, async names => new Map((await inLists(api, "SELECT trkorr, as4user FROM e070 WHERE trkorr", names, 1000))
+          .map(r => [String(r.TRKORR), String(r.AS4USER)])));
+        if (said) {
+          named = said.blocks;
+          log("  COMMENTS " + (said.requests.join(", ") || "name no developer") + "; "
+            + said.named + " line(s) named by them");
+          if (said.unnamed.length) { log("  UNNAMED " + said.unnamed.length + " line(s) no change comment names, given to the task released last:"); }
+          said.unnamed.slice(0, 20).forEach(text => log("    " + text));
+          if (said.unnamed.length > 20) { log("    ... and " + (said.unnamed.length - 20) + " more"); }
+        }
       }
       if (!pair.fresh.owner) { pair.fresh.owner = await ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey)(pair.fresh); }
     } catch (error) {
@@ -106358,7 +106399,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
       const adds = block.filter(o => o.op === "+").map(o => o.text), dels = block.filter(o => o.op === "-").map(o => o.text);
       const plus = adds.length, minus = dels.length;
       const kind = classify(adds, dels);
-      const hunkAuthor = blockAuthor(adds, authors, pair.fresh.owner || pair.fresh.author);
+      const hunkAuthor = named.get(r.op_from) || blockAuthor(adds, authors, pair.fresh.owner || pair.fresh.author);
       if (kind === "changed") { hMod++; } else if (kind === "added") { hIns++; } else { hDel++; }
       payload.HUNKS.push({ HUNK_KEY: p.ptype + "~" + p.part + "~" + (i + 1), OBJTYPE: p.ptype, OBJ_NAME: p.part, CLASS_NAME: p.className,
         DISPLAY_NAME: display, HUNK_NO: i + 1, START_LINE: r.start_line, CHANGE_COUNT: plus + minus, CHANGE_KIND: kind,
@@ -106399,7 +106440,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
    { changed: [{ name, reason }], unchecked: [{ name, reason }] }; a part that cannot be read is unchecked, not fine. */
 async function staleness(api, request, saved, progress, keepGenerated, cancelled) {
   api = reviewReads(api);
-  const skip = keepGenerated ? { object: () => false, pair: () => false, text: () => false, ops: ops => ops } : ignored;
+  const skip = rules(keepGenerated);
   const say = progress || (() => {});
   /* A released request is history: its versions no longer change, and its pair is taken from its own versions only, so
      later work of other requests cannot move it. Nothing to check - and checking cost a read of every part's feed. */
@@ -106490,7 +106531,180 @@ async function staleness(api, request, saved, progress, keepGenerated, cancelled
   return { changed, unchecked };
 }
 
-module.exports = { soleHolder, wholeBlame, ownerResolver, carryUnread, methodOf, lastLog, build, pairOf, generated, generatedObject, stampLine, stripStamps, commentsOnly, emptySection, maintenanceGenerated, countChanges, staleness };
+module.exports = { soleHolder, wholeBlame, ownerResolver, carryUnread, methodOf, lastLog, build, pairOf, generated, generatedObject, stampLine, stripStamps, commentsOnly, emptySection, maintenanceGenerated, countChanges, staleness,
+  // For the comparison with another system (review-compare.js).
+  reviewReads, requestParts, rules, noPair, labelOf, exists };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+/* Whose a line is when the versions cannot tell: a version that brings the released tasks of several developers holds the
+   work of all of them. The request number in the change comments names the one: a history line gives the number to a user -
+   also a number of another system - and without such a line the number is its owner's. */
+const { hunkRanges } = __vertexRequire(1552);
+
+// The comment of an ABAP line: all of it after a * in the first column, else what follows the first " outside a literal.
+function commentOf(line) {
+  const text = String(line);
+  if (text[0] === "*") { return text; }
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) { if (c === quote) { quote = ""; } continue; }
+    if (c === "\"") { return text.slice(i + 1); }
+    if (c === "'" || c === "`" || c === "|") { quote = c; }
+  }
+  return "";
+}
+const wordsOf = text => text.toUpperCase().match(/[A-Z0-9_]+/g) || [];
+const isRequest = word => /^[A-Z0-9]{3}K[A-Z0-9]{6}$/.test(word);
+const only = values => { const all = [...new Set(values.filter(Boolean))]; return all.length === 1 ? all[0] : ""; };
+
+/* Settles the lines of BLAME ({ map, deleted }) that have AMONG, the developers they may be of; AUTHOR is then the one
+   whose task was released last. OWNERSOF answers the owners of request numbers on the system, as a Map. A line is its own comment's; without one it goes with its block, when the block names one
+   developer only (BY_COMMENT). A blame entry stands for every line of its text, so blocks that disagree name nobody.
+   A line nothing names stays with AUTHOR and says so (BY_LAST_TASK). OPS is the review's difference.
+   Answers what was found for the log - blocks by the operation they open on - or null when no line has AMONG. */
+async function nameAuthors(ops, blame, ownersOf) {
+  const entries = blame.map.concat(blame.deleted).filter(b => b.AMONG);
+  if (!entries.length) { return null; }
+  const users = new Set(entries.flatMap(b => b.AMONG));
+  const requests = new Map(), marks = new Set(), before = new Set();
+  for (const o of ops) {
+    const words = wordsOf(commentOf(o.text)), numbers = words.filter(isRequest);
+    // A changed line can still carry the mark of an earlier change: a number the old side has says nothing of this one.
+    if (o.op !== "+") { numbers.forEach(r => before.add(r)); continue; }
+    numbers.forEach(r => marks.add(r));
+    const user = only(words.filter(w => users.has(w)));
+    if (user) { numbers.forEach(r => requests.set(r, requests.has(r) && requests.get(r) !== user ? "" : user)); }
+  }
+  const open = [...marks].filter(r => !requests.has(r) && !before.has(r)), owned = new Set();
+  if (open.length && ownersOf) {
+    (await ownersOf(open)).forEach((user, r) => { if (users.has(user)) { requests.set(r, user); owned.add(r); } });
+  }
+  const named = text => { const words = wordsOf(commentOf(text));
+    return only(words.filter(w => users.has(w))) || only(words.filter(isRequest).map(r => requests.get(r))); };
+  const unsettled = new Set(blame.map.filter(b => b.AMONG).map(b => "+" + b.TEXT).concat(blame.deleted.filter(b => b.AMONG).map(b => "-" + b.TEXT)));
+  const found = new Map(), blocks = new Map();
+  for (const r of hunkRanges(ops)) {
+    const lines = ops.slice(r.op_from - 1, r.op_to).filter(o => o.op !== "="), own = lines.map(o => named(o.text)), block = only(own);
+    if (block && lines.some(o => unsettled.has(o.op + o.text))) { blocks.set(r.op_from, block); }
+    lines.forEach((o, i) => {
+      const key = o.op + o.text;
+      if (!found.has(key)) { found.set(key, new Set()); }
+      found.get(key).add(own[i] || block);
+    });
+  }
+  let count = 0;
+  const unnamed = new Set();
+  const settle = (list, op) => list.filter(b => b.AMONG).forEach(b => {
+    const answers = [...found.get(op + b.TEXT) || []], user = answers.length === 1 ? answers[0] : "";
+    if (user && b.AMONG.includes(user)) { b.AUTHOR = user; b.BY_COMMENT = true; count++; }
+    else { b.BY_LAST_TASK = true; if (answers.length) { unnamed.add(op + b.TEXT); } }
+    delete b.AMONG;
+  });
+  settle(blame.map, "+");
+  settle(blame.deleted, "-");
+  let line = 0;
+  const left = [];
+  ops.forEach(o => { if (o.op !== "-") { line++; } if (o.text.trim() && unnamed.has(o.op + o.text)) { left.push((o.op === "-" ? "after " : "") + line + ": " + o.op + " " + o.text.trim()); } });
+  return { requests: [...requests].filter(([, user]) => user).map(([r, user]) => r + " = " + user + (owned.has(r) ? " (its owner)" : "")), named: count, unnamed: left, blocks };
+}
+
+/* Marks what of the difference OPS other requests brought into this one, for the technical documentation, which describes
+   the request alone. A block is another request's when the comments of its added lines bring request numbers the old side
+   does not have and none of them is in OWN, this request's numbers: it gets OTHER_REQUESTS, and its changed lines OTHER. In a block
+   that names both, only the lines marked with nothing but other numbers get OTHER. A block without a number is this
+   request's. */
+function markOthers(ops, blocks, own) {
+  const numbersOf = o => wordsOf(commentOf(o.text)).filter(isRequest);
+  const before = new Set(ops.filter(o => o.op !== "+").flatMap(numbersOf));
+  for (const b of blocks) {
+    if (!(b.op_from > 0)) { continue; }
+    const changed = ops.slice(b.op_from - 1, b.op_to).filter(o => o.op !== "=");
+    const marks = changed.map(o => o.op === "+" ? numbersOf(o).filter(r => own.has(r) || !before.has(r)) : []);
+    const others = [...new Set(marks.flat().filter(r => !own.has(r)))];
+    if (!others.length) { continue; }
+    if (!marks.flat().some(r => own.has(r))) { b.other_requests = others; changed.forEach(o => { o.other = true; }); continue; }
+    changed.forEach((o, i) => { if (marks[i].length && !marks[i].some(r => own.has(r))) { o.other = true; } });
+  }
+}
+
+module.exports = { nameAuthors, markOthers };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+
+// AVE's cutting of a diff into review blocks, shared by the saved review and the review built from ADT.
+
+const up = value => String(value == null ? "" : value);
+
+// ZCL_VX_REVIEW_PREPARE=>UPDATE_STMT_OPEN: a line of code leaves its statement open unless it ends in a full stop;
+// blank lines and comments do not change it, and a trailing comment does not count.
+function stmtOpen(line, open) {
+  let text = up(line), trim = text.trim();
+  if (!trim || trim[0] === "*" || trim[0] === "\"") { return open; }
+  const quote = text.indexOf("\"");
+  if (quote >= 0) { text = text.slice(0, quote); }
+  trim = text.trim();
+  if (!trim) { return open; }
+  return trim[trim.length - 1] !== ".";
+}
+const BRIDGE_MAX = 100;
+
+// ZCL_VX_REVIEW_HUNKS=>HUNK_RANGES: where each block begins and ends in the diff (1-based, as the ABAP index), and
+// the line of the new version it opens on.
+function hunkRanges(diff) {
+  const result = [];
+  let pos = 1, line = 0, open = false;
+  const total = diff.length, at = i => diff[i - 1];
+  while (pos <= total) {
+    const start = at(pos);
+    if (start.op !== "-" && start.op !== "+") {
+      if (start.op === "=") { line++; open = stmtOpen(start.text, open); }
+      pos++;
+      continue;
+    }
+    const hunk = [];
+    let bridge = 0, scan = pos;
+    const startLine = line + 1;
+    while (scan <= total) {
+      const row = at(scan);
+      if (row.op === "-" || row.op === "+") {
+        hunk.push(row);
+        if (row.op === "+") { open = stmtOpen(row.text, open); }
+        scan++;
+      } else if (row.op === "=" && open && bridge < BRIDGE_MAX) {
+        bridge++;
+        hunk.push(row);
+        open = stmtOpen(row.text, open);
+        scan++;
+      } else if (row.op === "=" && up(row.text).trim() === "") {
+        let peek = scan + 1, extra = 0, more = false;
+        while (peek <= total) {
+          const p = at(peek);
+          if (p.op === "-" || p.op === "+") { more = true; break; }
+          if (p.op === "=" && up(p.text).trim() === "" && extra < 1) { extra++; peek++; continue; }
+          break;
+        }
+        if (!more) { break; }
+        hunk.push(row);
+        scan++;
+      } else {
+        break;
+      }
+    }
+    result.push({ op_from: pos, op_to: scan - 1, start_line: startLine });
+    hunk.forEach(r => { if (r.op === "=" || r.op === "+") { line++; } });
+    pos = scan;
+  }
+  return result;
+}
+
+module.exports = { hunkRanges, stmtOpen };
 
 },
 function(module,exports,__vertexRequire){
@@ -106728,79 +106942,6 @@ function(module,exports,__vertexRequire){
 var require=__vertexRequire;
 "use strict";
 
-// AVE's cutting of a diff into review blocks, shared by the saved review and the review built from ADT.
-
-const up = value => String(value == null ? "" : value);
-
-// ZCL_VX_REVIEW_PREPARE=>UPDATE_STMT_OPEN: a line of code leaves its statement open unless it ends in a full stop;
-// blank lines and comments do not change it, and a trailing comment does not count.
-function stmtOpen(line, open) {
-  let text = up(line), trim = text.trim();
-  if (!trim || trim[0] === "*" || trim[0] === "\"") { return open; }
-  const quote = text.indexOf("\"");
-  if (quote >= 0) { text = text.slice(0, quote); }
-  trim = text.trim();
-  if (!trim) { return open; }
-  return trim[trim.length - 1] !== ".";
-}
-const BRIDGE_MAX = 100;
-
-// ZCL_VX_REVIEW_HUNKS=>HUNK_RANGES: where each block begins and ends in the diff (1-based, as the ABAP index), and
-// the line of the new version it opens on.
-function hunkRanges(diff) {
-  const result = [];
-  let pos = 1, line = 0, open = false;
-  const total = diff.length, at = i => diff[i - 1];
-  while (pos <= total) {
-    const start = at(pos);
-    if (start.op !== "-" && start.op !== "+") {
-      if (start.op === "=") { line++; open = stmtOpen(start.text, open); }
-      pos++;
-      continue;
-    }
-    const hunk = [];
-    let bridge = 0, scan = pos;
-    const startLine = line + 1;
-    while (scan <= total) {
-      const row = at(scan);
-      if (row.op === "-" || row.op === "+") {
-        hunk.push(row);
-        if (row.op === "+") { open = stmtOpen(row.text, open); }
-        scan++;
-      } else if (row.op === "=" && open && bridge < BRIDGE_MAX) {
-        bridge++;
-        hunk.push(row);
-        open = stmtOpen(row.text, open);
-        scan++;
-      } else if (row.op === "=" && up(row.text).trim() === "") {
-        let peek = scan + 1, extra = 0, more = false;
-        while (peek <= total) {
-          const p = at(peek);
-          if (p.op === "-" || p.op === "+") { more = true; break; }
-          if (p.op === "=" && up(p.text).trim() === "" && extra < 1) { extra++; peek++; continue; }
-          break;
-        }
-        if (!more) { break; }
-        hunk.push(row);
-        scan++;
-      } else {
-        break;
-      }
-    }
-    result.push({ op_from: pos, op_to: scan - 1, start_line: startLine });
-    hunk.forEach(r => { if (r.op === "=" || r.op === "+") { line++; } });
-    pos = scan;
-  }
-  return result;
-}
-
-module.exports = { hunkRanges, stmtOpen };
-
-},
-function(module,exports,__vertexRequire){
-var require=__vertexRequire;
-"use strict";
-
 // The saved code review on the front end: what GET /sap/bc/adt/vertex/review/<request> (ZCL_VX_ADT_RES_REVIEW)
 // answers, read from the ZAVE_REVIEW table through ADT's data preview. The table is the one AVE and VERTEX's ABAP
 // share; its PAYLOAD is the review as /ui2/cl_json wrote it. Reviews can also be kept in files (vertex.review.storage),
@@ -106874,7 +107015,14 @@ async function dictionaryDiff(api, body, part, ptype) {
   body.ddic = false;
 }
 
-function partBody(payload, request, part, ptype, table) {
+// The numbers a change of the request may be marked with: its own, its tasks', and of a task its request's.
+async function ownNumbers(api, trkorr) {
+  const rows = (await api.query("SELECT trkorr, strkorr FROM e070 WHERE trkorr = " + sqlText(trkorr) + " OR strkorr = " + sqlText(trkorr), 1000)).values;
+  return new Set([trkorr, ...rows.map(r => up(r.TRKORR)), ...rows.filter(r => up(r.TRKORR) === trkorr).map(r => up(r.STRKORR))].filter(Boolean));
+}
+
+// OWN: the request's numbers (ownNumbers), to tell the blocks other requests brought into it.
+function partBody(payload, request, part, ptype, table, own) {
   const saved = Boolean(payload);
   let blocks = [], ops = [], old = "", fresh = "", added = 0, deleted = 0, ddic = false;
   if (saved) {
@@ -106909,7 +107057,7 @@ function partBody(payload, request, part, ptype, table) {
       const whoOf = (map, text) => {
         const b = list(map).find(m => up(m.TEXT) === text);
         return b ? { author: up(b.AUTHOR), author_name: up(b.AUTHOR_NAME), date: up(b.DATUM), version: up(b.VERSNO_TEXT),
-          request: up(b.TASK) || up(b.KORRNUM) } : null;
+          request: up(b.TASK) || up(b.KORRNUM), ...(b.BY_COMMENT ? { by_comment: true } : {}), ...(b.BY_LAST_TASK ? { by_last_task: true } : {}) } : null;
       };
       const diff = list(pick.DIFF).map(l => {
         const op = up(l.OP), text = up(l.TEXT);
@@ -106926,15 +107074,20 @@ function partBody(payload, request, part, ptype, table) {
         const range = ranges.find(r => r.start_line === b.start_line);
         if (range) { b.op_from = range.op_from; b.op_to = range.op_to; }
       });
+      __vertexRequire(1551).markOthers(diff, blocks, own);
       /* A block has one author: whoever wrote most of its lines. Blame finds a line by its text, so a line repeated across
          the source ("*}   INSERT") is everywhere the work of whoever wrote it last; inside a block the majority decides. */
       ranges.forEach(r => {
         const lines = diff.slice(r.op_from - 1, r.op_to).filter(l => l.who);
+        // The one developer the block's change comments name takes its lines nothing else settles.
+        const said = lines.filter(l => l.who.by_comment), one = new Set(said.map(l => l.who.author)).size === 1 ? said[0].who : null;
+        if (one) { lines.forEach(l => { if (l.who.by_last_task) { l.who = one; } }); }
         const count = new Map();
         lines.forEach(l => count.set(l.who.author, (count.get(l.who.author) || 0) + 1));
         let top = null, most = 0;
         lines.forEach(l => { if (count.get(l.who.author) > most) { most = count.get(l.who.author); top = l.who; } });
-        if (top) { lines.forEach(l => { l.who = top; }); }
+        // A line whose own change comment names its developer keeps them.
+        if (top) { lines.forEach(l => { if (!l.who.by_comment) { l.who = top; } }); }
       });
     }
   }
@@ -107145,12 +107298,22 @@ async function request(api, resource, progress, io, cancelled) {
       overview_kinds_error: overview.kinds_error || "" };
   }
   if (check === "only") { return { stale_check: true, request: trkorr.toLowerCase(), saved_at: payload ? up(payload.LAST_SAVED_AT) : "", stale }; }
+  // What moving the request would overwrite in another system, read from it now. A failure is the comparison's, not the page's.
+  const against = params.get("compare");
+  if (against) {
+    const answer = { system_compare: true, request: trkorr.toLowerCase(), system: against };
+    try {
+      if (!io || !io.otherSystem) { throw new Error("This host cannot read a second SAP system."); }
+      if (progress) { progress("connecting to " + against + " ..."); }
+      return Object.assign(answer, await __vertexRequire(1555).compare(api, await io.otherSystem(against), trkorr, payload, progress, keep, cancelled));
+    } catch (error) { return Object.assign(answer, { error: String(error && error.message || error) }); }
+  }
   /* A whole class, as AVE's "Class:" link opens it: each of its parts in the review's order, with its own blocks - a
      section a part - so a verdict still goes to the part its block belongs to. */
   if (part && ptype === "CLASS") {
-    const sections = [];
+    const sections = [], own = await ownNumbers(api, trkorr);
     for (const s of reportObjects(payload ? payload.OBJ_STATS : []).filter(s => up(s.CLASS_NAME) === part)) {
-      const body = partBody(payload, trkorr, up(s.OBJ_NAME), up(s.OBJTYPE), table);
+      const body = partBody(payload, trkorr, up(s.OBJ_NAME), up(s.OBJTYPE), table, own);
       if (body.ddic) { await dictionaryDiff(api, body, up(s.OBJ_NAME), up(s.OBJTYPE)); }
       sections.push(Object.assign(body, { obj_name: up(s.OBJ_NAME), objtype: up(s.OBJTYPE), display_name: up(s.DISPLAY_NAME) }));
     }
@@ -107158,7 +107321,7 @@ async function request(api, resource, progress, io, cancelled) {
       saved_at: payload ? up(payload.LAST_SAVED_AT) : "", storage: storage(io, stored), copies };
   }
   if (part) {
-    const body = partBody(payload, trkorr, part, ptype, table);
+    const body = partBody(payload, trkorr, part, ptype, table, await ownNumbers(api, trkorr));
     if (body.ddic) { await dictionaryDiff(api, body, part, ptype); }
     return Object.assign(body, { live, storage: storage(io, stored), copies });
   }
@@ -107173,9 +107336,9 @@ async function request(api, resource, progress, io, cancelled) {
       : reviewer && reviewer.objects.includes(o.objtype + "~" + o.obj_name)));
     const reviewerState = list(payload.USER_STATES).find(s => up(s.REVIEWER) === person) || {};
     const reviewerKeys = new Set(list(reviewerState.APPROVED).concat(list(reviewerState.DECLINED), list(reviewerState.NOTES)).map(h => up(h.HUNK_KEY)));
-    const parts = [];
+    const parts = [], own = await ownNumbers(api, trkorr);
     for (const object of objects) {
-      const body = partBody(payload, trkorr, object.obj_name, object.objtype, table);
+      const body = partBody(payload, trkorr, object.obj_name, object.objtype, table, own);
       if (body.ddic) await dictionaryDiff(api, body, object.obj_name, object.objtype);
       body.blocks = body.blocks.filter(b => role === "A:" || (role === "D:" ? (b.author || object.author) === person
         : b.reviewer === person || b.messages.some(m => m.author === person) || reviewerKeys.has(b.hunk_key)));
@@ -107187,7 +107350,7 @@ async function request(api, resource, progress, io, cancelled) {
     if (!payload) throw new Error("No saved review is available for " + trkorr + ".");
     if (params.get("saved_at") && params.get("saved_at") !== up(payload.LAST_SAVED_AT))
       throw new Error("The saved review changed since it was shown. Read it again before asking about it.");
-    return { review_context: __vertexRequire(1554).format(payload, summarize(payload)) };
+    return { review_context: __vertexRequire(1556).format(payload, summarize(payload)) };
   }
   return summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies, stale, overview);
 }
@@ -107206,6 +107369,8 @@ function summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies,
     // AVE's Code Review diagnostics: the build's own when built now, else this session's last build of the request.
     build_log: payload && Array.isArray(payload.DIAG) ? payload.DIAG
       : payload && payload.VERTEX_BUILD ? list(payload.VERTEX_BUILD.LOG) : __vertexRequire(1550).lastLog(trkorr),
+    // The other systems the review can be compared with.
+    systems: io && io.otherSystems ? io.otherSystems() : [],
     storage: storage(io, stored), copies, stale, overview, overview_kinds_error: overview && overview.kinds_error || "" };
 }
 
@@ -107229,7 +107394,7 @@ async function removeReview(api, trkorr, remote, io, table, ready) {
   ready();
   if (copies.table) {
     const stamp = kept.find(copy => copy.from === "table").saved_at;
-    try { await api.removeReview(trkorr, remote, stamp ? __vertexRequire(1555).plain(stamp) : ""); }
+    try { await api.removeReview(trkorr, remote, stamp ? __vertexRequire(1557).plain(stamp) : ""); }
     catch (error) {
       // An ABAP half older than the delete takes the call for a save without a payload.
       if (/the body was empty/i.test(String(error && error.message || error))) {
@@ -107268,7 +107433,7 @@ async function write(api, resource, body, io, progress, cancelled) {
   const trkorr = decodeURIComponent(match[1]).toUpperCase();
   if (!NAME.test(trkorr)) { throw new Error(trkorr + " is not a transport request."); }
   const remote = String(params.get("remote") || "").toUpperCase();
-  const state = __vertexRequire(1555);
+  const state = __vertexRequire(1557);
   let cmd;
   try { cmd = JSON.parse(String(body || "{}")); } catch (error) { throw new Error("The command for " + trkorr + " is not JSON."); }
   const action = up(cmd.action).toUpperCase(), key = up(cmd.hunk_key), note = up(cmd.note);
@@ -107401,6 +107566,169 @@ async function write(api, resource, body, io, progress, cancelled) {
 }
 
 module.exports = { reviewScope: heldEntries, PARTIAL_MARK, summarize, request, write, hunkRanges, reportObjects, parsePayload, stmtOpen };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+/* What moving a request would overwrite in another SAP system: AVE's retrofit check (ZCL_AVE_ACR_PRECOMPUTE), read
+   from both systems over ADT. Two change scripts are compared: our old side to NEW, which is the request's change, and
+   the other system's source to NEW, which is what the move does there. What the second has beyond the first is the
+   difference between the systems that the move would wipe out or bring back. Nothing is written anywhere. */
+const versions = __vertexRequire(1547);
+const live = __vertexRequire(1550);
+const { hunkRanges } = __vertexRequire(1552);
+const { inLists, quote: sqlText } = __vertexRequire(1545);
+const { spacingKey } = versions;
+
+// A method read as a version of its own is its body; cut from its class it stands in METHOD ... ENDMETHOD.
+function bare(lines) {
+  const first = lines.findIndex(l => l.trim()), last = lines.length - 1 - [...lines].reverse().findIndex(l => l.trim());
+  if (first < 0 || !/^METHOD\s/i.test(lines[first].trim()) || !/^ENDMETHOD\s*\.?$/i.test(lines[last].trim())) { return lines; }
+  return lines.filter((l, i) => i !== first && i !== last);
+}
+
+const TRIVIAL = /^(ENDIF|ELSE|ENDLOOP|ENDDO|ENDWHILE|ENDCASE|ENDTRY|TRY|ENDSELECT|ENDMETHOD|ENDFORM|ENDFUNCTION|\)|\]|\}|WHEN OTHERS)\s*\.?$/;
+// A line removed in one place and added in another only moved: it stays, where it now stands (FILTER_MOVED_LINES).
+function withoutMoves(ops) {
+  const removed = new Map(), drop = new Set();
+  ops.forEach((o, i) => {
+    const key = spacingKey(o.text);
+    if (o.op !== "-" || !key || TRIVIAL.test(key)) { return; }
+    if (!removed.has(key)) { removed.set(key, []); }
+    removed.get(key).push(i);
+  });
+  const moved = ops.map(o => {
+    const at = o.op === "+" && removed.get(spacingKey(o.text));
+    if (!at || !at.length) { return o; }
+    drop.add(at.shift());
+    return { op: "=", text: o.text };
+  });
+  return moved.filter((o, i) => !drop.has(i));
+}
+
+/* The blocks of the difference to the other system the request does not account for. OLD, NEW and THEIRS are lines.
+   Each changed line of the request's own script explains one such line of the other (MARK_EXPECTED_OPS). A block whose
+   every line stands on the other side as well is the comparison's misalignment, not a difference. Answers null when the
+   two sources have no line in common. */
+function overwritten(oldLines, newLines, theirLines, cleaned = ops => ops) {
+  const [old, now, theirs] = [oldLines, newLines, theirLines].map(bare);
+  const script = from => withoutMoves(cleaned(__vertexRequire(1548).diffLines(from, now, spacingKey)));
+  const ops = script(theirs);
+  if (theirs.some(l => l.trim()) && !ops.some(o => o.op === "=" && o.text.trim())) { return null; }
+  const budget = new Map(), sign = o => o.op + spacingKey(o.text);
+  script(old).forEach(o => { if (o.op !== "=" && o.text.trim()) { budget.set(sign(o), (budget.get(sign(o)) || 0) + 1); } });
+  const marked = ops.map(o => {
+    if (o.op === "=" || !o.text.trim()) { return { op: o.op, text: o.text }; }
+    const left = budget.get(sign(o)) || 0;
+    if (left) { budget.set(sign(o), left - 1); return { op: o.op, text: o.text }; }
+    return { op: o.op, text: o.text, unexplained: true };
+  });
+  const side = op => new Set(ops.filter(o => o.op !== op && o.text.trim()).map(o => spacingKey(o.text)));
+  const inTheirs = side("+"), inOurs = side("-");
+  const blocks = [];
+  for (const r of hunkRanges(marked)) {
+    const lines = marked.slice(r.op_from - 1, r.op_to), changed = lines.filter(o => o.op !== "=" && o.text.trim());
+    if (!changed.some(o => o.unexplained)) { continue; }
+    if (changed.every(o => (o.op === "+" ? inTheirs : inOurs).has(spacingKey(o.text)))) { continue; }
+    let from = r.op_from - 1, to = r.op_to;
+    while (from > 0 && r.op_from - 1 - from < 3 && marked[from - 1].op === "=") { from--; }
+    while (to < marked.length && to - r.op_to < 3 && marked[to].op === "=") { to++; }
+    blocks.push({ start_line: r.start_line, first_line: marked.slice(0, from).filter(o => o.op !== "-").length, ops: marked.slice(from, to),
+      lost: changed.filter(o => o.unexplained && o.op === "-").length, restored: changed.filter(o => o.unexplained && o.op === "+").length });
+  }
+  return blocks;
+}
+
+// Whether the object is in the other system. An include has no TADIR entry of its own.
+async function isThere(api, p) {
+  const sql = p.type === "PROG" || p.type === "INCL" ? "SELECT name FROM trdir WHERE name = " + sqlText(p.object) : null;
+  return sql ? (await api.query(sql, 1)).values.length > 0 : live.exists(api, p.type, p.object);
+}
+
+// The requests a transport number stands for: itself, and for a transport of copies those it was merged from.
+function requestNames(api) {
+  const known = new Map();
+  return async numbers => {
+    const open = [...new Set(numbers.filter(n => n && !known.has(n)))];
+    open.forEach(n => known.set(n, [n]));
+    if (open.length) {
+      for (const r of await inLists(api, "SELECT trkorr, obj_name FROM e071 WHERE pgmid = 'CORR' AND object = 'MERG' AND trkorr", open, 10000)) {
+        known.get(r.TRKORR).push(String(r.OBJ_NAME).slice(0, 10).trim());
+      }
+    }
+    return n => known.get(n) || [n];
+  };
+}
+
+const numbered = feed => feed.filter(e => e.id !== "00000").sort((a, b) => Number(b.id) - Number(a.id));
+
+/* Every part the request names, compared with the other system. SAVED, a review built for chosen objects, narrows it to
+   those. Answers { parts: [{ name, objtype, obj_name, against, blocks }], same, absent: [name], unchecked: [{ name, reason }] }.
+   A part that cannot be compared is listed with its reason. */
+async function compare(api, other, request, saved, progress, keepGenerated, cancelled) {
+  api = live.reviewReads(api); other = live.reviewReads(other);
+  const say = progress || (() => {}), skip = live.rules(keepGenerated);
+  const chosen = saved && saved.VERTEX_BUILD && Array.isArray(saved.VERTEX_BUILD.OBJECTS) ? saved.VERTEX_BUILD.OBJECTS : [];
+  say("reading what " + request + " holds ...");
+  const { numbers, open, parts, missing } = await live.requestParts(api, request, undefined, undefined, chosen.length ? chosen : undefined, skip.object);
+  const answer = { parts: [], same: 0, absent: [], unchecked: missing.map(m => ({ name: m.name, reason: m.reason })) };
+  const namesHere = requestNames(api), namesThere = requestNames(other), there = new Map();
+  for (const [at, p] of parts.entries()) {
+    if (cancelled && cancelled()) { throw new Error("The comparison was cancelled."); }
+    const name = live.labelOf(p);
+    say("comparing " + (at + 1) + " of " + parts.length + ": " + name + " ...");
+    if (skip.object(p)) { continue; }
+    try {
+      if (versions.DICTIONARY.has(p.ptype)) { throw new Error("tables, domains and data elements are not compared with another system"); }
+      const where = await versions.partOf(api, p.type, p.object, p.part, p.ptype);
+      if (!where) { throw new Error("no version history for this kind of part"); }
+      const history = await versions.historyOf(api, p.ptype, p.part, where);
+      const pair = live.pairOf(history.feed, numbers, open, await api.reviewCopies(history.feed));
+      if (!pair) { throw new Error(live.noPair(open)); }
+      if (skip.pair(pair)) { continue; }
+
+      const key = p.type + "|" + p.object;
+      if (!there.has(key)) { there.set(key, await isThere(other, p)); }
+      if (!there.get(key)) { answer.absent.push(name); continue; }
+      const theirs = await versions.partOf(other, p.type, p.object, p.part, p.ptype);
+      const theirFeed = numbered(await other.revisions(theirs.url, theirs.include || undefined));
+      const nameThere = await namesThere(theirFeed.map(e => e.transport));
+      /* The request already there: what it met is the version below its first. Otherwise the active state, which the move
+         replaces. */
+      let first = theirFeed.length;
+      while (first && !nameThere(theirFeed[first - 1].transport).some(n => numbers.has(n))) { first--; }
+      const before = first ? theirFeed[first] : null;
+      if (first && !before) { answer.absent.push(name); continue; }
+      const text = before ? await versions.sourceAt(other, before.uri) : await other.currentSource(theirs.url, theirs.include || undefined);
+      const theirLines = theirs.cut ? theirs.cut(text) : versions.lines(text);
+      if (!theirLines) { answer.absent.push(name); continue; }
+
+      /* Our old side starts where the other system stands: requests before this one that are not there yet are not its
+         differences (RETRO_OLD_VERSION). None of ours found there leaves the review's own old version - as it is, with
+         other requests' releases, which the review takes out of it. */
+      const known = new Set(theirFeed.slice(first).flatMap(e => nameThere(e.transport)));
+      const here = numbered(history.feed), nameHere = await namesHere(here.map(e => e.transport));
+      const below = pair.fresh.id === "00000" ? here : here.filter(e => Number(e.id) < Number(pair.fresh.id));
+      const base = below.find(e => e.transport && !numbers.has(e.transport) && nameHere(e.transport).some(n => known.has(n))) || pair.old;
+      const textOf = history.textOf || (async entry => {
+        if (!entry) { return []; }
+        const source = await api.reviewText(entry, where.cut);
+        return (where.cut ? where.cut(source) : versions.lines(source)) || [];
+      });
+      const [oldLines, newLines] = await Promise.all([base ? textOf(base) : [], textOf(pair.fresh)]);
+      const blocks = overwritten(oldLines, newLines, theirLines, skip.ops);
+      if (!blocks) { throw new Error("no line in common with the other system's source"); }
+      if (!blocks.length) { answer.same++; continue; }
+      answer.parts.push({ name, objtype: p.ptype, obj_name: p.part, against: before ? "version " + Number(before.id) + " (" + before.transport + ")" : "active version", blocks });
+    } catch (error) {
+      answer.unchecked.push({ name, reason: String(error && error.message || error) });
+    }
+  }
+  return answer;
+}
+
+module.exports = { compare, overwritten };
 
 },
 function(module,exports,__vertexRequire){
@@ -108151,7 +108479,7 @@ var require=__vertexRequire;
 "use strict";
 // Port of zcl_vx_ace_code_html=>analyze/build_scheme/ops_node/flush_pending.
 // The parser supplies statements and calls; diagram rules remain those of ACE.
-const {conditionLabel}=__vertexRequire(1558);
+const {conditionLabel}=__vertexRequire(1560);
 const {procedureEnds,isProcedureEnd,blockEnds:closers,classifyStatement}=__vertexRequire(3);
 const {callsIn}=__vertexRequire(1);
 function label(value,limit=80) {
@@ -108631,7 +108959,7 @@ function valueSources(text, fileName, statements, result) {
   return { variables: [...variables.values()], marks, before };
 }
 
-const { escapeHtml: escape } = __vertexRequire(1560);
+const { escapeHtml: escape } = __vertexRequire(1562);
 const words = { true: 'true', false: 'false', case: '', context: '', end: '', target: '', entered: 'entered', raises: 'raises an exception', catches: 'catches it',
   avoid: 'must not be taken', skip: 'must not be entered', when: 'if taken:' };
 
@@ -108750,7 +109078,7 @@ function register(vscode, context) {
       id: uri, name: document.fileName, objectType: /\.clas\.|\/CLAS\//i.test(uri) ? 'CLAS' : 'PROG',
       relative: vscode.workspace.getConfiguration('vertex').get('pathToLine.methodRelativeLines', false),
       nonce: (new Proxy({}, {get:()=>()=>{throw new Error("Node crypto is unavailable in browser analysis");}})).randomBytes(18).toString('hex'), cspSource: panel.webview.cspSource || '',
-      controls: __vertexRequire(1561).fill((new Proxy({}, {get:()=>()=>{throw new Error("Node fs is unavailable in browser analysis");}})).readFileSync((new Proxy({}, {get:()=>()=>{throw new Error("Node path is unavailable in browser analysis");}})).join(__dirname, 'resources', 'vertex-controls.css'), 'utf8')) });
+      controls: __vertexRequire(1563).fill((new Proxy({}, {get:()=>()=>{throw new Error("Node fs is unavailable in browser analysis");}})).readFileSync((new Proxy({}, {get:()=>()=>{throw new Error("Node path is unavailable in browser analysis");}})).join(__dirname, 'resources', 'vertex-controls.css'), 'utf8')) });
     if (shown.warnings.length) vscode.window.showWarningMessage('VERTEX: the parser did not understand some statements; the path may miss conditions there: ' + shown.warnings.join('; '));
     if (shown.sourcesError) vscode.window.showWarningMessage('VERTEX: abaplint could not find where the condition values come from: ' + shown.sourcesError);
     return shown;
@@ -109202,7 +109530,7 @@ var require=__vertexRequire;
 // Any other clause that reads a program value, and anything dynamic, is refused too: the statement is run as written
 // or not at all.
 
-const { escapeHtml } = __vertexRequire(1560);
+const { escapeHtml } = __vertexRequire(1562);
 // Every value of a WHERE goes into the statement quoted, as SelecTor's own table service puts a selection line there.
 const { quote } = __vertexRequire(1545);
 
@@ -109682,19 +110010,19 @@ var require=__vertexRequire;
 'use strict';
 // Adapter only: parsing, source closure, BSE, FLOW and formulas are the VS Code modules.
 const {parseSource} = __vertexRequire(23);
-const origin = __vertexRequire(1562);
-const points = __vertexRequire(1566);
-const {collect} = __vertexRequire(1567);
-const {formula} = __vertexRequire(1569);
-const panes = __vertexRequire(1570);
+const origin = __vertexRequire(1564);
+const points = __vertexRequire(1568);
+const {collect} = __vertexRequire(1569);
+const {formula} = __vertexRequire(1571);
+const panes = __vertexRequire(1572);
 let lastSources = [], lastGraph = null;
 const upper = value => String(value || '').toUpperCase();
 
 async function request(api, request, progress = () => {}) {
-  if (request.selectPreview) return __vertexRequire(1564).preview(api, request.selectPreview);
+  if (request.selectPreview) return __vertexRequire(1566).preview(api, request.selectPreview);
   // Formula and Expression of a recorded run, and the analysed path as that run took it: the same readings VS Code uses.
-  if (request.recordFormula) return __vertexRequire(1571).build(request.recordFormula);
-  if (request.pathFormula) return __vertexRequire(1572).pathFormula(lastGraph, request.pathFormula.executed);
+  if (request.recordFormula) return __vertexRequire(1573).build(request.recordFormula);
+  if (request.pathFormula) return __vertexRequire(1574).pathFormula(lastGraph, request.pathFormula.executed);
   if (request.open) {
     const source = lastSources.find(s => s.id === request.open.source);
     if (!source) throw new Error('Run the analysis again: this source is no longer in its result.');
@@ -110012,7 +110340,7 @@ var require=__vertexRequire;
    read an object (load), a part of a class (loadPart) and
    an include as a part of its program (loadInclude: program, include). How much is read is not theirs to choose: the two once
    diverged, Eclipse reading every customer object the source named while VS Code read only what the slice needed. */
-const { collectDemandSources } = __vertexRequire(1568);
+const { collectDemandSources } = __vertexRequire(1570);
 
 const MAX_SOURCES = 240;
 
@@ -110624,7 +110952,7 @@ var require=__vertexRequire;
 /* The Formula pane of the analysis as HTML, and the symbolic writing of an expression it uses: one drawing for Value origin
    and for the debugger's flow path. `sourceOf(node)` names the source a </> button opens - the analysis's own source id
    in Value origin, the debugger's "origin:<source>|<routine>" marker there. */
-const { escapeHtml: escape } = __vertexRequire(1560);
+const { escapeHtml: escape } = __vertexRequire(1562);
 
 function symbolic(graph) {
   const bseById = new Map((graph.nodes || []).map(node => [node.id, node])), dataDefinitions = new Map();
@@ -110861,7 +111189,7 @@ var require=__vertexRequire;
    field chains of its sources, and each of those is derived the same way, back through the record. The result has the
    shape of the analysis's formula - nodes and edges for the diagram, a tree for the panes - so the view draws either. */
 
-const { escape, selectPreview } = __vertexRequire(1570);
+const { escape, selectPreview } = __vertexRequire(1572);
 
 const upper = value => String(value || "").toUpperCase();
 const signature = value => value === undefined ? undefined : JSON.stringify(value);
@@ -111605,8 +111933,8 @@ var require=__vertexRequire;
    hold - or a SELECT that ran and found nothing, sy-subrc not 0 (red). Definitions of one value that ran - every
    modifier of a pipeline - are steps in the order the run made them, given to the formula as its pipeline.
    executed: [{ object, line, subrc }] in the order the record holds them; subrc is SY-SUBRC read after a SELECT. */
-const { formula } = __vertexRequire(1569);
-const paneHtml = __vertexRequire(1570);
+const { formula } = __vertexRequire(1571);
+const paneHtml = __vertexRequire(1572);
 
 function pathFormula(graph, executed, sourceOf = node => "origin:" + node.source + "|" + (node.location || "")) {
   if (!graph) throw new Error("No path was analysed: use Analyze flow path first.");
@@ -111628,4 +111956,4 @@ function pathFormula(graph, executed, sourceOf = node => "origin:" + node.source
 
 module.exports = { pathFormula };
 
-}],cache={};function load(id){if(!cache[id]){var m={exports:{}};cache[id]=m;try{modules[id](m,m.exports,load);}catch(error){delete cache[id];throw error;}}return cache[id].exports;}window.vertexFrontend=load(0);window.vertexDebugAnalysis=load(1565);})();
+}],cache={};function load(id){if(!cache[id]){var m={exports:{}};cache[id]=m;try{modules[id](m,m.exports,load);}catch(error){delete cache[id];throw error;}}return cache[id].exports;}window.vertexFrontend=load(0);window.vertexDebugAnalysis=load(1567);})();

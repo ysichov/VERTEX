@@ -257,7 +257,10 @@
                                    border: 1px solid var(--field-border); border-radius: 4px; }
   .person-section { margin: 10px 0; padding: 6px 8px; border: 1px solid var(--line); background: var(--surface); }
   .person-section > summary { cursor: pointer; font-weight: 600; color: var(--fg); }
-  .person-block { margin-top: 10px; }
+  /* On the page's own background, which the column of Blame's names is drawn on, and as wide as the section: the block's
+     head and its lines read as one, and long code scrolls inside its block. */
+  .person-block { margin-top: 10px; background: var(--bg); overflow-x: auto; }
+  .person-block table.diff { min-width: 100%; }
   .review .open { color: var(--muted); }
   /* The summary as AVE's report draws it in SAP GUI - coloured column heads, developers first, a group per kind of
      object with its total - in the theme's colours. */
@@ -1021,6 +1024,7 @@ function sdeReady() {
   // blocks that make it one.
   // The check of a saved review comes after the review itself and leaves the view as it is.
   if (data.stale_check) { showStale(data); return; }
+  if (data.system_compare) { showCompared(data); return; }
   if (data.rebuild_scope) { renderRebuildScope(data); return; }
   if (data.review_deleted !== undefined) { reviewDeleted(data); return; }
   // An answer to a verdict changes one block: only its head is redrawn, so the page and its scroll stay.
@@ -2007,7 +2011,7 @@ function blameMark(td, who) {
   var mark = document.createElement("span");
   mark.className = "blame";
   mark.textContent = who.author_name || who.author;
-  mark.title = [who.author, who.version ? "version " + who.version : "", who.date, who.request]
+  mark.title = [who.author, who.by_comment ? "named by the change comment" : who.by_last_task ? "no change comment names the developer: the task released last" : "", who.version ? "version " + who.version : "", who.date, who.request]
     .filter(function (x) { return x; }).join("  ·  ");
   td.insertBefore(mark, td.firstChild);
 }
@@ -2233,7 +2237,17 @@ function reviewAskContext(chosen, scope) {
     object_type: review_part ? review_part.objtype : "", object: review_part ? (review_part.display_name || review_part.obj_name) : "",
     total: placed.length, all: all, blocks: blocks };
 }
-function askReview(chosen, scope, kind) { askWithPrompt(reviewAskContext(chosen, scope), kind); }
+function askReview(chosen, scope, kind) {
+  if (kind === "technical") {
+    var object = scope ? scope.object : review_part, body = scope ? scope.body : { ops: review_ops, blocks: review_blocks };
+    var picked = Object.assign({}, body, { blocks: chosen || body.blocks }), left = documentationLeft([{ object: object, body: picked }]);
+    if (left.text) { status(left.text + (left.none ? " Nothing is left to document." : "")); }
+    if (left.none) { return; }
+    scope = { object: object, body: documentationBody(object, picked) };
+    if (chosen) { chosen = scope.body.blocks; }
+  }
+  askWithPrompt(reviewAskContext(chosen, scope), kind);
+}
 /* ASK AI beside the Code review / Technical documentation choice sends that prompt as the chip's instruction, as a Git
    review's prompt kind does (code-review.js askRequest); a block's own ASK AI, with no KIND, keeps the short question. */
 function askWithPrompt(context, kind) {
@@ -2266,7 +2280,7 @@ Start the document with this section. Summarize the business requirement using o
 Solution:
 Briefly describe how the requirement is implemented. Do not repeat the object list or duplicate the detailed object descriptions.
 Created objects:
-Describe all completely new objects created in the transport. Include their purpose, public and private components, constants, parameters, processing logic, conditions, and results. For a newly created class, describe each new method separately under this section.
+Describe all completely new objects created in the transport. Include their purpose, public and private components, constants, parameters, processing logic, conditions, and results. For a newly created class, describe each new method separately under this section. If the diff contains no completely new object, omit this section entirely: no label and no statement that there are none.
 Modified objects:
 Describe only objects whose existing implementation is changed in the diff. For each object, explain only the changed behavior, execution conditions, affected processing, and resulting system behavior.
 Object documentation rules:
@@ -2329,16 +2343,18 @@ function promptDestination() {
   control.setAttribute("aria-label", "AI prompt destination");
   return control;
 }
-async function exportReadyPrompt(kind, full, make, button) {
+async function exportReadyPrompt(kind, full, make, button, entries) {
+  var left = kind === "technical" ? documentationLeft(entries) : { text: "" };
+  if (left.none) { status(left.text + " Nothing is left to document."); return; }
   var file = promptToFile;
   button.disabled = true;
   try {
     await loadPrompt(kind);
     var text = make();
-    if (!file) { copyText(text, button); return; }
+    if (!file) { copyText(text, button); if (left.text) { status(left.text); } return; }
     var name = objectName().replace(/[^a-z0-9_-]/gi, "_") + "-" + kind + (full ? "-full" : "-diff") + ".txt";
     var result = await promptFileRequest(name, "export", text);
-    if (!result.cancelled) status("Saved " + result.path + " (" + text.length.toLocaleString() + " characters)");
+    if (!result.cancelled) status("Saved " + result.path + " (" + text.length.toLocaleString() + " characters)" + (left.text ? ". " + left.text : ""));
   } catch (error) { status("Prompt file: " + error.message); }
   finally { button.disabled = false; }
 }
@@ -2389,17 +2405,54 @@ function promptPartName(part) {
   if (part.objtype === "METH") return owner + "=>" + own;
   return owner + ", " + (SECTION_NAMES[part.objtype] || own);
 }
+/* An object as the technical documentation takes it: without the changes marked with other requests, which this request
+   only carries along. Their added lines stand as unchanged code and their deleted ones are gone, so the blocks left keep
+   their place. A created object is taken whole: a copied header brings old numbers too. The review itself shows all. */
+function isCreated(object, ops) {
+  return Boolean(object && object.is_created) || (ops.length > 0 && ops.every(function (o) { return o.op === "+"; }));
+}
+function documentationBody(object, body) {
+  if (isCreated(object, body.ops)) { return body; }
+  var ops = [], at = [];
+  body.ops.forEach(function (o) {
+    at.push(ops.length);
+    if (!o.other) { ops.push(o); } else if (o.op === "+") { ops.push({ op: "=", text: o.text }); }
+  });
+  at.push(ops.length);
+  return Object.assign({}, body, { ops: ops, blocks: body.blocks.filter(function (b) { return !b.other_requests; }).map(function (b) {
+    return b.op_from > 0 ? Object.assign({}, b, { op_from: at[b.op_from - 1] + 1, op_to: at[Math.min(b.op_to || b.op_from, body.ops.length)] }) : b;
+  }) });
+}
+// What the technical documentation leaves out of ENTRIES ([{ object, body }]): a sentence, "" for nothing; NONE when nothing is left.
+function documentationLeft(entries) {
+  var left = 0, kept = 0, numbers = {};
+  entries.forEach(function (e) {
+    e.body.blocks.forEach(function (b) {
+      if (b.other_requests && !isCreated(e.object, e.body.ops)) { left++; b.other_requests.forEach(function (r) { numbers[r] = true; }); } else { kept++; }
+    });
+  });
+  return { none: left > 0 && !kept, text: left ? "Technical documentation leaves out " + left + (left === 1 ? " block" : " blocks")
+    + " marked with other requests: " + Object.keys(numbers).join(", ") + "." : "" };
+}
+function documentationNote(entries) {
+  var left = promptKind === "technical" ? documentationLeft(entries).text : "";
+  if (!left) { return null; }
+  var note = document.createElement("p"); note.className = "muted"; note.textContent = left;
+  return note;
+}
 function reviewPrompt(full, scope, kind) {
   var review_part = scope ? scope.object : globalThis.review_part;
   var review_ops = scope ? scope.body.ops : globalThis.review_ops;
   var review_blocks = scope ? scope.body.blocks : globalThis.review_blocks;
   var name = promptPartName(review_part);
   kind = kind || "review";
+  if (kind === "technical") {
+    var documented = documentationBody(review_part, { ops: review_ops, blocks: review_blocks });
+    review_ops = documented.ops; review_blocks = documented.blocks;
+  }
   // An object the review marks created - no earlier version - or one all of added lines: the prompt says it is new,
   // so it is described whole.
-  var created = Boolean(review_part && review_part.is_created)
-    || (review_ops.length > 0 && review_ops.every(function (o) { return o.op === "+"; }));
-  if (created) {
+  if (isCreated(review_part, review_ops)) {
     return promptOpening(kind) + "\n\nNEW object " + name + ", created in this transport - its whole source:\n\n"
       + review_ops.filter(function (o) { return o.op !== "-"; }).map(function (o) { return "+ " + o.text; }).join("\n") + promptEnding(kind);
   }
@@ -2765,6 +2818,8 @@ function renderReviewPart(data) {
     return segmented(PROMPT_CHOICES, promptKind === "technical" ? 1 : 0, function (index) {
       promptKind = index === 1 ? "technical" : "review";
       var fresh = promptSwitch(); kindBox.replaceWith(fresh); kindBox = fresh;
+      var left = promptKind === "technical" ? documentationLeft([{ object: review_part, body: { ops: review_ops, blocks: review_blocks } }]).text : "";
+      if (left) { status(left); }
     }, true);
   };
   var kindBox = promptSwitch();
@@ -2779,7 +2834,8 @@ function renderReviewPart(data) {
     var copy = document.createElement("button");
     copy.textContent = c[0];
     copy.title = c[2];
-    copy.addEventListener("click", function () { var kind = promptKind; exportReadyPrompt(kind, c[1], function () { return reviewPrompt(c[1], null, kind); }, copy); });
+    copy.addEventListener("click", function () { var kind = promptKind; exportReadyPrompt(kind, c[1], function () { return reviewPrompt(c[1], null, kind); }, copy,
+      [{ object: review_part, body: { ops: review_ops, blocks: review_blocks } }]); });
     bar.appendChild(copy);
   });
 
@@ -3023,6 +3079,7 @@ function renderReviewData(data) {
   // have, or a review saved by AVE is to be built again by VERTEX's. A review
   // against another system is AVE's to build.
   if (!data.remote) { root.appendChild(rebuildBlock()); }
+  if (!data.remote && data.systems && data.systems.length) { root.appendChild(compareBlock(data.systems)); }
   // Checked after the review is shown (checkStale); a released request and a review against another system are not.
   var checking = document.createElement("div");
   checking.id = "stale-check";
@@ -3034,6 +3091,7 @@ function renderReviewData(data) {
 
   var open = (data.objects || []).reduce(function (n, o) { return n + o.open; }, 0);
   status(open === 0 ? "nothing open" : open + (open === 1 ? " block open" : " blocks open"));
+  if (data.compare_answer) { showCompared(data.compare_answer); }
   // Shown again (back from a part or a developer), the review keeps the answer it already has.
   if (data.stale_answer) { showStale(data.stale_answer); }
   // A check cut short when the page asked for something else is asked again when the review is shown again.
@@ -3184,6 +3242,79 @@ function rebuildReview(entries) {
   var command = { action: "R", saved_at: review_saved_at };
   if (entries.length) { command.entries = entries; }
   sdeAct(objectName(), "", "", "", JSON.stringify(command), review_blame ? "1" : "", review_from, reviewFlags(false));
+}
+
+/* What moving the request would overwrite in another system: chosen here, read from that system, shown below. The saved
+   review is not changed. */
+var compare_system = "";
+function compareBlock(systems) {
+  var box = document.createElement("div");
+  var line = document.createElement("p");
+  var pick = document.createElement("select");
+  pick.title = "Another system of VERTEX: SAP Systems";
+  systems.forEach(function (name) {
+    var option = document.createElement("option");
+    option.value = name; option.textContent = name;
+    pick.appendChild(option);
+  });
+  if (systems.indexOf(compare_system) >= 0) { pick.value = compare_system; }
+  var run = document.createElement("button");
+  run.id = "compare-run";
+  run.textContent = "Compare with system";
+  run.title = "Read the request's objects from the chosen system and show what moving the request would overwrite there";
+  run.onclick = function () {
+    compare_system = pick.value;
+    run.disabled = true;
+    if (review) { review.compare_answer = null; }
+    document.getElementById("system-compare").textContent = "";
+    status("comparing with " + compare_system + " ...");
+    sdeReview(objectName(), "", "", "", "", review_blame ? "1" : "", review_from, reviewFlags(false), "", compare_system);
+  };
+  line.appendChild(run); line.appendChild(document.createTextNode(" ")); line.appendChild(pick);
+  box.appendChild(line);
+  var out = document.createElement("div");
+  out.id = "system-compare";
+  box.appendChild(out);
+  return box;
+}
+function showCompared(data) {
+  if (!review || data.request !== review.request) { return; }
+  review.compare_answer = data;
+  var run = document.getElementById("compare-run"), out = document.getElementById("system-compare");
+  if (!out) { return; }
+  if (run) { run.disabled = false; }
+  out.textContent = "";
+  var say = function (text, name) { var p = document.createElement("p"); p.className = name || "muted"; p.textContent = text; out.appendChild(p); };
+  if (data.error) {
+    say("Could not compare with " + data.system + ": " + data.error, "storage-warning");
+    status("the comparison with " + data.system + " failed");
+    return;
+  }
+  var blocks = data.parts.reduce(function (n, p) { return n + p.blocks.length; }, 0);
+  out.appendChild(heading(blocks ? "Moving this request to " + data.system + " changes " + blocks + (blocks === 1 ? " block" : " blocks") + " there that it does not explain"
+    : "Nothing found in " + data.system + " that moving this request would overwrite"));
+  if (blocks) { say("Removed lines are in " + data.system + " and would be lost; added lines are missing there and would come back."); }
+  data.parts.forEach(function (p) {
+    var body = document.createElement("div");
+    p.blocks.forEach(function (b) {
+      var said = [];
+      if (b.lost) { said.push(b.lost + (b.lost === 1 ? " line" : " lines") + " lost"); }
+      if (b.restored) { said.push(b.restored + (b.restored === 1 ? " line" : " lines") + " brought back"); }
+      var head = document.createElement("p"); head.className = "muted";
+      head.textContent = "Line " + b.start_line + ": " + said.join(", ");
+      body.appendChild(head);
+      body.appendChild(diffTable(b.ops, null, b.first_line));
+    });
+    out.appendChild(section(p.name + " - " + data.system + ", " + p.against, body));
+  });
+  if (data.same) { say(data.same + (data.same === 1 ? " part has" : " parts have") + " no other difference."); }
+  if (data.absent.length) { say("Not in " + data.system + " yet: " + data.absent.join(", ") + "."); }
+  if (data.unchecked.length) {
+    out.appendChild(section("Not compared", table(["Object", "Why"], data.unchecked, function (tr, u) {
+      [u.name, u.reason].forEach(function (text) { var td = document.createElement("td"); td.textContent = text; tr.appendChild(td); });
+    })));
+  }
+  status(blocks ? "differences found in " + data.system : "compared with " + data.system);
 }
 
 /* Rebuild from ADT for a saved review: it replaces the saved review with one
@@ -3397,20 +3528,27 @@ function personBlockMatches(block, filter) {
   if (filter === "comments") return Boolean(block.note || (block.messages || []).length);
   return true;
 }
+// The view's objects with the blocks its filter shows.
+function personEntries() {
+  return personView.parts.map(function (entry) {
+    return { object: entry.object, body: Object.assign({}, entry.body, { blocks: entry.body.blocks.filter(function (b) { return personBlockMatches(b, personView.filter); }) }) };
+  });
+}
 function personPrompt(full, kind) {
   kind = kind || promptKind;
   var text = promptOpening(kind) + "\n\n" + personView.title + "; filter: " + personView.filter + "\n";
-  personView.parts.forEach(function (entry) {
-    var body = Object.assign({}, entry.body, { blocks: entry.body.blocks.filter(function (b) { return personBlockMatches(b, personView.filter); }) });
+  personEntries().forEach(function (entry) {
+    var body = kind === "technical" ? documentationBody(entry.object, entry.body) : entry.body;
     if (body.blocks.length) text += reviewPrompt(full, { object: entry.object, body: body }, "review").substring(promptOpening("review").length) + "\n";
   });
   return text + promptEnding(kind);
 }
 function askPersonReview() {
-  var blocks = [];
-  personView.parts.forEach(function (entry) {
-    var chosen = entry.body.blocks.filter(function (b) { return personBlockMatches(b, personView.filter); });
-    var context = reviewAskContext(chosen, entry);
+  var blocks = [], entries = personEntries(), left = promptKind === "technical" ? documentationLeft(entries) : { text: "" };
+  if (left.text) { status(left.text + (left.none ? " Nothing is left to document." : "")); }
+  entries.forEach(function (entry) {
+    if (promptKind === "technical") { entry.body = documentationBody(entry.object, entry.body); }
+    var context = reviewAskContext(entry.body.blocks, entry);
     context.blocks.forEach(function (block) { blocks.push(Object.assign({}, block, {
       object: context.object, object_key: context.object_key, object_type: context.object_type })); });
   });
@@ -3502,10 +3640,12 @@ function drawPersonView() {
     var button = document.createElement("button"); button.textContent = choice[0];
     button.onclick = function () {
       var kind = promptKind;
-      exportReadyPrompt(kind, choice[1], function () { return personPrompt(choice[1], kind); }, button);
+      exportReadyPrompt(kind, choice[1], function () { return personPrompt(choice[1], kind); }, button, personEntries());
     }; bar.appendChild(button);
   });
   root.appendChild(bar); root.appendChild(heading(personView.title));
+  var leftOut = documentationNote(personEntries());
+  if (leftOut) { root.appendChild(leftOut); }
   var groups = {}, visible = 0, total = 0;
   personView.parts.forEach(function (entry) {
     var object = entry.object, body = entry.body;

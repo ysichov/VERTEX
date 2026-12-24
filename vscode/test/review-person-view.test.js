@@ -16,7 +16,7 @@ test('person view shows all objects and filters their blocks, with working expan
  heading:text=>Object.assign(new Element('h3'),{textContent:text}),loadReview(){},copyText(){},status(){},
  segmented:(choices,index,pick)=>{if(choices[0]&&choices[0][0]==='All')context.pickFilter=pick;return new Element('controls')},
  blockRow:(block,scope)=>{scopes.push(scope);return new Element('tr')},saidRows:()=>[],diffTable:()=>new Element('table'),
- promptDestination:()=>new Element('controls'),promptEditorButton:()=>new Element('button'),compact:true,vertexDiff:true,REVIEW_DIFF_CHOICES:[['Standard diff'],['VERTEX diff']],review_part:null,review_live:false,showing:{},promptKind:'review',PROMPT_CHOICES:[['Code review'],['Technical documentation']],sdeReviewAsk(){}});
+ promptDestination:()=>new Element('controls'),promptEditorButton:()=>new Element('button'),compact:true,vertexDiff:true,REVIEW_DIFF_CHOICES:[['Standard diff'],['VERTEX diff']],review_part:null,review_live:false,showing:{},promptKind:'review',PROMPT_CHOICES:[['Code review'],['Technical documentation']],sdeReviewAsk(){},documentationNote:()=>null});
  vm.runInContext(page.slice(page.indexOf('var personView = null;'),page.indexOf("/* One developer's part")),context);
  const make=(name,blocks)=>({object:{objtype:'METH',obj_name:name,class_name:'ZCL_X'},body:{blocks,ops:[{op:'+',text:name}]}});
  context.personView={title:'DEV',filter:'all',parts:[make('ONE',[{hunk_no:1,action:'A',op_from:1,op_to:1},{hunk_no:2,action:'D',op_from:1,op_to:1}]),make('TWO',[{hunk_no:1,action:'',messages:[{text:'note'}],op_from:1,op_to:1}])]};
@@ -119,11 +119,12 @@ test('prompt destination switches both ways and preserves the generated text',as
   loadPrompt:async()=>{},copyText:text=>copies.push(text),status:t=>messages.push(t),
   promptFileRequest:async(...args)=>{writes.push(args);return {cancelled:true};}});
  vm.runInContext(page.slice(page.indexOf('function segmented('),page.indexOf('var SIDE_CHOICES'))+
-  page.slice(page.indexOf('var promptToFile'),page.indexOf('function showPromptEditor(')),ctx);
+  page.slice(page.indexOf('var promptToFile'),page.indexOf('function showPromptEditor('))+
+  page.slice(page.indexOf('function isCreated('),page.indexOf('function reviewPrompt(')),ctx);
  let box=ctx.promptDestination();
  const click=i=>{box.replaceWith=next=>{box=next;};box.children[i].click();};
  const button={},text='ABAP'.repeat(30000);
- const run=full=>ctx.exportReadyPrompt('technical',full,()=>text,button);
+ const run=full=>ctx.exportReadyPrompt('technical',full,()=>text,button,[]);
  await run(false);click(1);await run(true);await run(false);click(0);await run(true);
  assert.deepEqual(copies,[text,text]);
  assert.deepEqual(writes, ['full','diff'].map(mode=>['ER6K9A1QP2-technical-'+mode+'.txt','export',text]));

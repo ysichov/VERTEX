@@ -724,7 +724,7 @@ function connect(child,service,generation){
    and takes minutes, so it has a lane of its own, and the rest of the window - Versions, a diff, a diagram - keeps
    answering meanwhile. VS Code's host answers each lane by name; Eclipse's local requests are promises. */
 const lanes={main:{active:null,queue:[]},review:{active:null,queue:[]}};
-const laneOf=r=>r&&/\/vertex\/review\//.test(r.path||'')&&(r.body!=null||/[?&](build=1|check=only)(?:&|$)/.test(r.path))?"review":"main";
+const laneOf=r=>r&&/\/vertex\/review\//.test(r.path||'')&&(r.body!=null||/[?&](build=1|check=only|compare=[^&]+)(?:&|$)/.test(r.path))?"review":"main";
 function cancelLane(name){if(typeof sdeCancelWorkspace==="function")sdeCancelWorkspace(name);}
 function enqueue(request,reply,live,progress){
   const lane=lanes[laneOf(request)];

@@ -73,7 +73,14 @@ async function dictionaryDiff(api, body, part, ptype) {
   body.ddic = false;
 }
 
-function partBody(payload, request, part, ptype, table) {
+// The numbers a change of the request may be marked with: its own, its tasks', and of a task its request's.
+async function ownNumbers(api, trkorr) {
+  const rows = (await api.query("SELECT trkorr, strkorr FROM e070 WHERE trkorr = " + sqlText(trkorr) + " OR strkorr = " + sqlText(trkorr), 1000)).values;
+  return new Set([trkorr, ...rows.map(r => up(r.TRKORR)), ...rows.filter(r => up(r.TRKORR) === trkorr).map(r => up(r.STRKORR))].filter(Boolean));
+}
+
+// OWN: the request's numbers (ownNumbers), to tell the blocks other requests brought into it.
+function partBody(payload, request, part, ptype, table, own) {
   const saved = Boolean(payload);
   let blocks = [], ops = [], old = "", fresh = "", added = 0, deleted = 0, ddic = false;
   if (saved) {
@@ -108,7 +115,7 @@ function partBody(payload, request, part, ptype, table) {
       const whoOf = (map, text) => {
         const b = list(map).find(m => up(m.TEXT) === text);
         return b ? { author: up(b.AUTHOR), author_name: up(b.AUTHOR_NAME), date: up(b.DATUM), version: up(b.VERSNO_TEXT),
-          request: up(b.TASK) || up(b.KORRNUM) } : null;
+          request: up(b.TASK) || up(b.KORRNUM), ...(b.BY_COMMENT ? { by_comment: true } : {}), ...(b.BY_LAST_TASK ? { by_last_task: true } : {}) } : null;
       };
       const diff = list(pick.DIFF).map(l => {
         const op = up(l.OP), text = up(l.TEXT);
@@ -125,15 +132,20 @@ function partBody(payload, request, part, ptype, table) {
         const range = ranges.find(r => r.start_line === b.start_line);
         if (range) { b.op_from = range.op_from; b.op_to = range.op_to; }
       });
+      require("./review-authors").markOthers(diff, blocks, own);
       /* A block has one author: whoever wrote most of its lines. Blame finds a line by its text, so a line repeated across
          the source ("*}   INSERT") is everywhere the work of whoever wrote it last; inside a block the majority decides. */
       ranges.forEach(r => {
         const lines = diff.slice(r.op_from - 1, r.op_to).filter(l => l.who);
+        // The one developer the block's change comments name takes its lines nothing else settles.
+        const said = lines.filter(l => l.who.by_comment), one = new Set(said.map(l => l.who.author)).size === 1 ? said[0].who : null;
+        if (one) { lines.forEach(l => { if (l.who.by_last_task) { l.who = one; } }); }
         const count = new Map();
         lines.forEach(l => count.set(l.who.author, (count.get(l.who.author) || 0) + 1));
         let top = null, most = 0;
         lines.forEach(l => { if (count.get(l.who.author) > most) { most = count.get(l.who.author); top = l.who; } });
-        if (top) { lines.forEach(l => { l.who = top; }); }
+        // A line whose own change comment names its developer keeps them.
+        if (top) { lines.forEach(l => { if (!l.who.by_comment) { l.who = top; } }); }
       });
     }
   }
@@ -344,12 +356,22 @@ async function request(api, resource, progress, io, cancelled) {
       overview_kinds_error: overview.kinds_error || "" };
   }
   if (check === "only") { return { stale_check: true, request: trkorr.toLowerCase(), saved_at: payload ? up(payload.LAST_SAVED_AT) : "", stale }; }
+  // What moving the request would overwrite in another system, read from it now. A failure is the comparison's, not the page's.
+  const against = params.get("compare");
+  if (against) {
+    const answer = { system_compare: true, request: trkorr.toLowerCase(), system: against };
+    try {
+      if (!io || !io.otherSystem) { throw new Error("This host cannot read a second SAP system."); }
+      if (progress) { progress("connecting to " + against + " ..."); }
+      return Object.assign(answer, await require("./review-compare").compare(api, await io.otherSystem(against), trkorr, payload, progress, keep, cancelled));
+    } catch (error) { return Object.assign(answer, { error: String(error && error.message || error) }); }
+  }
   /* A whole class, as AVE's "Class:" link opens it: each of its parts in the review's order, with its own blocks - a
      section a part - so a verdict still goes to the part its block belongs to. */
   if (part && ptype === "CLASS") {
-    const sections = [];
+    const sections = [], own = await ownNumbers(api, trkorr);
     for (const s of reportObjects(payload ? payload.OBJ_STATS : []).filter(s => up(s.CLASS_NAME) === part)) {
-      const body = partBody(payload, trkorr, up(s.OBJ_NAME), up(s.OBJTYPE), table);
+      const body = partBody(payload, trkorr, up(s.OBJ_NAME), up(s.OBJTYPE), table, own);
       if (body.ddic) { await dictionaryDiff(api, body, up(s.OBJ_NAME), up(s.OBJTYPE)); }
       sections.push(Object.assign(body, { obj_name: up(s.OBJ_NAME), objtype: up(s.OBJTYPE), display_name: up(s.DISPLAY_NAME) }));
     }
@@ -357,7 +379,7 @@ async function request(api, resource, progress, io, cancelled) {
       saved_at: payload ? up(payload.LAST_SAVED_AT) : "", storage: storage(io, stored), copies };
   }
   if (part) {
-    const body = partBody(payload, trkorr, part, ptype, table);
+    const body = partBody(payload, trkorr, part, ptype, table, await ownNumbers(api, trkorr));
     if (body.ddic) { await dictionaryDiff(api, body, part, ptype); }
     return Object.assign(body, { live, storage: storage(io, stored), copies });
   }
@@ -372,9 +394,9 @@ async function request(api, resource, progress, io, cancelled) {
       : reviewer && reviewer.objects.includes(o.objtype + "~" + o.obj_name)));
     const reviewerState = list(payload.USER_STATES).find(s => up(s.REVIEWER) === person) || {};
     const reviewerKeys = new Set(list(reviewerState.APPROVED).concat(list(reviewerState.DECLINED), list(reviewerState.NOTES)).map(h => up(h.HUNK_KEY)));
-    const parts = [];
+    const parts = [], own = await ownNumbers(api, trkorr);
     for (const object of objects) {
-      const body = partBody(payload, trkorr, object.obj_name, object.objtype, table);
+      const body = partBody(payload, trkorr, object.obj_name, object.objtype, table, own);
       if (body.ddic) await dictionaryDiff(api, body, object.obj_name, object.objtype);
       body.blocks = body.blocks.filter(b => role === "A:" || (role === "D:" ? (b.author || object.author) === person
         : b.reviewer === person || b.messages.some(m => m.author === person) || reviewerKeys.has(b.hunk_key)));
@@ -405,6 +427,8 @@ function summaryAnswer(trkorr, remote, payload, live, table, io, stored, copies,
     // AVE's Code Review diagnostics: the build's own when built now, else this session's last build of the request.
     build_log: payload && Array.isArray(payload.DIAG) ? payload.DIAG
       : payload && payload.VERTEX_BUILD ? list(payload.VERTEX_BUILD.LOG) : require("./review-live").lastLog(trkorr),
+    // The other systems the review can be compared with.
+    systems: io && io.otherSystems ? io.otherSystems() : [],
     storage: storage(io, stored), copies, stale, overview, overview_kinds_error: overview && overview.kinds_error || "" };
 }
 

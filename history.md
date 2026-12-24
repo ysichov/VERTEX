@@ -1,3 +1,19 @@
+## Blame with several developers in one request
+
+When tasks of several developers were released before the request's next version, that version holds the work of all of them, and **Blame** gave all its lines to the one released last. The request number in the change comments now tells them apart: a history line gives the number to its user - also a number of another system - and a number without such a line is its owner's. The code marked with the number and the rest of its block go to that developer. Only developers whose tasks hold the object are taken. A line no number settles goes to the task released last, as before; the Build log lists these lines under UNNAMED, and what the numbers gave under COMMENTS. Rebuild a saved review with **Blame** on to correct it.
+
+The blocks in a developer's view and in the view of all changed objects are drawn on one background again: with **Blame** on, the names stood in dark boxes and the buttons ran into the block's title. Long code scrolls inside its block.
+
+## Compare a review with another system
+
+A saved transport review in VS Code has **Compare with system**: pick another system from **SAP Systems** and VERTEX reads the request's objects there and shows the code that moving the request would overwrite - lines only that system has, and lines deleted there that would come back. The request's own changes, and earlier requests that system does not have yet, are not reported. Nothing is written, and the saved review and its verdicts stay as they are. No VERTEX ABAP is needed on either system. Tables, domains and data elements are not compared.
+
+## Technical documentation of the chosen request only
+
+The built-in **Technical documentation** prompt of a transport review tells the assistant to leave out **Created objects** when the request creates none, instead of writing that there are none. Your own text saved under **Prompts...** is not changed.
+
+The prompt also leaves out what other requests brought into this one, such as a colleague's change carried over from another system: a block whose change comments name only other request numbers. The page says how many blocks were left out and which requests they name, also for **ASK AI** with this prompt. The review and the **Code review** prompt still have every block, as all of it moves with the request. A block without a request number stays in, and a created object is documented whole. Saved reviews need no rebuild.
+
 ## Selection screen of a transpiler run: three corrections
 
 A parameter whose DEFAULT is a name, such as `DEFAULT sy-datum`, keeps that DEFAULT when its field is left empty, also when it is OBLIGATORY. SELECT-OPTIONS with such a DEFAULT show the name as a hint and keep it while the row is unchanged; if you change the row, fill in that value too. `SELECT-OPTIONS ... DEFAULT -5 TO -1` runs with its negative upper value. Fields after a tabbed block stay inside the frame around it.

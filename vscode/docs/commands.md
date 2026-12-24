@@ -119,7 +119,7 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
   and a version is credited to the owner of the task it came from - a transport of copies to the
   task of the request it copies - not to whoever released or copied it. Only the request's own changes are reviewed: what another request released between its versions is left out. a transport of copies made from another request does not. Of the request's tasks that carry the object, a copy goes to a released one stamped at or before it, by the system's date and time. When the object sits only in tasks of one developer, every changed line is that developer's and no versions are read. A block belongs to whoever
   wrote most of its lines, every line of it shows that name, and **Developers** counts each developer's own lines and blocks. Hover
-  the name for the version, date and request. **Owner** names those who wrote an object's changed lines, most lines first. With Blame off, a block and **Owner** are the author's of the new
+  the name for the version, date and request. When one version holds the released tasks of several developers, the request number in the change comments decides: a history line gives the number to its user, also a number of another system, and a number without such a line is its owner's. A line without a number goes with its block, or else to the task released last; the Build log lists those lines. **Owner** names those who wrote an object's changed lines, most lines first. With Blame off, a block and **Owner** are the author's of the new
   version. A review saved by AVE with Blame shows its line authors when the toggle is on. Opening a review only reads a saved one. A review that is not saved yet is built from ADT
   with **Build review** and saved, once built, where `vertex.review.storage` says: each part appears in the summary as soon as it is read, and the status line
   says which part is being read; an object opens once the whole review is built. The review takes the objects on the request's own list and in its tasks not yet released; an object taken out of the request after its task was released is not reviewed. **Build log**, folded at the end of a review built
@@ -146,6 +146,11 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
   which everyone on the system shares, and the file, which goes to the trash. The request is not changed and opens again
   with **Build review**. Deleting from the table needs VERTEX's ABAP of this version (`src/`). Two people saving the same review at once do not
   overwrite each other: the second save is refused and asks to read the review again.
+  **Compare with system**, under **Rebuild from ADT** of a saved review, shows what moving the request would overwrite
+  in another system: choose one of your other systems from **SAP Systems** and press the button. Removed lines are in
+  that system and would be lost, added lines were deleted there and would come back; objects it does not have yet and
+  parts that could not be compared are listed. You need a logon with ADT access there; nothing is written, and the
+  review stays as it is. Tables, domains and data elements are not compared.
   The review opens on a summary as AVE draws it: **Developers** - each author's rows added, changed
   and deleted, blocks, approved, declined and the share approved; a developer opens the objects they
   changed, and **← Review** goes back - then the objects, a group per
@@ -159,6 +164,7 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
   lines around each, or the whole source with the changes marked - for a chat where no AI is set up here.
   Beside them **Code review / Technical documentation** picks the prompt for that one object. In a developer's or reviewer's view, and in all changed objects
   (**Technical documentation** in the saved transport summary), the same choice sets the prompt for **AI prompt diff / full**. Choose **Clipboard** to copy or **File** to save the generated prompt as UTF-8 text. Tick objects in the summary (a row, or a group heading for the whole group) to narrow **Expand all**, **Code review**, **Technical documentation** and their prompts to them; **All / None** set or clear the ticks, and none ticked means all objects. **ASK AI** beside that choice puts the blocks on the chat chip with the chosen prompt as its instruction; a question typed in the chat adds to it. A single block's **ASK AI** keeps the short question. The documentation prompt uses only the visible diff, lists created and modified objects apart - a created object goes whole and is described as it is, a modified one by what changed - and ends with `TR Details: <request>`.
+  The Technical documentation prompt leaves out blocks whose change comments name only other requests, and the page says how many and which; the review itself still shows them.
   **Prompts…** shows and edits both prompt texts. **Save user file** writes `~/.vertex/prompts/code-review.txt`
   or `~/.vertex/prompts/technical-documentation.txt`; these files take priority over the built-in texts and are
   read again when copying. **Use built-in** removes the selected user file.

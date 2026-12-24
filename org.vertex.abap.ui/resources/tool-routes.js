@@ -168,7 +168,9 @@ const SERVICES = {
       if (args[7] && String(args[7]).indexOf("C") >= 0) { p += lead + "check=only"; lead = "&"; }
       // O asks for the request's objects, to choose from before a saved review is built again.
       if (args[7] && String(args[7]).indexOf("O") >= 0) { p += lead + "scope=1"; lead = "&"; }
-      if (args[8]) { p += lead + "person=" + encodeURIComponent(args[8]); }
+      if (args[8]) { p += lead + "person=" + encodeURIComponent(args[8]); lead = "&"; }
+      // A tenth names another system: what moving the request would overwrite there.
+      if (args[9]) { p += lead + "compare=" + encodeURIComponent(args[9]); }
       return p;
     },
     // request, remote, part, ptype, body - a write goes to the review's own

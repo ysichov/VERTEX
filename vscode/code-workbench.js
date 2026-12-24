@@ -2888,6 +2888,12 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     // No folder set: a review that goes to files cannot be kept, and the page says so before a build.
     const hasFolder = Boolean(String(config.get('folder') || '').trim());
     return { mode, wanted, canStore, hasFolder,
+      // The other configured systems, and one of them connected, for the comparison with it.
+      otherSystems: () => pin && systems ? systems().map(s => s.name).filter(name => name !== system.name) : [],
+      otherSystem: async name => {
+        if (!systems().some(s => s.name === name)) { throw new Error(name + ' is not in vertex.systems.'); }
+        return (await pin(name, () => repository())).api;
+      },
       list: async () => {
         const base = folder();
         if (!base) { return []; }
