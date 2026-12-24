@@ -148,7 +148,8 @@ decline each file, then **Apply**: approved files are copied into your folder. A
 an optional reason; with one, the reasons are sent to the assistant as your next message and it reworks
 the file in its copy, and the next review shows it again; without one, its change is dropped. If you
 changed a file yourself meanwhile, git merges the two changes line by line (`git merge-file`) when
-they do not overlap: the review then shows your file with the assistant's change merged in, marked
+they do not overlap (line ends, CRLF or LF, do not count):
+the review then shows your file with the assistant's change merged in, marked
 as merged, for you to approve - a clean merge is not a check that the result is right. When the
 changes overlap the file can only be declined, so your change is never overwritten; declined with a
 reason, the assistant gets your version in its copy and redoes its change on top of it. Approve and

@@ -86,15 +86,26 @@ async function open(folder, options = {}) {
     if (content === null) { if (fs.existsSync(target)) fs.rmSync(target); return; }
     fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, content);
   };
-  /* The folder's version, the base and the assistant's version merged line by line (git merge-file): the merged
-     text, or null when their changes overlap or a side is missing. */
+  /* The folder's version, the base and the assistant's version merged line by line: the merged text, or null when
+     their changes overlap or a side is missing. The base is git's version of the file: with line-end conversion it has
+     LF where the folder has CRLF, and then every line would count as changed. So sides that do not merge as they are
+     are merged by their text alone, and the result gets the folder's line ends. */
   async function merge(file, base) {
     const mine = read(top, file), theirs = read(dir, file);
     if (!mine || !theirs || base === "deleted") return null;
+    const sides = [mine, await git(dir, ["cat-file", "-p", base], true), theirs];
+    const joined = await mergeFile(sides);
+    if (joined || !sides.some(side => side.includes("\r\n"))) return joined;
+    const text = await mergeFile(sides.map(side => Buffer.from(side.toString("latin1").replace(/\r\n/g, "\n"), "latin1")));
+    const own = mine.toString("latin1"), ends = own.split("\n").length - 1, crlf = own.split("\r\n").length - 1;
+    return text && crlf * 2 > ends ? Buffer.from(text.toString("latin1").replace(/\n/g, "\r\n"), "latin1") : text;
+  }
+  // git merge-file over the folder's side, the base and the assistant's side; null when they overlap or are binary.
+  async function mergeFile([mine, base, theirs]) {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-merge-"));
     try {
       fs.writeFileSync(path.join(scratch, "folder"), mine);
-      fs.writeFileSync(path.join(scratch, "base"), await git(dir, ["cat-file", "-p", base], true));
+      fs.writeFileSync(path.join(scratch, "base"), base);
       fs.writeFileSync(path.join(scratch, "assistant"), theirs);
       return await new Promise(resolve => execFile("git", ["merge-file", "-p", "folder", "base", "assistant"],
         { cwd: scratch, windowsHide: true, encoding: "buffer", maxBuffer: 512 * 1024 * 1024 },

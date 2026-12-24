@@ -813,7 +813,7 @@ async function buildNow(api, request, progress, withBlame, keepGenerated, onPart
         blame = await blameOf(api, feed, pair, ops, textOf, ownerOf(p.object, p.ptype === "METH" ? p.part : "", stampKey), numbers, copies);
         log("  BLAME " + feed.filter(e => e.owner).map(e => e.id + " " + (e.transport || "-") + " = " + e.owner + (e.ownerBy ? " by " + e.ownerBy : "")).join(", "));
         const said = await nameAuthors(ops, blame, async names => new Map((await inLists(api, "SELECT trkorr, as4user FROM e070 WHERE trkorr", names, 1000))
-          .map(r => [String(r.TRKORR), String(r.AS4USER)])));
+          .map(r => [String(r.TRKORR), String(r.AS4USER)])), numbers);
         if (said) {
           named = said.blocks;
           log("  COMMENTS " + (said.requests.join(", ") || "name no developer") + "; "

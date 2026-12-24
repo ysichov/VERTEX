@@ -28,17 +28,27 @@ test("only a comment names, and only a history line the request added", async ()
 test("a number without a history line is its owner's, unless the old source has it", async () => {
   const ops = opsOf(["=old = 1. \"ins A4HK900001", "+a = 1. \"ins A4HK900030", "=x.", "+b = 1. \"ins A4HK900001", "=y.", "+c = 1. \"ins B4HK900099", "=z.", "+d = 1. \"A4HK900050"]);
   const blame = blameOf(ops), asked = [];
-  const said = await nameAuthors(ops, blame, async numbers => { asked.push(...numbers); return new Map([["A4HK900030", "DEVA"], ["A4HK900050", "LEAD"]]); });
+  const said = await nameAuthors(ops, blame, async numbers => { asked.push(...numbers); return new Map([["A4HK900030", "DEVA"], ["A4HK900050", "LEAD"]]); }, new Set(["A4HK900050"]));
   assert.deepEqual(asked, ["A4HK900030", "B4HK900099", "A4HK900050"]);
-  assert.deepEqual(authors(blame), ["DEVA", "DEVB?", "DEVB?", "DEVB?"]);
-  assert.deepEqual([said.requests, said.unnamed.length], [["A4HK900030 = DEVA (its owner)"], 3]);
+  assert.deepEqual(authors(blame), ["DEVA", "DEVB?", "DEVB", "DEVB?"]);
+  assert.deepEqual([said.requests, said.unnamed.length], [["A4HK900030 = DEVA (its owner)", "B4HK900099 = DEVB (the only developer no other number names)"], 2]);
 });
-test("a line the versions already give to one developer stays theirs, and a stranger is not taken", async () => {
+test("a change carried over by a developer its history line does not name is theirs", async () => {
+  const ops = opsOf(["+*27.11.2026| FAR1 | B4HK900010 | INC1", "=x.", "+*10.12.2026| DEVB | A4HK900020 | DMND2", "=y.",
+    "-IF old = 1.", "+*IF old = 1. \"del B4HK900010", "+IF new = 1. \"ins B4HK900010", "=z.", "+b = 1. \"INS DMND2 A4HK900020", "=q.", "+unmarked = 1."]);
+  const own = new Set(["A4HK900020"]), blame = blameOf(ops), said = await nameAuthors(ops, blame, async () => new Map(), own);
+  assert.deepEqual(authors(blame), ["DEVA", "DEVB", "DEVA", "DEVA", "DEVB", "DEVB?", "DEVA"]);
+  assert.deepEqual(said.requests, ["A4HK900020 = DEVB", "B4HK900010 = DEVA (the only developer no other number names)"]);
+  // Two developers are left for the number: nobody can be told.
+  const three = blameOf(ops, ["DEVA", "DEVB", "DEVC"]); await nameAuthors(ops, three, async () => new Map(), own);
+  assert.deepEqual(authors(three), ["DEVB?", "DEVB", "DEVB?", "DEVB?", "DEVB", "DEVB?", "DEVB?"]);
+});
+test("a line the versions already give to one developer stays theirs, and a stranger is not taken as its author", async () => {
   const ops = opsOf(["+*1| DEVA | A4HK900010", "=x.", "+*2| DEVC | A4HK900030", "=y.", "+a = 1. \"A4HK900030"]);
   const sure = blameOf(ops, null);
   assert.equal(await nameAuthors(ops, sure), null); assert.deepEqual(authors(sure), ["DEVB!", "DEVB!", "DEVB!"]);
   const blame = blameOf(ops); await nameAuthors(ops, blame);
-  assert.deepEqual(authors(blame), ["DEVA", "DEVB?", "DEVB?"]);
+  assert.deepEqual(authors(blame), ["DEVA", "DEVB", "DEVB"]);
 });
 
 /* The request's first version is a transport of copies made after two developers' tasks were released: it holds both
@@ -48,11 +58,11 @@ const old = ["* history", "FORM a.", "IF x = 1.", "ENDIF.", "ENDFORM.", "FORM b.
 const first = ["* history", "*27.11.2026| DEVA | B4HK900010 | INC1", "*10.12.2026| DEVB | A4HK900020 | DMND2", "FORM a.", "IF x = 2. \"ins B4HK900010", "ENDIF.",
   "ENDFORM.", "FORM b.", "plain = 1.", "ENDFORM."];
 const now = [...first, "later = 1."];
-function api() {
+function api(author = "DEVA") {
   const tasks = [["TB3", "DEVB", "20261221", "143917"], ["TB1", "DEVB", "20261215", "092712"], ["TA1", "DEVA", "20261214", "102029"]]
     .map(([TRKORR, AS4USER, AS4DATE, AS4TIME]) => ({ TRKORR, AS4USER, AS4DATE, AS4TIME, TRSTATUS: "R", OBJECT: "CINC", OBJ_NAME: PART }));
   const feed = [["00000", "K1", now, "20261223", "140104"], ["00003", "TC2", now, "20261221", "155948"], ["00002", "TC1", first, "20261215", "133406"], ["00001", "K0", old, "20261125", "160024"]];
-  const text = Object.fromEntries(feed.map(f => [f[0], f[2].join("\n")]));
+  const text = Object.fromEntries(feed.map(f => [f[0], f[2].join("\n").replace("| DEVA |", "| " + author + " |")]));
   return { user: async () => "DEVB", query: async sql => { const eq = (/trkorr = '([^']*)'/.exec(sql) || [])[1]; return { values:
       /INNER JOIN e071/.test(sql) ? tasks : /FROM usr21/.test(sql) ? [{ BNAME: "DEVA", NAME_TEXT: "Dev A" }, { BNAME: "DEVB", NAME_TEXT: "Dev B" }]
       : /SELECT trkorr, trfunction, strkorr/.test(sql) ? [{ TRKORR: eq, TRFUNCTION: /^TC/.test(eq) ? "T" : "K", STRKORR: "", AS4USER: "COPIER" }]
@@ -78,6 +88,13 @@ test("the first version after both developers released is not one developer's", 
   assert.deepEqual(developers.map(d => [d.author, d.author_name, d.inserted + d.modified + d.deleted]).sort(),
     [["DEVA", "Dev A", 2], ["DEVB", "Dev B", 3]].sort());
   assert.equal(developers.reduce((n, d) => n + d.hunks, 0), payload.HUNKS.length);
+});
+test("the build gives a carried-over change to the developer whose task brought it", async () => {
+  const payload = await build(api("FAR1"), "K1", () => {}, true, true);
+  assert.deepEqual(payload.DIFF_DATA[0].BLAME_MAP.map(b => [b.TEXT.slice(0, 11), b.AUTHOR]), [["*27.11.2026", "DEVA"], ["*10.12.2026", "DEVB"],
+    ["IF x = 2. \"", "DEVA"], ["plain = 1.", "DEVB"], ["later = 1.", "DEVB"]]);
+  assert.ok(payload.DIAG.some(l => /COMMENTS A4HK900020 = DEVB, B4HK900010 = DEVA \(the only developer no other number names\); 4 line\(s\) named by them$/.test(l)), payload.DIAG.join("\n"));
+  assert.deepEqual(summarize(payload).developers.map(d => d.author).sort(), ["DEVA", "DEVB"]);
 });
 test("two history lines in one block keep their own developers on the page", async () => {
   const saved = Object.assign({}, await build(api(), "K1", () => {}, true, true), { LAST_SAVED_AT: "20261224060705", LAST_SAVED_BY: "DEVB" });

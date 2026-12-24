@@ -1,7 +1,8 @@
 "use strict";
 /* Whose a line is when the versions cannot tell: a version that brings the released tasks of several developers holds the
    work of all of them. The request number in the change comments names the one: a history line gives the number to a user -
-   also a number of another system - and without such a line the number is its owner's. */
+   also a number of another system - and without such a line the number is its owner's. A number that leads to none of
+   them, as a change carried over from another system does, was brought by the one developer no other number names. */
 const { hunkRanges } = require("./review-hunks");
 
 // The comment of an ABAP line: all of it after a * in the first column, else what follows the first " outside a literal.
@@ -22,11 +23,12 @@ const isRequest = word => /^[A-Z0-9]{3}K[A-Z0-9]{6}$/.test(word);
 const only = values => { const all = [...new Set(values.filter(Boolean))]; return all.length === 1 ? all[0] : ""; };
 
 /* Settles the lines of BLAME ({ map, deleted }) that have AMONG, the developers they may be of; AUTHOR is then the one
-   whose task was released last. OWNERSOF answers the owners of request numbers on the system, as a Map. A line is its own comment's; without one it goes with its block, when the block names one
-   developer only (BY_COMMENT). A blame entry stands for every line of its text, so blocks that disagree name nobody.
+   whose task was released last. OWNERSOF answers the owners of request numbers on the system, as a Map; OWN has the
+   request's own numbers, which any of its developers may write. A line is its own comment's; without one it goes with its
+   block, when the block names one developer only (BY_COMMENT). A blame entry stands for every line of its text, so blocks that disagree name nobody.
    A line nothing names stays with AUTHOR and says so (BY_LAST_TASK). OPS is the review's difference.
    Answers what was found for the log - blocks by the operation they open on - or null when no line has AMONG. */
-async function nameAuthors(ops, blame, ownersOf) {
+async function nameAuthors(ops, blame, ownersOf, own = new Set()) {
   const entries = blame.map.concat(blame.deleted).filter(b => b.AMONG);
   if (!entries.length) { return null; }
   const users = new Set(entries.flatMap(b => b.AMONG));
@@ -43,17 +45,19 @@ async function nameAuthors(ops, blame, ownersOf) {
   if (open.length && ownersOf) {
     (await ownersOf(open)).forEach((user, r) => { if (users.has(user)) { requests.set(r, user); owned.add(r); } });
   }
+  const known = new Set(requests.values()), rest = [...users].filter(u => !known.has(u)), brought = new Set();
+  if (rest.length === 1) { open.filter(r => !requests.has(r) && !own.has(r)).forEach(r => { requests.set(r, rest[0]); brought.add(r); }); }
   const named = text => { const words = wordsOf(commentOf(text));
     return only(words.filter(w => users.has(w))) || only(words.filter(isRequest).map(r => requests.get(r))); };
   const unsettled = new Set(blame.map.filter(b => b.AMONG).map(b => "+" + b.TEXT).concat(blame.deleted.filter(b => b.AMONG).map(b => "-" + b.TEXT)));
   const found = new Map(), blocks = new Map();
   for (const r of hunkRanges(ops)) {
-    const lines = ops.slice(r.op_from - 1, r.op_to).filter(o => o.op !== "="), own = lines.map(o => named(o.text)), block = only(own);
+    const lines = ops.slice(r.op_from - 1, r.op_to).filter(o => o.op !== "="), said = lines.map(o => named(o.text)), block = only(said);
     if (block && lines.some(o => unsettled.has(o.op + o.text))) { blocks.set(r.op_from, block); }
     lines.forEach((o, i) => {
       const key = o.op + o.text;
       if (!found.has(key)) { found.set(key, new Set()); }
-      found.get(key).add(own[i] || block);
+      found.get(key).add(said[i] || block);
     });
   }
   let count = 0;
@@ -69,7 +73,7 @@ async function nameAuthors(ops, blame, ownersOf) {
   let line = 0;
   const left = [];
   ops.forEach(o => { if (o.op !== "-") { line++; } if (o.text.trim() && unnamed.has(o.op + o.text)) { left.push((o.op === "-" ? "after " : "") + line + ": " + o.op + " " + o.text.trim()); } });
-  return { requests: [...requests].filter(([, user]) => user).map(([r, user]) => r + " = " + user + (owned.has(r) ? " (its owner)" : "")), named: count, unnamed: left, blocks };
+  return { requests: [...requests].filter(([, user]) => user).map(([r, user]) => r + " = " + user + (owned.has(r) ? " (its owner)" : brought.has(r) ? " (the only developer no other number names)" : "")), named: count, unnamed: left, blocks };
 }
 
 /* Marks what of the difference OPS other requests brought into this one, for the technical documentation, which describes

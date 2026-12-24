@@ -2011,7 +2011,7 @@ function blameMark(td, who) {
   var mark = document.createElement("span");
   mark.className = "blame";
   mark.textContent = who.author_name || who.author;
-  mark.title = [who.author, who.by_comment ? "named by the change comment" : who.by_last_task ? "no change comment names the developer: the task released last" : "", who.version ? "version " + who.version : "", who.date, who.request]
+  mark.title = [who.author, who.by_comment ? "by the request number in the change comment" : who.by_last_task ? "no change comment names the developer: the task released last" : "", who.version ? "version " + who.version : "", who.date, who.request]
     .filter(function (x) { return x; }).join("  ·  ");
   td.insertBefore(mark, td.firstChild);
 }

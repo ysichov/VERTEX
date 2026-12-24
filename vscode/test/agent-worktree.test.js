@@ -157,6 +157,43 @@ test("refresh: a change still waiting for review is merged with the user's, and 
   } finally { await copy.remove(); }
 });
 
+// Git keeps LF and the folder has CRLF, as Windows checks files out.
+async function crlfCopy(lines) {
+  const dir = repo(), run = args => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+  run(["config", "core.autocrlf", "true"]);
+  fs.writeFileSync(path.join(dir, "h.md"), lines.join("\r\n") + "\r\n"); run(["add", "h.md"]);
+  run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "crlf"]);
+  return { dir, copy: await worktree.open(dir) };
+}
+test("line ends are not changes: a CRLF file merges with the assistant's LF lines and keeps its CRLF", async () => {
+  const { dir, copy } = await crlfCopy(["## Old", "", "text", "", "end"]);
+  try {
+    const file = path.join(dir, "h.md"), copied = path.join(copy.dir, "h.md");
+    fs.writeFileSync(copied, "## New\n\n" + fs.readFileSync(copied, "utf8"));       // as the VSIX version entry is put on top
+    fs.writeFileSync(file, "## Old\r\n\r\ntext by hand\r\n\r\nend\r\n");
+    const [shown] = await copy.changes();
+    assert.deepEqual([shown.conflict, shown.merged], [false, true]);
+    assert.deepEqual(await copy.refresh(), ["h.md"], "the chat goes on");
+    const [change] = await copy.changes();
+    assert.equal(change.conflict, false);
+    await copy.apply(change);
+    assert.equal(fs.readFileSync(file, "utf8"), "## New\r\n\r\n## Old\r\n\r\ntext by hand\r\n\r\nend\r\n");
+    assert.deepEqual(await copy.changes(), []);
+  } finally { await copy.remove(); }
+});
+test("a CRLF file the assistant wrote anew with LF merges; the same line changed twice is still a conflict", async () => {
+  const { dir, copy } = await crlfCopy(["1", "2", "3", "4", "5", "\u0436"]);
+  try {
+    const file = path.join(dir, "h.md"), copied = path.join(copy.dir, "h.md");
+    fs.writeFileSync(copied, "1\n2\n3\n4\nassistant\n\u0436\n");
+    fs.writeFileSync(file, "1\r\nuser\r\n3\r\n4\r\n5\r\n\u0436\r\n");
+    const [change] = await copy.changes();
+    assert.equal(change.after, "1\r\nuser\r\n3\r\n4\r\nassistant\r\n\u0436\r\n");
+    fs.writeFileSync(file, "1\r\n2\r\n3\r\n4\r\nuser\r\n\u0436\r\n");
+    assert.equal((await copy.changes())[0].conflict, true);
+    await assert.rejects(copy.refresh(), /h\.md changed in your folder .* overlap/);
+  } finally { await copy.remove(); }
+});
 
 test("snapshot uses a private index even while the source index is locked; stages and stash stay untouched", async () => {
   const dir = repo(), run = args => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
