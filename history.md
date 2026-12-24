@@ -1,6 +1,14 @@
+## VSIX 0.9.163
+
+The VS Code extension version is 0.9.163. The VSIX is built on a separate request.
+
+## Your edits and the assistant's in one file
+
+In a file with Windows line ends, a change you made while the assistant's change to it waited for review was taken for an overlap, even elsewhere in the file, and the chat stopped with "Decide that review first". Line ends no longer count: the two changes are merged and the file keeps its line ends. The same line changed on both sides is still an overlap, and yours is not overwritten.
+
 ## Blame with several developers in one request
 
-When tasks of several developers were released before the request's next version, that version holds the work of all of them, and **Blame** gave all its lines to the one released last. The request number in the change comments now tells them apart: a history line gives the number to its user - also a number of another system - and a number without such a line is its owner's. The code marked with the number and the rest of its block go to that developer. Only developers whose tasks hold the object are taken. A line no number settles goes to the task released last, as before; the Build log lists these lines under UNNAMED, and what the numbers gave under COMMENTS. Rebuild a saved review with **Blame** on to correct it.
+When tasks of several developers were released before the request's next version, that version holds the work of all of them, and **Blame** gave all its lines to the one released last. The request number in the change comments now tells them apart: a history line gives the number to its user - also a number of another system - and a number without such a line is its owner's. The code marked with the number and the rest of its block go to that developer. Only developers whose tasks hold the object are taken. A change carried over from another system often names someone else, with no task here: it goes to the developer whose task brought it, when that is the only one no other number names. A line no number settles goes to the task released last, as before; the Build log lists these lines under UNNAMED, and what the numbers gave under COMMENTS. Rebuild a saved review with **Blame** on to correct it.
 
 The blocks in a developer's view and in the view of all changed objects are drawn on one background again: with **Blame** on, the names stood in dark boxes and the buttons ran into the block's title. Long code scrolls inside its block.
 
@@ -12,7 +20,7 @@ A saved transport review in VS Code has **Compare with system**: pick another sy
 
 The built-in **Technical documentation** prompt of a transport review tells the assistant to leave out **Created objects** when the request creates none, instead of writing that there are none. Your own text saved under **Prompts...** is not changed.
 
-The prompt also leaves out what other requests brought into this one, such as a colleague's change carried over from another system: a block whose change comments name only other request numbers. The page says how many blocks were left out and which requests they name, also for **ASK AI** with this prompt. The review and the **Code review** prompt still have every block, as all of it moves with the request. A block without a request number stays in, and a created object is documented whole. Saved reviews need no rebuild.
+The prompt also leaves out what other requests brought into this one, such as a colleague's change carried over from another system: a block whose change comments name only other request numbers. The page says how many blocks were left out and which requests they name, also for **ASK AI** with this prompt. The review and the **Code review** prompt still have every block, as all of it moves with the request. A block without a request number stays in, and a created object is documented whole. The prompt says that gaps in the block numbers are intended, so the assistant does not ask for a complete diff. Saved reviews need no rebuild.
 
 ## Selection screen of a transpiler run: three corrections
 

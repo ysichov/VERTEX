@@ -1,3 +1,7 @@
+## Prepare VSIX 0.9.163
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
 ## Logs & Cost: reading in a thread, with a sign of it
 
 The first read of all dates (over 4000 files) took 33 s in a measurement, 27 s of it opening files. It ran in the extension host: VS Code's own log recorded the host unresponsive for 63 s. Every later choice waited behind it, and the page still showed the old list, so the period control looked broken.
@@ -9211,3 +9215,7 @@ The user's next build log: the history line gave the other system's number to it
 ## Working copy: a CRLF file no longer conflicts by its line ends
 
 The user asked for `VSIX +1`, and while its version entries waited for review `history.md` was changed in the folder, elsewhere in the file. The next chat requests stopped with "the two overlap. Decide that review first", and as `refresh()` runs before a request, the review itself did not come up again. `merge` in `agent-worktree.js` gave `git merge-file` the folder's bytes and the base from `cat-file`: with `core.autocrlf=true` the base has LF and the folder CRLF, so every line counted as changed on both sides. The blob ids compared around it do go through git's filters, which is why only the merge was wrong. Sides that do not merge as they are and hold CRLF are now merged with LF, and the result gets the line ends most of the folder's file has; files that merged before are handled as before. The old tests set `core.autocrlf=false` and could not see it. Two new tests in test/agent-worktree.test.js fail on the old code; the day's real `history.md` was merged with the version entry in a scratch repository. Not checked in VS Code.
+
+## Technical documentation prompt: gaps in the block numbers
+
+The user's chat model read `#4` followed by `#6` as a filtered diff and, as `TECH_DOC_PROMPT` told it to, asked for a complete unfiltered one. The gap is what `documentationBody` makes when it takes out another request's block, so the rule would have added that remark to every such document. The rule now says the gaps are intended and asks for the remark only when a change of this transport is visibly cut off. The numbers stay, as they lead back to the block on the page. The model's own wording, "exclude changes explicitly attributed to other transports", was not taken: a created object's copied header carries old numbers, and the object must be described whole. A prompt saved under **Prompts...** is not changed.

@@ -2291,7 +2291,7 @@ If several methods implement the same requirement, describe each method separate
 Do not document unchanged functionality, standard processing, inactive/commented-out code, or dependencies that are only read or called.
 Distinguish changed objects from dependencies. A dependency is not a changed object unless its implementation or definition is modified in the diff.
 Do not declare parameters unused without checking their assignments, dynamic calls, calling-code usage, or interface requirements.
-If the diff is incomplete or filtered, state that a complete unfiltered diff is required. Do not reconstruct missing logic.
+Changes that belong to other transports are left out on purpose, so block numbers may have gaps: do not mention this and do not ask for a complete diff because of it. Say that the diff is incomplete only when a change of this transport is visibly cut off. Do not reconstruct missing logic.
 Formatting requirements:
 Use a compact document layout similar to the provided reference.
 Use normal-sized text and soft, modest headings.

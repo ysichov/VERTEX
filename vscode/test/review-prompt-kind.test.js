@@ -29,6 +29,8 @@ test("technical documentation prompt keeps diff evidence and ends with TR detail
     assert.match(prompt, /Created objects:/);
     assert.match(prompt, /If the diff contains no completely new object, omit this section entirely/);
     assert.match(prompt, /A dependency is not a changed object unless its implementation or definition is modified/);
+    assert.match(prompt, /block numbers may have gaps: do not mention this and do not ask for a complete diff because of it/);
+    assert.doesNotMatch(prompt, /unfiltered/);
     assert.match(prompt, /\+ amount = new_price \* 2\./);
     assert.match(prompt, /- amount = old_price\./);
     assert.match(prompt, /TR details: ER6K9A1QXV$/);
