@@ -960,6 +960,8 @@ function activate(context) {
       { agentRun: true, screenOnly: args.screen_only === true, entryLine: request.entryLine,
         selection: request.selection, interventions: request.interventions, history: transpilerHistory });
   }, transpilerHistory);
+  const readMissingSources = record => require("./smart-debugger-json").readMissingSources(record,
+    { vscode, systems, active, read: (system, url) => pinTo(system, () => sapCode.sourceAt(url)) });
   // The chat's SAP tools: VERTEX's own, or those of the MCP server picked in the VERTEX panel.
   const chatMcp = require("./mcp-external").create({ vscode, active, password: system => authFacade.password(system),
     storage: context.globalStorageUri && context.globalStorageUri.fsPath,
@@ -1522,11 +1524,9 @@ function activate(context) {
               const file = path.resolve(String(request.file || ""));
               if (path.dirname(file) !== path.resolve(folder) || !file.endsWith(".vertex-debug.json"))
                 throw new Error("This recording is outside the configured log folder.");
-              const history = require("./sap-debug-history"), record = history.load(file);
-              const missing = history.missingSources(record);
-              if (missing.length) vscode.window.showWarningMessage("VERTEX: this recording holds no source for " + missing.join(", ")
-                + ". Smart Debugger sends it while recording; the steps there show no code.");
+              const record = require("./sap-debug-history").load(file);
               await replyTo("{}");
+              await readMissingSources(record);
               await openVisualDebug(false, { object_name: record.meta.name, object_type: record.meta.type,
                 storedDebugRecord: record, replayStep: 1, autoRun: false });
             } else if (request.action === "record") {
@@ -2098,23 +2098,10 @@ function activate(context) {
                   local:true, transpilerReplay:{url:run.main, trace:run.records, output:run.output, ended:true}});
               } else {
                 const record = history.load(item.file);
-                if (!record.meta.offline) {
-                  const selected = active().system;
-                  if (selected && selected.name.toUpperCase() === String(record.meta.system).toUpperCase()
-                      && String(selected.client) === String(record.meta.client)) {
-                    const version = generation;
-                    const result = await require("./smart-debugger-json").completeReplay(record,
-                      url => pinTo(selected.name, () => sapCode.sourceAt(url), selected.client));
-                    if (version !== generation) return;
-                    if (result?.unread.length || result?.changed.length)
-                      vscode.window.showWarningMessage("VERTEX: only recorded lines available. " +
-                        (result.unread[0] || "Source no longer aligns with the recording: " + result.changed.join(", ")));
-                  }
-                }
-                const missing = history.missingSources(record);
-                if (missing.length)
-                  vscode.window.showWarningMessage("VERTEX: this recording holds no source for " + missing.join(", ")
-                    + ". Smart Debugger sends it while recording; the steps there show no code.");
+                const version = generation;
+                await readMissingSources(record);
+                // Another recording was opened meanwhile, or the tab was closed.
+                if (version !== generation || sapDebugRunsPanel !== panel) return;
                 Object.assign(initial, {name:record.meta.name, type:record.meta.type, savedRecord:record});
               }
               const replayHtml = require("./tools-window").debugHtml(initial, ++generation);
@@ -2239,10 +2226,12 @@ function activate(context) {
           || path.join(context.globalStorageUri.fsPath, "sap-debug-runs");
         const matches = require("./sap-debug-history").list(folder).filter(item => item.session_id.startsWith(prefix));
         if (matches.length !== 1) throw new Error(matches.length ? "That SAP debug session ID is ambiguous." : "No saved SAP debug session matches " + prefix + ".");
-        const run = matches[0];
-        const record = require("./sap-debug-history").load(run.file);
+        const run = matches[0], shown = dockedDebugSource?.storedDebugRecord;
+        // The recording on screen keeps the code already read for it: a citation only moves to its step.
+        const record = shown?.session_id === run.session_id && shown.timeline.length === run.steps ? shown : require("./sap-debug-history").load(run.file);
         if (!Number.isInteger(step) || step < 1 || step > record.timeline.length)
           throw new Error("SAP debug session " + record.session_id + " has " + record.timeline.length + " steps, not step " + step + ".");
+        await readMissingSources(record);
         await openVisualDebug(false, { object_name: record.meta.name, object_type: record.meta.type,
           storedDebugRecord: record, replayStep: step, autoRun: false });
       } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }

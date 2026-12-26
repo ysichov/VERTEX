@@ -7,7 +7,7 @@ AI coding agent, ABAP development tools and SAP MCP integration.
 **[VS Code — the Marketplace](https://marketplace.visualstudio.com/items?itemName=YuriiSychov.vertex-abap)**
 · **[Eclipse ADT — the update site](https://ysichov.github.io/VERTEX/)**
 
-Current VS Code extension: **0.9.163**.
+Current VS Code extension: **0.9.164**.
 
 For VS Code, the recommended companion is
 [ABAP Syntax Highlighting by Lars Hvam](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap)
@@ -329,7 +329,7 @@ This is a static dependency
 slice, not a solved runtime trace.
 
 **Idea for use: ABAP Unit in CI.** Calculation classes and tests that work with the transpiler can run on a GitHub Actions Node.js runner after each push, without starting SAP. A CI repository installs its own npm dependencies and runs `abap_transpile` followed by `node output/index.mjs`; [open-abap-core](https://github.com/open-abap/open-abap-core/blob/main/package.json) uses this pipeline. Tests needing SAP APIs or database behavior require substitutes or a SAP-backed test job. GitHub Actions billing depends on the repository and account plan.
-In VS Code, choose **Analyze Local ABAP Package** on a folder in Explorer to see UML and aggregate metrics for its `.abap` files, including subfolders.
+In VS Code, choose **Analyze Local ABAP Package** on a folder in Explorer to see UML, aggregate metrics and potential problems for its `.abap` files, including subfolders. **Problems** follows the calls between routines: database access, remote calls and COMMITs below a loop, swallowed exceptions and lost causes, each with the statements that lead to it.
 Click a method in UML to open its source in VS Code or Eclipse; this also works for local ABAP files in VS Code.
 In VS Code, UML method links open code beside the diagram and keep focus on UML.
 Metrics method links use the same side-by-side opening in VS Code, including package tables.

@@ -170,9 +170,9 @@ test("the recordings list imports from the clipboard and from a file", async () 
       window: { createWebviewPanel: () => panel, withProgress: (_, work) => work(), showOpenDialog: async options => { dialogs.push(options); return [{ fsPath: file }]; },
         showInformationMessage: text => said.push(text), showWarningMessage: text => said.push(text), showErrorMessage: text => errors.push(text) } };
     const code = fs.readFileSync(path.join(__dirname, "../extension.js"), "utf8");
-    const start = code.indexOf('vscode.commands.registerCommand("vertex.openSapDebugRuns"'), pinned = [];
+    const start = code.indexOf('vscode.commands.registerCommand("vertex.openSapDebugRuns"'), pinned = [], opened = [];
     vm.runInNewContext(code.slice(start, code.indexOf('vscode.commands.registerCommand("vertex.knownEvidenceSessions"', start)).trim().replace(/,$/, ""),
-      { vscode, context: { globalStorageUri: { fsPath: root } }, fs, path, __dirname: path.join(__dirname, ".."), sapDebugRunsPanel: null, transpilerHistory: { list: () => [] },
+      { vscode, context: { globalStorageUri: { fsPath: root } }, fs, path, __dirname: path.join(__dirname, ".."), sapDebugRunsPanel: null, readMissingSources: async record => { opened.push(record.session_id); }, transpilerHistory: { list: () => [] },
         require: name => name.startsWith("./") ? require(path.join(__dirname, "..", name)) : require(name),
         active: () => ({ system: { name: "a4h", client: "001" } }), systems: () => [{ name: "a4h" }], pinTo: (name, work, client) => { pinned.push(name + "/" + client); return work(); }, sapCode: { sourceAt: async () => source } });
     await commands.get("vertex.openSapDebugRuns")();
@@ -182,6 +182,7 @@ test("the recordings list imports from the clipboard and from a file", async () 
     assert.equal(posted.at(-1).runs.length, 1);
     await receive({ action: "open", key: posted.at(-1).runs[0].key });
     assert.match(panel.webview.html, /"savedRecord":/);
+    assert.equal(opened.length, 1, "the code the recording lacks is read before it is shown");
     await receive({ call: "backToRecordings", generation: 1 });
     clipboard = "nothing"; await receive({ action: "importClipboard" });
     assert.match(errors[0], /not a complete Smart Debugger JSON/);
@@ -227,4 +228,84 @@ test("a method with over 200 header lines aligns and an ADT failure keeps the sp
   assert.deepEqual(record.sources, before);
   await importer.completeReplay(record, async () => source);
   assert.equal(record.sources[record.timeline[0].at.url].split("\n")[300].trim(), "METHOD calc.");
+});
+
+/* ZSDE2 of 12/20/2026: Smart Debugger sent only the lines around some stops, and nothing for the methods and the
+   function module. The recording names no system. */
+const viewer = "ZCL_SDE_TABLE_VIEWER".padEnd(30, "=");
+const adt = {
+  "/sap/bc/adt/programs/programs/zsde2/source/main": ["REPORT zsde2.", "PARAMETERS p TYPE i.", "", "AT SELECTION-SCREEN.", "  p = 1.", "  p = 2.", "START-OF-SELECTION.", "  p = 3."],
+  "/sap/bc/adt/oo/classes/zcl_sde_table_viewer/source/main": ["CLASS zcl_sde_table_viewer IMPLEMENTATION.", "  METHOD constructor.", "    a = 1.", "  ENDMETHOD.", "", "  METHOD create_alv.", "    b = 1.", "    b = 2.", "  ENDMETHOD.", "ENDCLASS."],
+  "/sap/bc/adt/programs/includes/lsdtou06/source/main": ["FUNCTION ddut_texttable_get.", "*\"---", "  EXIT.", "ENDFUNCTION."]
+};
+function lacking(meta = {}) {
+  const at = (program, include, line, unit) => { const frame = history.replayFrame({ program, include, line, event: unit, level: 1 }); return { at: { url: frame.url, line }, stack: [frame] }; };
+  const url = include => history.replayFrame({ include }).url;
+  return { url, record: { meta, timeline: [at("ZSDE2", "ZSDE2", 5, "%_SEL_SCREEN"), at("ZSDE2", "ZSDE2", 8, "START-OF-SELECTION"), at(viewer + "CP", viewer + "CM002", 2, "CONSTRUCTOR"),
+    at(viewer + "CP", viewer + "CM003", 2, "CREATE_ALV"), at("SAPLSDTO", "LSDTOU06", 3, "DDUT_TEXTTABLE_GET"), at("SAPMSSYD", "<SYSINI>", 1, "%_INIT")],
+    sources: { [url("ZSDE2")]: "\n\n\nAT SELECTION-SCREEN.\n  p = 1.\n  p = 2.", [url(viewer + "CM003")]: "\n    b = 1.\n    b = 2." } } };
+}
+function reading({ name = "A4H", texts = adt } = {}) {
+  const said = [], calls = [], titles = [];
+  return { said, calls, titles, host: { systems: () => [{ name: "E19" }, { name: "A4H" }], active: () => name ? { system: { name } } : { error: "No system configured." },
+    vscode: { ProgressLocation: { Notification: 15 }, window: { withProgress: (options, work) => { titles.push(options.title); return work(); }, showWarningMessage: text => said.push(text) } },
+    read: async (system, url) => { calls.push(system + " " + url); if (!texts[url]) throw new Error("404"); return texts[url].join("\n"); } } };
+}
+
+test("opening a recording reads the code it lacks through ADT, without a warning", async () => {
+  const { record, url } = lacking(), { host, said, calls, titles } = reading();
+  await importer.readMissingSources(record, host);
+  assert.deepEqual(said, []);
+  assert.deepEqual(record.sources[url("ZSDE2")].split("\n"), adt["/sap/bc/adt/programs/programs/zsde2/source/main"], "the lines outside the recorded part are filled in");
+  assert.equal(record.sources[url(viewer + "CM002")], "  METHOD constructor.\n    a = 1.\n  ENDMETHOD.");
+  assert.equal(record.sources[url(viewer + "CM003")], "\n    b = 1.\n    b = 2.", "a part that holds every step stays as it was recorded");
+  assert.equal(record.sources[url("LSDTOU06")].split("\n")[2], "  EXIT.");
+  assert.equal(calls.filter(call => call.includes("/oo/classes/")).length, 1, "a class is read once for all its methods");
+  assert.ok(calls.every(call => call.startsWith("A4H ")), "from the selected system, as the recording names none");
+  assert.deepEqual(record.meta.supplemented, ["ZSDE2", viewer + "CM002", "LSDTOU06"]);
+  assert.equal(record.meta.sourceSystem, "A4H");
+  await importer.readMissingSources(record, host);
+  assert.equal(titles.length, 1, "a recording that has its code is not read again");
+});
+
+test("the code a recording lacks comes from the system it was made on, whichever is selected", async () => {
+  const { record } = lacking({ system: "a4h", client: "200" }), { host, calls } = reading({ name: "E19" });
+  await importer.readMissingSources(record, host);
+  assert.ok(calls.length && calls.every(call => call.startsWith("A4H ")));
+  const other = lacking({ system: "QAS" }), closed = reading();
+  await importer.readMissingSources(other.record, closed.host);
+  assert.deepEqual(closed.calls, []);
+  assert.match(closed.said[0], /lacks code of ZSDE2, .*QAS is not among the systems configured/);
+  const none = reading({ name: "" });
+  await importer.readMissingSources(lacking().record, none.host);
+  assert.match(none.said[0], /No system configured/);
+});
+
+test("code changed since the recording, or not read, is said and leaves the recorded lines", async () => {
+  const { record, url } = lacking(), before = { ...record.sources };
+  const texts = { ...adt, "/sap/bc/adt/programs/programs/zsde2/source/main": ["REPORT zsde2.", "WRITE 1."],
+    "/sap/bc/adt/programs/includes/lsdtou06/source/main": ["FUNCTION ddut_texttable_get.", "", "", "ENDFUNCTION."] };
+  delete texts["/sap/bc/adt/oo/classes/zcl_sde_table_viewer/source/main"];
+  const { host, said } = reading({ texts });
+  await importer.readMissingSources(record, host);
+  assert.deepEqual(record.sources, before);
+  assert.equal(said.length, 2);
+  assert.match(said[0], /not read from A4H: ZCL_SDE_TABLE_VIEWER=+CM002\. .*404/);
+  assert.match(said[1], /no longer matches the recording: ZSDE2, LSDTOU06/);
+  assert.equal(record.meta.sourceSystem, undefined);
+});
+
+test("a recording imported without SAP stays offline", async () => {
+  const { record } = lacking({ offline: true }), { host, said, calls } = reading();
+  await importer.readMissingSources(record, host);
+  assert.deepEqual([said, calls], [[], []]);
+});
+
+test("a recording that has all its code never asks ADT, even when a source starts with an empty line", async () => {
+  const { record, url } = lacking(), { host, said, calls } = reading({ name: "" });
+  record.sources = { [url("ZSDE2")]: "\nREPORT zsde2.\n\nAT SELECTION-SCREEN.\n  p = 1.\n  p = 2.\nSTART-OF-SELECTION.\n  p = 3.",
+    [url(viewer + "CM002")]: "METHOD constructor.\n  a = 1.\nENDMETHOD.", [url(viewer + "CM003")]: "METHOD create_alv.\n  b = 1.\nENDMETHOD.", [url("LSDTOU06")]: "FUNCTION x.\n\n  EXIT.\nENDFUNCTION." };
+  const before = { ...record.sources };
+  await importer.readMissingSources(record, host);
+  assert.deepEqual([said, calls, record.sources], [[], [], before]);
 });

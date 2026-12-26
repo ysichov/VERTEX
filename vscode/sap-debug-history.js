@@ -224,7 +224,7 @@ function flowTimeline(block, prior, toFrame, firstStep) {
 }
 
 /* The sources of a replay are those Smart Debugger sent with its blocks, read in the debugged session at the time:
-   the code that ran, without ADT. */
+   the code that ran. What it did not send is read through ADT when the recording is opened (readMissingSources). */
 function importMcpBlock(folder, block, created = new Date().toISOString()) {
   const { state } = block;
   if (state?.PROTOCOL !== "smd-mcp/1" || (block.stack_flow ? !(block.initial_stack || state.FLOW_BASE)?.length : !state.MCP_TRACE?.length))
@@ -305,22 +305,11 @@ function importMcpBlock(folder, block, created = new Date().toISOString()) {
   }
   const record = { format: 1, session_id: sessionId, meta: { name: block.program || first.PROGRAM,
     type: "PROG", created, recording: block.stack_flow ? "Smart Debugger Flow" : "Smart Debugger F8", ...previous?.meta, mcpRevision: state.REVISION,
+    system: block.system || previous?.meta.system, client: block.client || previous?.meta.client,
     historyTruncated: previous?.meta.historyTruncated || state.HISTORY_TRUNCATED,
     sourceRecording: previous?.meta.sourceRecording || block.recording },
     timeline: (previous?.timeline || []).concat(timeline), sources, flow: { nodes: {}, edges: {}, order: [] } };
   return checkpoint(folder, record);
 }
 
-/* The includes a replay steps through without a source to show: Smart Debugger did not send them, or the recording
-   was made before it sent them. */
-function missingSources(record) {
-  const missing = new Set();
-  for (const { at, stack } of record.timeline) {
-    const frame = stack?.[0];
-    if (!at?.url || frame?.url !== at.url || !frame.include || frame.include.startsWith("<")) continue;
-    if (!String(record.sources[at.url] || "").trim()) missing.add(frame.include);
-  }
-  return [...missing];
-}
-
-module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun, missingSources, replayFrame, readAdtSource };
+module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun, replayFrame, readAdtSource };

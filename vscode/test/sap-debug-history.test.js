@@ -11,8 +11,8 @@ test("MCP blocks append to one replay, with continuous steps and the source Smar
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-mcp-blocks-"));
   const recording_id = "48647647-1234-4567-8901-123456789abc";
   const root = { PROGRAM: "ZSDE2", INCLUDE: "ZSDE2", EVENTNAME: "%_SEL_SCREEN", STACKLEVEL: 3, LINE: 110 };
-  // A block of the DIAG server names its system and client: that no longer sends the source to ADT.
-  const block = { recording_id, program: "ZSDE2", steps_only: true, initial_stack: [root], system: "ALC", client: "200" };
+  // A block of the DIAG server names its system and client; the source is still the one Smart Debugger sent.
+  const block = { recording_id, program: "ZSDE2", steps_only: true, initial_stack: [root], system: "A4H", client: "200" };
   const z = "vertex-source:/mcp/ZSDE2";
   try {
     const first = { ...block, state: { PROTOCOL: "smd-mcp/1", REVISION: 2, MCP_TRACE: [root],
@@ -30,24 +30,19 @@ test("MCP blocks append to one replay, with continuous steps and the source Smar
     assert.deepEqual(replay.timeline[1].stack.map(frame => frame.line), [111]);
     assert.deepEqual(replay.timeline.map(step => [step.at.ord, step.at.line, step.stepsOnly]), [[0, 110, true], [1, 111, true]]);
     assert.equal(replay.sources[z], "REPORT zsde2.\n* sent by Smart Debugger");
-    assert.deepEqual(history.missingSources(replay), []);
     assert.equal(replay.meta.name, "ZSDE2");
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 
-test("a replay names the includes it steps through without a source", () => {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-mcp-missing-"));
+test("a recording made with Smart Debugger names the system and client it was made on", () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-mcp-system-"));
   const main = { PROGRAM: "ZSDE2", INCLUDE: "ZSDE2", EVENTNAME: "START-OF-SELECTION", STACKLEVEL: 1, LINE: 228 };
-  const method = { PROGRAM: "ZCL_SDE_TABLE_VIEWER==========CP", INCLUDE: "ZCL_SDE_TABLE_VIEWER==========CM002",
-    EVENTNAME: "CONSTRUCTOR", STACKLEVEL: 4, LINE: 27 };
+  const block = { recording_id: "48647647-1234-4567-8901-123456789abe", program: "ZSDE2", initial_stack: [main] };
   try {
-    // ZSDE2 of 12/20/2026 13:22:24: recorded with ADT, every ADT read failed, nothing Smart Debugger sent was kept.
-    const file = history.importMcpBlock(folder, { recording_id: "48647647-1234-4567-8901-123456789abe", program: "ZSDE2",
-      initial_stack: [main], state: { PROTOCOL: "smd-mcp/1", REVISION: 2, MCP_TRACE: [main, method],
-        TRACE_SOURCES: [{ INCLUDE: "ZSDE2", LINES: ["REPORT zsde2."] }] } });
-    const replay = history.load(file);
-    assert.deepEqual(history.missingSources(replay), ["ZCL_SDE_TABLE_VIEWER==========CM002"]);
-    assert.deepEqual(history.missingSources({ ...replay, sources: {} }), ["ZSDE2", "ZCL_SDE_TABLE_VIEWER==========CM002"]);
+    history.importMcpBlock(folder, { ...block, system: "A4H", client: "200", state: { PROTOCOL: "smd-mcp/1", REVISION: 2, MCP_TRACE: [main] } });
+    // A later block that names none keeps it.
+    const { meta } = history.load(history.importMcpBlock(folder, { ...block, state: { PROTOCOL: "smd-mcp/1", REVISION: 3, MCP_TRACE: [main] } }));
+    assert.deepEqual([meta.system, meta.client], ["A4H", "200"]);
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 

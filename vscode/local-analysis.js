@@ -193,15 +193,26 @@ const localReader = find => () => async ({ object_name, object_type }) => {
   return { object_name, object_type, source_url: document.uri.toString(), source: document.getText(), includes: [] };
 };
 
+// A class's own files beside its main one, as abapGit writes them, by the include ADT names them.
+const CLASS_PARTS = { locals_def: "definitions", locals_imp: "implementations", macros: "macros", testclasses: "testclasses" };
+function classPart(file) {
+  const found = /^([^.]+)\.clas\.(locals_def|locals_imp|macros|testclasses)\.abap$/i.exec(path.basename(file));
+  return found ? { name: found[1].replace(/#/g, "/").toUpperCase(), include: CLASS_PARTS[found[2].toLowerCase()] } : null;
+}
+
 async function createPackage(vscode, folder) {
   const root = path.resolve(folder.fsPath || folder.path);
   const pattern = vscode.RelativePattern ? new vscode.RelativePattern(folder, "**/*.abap") : "**/*.abap";
   const uris = await vscode.workspace.findFiles(pattern, "**/node_modules/**", 2000);
-  const documents = new Map();
+  // parts: a class's other files, by CLAS:name.INCLUDE. Read as objects of their own, two classes with an LTCL_TEST each
+  // were one object in two files, and the folder did not open.
+  const documents = new Map(), parts = new Map(), skipped = [];
   for (const uri of uris) {
     const file = path.resolve(uri.fsPath || uri.path || "");
     if (file !== root && !file.startsWith(root + path.sep)) continue;
     const document = await vscode.workspace.openTextDocument(uri);
+    const part = classPart(file);
+    if (part) { parts.set("CLAS:" + part.name + "." + part.include.toUpperCase(), { ...part, document, file: path.relative(root, file) }); continue; }
     const object = sourceObject(document);
     if (object) {
       const key = object.object_type + ":" + object.object_name;
@@ -209,34 +220,45 @@ async function createPackage(vscode, folder) {
       if (previous && previous.uri.toString() !== uri.toString())
         throw new Error(object.object_name + " occurs in multiple folders. Select one package folder to resolve this name.");
       documents.set(key, document);
-    }
+    } else skipped.push(path.relative(root, file));
   }
+  // Test classes are not analysed; a part whose class is not here has nothing to belong to.
+  for (const part of parts.values()) if (part.include === "testclasses" || !documents.has("CLAS:" + part.name)) skipped.push(part.file);
   if (!documents.size) throw new Error("No ABAP programs or classes were found in this folder.");
   const name = (path.basename(root).toUpperCase().replace(/[^A-Z0-9_/$]/g, "_") || "LOCAL_PACKAGE");
   const object = { object_name: name, object_type: "DEVC" };
   const first = documents.values().next().value;
   const session = create(vscode, first, sourceObject(first));
   const find = async (name, type) => {
-    const document = documents.get(String(type).toUpperCase() + ":" + String(name).toUpperCase());
+    const key = String(type).toUpperCase() + ":" + String(name).toUpperCase(), document = documents.get(key) || parts.get(key)?.document;
     if (!document) throw new Error(name + " was not found in the local package.");
     return document;
   };
-  const api = { local: true,
+  // A class comes with its parts, as a read from SAP lists them.
+  const read = localReader(find);
+  const reader = () => async ({ object_name, object_type, include }) => include
+    ? { ...await read()({ object_name: object_name + "." + include, object_type }), object_name, include }
+    : { ...await read()({ object_name, object_type }), includes: object_type === "CLAS"
+      ? Object.values(CLASS_PARTS).filter(name => parts.has("CLAS:" + object_name + "." + name.toUpperCase())) : [] };
+  // skipped: the files the analysis does not read.
+  const api = { local: true, skipped,
     packageObjects: async () => [...documents.keys()].map(key => {
       const [object_type, object_name] = key.split(":"); return { object_type, object_name };
     }),
-    analysisReader: localReader(find)
+    analysisReader: reader
   };
   let versions = "";
   return { ...session, object, find,
     request: (resource, progress, cancelled) => {
-      const current = [...documents.values()].map(document => document.uri.toString() + ":" + document.version).join("\n");
+      const current = [...documents.values(), ...[...parts.values()].map(part => part.document)].map(document => document.uri.toString() + ":" + document.version).join("\n");
       if (current !== versions) { analysis.invalidate(api); versions = current; }
       return analysis.request(api, resource, progress, cancelled);
     },
     openSource: async args => {
       const document = await find(args.name, args.type || "CLAS");
-      return create(vscode, document, sourceObject(document)).openSource(args);
+      // A part of a class is named CLASS.INCLUDE.
+      const part = parts.has("CLAS:" + String(args.name).toUpperCase());
+      return create(vscode, document, part ? { object_name: String(args.name).toUpperCase(), object_type: "CLAS" } : sourceObject(document)).openSource(args);
     },
     documentObject: loadedObject(documents)
   };

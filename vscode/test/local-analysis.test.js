@@ -72,6 +72,28 @@ test("local folder analyzes its ABAP classes as one package", async () => {
   assert.ok(progress.some(text => /Reusing ZCL_FIRST \(cached\)/.test(text)), progress.join("\n"));
 });
 
+test("local folder lists its potential problems and the files it did not read", async () => {
+  const folder = { scheme: "file", fsPath: disk("work"), path: disk("work") };
+  const item = document(disk("work", "zloop.prog.abap"), "REPORT zloop.\nSTART-OF-SELECTION.\nDO 3 TIMES.\nSELECT SINGLE matnr FROM mara INTO @DATA(lv).\nENDDO.");
+  // Two classes with a local class of one name, one of them with test classes: abapGit's files of a class.
+  const local_ = "CLASS lcl DEFINITION.\nPUBLIC SECTION.\nMETHODS run.\nENDCLASS.\nCLASS lcl IMPLEMENTATION.\nMETHOD run.\nDO 3 TIMES.\nCOMMIT WORK.\nENDDO.\nENDMETHOD.\nENDCLASS.";
+  const main = name => document(disk("work", name + ".clas.abap"), "CLASS " + name + " DEFINITION.\nENDCLASS.\nCLASS " + name + " IMPLEMENTATION.\nENDCLASS.");
+  const x = document(disk("work", "zcl_x.clas.locals_imp.abap"), local_), y = document(disk("work", "zcl_y.clas.locals_imp.abap"), local_);
+  const tests = document(disk("work", "zcl_x.clas.testclasses.abap"), "CLASS ltcl DEFINITION FOR TESTING. ENDCLASS.");
+  const files = new Map([item, main("zcl_x"), main("zcl_y"), x, y, tests].map(file => [file.uri.toString(), file]));
+  const host = { ...vscode, RelativePattern: class {}, workspace: { findFiles: async () => [...files.values()].map(file => file.uri),
+    openTextDocument: async uri => files.get(uri.toString()) } };
+  const session = await local.createPackage(host, folder);
+  const result = await session.request("/sap/bc/adt/vertex/problems/WORK?type=DEVC");
+  assert.deepEqual(result.findings.map(f => [f.rule, f.open.name, f.open.line]),
+    [["commit-in-loop", "ZCL_X.implementations", 8], ["commit-in-loop", "ZCL_Y.implementations", 8], ["db-in-loop", "ZLOOP", 4]]);
+  assert.deepEqual(result.skipped, ["zcl_x.clas.testclasses.abap"]);
+  assert.equal(await session.find("ZCL_Y.implementations", "CLAS"), y);
+  const metrics = await session.request("/sap/bc/adt/vertex/metrics/WORK?type=DEVC");
+  assert.ok(metrics.units.some(u => u.unit_name === "LCL=>RUN" && /^ZCL_[XY]\.implementations$/.test(u.writtenIn?.name)));
+  await assert.rejects(require("../frontend-analysis").request({}, "/sap/bc/adt/vertex/problems/ZPACK?type=DEVC"), /local folder/);
+});
+
 test("local package cache refreshes after an editor change", async () => {
   const folder = { scheme: "file", fsPath: disk("work"), path: disk("work") };
   let text = "CLASS zcl_live DEFINITION. PUBLIC SECTION. METHODS first. ENDCLASS. CLASS zcl_live IMPLEMENTATION. METHOD first. ENDMETHOD. ENDCLASS.";

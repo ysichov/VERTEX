@@ -1,3 +1,43 @@
+## Prompt cache for the Anthropic API
+
+After a look at the compaction of coddy-agent the user asked for the prompt cache. `anthropic.js` sent no `cache_control`, so every tool round of a request paid full input price for the whole conversation. A request that offers tools now carries the top-level `cache_control` (automatic caching, 5 minutes), which moves the cache point forward with each round. Requests without tools, `textOnly` and `structuredResult` are sent once and stay uncached: a cache write costs 1.25 of plain input. Prices and usage already counted cache reads and writes. The Eclipse copy is the same file.
+
+Not taken: the chain of summaries. In three weeks of logs the history after topic selection averages about 1,000 tokens per request, while a Claude call inside a run holds 24,000 at the median; there is little history to compact.
+
+Checks: the Anthropic, pricing, toolset, OpenCode and code-agent tests, with a new one for which requests are cached. Not checked: a live request, so the saving is not measured.
+
+## Problems: static analysis of a local package
+
+The user asked for a static analyzer for SAP with a list of potential problems, after a look at korsai, a whole-workspace linter for Rust. Taken from it are the ideas, not code: facts per routine first, rules over the graph of the whole package, evidence with every finding, and a "fine if". abaplint's `db_operation_in_loop` sees a SELECT only in the loop itself, and `unused_methods` only private and protected methods.
+
+`sap-problems.js` reads the facts off abaplint's statements and `call-graph.js`; `frontend-analysis.js` serves them as `/vertex/problems/`, for a local folder only. `problems.html` is the page; VS Code adds the function with `enable`, as it does Object Navigator. Eclipse opens no local folder and does not offer it.
+
+**Resolving calls.** `buildIndex` keeps one routine per name, so the FORM INIT of one program hid that of another; the routines are taken from an index per object. The same collision still drops routines from package Metrics. The shared resolver widens an unknown receiver to every method of that name: here such a call counts as unresolved instead. Added for this analysis: inherited methods, reference attributes, and chained calls (`a=>get( )->save( )`) through the RETURNING type. CREATE OBJECT is typed from the declarations, since the syntax check behind `call-graph.js` took most of the time.
+
+**Wrong turns.** Following a call into every implementation of an interface gave 175 COMMITs in loops on abapGit, nearly all through one `RENDER( )`; a call with several targets now counts only when all of them reach the operation, which left 7. `MODIFY lt FROM ls` is a database statement to abaplint: the declarations decide. What is filled inside `IF attribute IS INITIAL` is not counted as work of every pass.
+
+**Local folders.** `createPackage` took `zcl_x.clas.locals_imp.abap` for an object named after its first class, so abapGit's own sources, with an LTCL_TEST in many classes, did not open in any view. The files are now parts of their class, named CLASS.INCLUDE; test classes are listed as not read.
+
+Checks: abapGit (724 files) gives 209 findings in about 25 seconds, AVE 291, ACE 182. In ACE 54 are in the classes and the same 54 again in Z_ACE_STANDALONE, the abapmerge build of the whole package; the other 74 are in Z_SMART_DEBUGGER_SCRIPT, whose classes are not in that folder. About 50 findings were read against the statements in their evidence; they were not labelled, so there is no precision figure. Not checked: the view inside VS Code itself (it was drawn in a browser in a light and a dark theme), and the overlap with ATC.
+
+Limits: calls through attributes of another object (`a->b->run( )`), dynamic calls, redefinitions in subclasses and loops inside expressions (FOR, REDUCE) are not followed.
+
+## Recordings read their missing code through ADT
+
+The user opened a ZSDE2 recording of 12/20/2026 (635 steps, F8 blocks) and got a warning that named over 50 includes without a source. It was made with the Smart Debugger of that day; the one that sends every include was activated on A4H on 12/23/2026, so a new recording lacks nothing and ADT is not asked. The file holds only the lines of four includes around some stops. The user asked for ADT to be read instead of the warning. This changes the decision of 12/20/2026 that such recordings never use ADT; what stays of it is that the code Smart Debugger sent is authoritative and is never replaced.
+
+`readMissingSources` (`smart-debugger-json.js`) replaces `missingSources` and serves all three ways to open a recording: SAP & Transpiler Logs, a citation (`vertex.openDebugSession`, which did not check at all) and the DIAG recorder. `sourceGaps` finds the includes to read: a stepped line is empty, or only the executed lines were recorded. A part that holds every step stays as it is: taking empty lines at the top for a sign of a part also caught whole sources that start with one, and would have warned about complete recordings. `completeReplay` aligns the ADT text with every recorded line, not only the stepped ones, and leaves an include as it was when a stepped line falls on an empty one. The file is not written.
+
+**System.** `importMcpBlock` dropped the system and client of its block, so no such recording could name them; both are kept in `meta` now, and flow blocks take them from `smd_discover` like stepped ones. A recording that names a system is read from it whichever is selected, with that system's configured client, as source does not depend on the client; before, both had to match the selected system. One that names none is read from the selected system, and the header names it (`meta.sourceSystem`). A named system that is not configured in VERTEX is said, not replaced by the selected one.
+
+**Checked on A4H (read only).** The recorded lines of ZSDE2, GET_FIELD_INFO and CREATE_FIELD_CAT have the same numbers and text in ADT. The includes of function modules (LSDTOU06, LSDIFRUNTIMEU02) are read as includes, with the signature as comments, so their line numbers are those of the run. In the saved recordings 809 of 810 method includes start with METHOD; the last one is a fragment. The ZSDE2 recording needs 33 ADT reads for its 52 includes, as a class is read once for all its methods.
+
+Checks: the VS Code suite, 2308 tests with two skipped on Windows as before, and the 29 Eclipse tests pass; the four recording test files again after the last change. No recording made after 12/23/2026 was on disk to check. Not checked: opening the recording in the VS Code window. Eclipse has no list of saved SAP recordings; it only takes the shared page.
+
+## Prepare VSIX 0.9.164
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
 ## Code review: performance and duplicates
 
 The user asked for a review of the code with attention to performance and duplicates, everything found to be fixed. The hand-written sources were scanned with espree: functions with the same tokens or the same shape, windows of seven equal lines, and slow patterns (linear search, sync I/O and JSON.parse in loops). What looked slow was measured on synthetic data before it was changed; most of the scan's 710 linear searches run over short lists and were left.

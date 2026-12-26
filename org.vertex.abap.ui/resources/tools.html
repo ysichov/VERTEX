@@ -244,7 +244,7 @@ function fields(){
   typeBox.value=localFolderState?"LOCAL_FOLDER":current.type; nameBox.value=localFolderState?localFolderState.folder:current.name;
   nameBox.readOnly=!!localFolderState;nameBox.style.textTransform=localFolderState?"none":"";
   document.getElementById("browse-local").hidden=!localFolderState;document.getElementById("local-git-history").hidden=!localFolderState;actionBox.replaceChildren();
-  VertexObjects.objects.find(o=>o[0]===current.type)[2].filter(a=>!(initial?.local||localFolderState)||["uml","metrics","scheme","flow"].includes(a)).forEach(a=>actionBox.add(new Option(VertexObjects.labels[a],a)));
+  VertexObjects.objects.find(o=>o[0]===current.type)[2].filter(a=>initial?.local||localFolderState?["uml","metrics","scheme","flow","problems"].includes(a):a!=="problems").forEach(a=>actionBox.add(new Option(VertexObjects.labels[a],a)));
   actionBox.value=current.action;
   findButton.style.display = current.type === "TR" ? "inline-block" : "none";
 }
@@ -443,7 +443,7 @@ function run(){
   if(!current.name){notice("Enter an object name.");return;}
   if(typeof sdeVertexContext==="function")sdeVertexContext(JSON.stringify({workspace:current}));
   notice(""); fields();
-  const service=["data","fields","join","pivot"].includes(current.action)?"table":current.action==="navigator"?"navigator":
+  const service=["data","fields","join","pivot"].includes(current.action)?"table":["navigator","problems"].includes(current.action)?current.action:
     ["diff","review"].includes(current.action)?"versions":"metrics";
   const state=current;
   // A page must not wait for its optional Parts list.  The first request for

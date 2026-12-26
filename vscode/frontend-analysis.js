@@ -159,7 +159,7 @@ async function request(api, resource, progress, cancelled = () => false) {
     finally{clearInterval(poll);}
   }
   const url = new URL(resource, 'https://sap.invalid');
-  const match = /^\/sap\/bc\/adt\/vertex\/(metrics|class|package|flow)\/(.+)$/.exec(url.pathname);
+  const match = /^\/sap\/bc\/adt\/vertex\/(metrics|class|package|flow|problems)\/(.+)$/.exec(url.pathname);
   if (!match) {
     // SelecTor's table, join and pivot, for a host that sends every analysis here (Eclipse's bundle).
     if (/^\/sap\/bc\/adt\/vertex\/(table|fields|join)\//.test(url.pathname)) {
@@ -179,6 +179,7 @@ async function request(api, resource, progress, cancelled = () => false) {
     return null;
   }
   const [, service, encoded] = match;
+  if (service === 'problems' && !api.local) throw new Error('Problems reads a local folder of ABAP sources; choose Local folder in VERTEX DevTools.');
   let name = upper(decodeURIComponent(encoded));
   let type = upper(url.searchParams.get('type') || (service === 'class' ? 'CLAS' : 'PROG')).split('/')[0];
   const pool = /^(.+?)=+CP$/.exec(name);
@@ -275,7 +276,7 @@ async function request(api, resource, progress, cancelled = () => false) {
     return loaded;
   }
   try {
-    if (service === 'package' || type === 'DEVC') {
+    if (service === 'package' || service === 'problems' || type === 'DEVC') {
       const objects = await api.packageObjects(name);
       packageTotal=objects.length;report();
       for (const object of objects) {await load(object.object_name, object.object_type);packageDone++;report();}
@@ -338,6 +339,7 @@ async function request(api, resource, progress, cancelled = () => false) {
     // Empty routines are real ACE units too (metrics and call leaves).
     if (service === 'flow' && url.searchParams.get('mode') === 'origin') return { sources, warnings };
     const base = { object: name, program: name, type, engine: api.local ? 'Local source + abaplint' : 'ADT + abaplint', warnings };
+    if (service === 'problems') return { ...base, ...await require('./sap-problems').analyze(sources, { cancelled }), skipped: api.skipped || [] };
     if (service === 'class' || service === 'package') {
       const graph=declarations(sources);
       if(service==='class'){graph.nodes=graph.nodes.filter(n=>n.name===name);graph.edges=graph.edges.filter(e=>e.source===name);}
@@ -358,6 +360,8 @@ async function request(api, resource, progress, cancelled = () => false) {
         if (!lines.has(source)) lines.set(source, source.text.split(/\r?\n/));
         const row = metric(p, lines.get(source));
         if (source.programInclude) row.writtenIn = { name: source.programInclude, type: api.local ? 'PROG' : 'INCL', line: p.line };
+        // A class's part of a local folder is a file of its own; its name opens it.
+        else if (api.local && source.objectType === 'CLAS' && source.name !== source.objectName) row.writtenIn = { name: source.name, type: 'CLAS', line: p.line };
         const group = groups.get(source.objectName);
         if (group) {
           group.unit_rows.push(row);

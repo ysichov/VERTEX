@@ -3969,7 +3969,7 @@ function drawPos(){
   if(INITIAL.savedRecord){
     $("state").textContent=new Date(INITIAL.savedRecord.meta.created).toLocaleString(undefined,{hourCycle:"h23"})
       +" · "+n+" recorded steps · offline replay"
-      +(INITIAL.savedRecord.meta.supplemented?.length?" · Recorded lines with current SAP context":"");
+      +(INITIAL.savedRecord.meta.supplemented?.length?" · missing code read from "+(INITIAL.savedRecord.meta.sourceSystem||INITIAL.savedRecord.meta.system):"");
   }
   $("recbar").hidden=$("recmore").hidden=!stops();
   $("saveRecord").hidden=!!INITIAL.recordingsReplay||!!INITIAL.savedRecord||!!INITIAL.local||!n;

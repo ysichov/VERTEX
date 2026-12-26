@@ -240,6 +240,24 @@ test("VERTEX Smart Debugger records through the server without a model, into the
   } finally {manager.stop();fake.server.close();fs.rmSync(folder,{recursive:true,force:true});}
 });
 
+test("a stack-flow block takes the system of its debugger along, as a stepped one does", async () => {
+  const frame={PROGRAM:"ZSDE2",INCLUDE:"ZSDE2",EVENTNAME:"%_SEL_SCREEN",STACKLEVEL:3,LINE:110}, id="/app/con[0]/ses[2]", blocks=[];
+  const fake=await fakeServer(["smd_discover","smd_step","flow"].map(name=>({name,inputSchema:{type:"object",properties:{}}})),
+    ({name})=>JSON.stringify(name==="smd_discover"?{debuggers:[{id,system:"A4H",client:"200"}]}
+      :{session:id,recording_id:"48647647-1234-4567-8901-123456789abc",state:{PROTOCOL:"smd-mcp/1",REVISION:2,STATUS:"stopped",REASON:"limit",STACK:[frame],
+        FLOW_BASE:[frame],FLOW_CHANGES:[],MCP_TRACE:[frame]}}));
+  const settings={mcpServer:"VERTEX",mcpServers:[{name:"GUI<->ABAP Script",url:"http://127.0.0.1:"+fake.port+"/mcp",headers:{Authorization:"Bearer t0k"}}]};
+  const vscode={workspace:{getConfiguration:()=>({get:(key,fallback)=>settings[key]??fallback})}};
+  const manager=require("../mcp-external").create({vscode,active:()=>({error:"unused"}),password:async()=>"",storage:null,importDebugBlock:block=>{blocks.push([block.system,block.client]);return "file";}});
+  try {
+    const session={connection:0,session:2,revision:1};
+    await manager.debuggerTool("GUI<->ABAP Script","smd_discover",{});
+    await manager.debuggerTool("GUI<->ABAP Script","flow",session);
+    await manager.debuggerTool("GUI<->ABAP Script","smd_step",{...session,action:"F8_STEPS"});
+    assert.deepEqual(blocks,[["A4H","200"],["A4H","200"]]);
+  } finally {manager.stop();fake.server.close();}
+});
+
 test('historical source uses the original SAPRead VERSION_SOURCE tool and exact revision URI',async()=>{
  const tool={name:'SAPRead',inputSchema:{type:'object',properties:{type:{enum:['VERSIONS','VERSION_SOURCE']}}}};
  const fake=await fakeServer([tool],JSON.stringify("REPORT z_old.\nWRITE 'historical'."));

@@ -138,7 +138,8 @@ function parseSource(source) {
     const own = colon ? expanded.find(t => t.offset > colonAt) : null;
     statements.push({ tokens: expanded, offset: expanded[0].offset, line: expanded[0].line, stepLine: own ? own.line : expanded[0].line,
       text: node.concatTokens(), aceIndex: statements.length + 1, localTargets: targets,
-      localParameterOffsets: [...parameterOffsets], parserKind: statementKind });
+      localParameterOffsets: [...parameterOffsets], parserKind: statementKind,
+      ...(node.getPragmas().length ? { pragmas: node.getPragmas().map(t => t.getStr()) } : {}) });
   }
   const indexed = { ...source, aceStatements: statements, aceFlowSteps: [], lexColors: colours(lint, file) };
   const procedureByStatement = proceduresByStatement(buildIndex([indexed]).procedures);

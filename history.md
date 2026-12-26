@@ -1,3 +1,23 @@
+## Anthropic API: prompt cache
+
+A chat request to the Anthropic API that uses tools now turns on the prompt cache, so its later steps read the unchanged part of the conversation at the cache price instead of the full input price. The usage figures already show cache reads and writes. Claude by subscription and Codex have their own cache.
+
+## Problems: a list of potential problems of a local ABAP package
+
+VERTEX DevTools has a new function, **Problems**, for a local folder of ABAP files. It follows the calls between routines and lists what one routine alone does not show: a database access, a remote call or a COMMIT below a loop, a COMMIT in a routine that another object calls, a CATCH that does nothing or only writes the log, and an exception raised without its cause. Every finding shows the statements that lead to it, how to fix it and when the code is fine as it is. The end of the list says what was not read.
+
+abapGit folders in which two classes have a local or test class of the same name now open in VERTEX DevTools; they used to stop with "occurs in multiple folders". The local classes of a class are shown with that class. Test classes in a file of their own are no longer part of UML and Metrics of a local folder.
+
+## Recordings read their missing code through ADT
+
+A recording made with Smart Debugger that lacks the code of some classes, function modules or includes used to open with a warning, and the steps there showed no code. VERTEX now reads that code through ADT as you open the recording from **SAP & Transpiler Logs**, from a citation in the chat or after a DIAG recording. Where only a few lines around some stops were recorded, it adds the rest. A recording that has all its code is opened as it is.
+
+The code comes from the system the recording was made on, whichever system is selected; new recordings name their system. Older ones do not, and use the selected system. The line above the tabs says **missing code read from** that system, since it is the code of today. Recorded lines are kept. A warning appears only when an include cannot be read, or when its code no longer matches the recording.
+
+## VSIX 0.9.164
+
+The VS Code extension version is 0.9.164. The VSIX is built on a separate request.
+
 ## VSIX 0.9.163
 
 The VS Code extension version is 0.9.163. The VSIX is built on a separate request.

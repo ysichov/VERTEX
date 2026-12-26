@@ -188,32 +188,63 @@ async function importSession(folder, session, readSource) {
   return { session_id: id, name, steps: timeline.length, unread, changed, supplemented };
 }
 
-// Older exports stored a sparse source with one line per stop. Never replace a complete snapshot.
-async function completeReplay(record, readSource) {
+/* The includes whose code a replay lacks: a stepped line is empty, or only the executed lines were recorded. */
+function sourceGaps(record) {
   const groups = new Map();
   for (const { at, stack } of record.timeline) {
     const frame = stack?.[0];
-    if (!frame || !at?.url || !at.line || at.line > 100000 || frame.url !== at.url) continue;
+    if (!frame?.include || frame.include.startsWith("<") || !at?.line || at.line > 100000 || frame.url !== at.url || !at.url.startsWith("vertex-source:/mcp/")) continue;
     if (!groups.has(at.url)) groups.set(at.url, new Map());
     groups.get(at.url).set(at.line, frame);
   }
-  const STEPS = [];
+  const gaps = [];
   for (const [url, frames] of groups) {
-    const lines = String(record.sources[url] || "").split(/\r?\n/);
-    if (lines.some((line, i) => line.trim() && !frames.has(i + 1))) continue;
-    for (const [LINE, frame] of frames) {
-      const CODE = lines[LINE - 1] || "";
-      STEPS.push({ LINE, CODE, PROGRAM: frame.program, INCLUDE: frame.include, EVENTNAME: frame.unit });
-    }
+    const lines = String(record.sources[url] || "").split(/\r?\n/), held = lines.flatMap((line, i) => line.trim() ? [i + 1] : []);
+    const unseen = [...frames.keys()].filter(line => !lines[line - 1]?.trim());
+    if (!unseen.length && held.some(line => !frames.has(line))) continue;
+    const [frame] = frames.values();
+    gaps.push({ url, include: frame.include, unseen, steps: [...new Set([...frames.keys(), ...held])].map(LINE => ({ LINE, CODE: lines[LINE - 1] || "",
+      PROGRAM: frame.program, INCLUDE: frame.include, EVENTNAME: frame.unit })) });
   }
-  if (!STEPS.length) return;
-  const result = await sourcesOf({ STEPS }, readSource);
-  for (const include of [...result.changed, ...result.unread.map(item => item.split(": ")[0])]) {
-    delete result.sources[history.replayFrame({ include }).url];
-  }
-  Object.assign(record.sources, result.sources);
-  record.meta.supplemented = [...(record.meta.supplemented || []), ...result.supplemented];
-  return result;
+  return gaps;
 }
 
-module.exports = { parse, importSession, completeReplay };
+/* What was recorded is what ran: it stays, and the code read now goes only where it agrees with it. */
+async function completeReplay(record, readSource) {
+  const gaps = sourceGaps(record);
+  if (!gaps.length) return;
+  const { sources, unread, changed, supplemented: mixed } = await sourcesOf({ STEPS: gaps.flatMap(gap => gap.steps) }, readSource);
+  const failed = new Set([...changed, ...unread.map(item => item.split(": ")[0])]), supplemented = [];
+  for (const { url, include, unseen } of gaps) {
+    if (failed.has(include)) continue;
+    const lines = sources[url].split(/\r?\n/);
+    if (unseen.some(line => !lines[line - 1]?.trim())) { changed.push(include); continue; }
+    record.sources[url] = sources[url];
+    if (unseen.length || mixed.includes(include)) supplemented.push(include);
+  }
+  record.meta.supplemented = [...new Set([...(record.meta.supplemented || []), ...supplemented])];
+  return { unread, changed, supplemented };
+}
+
+/* A recording being opened gets the code it lacks through ADT: from the system it was made on, or from the selected
+   one when it names none. The file stays as it was recorded. HOST: vscode, systems(), active(), read(system, url). */
+async function readMissingSources(record, { vscode, systems, active, read }) {
+  const gaps = record.meta.offline ? [] : sourceGaps(record);
+  if (!gaps.length) return;
+  const few = names => names.slice(0, 5).join(", ") + (names.length > 5 ? " and " + (names.length - 5) + " more" : "");
+  const warn = text => void vscode.window.showWarningMessage("VERTEX: " + text);
+  const recorded = String(record.meta.system || ""), selected = recorded ? null : active();
+  const system = recorded ? systems().map(item => item.name).find(name => key(name) === key(recorded)) : selected.system?.name;
+  if (!system) {
+    warn("the recording lacks code of " + few(gaps.map(gap => gap.include)) + ", and it cannot be read through ADT: "
+      + (recorded ? recorded + " is not among the systems configured in VERTEX." : selected.error));
+    return;
+  }
+  const { unread, changed, supplemented } = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification,
+    title: "VERTEX: reading the code the recording lacks from " + system }, () => completeReplay(record, url => read(system, url)));
+  if (supplemented.length) record.meta.sourceSystem = system;
+  if (unread.length) warn("not read from " + system + ": " + few(unread.map(item => item.split(": ")[0])) + ". " + unread[0]);
+  if (changed.length) warn("the code in " + system + " no longer matches the recording: " + few(changed) + ". Only the recorded lines are shown there.");
+}
+
+module.exports = { parse, importSession, completeReplay, readMissingSources };

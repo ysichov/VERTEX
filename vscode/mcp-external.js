@@ -634,6 +634,9 @@ function create({ platform = process.platform, vscode, active, password, storage
         return { answer: JSON.stringify({ ...JSON.parse(text), flow_args: flowArgs }), state };
       }
       if (recordingStep && state?.PROTOCOL === "smd-mcp/1") {
+        const identity = debuggerSessions.get(run)?.get(block.session);
+        block.system ||= identity?.system;
+        block.client ||= identity?.client;
         if (stackFlow) {
           block.stack_flow = true;
           const summary = {
@@ -648,9 +651,6 @@ function create({ platform = process.platform, vscode, active, password, storage
           }
           return { answer: "Flow block summary: " + JSON.stringify(summary), state, summary };
         }
-        const identity = debuggerSessions.get(run)?.get(block.session);
-        block.system ||= identity?.system;
-        block.client ||= identity?.client;
         block.steps_only = args.action === "F8_STEPS";
         if (!state.MCP_TRACE?.length && state.STATUS === "stopped" && state.STACK?.[0]
           && state.REVISION > args.revision

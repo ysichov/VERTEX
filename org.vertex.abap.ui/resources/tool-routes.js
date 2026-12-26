@@ -110,6 +110,16 @@ const SERVICES = {
     }
   },
 
+  // The potential problems of a local folder; only VS Code opens one.
+  problems: {
+    page: "problems.html",
+    title: "Problems",
+    // name
+    load: function (args) {
+      return "/sap/bc/adt/vertex/problems/" + upper(args[0]) + "?type=DEVC";
+    }
+  },
+
   versions: {
     page: "versions.html",
     title: "Versions",

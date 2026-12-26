@@ -83,6 +83,7 @@ const required = [
     "extension/assistant-debug-recording.js",
     "extension/resources/log-report.html",
     "extension/resources/metrics.html",
+    "extension/resources/problems.html",
     "extension/resources/versions.html",
     "extension/resources/vertex-page.js",
     "extension/resources/vertex-impulse.js",

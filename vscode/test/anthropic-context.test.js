@@ -118,3 +118,27 @@ test('Anthropic planner is forced to return fields through the root result tool 
  t.mock.method(https,'request',(_options,callback)=>{const req=new EventEmitter();req.setTimeout=()=>{};req.end=payload=>{const body=JSON.parse(payload);assert.deepEqual(body.tool_choice,{type:'tool',name:'submit_vertex_answer'});assert.deepEqual(body.tools[0].input_schema,schema);assert.equal(body.tools.length,1);const res=new EventEmitter();res.statusCode=200;res.setEncoding=()=>{};callback(res);res.emit('data',JSON.stringify({content:[{type:'tool_use',id:'result',name:'submit_vertex_answer',input:plan}]}));res.emit('end');};return req;});
  const result=await anthropic.ask({apiKey:'fake',model:'test',prompt:'task',instructions:'Plan',schema,structuredResult:true,textOnly:true,tools:[]});assert.deepEqual(result.plan,plan);
 });
+
+test("Anthropic caches a request that runs tools, in every round, and only that", async t => {
+  const bodies = [], replies = [
+    { content: [{ type: "tool_use", id: "one", name: "read_sap_object", input: {} }] },
+    { content: [{ type: "text", text: "Done" }] },
+    { content: [{ type: "text", text: "Done" }] },
+    { content: [{ type: "text", text: "Done" }] },
+    { content: [{ type: "text", text: "{}" }] }
+  ];
+  t.mock.method(https, "request", (_options, callback) => {
+    const req = new EventEmitter(); req.setTimeout = () => {}; req.end = payload => {
+      bodies.push(JSON.parse(payload));
+      const res = new EventEmitter(); res.statusCode = 200; res.setEncoding = () => {};
+      callback(res); res.emit("data", JSON.stringify(replies.shift())); res.emit("end");
+    }; return req;
+  });
+  const base = { apiKey: "fake", model: "test", instructions: "", prompt: "Read", schema: {}, callTool: async () => ({}) };
+  const tools = [{ name: "read_sap_object", description: "Read", inputSchema: {} }];
+  await anthropic.ask({ ...base, tools });
+  await anthropic.ask({ ...base, tools: [] });
+  await anthropic.ask({ ...base, tools, textOnly: true });
+  await anthropic.ask({ ...base, tools, structuredResult: true });
+  assert.deepEqual(bodies.map(body => body.cache_control), [{ type: "ephemeral" }, { type: "ephemeral" }, undefined, undefined, undefined]);
+});

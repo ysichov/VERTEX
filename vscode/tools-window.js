@@ -6,6 +6,9 @@ if (!objects.objects.some(o => o[0] === "BSP")) objects.objects.push(["BSP", "UI
 const NAVIGATOR = ["navigator", "Object Navigator", ["CLAS", "INTF", "DEVC", "TR", "PROG", "INCL", "FUNC", "FUGR", "BSP"],
   "Object Navigator also browses UI5 BSP resources.", ["CLAS", "INTF", "DEVC", "TR", "PROG", "FUNC", "FUGR", "BSP"]];
 require("./resources/object-tools").enable(...NAVIGATOR);
+// Problems reads a local folder, which only this host opens.
+const PROBLEMS = ["problems", "Problems", ["DEVC"], "Problems is the list of potential problems of a local ABAP folder opened in VERTEX DevTools; it is not available for a package of a SAP system."];
+objects.enable(...PROBLEMS);
 function html(pages, initial) {
   const read = name => fs.readFileSync(path.join(pages, name), "utf8");
   const bundle = {};
@@ -15,14 +18,14 @@ function html(pages, initial) {
   const shared = read("vertex-page.js");
   // The waiting scenes are one file as well (the review build in Versions shows one).
   const scenes = read("vertex-task-visual.js");
-  for (const name of ["chat", "metrics", "versions", "table", "navigator", "mcp"]) bundle[name] = read(name + ".html").replace("/*VERTEX_LENS*/", () => lens)
+  for (const name of ["chat", "metrics", "versions", "table", "navigator", "problems", "mcp"]) bundle[name] = read(name + ".html").replace("/*VERTEX_LENS*/", () => lens)
     .replace("/*VERTEX_PAGE*/", () => shared).replace("/*VERTEX_TASK_VISUAL*/", () => scenes)
     .replace("</head>", () => "<style>" + logo.fill(read("vertex-controls.css")) + "</style></head>");
   for (const name of Object.keys(bundle)) bundle[name] = motion.apply(bundle[name]);
   return motion.apply(read("tools.html"))
     .replace("</head>", () => "<style>" + logo.fill(read("vertex-controls.css")) + "</style></head>")
     .replace("/*INIT*/null/*INIT*/", () => JSON.stringify(initial || null).replace(/</g, "\\u003c"))
-    .replace("/*OBJECT_MODEL*/", () => read("object-tools.js") + '\nVertexObjects.objects.push(["BSP", "UI5 / BSP", []]);\nVertexObjects.enable(...' + JSON.stringify(NAVIGATOR) + ");")
+    .replace("/*OBJECT_MODEL*/", () => read("object-tools.js") + '\nVertexObjects.objects.push(["BSP", "UI5 / BSP", []]);\nVertexObjects.enable(...' + JSON.stringify(NAVIGATOR) + ");\nVertexObjects.enable(..." + JSON.stringify(PROBLEMS) + ");")
     .replace("/*TOOL_ROUTES*/", () => read("tool-routes.js"))
     .replace("/*BUNDLE*/{}", () => JSON.stringify(bundle).replace(/</g, "\\u003c"));
 }
@@ -101,7 +104,7 @@ function allowed(resource, body) {
   if (typeof resource !== "string" || /[\\#]/.test(resource) || /\.\.|%2e|%5c/i.test(resource)) return false;
   return body != null
     ? resource === "/sap/bc/adt/vertex/source-scan" || /^\/sap\/bc\/adt\/vertex\/review\/[^?]+(?:\?.*)?$/.test(resource)
-    : /^\/sap\/bc\/adt\/vertex\/(about|requests|(?:table|join|metrics|flow|class|package|navigator|versions|review)\/[^?]+)(?:\?.*)?$/.test(resource)
+    : /^\/sap\/bc\/adt\/vertex\/(about|requests|(?:table|join|metrics|flow|class|package|problems|navigator|versions|review)\/[^?]+)(?:\?.*)?$/.test(resource)
       // The object field's mask search: ADT's quick search, read only.
       || /^\/sap\/bc\/adt\/repository\/informationsystem\/search\?operation=quickSearch&maxResults=\d{1,3}&objectType=[A-Z]{4}%2F[A-Z]{1,2}&query=[A-Z0-9_%*+$]{1,80}$/.test(resource);
 }
@@ -415,8 +418,8 @@ function open(vscode, context, deps, initial) {
       } else if(message.call === "workspace" && allowed(args[0],args[1])) {
         const job={cancelled:false},laneName=String(args[2]||"main");analysisJobs.set(laneName,job);
         const resource=String(args[0]);
-        const supported=/^\/sap\/bc\/adt\/vertex\/(metrics|class|package|flow)\//.test(resource);
-        payload=local ? resource==="/sap/bc/adt/vertex/about" ? JSON.stringify({user:"Local ABAP",backends:[],services:["metrics","class","package","flow"].map(name=>({name,active:"X",backend:"Local source + abaplint"}))}) : !supported||args[1]!=null ? "ERROR:This analysis requires a SAP system." : JSON.stringify(await local.request(resource,text=>{
+        const supported=/^\/sap\/bc\/adt\/vertex\/(metrics|class|package|flow|problems)\//.test(resource);
+        payload=local ? resource==="/sap/bc/adt/vertex/about" ? JSON.stringify({user:"Local ABAP",backends:[],services:["metrics","class","package","flow","problems"].map(name=>({name,active:"X",backend:"Local source + abaplint"}))}) : !supported||args[1]!=null ? "ERROR:This analysis requires a SAP system." : JSON.stringify(await local.request(resource,text=>{
           if(!job.cancelled)void panel.webview.postMessage({type:"progress",path:args[0],payload:text});
         },()=>job.cancelled)) : await deps.fetch(context,args[0],args[1]==null?undefined:String(args[1]),text=>{
           if(!job.cancelled)void panel.webview.postMessage({type:"progress",path:args[0],payload:text});

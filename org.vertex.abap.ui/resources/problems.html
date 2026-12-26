@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Problems</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;background:var(--vscode-editor-background,Canvas);color:var(--vscode-editor-foreground,CanvasText);font:13px var(--vscode-font-family,"Segoe UI",sans-serif)}
+#toolbar{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 10px;background:var(--vscode-editor-background,Canvas);border-bottom:1px solid var(--vscode-panel-border,GrayText)}
+#toolbar[hidden]{display:none}
+#toolbar select{font:inherit;padding:2px 4px;color:var(--vscode-dropdown-foreground,CanvasText);background:var(--vscode-dropdown-background,Canvas);border:1px solid var(--vscode-dropdown-border,GrayText);border-radius:4px}
+#count{margin-left:auto}
+#status{padding:8px 10px}#status:empty{display:none}
+#status,#count,.muted{color:var(--vscode-descriptionForeground,GrayText)}
+section{margin:10px;border:1px solid var(--vscode-panel-border,GrayText)}
+h2{display:flex;align-items:baseline;gap:8px;margin:0;padding:6px 8px;font-size:13px;border-bottom:1px solid var(--vscode-panel-border,GrayText)}
+.advice{margin:0;padding:5px 8px;border-bottom:1px solid var(--vscode-panel-border,GrayText)}
+.severity{font-weight:600}
+.severity.high{color:var(--vscode-errorForeground,CanvasText)}
+.severity.medium{color:var(--vscode-editorWarning-foreground,CanvasText)}
+.severity.low{color:var(--vscode-descriptionForeground,GrayText)}
+details{padding:4px 8px}
+section>details+details{border-top:1px solid var(--vscode-panel-border,GrayText)}
+summary{cursor:pointer}
+summary:hover{background:var(--vscode-list-hoverBackground,transparent)}
+.place{text-decoration:none;font-family:var(--vscode-editor-font-family,Consolas,monospace);color:var(--vscode-textLink-foreground,LinkText)}
+.place:hover{text-decoration:underline}
+.place:focus-visible,summary:focus-visible{outline:1px solid var(--vscode-focusBorder,Highlight)}
+ol{margin:4px 0 4px 14px;padding:0 0 0 16px}
+li{padding:2px 0}
+code{display:block;font-family:var(--vscode-editor-font-family,Consolas,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
+</style></head><body>
+<div id="toolbar" hidden>
+  <label>Problem <select id="rule"></select></label>
+  <label>Severity <select id="severity"><option value="">All</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+  <label title="Certain: every call on the way has one known target and nothing before the statement can skip it. Possible: a branch, an early exit or a call with several possible targets is on the way.">Confidence <select id="confidence"><option value="">All</option><option value="certain">Certain</option><option value="possible">Possible</option></select></label>
+  <span id="count" role="status"></span>
+</div>
+<div id="status" role="status"></div><div id="list"></div><div id="coverage"></div>
+<script>
+const initial = /*INIT*/null/*INIT*/;
+const byId = id => document.getElementById(id);
+let data = null;
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function sdeAnalysisProgress(text) { if (!data) byId("status").textContent = text; }
+function sdeReady() {
+  const raw = sdeTake();
+  if (typeof raw !== "string" || raw.indexOf("ERROR:") === 0) { byId("status").textContent = String(raw).replace(/^ERROR:/, ""); return; }
+  data = JSON.parse(raw);
+  byId("status").textContent = "";
+  byId("rule").replaceChildren(new Option("All", ""), ...data.rules.map(r => new Option(r.title, r.id)));
+  byId("toolbar").hidden = false;
+  render(); renderCoverage();
+}
+/* A place in the code: its line opens beside the list. */
+function place(target, text) {
+  const link = element("a", "place", text);
+  link.href = "#";
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    sdeOpenToolSource(Object.assign({ beside: true, preserveFocus: true }, target));
+  });
+  return link;
+}
+function steps(list) {
+  const box = element("ol");
+  for (const s of list) {
+    const row = element("li");
+    row.append(place(s.open, s.unit + ", line " + s.open.line), element("code", "", s.text));
+    box.append(row);
+  }
+  return box;
+}
+function render() {
+  const rule = byId("rule").value, severity = byId("severity").value, confidence = byId("confidence").value;
+  const shown = data.findings.filter(f => (!rule || f.rule === rule) && (!severity || f.severity === severity) && (!confidence || f.confidence === confidence));
+  byId("count").textContent = shown.length === data.findings.length ? shown.length + " problems" : shown.length + " of " + data.findings.length + " problems";
+  const list = byId("list"); list.replaceChildren();
+  if (!shown.length) list.append(element("div", "muted", data.findings.length ? "No problem matches the filter." : "None of the checks found a problem in the code that was read."));
+  if (!shown.length) list.firstChild.style.padding = "10px";
+  for (const r of data.rules) {
+    const found = shown.filter(f => f.rule === r.id);
+    if (!found.length) continue;
+    const box = element("section"), head = element("h2");
+    head.append(element("span", "", r.title), element("span", "severity " + r.severity, r.severity), element("span", "muted", String(found.length)));
+    box.append(head, element("p", "advice", "Fix: " + r.fix), element("p", "advice muted", "Fine if: " + r.legit));
+    for (const f of found) {
+      const row = element("details"), line = element("summary");
+      line.append(place(f.open, f.unit + ", line " + f.line), " ", element("span", "", f.message), " ", element("span", "muted", f.confidence));
+      row.append(line);
+      // The evidence is built when it is opened: a package may have hundreds of findings.
+      row.addEventListener("toggle", () => { if (row.open && row.children.length === 1) row.append(steps(f.evidence)); });
+      box.append(row);
+    }
+    list.append(box);
+  }
+}
+/* What was read and what was not: an empty list says nothing about code the analysis did not reach. */
+function renderCoverage() {
+  const c = data.coverage, box = element("section"), head = element("h2");
+  head.append(element("span", "", "What was checked"));
+  box.append(head, element("p", "advice", c.objects + " objects, " + c.routines + " routines. " + c.calls + " calls: " + c.resolved + " followed into this folder, "
+    + c.standard + " go to SAP's own code and are not followed, " + c.unresolved.length + " have no known target here."));
+  if (c.several) box.append(element("p", "advice", c.several + " calls may run one of several implementations: a problem below them is listed only when every one of them has it."));
+  if (c.test_routines) box.append(element("p", "advice", c.test_routines + " routines of test classes are left out."));
+  const more = (title, rows) => {
+    if (!rows.length) return;
+    const part = element("details"); part.append(element("summary", "", title + " (" + rows.length + ")"));
+    part.addEventListener("toggle", () => {
+      if (!part.open || part.children.length > 1) return;
+      const lines = element("ol"); rows.forEach(row => { const line = element("li"); line.append(...[].concat(row())); lines.append(line); }); part.append(lines);
+    });
+    box.append(part);
+  };
+  more("Files not read", data.skipped.map(name => () => name));
+  more("Parts not read", data.warnings.map(text => () => text));
+  more("Calls with no known target", c.unresolved.map(u => () => [place(u.open, u.unit + ", line " + u.open.line), " " + u.call]));
+  byId("coverage").replaceChildren(box);
+}
+for (const id of ["rule", "severity", "confidence"]) byId(id).addEventListener("change", render);
+if (initial && initial.name) { byId("status").textContent = "Reading " + initial.name + " ..."; sdeLoad(initial.name); }
+</script></body></html>

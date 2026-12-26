@@ -74,6 +74,8 @@ async function ask(options) {
     if(!feedback)return false;
     messages.push({role:"assistant",content:plan.answer||""},{role:"user",content:feedback});return true;
   }
+  // Every tool round sends the conversation again: cache it. A request without tools is sent once, and a cache write costs more than plain input.
+  const cached = !options.structuredResult && !options.textOnly && (options.tools || []).length > 0;
   let usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   for (let round = 0; round < (options.maxRounds || 12); round += 1) {
     const userAddition = await options.onBeforeModelRequest?.();
@@ -93,6 +95,7 @@ async function ask(options) {
       budgets.record("anthropic-api", options.model, size);
     }
     const response = await request(options.apiKey, { model: options.model, max_tokens: options.maxOutputTokens || 16000,
+      ...(cached ? { cache_control: { type: "ephemeral" } } : {}),
       system: options.instructions, messages, ...(options.structuredResult?{tool_choice:{type:"tool",name:"submit_vertex_answer"}}:{}), ...(apiTools.length ? {tools:apiTools} : {}) },
       // The limit is on the conversation and its context; the tool definitions come on top of it.
       (options.maxInputBytes || (options.localTools ? 2 * 1024 * 1024 : 128000)) + imageBytes + (apiTools.length ? Buffer.byteLength(JSON.stringify(apiTools), "utf8") : 0), options.signal, options.onApiRequest);
