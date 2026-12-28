@@ -1,3 +1,11 @@
+## VSIX 0.9.165
+
+The VS Code extension version is 0.9.165. The VSIX is built on a separate request.
+
+## MCP servers of the new protocol
+
+The chat in VS Code now also works with external MCP servers that speak only the protocol version 2026-07-28. Servers of the earlier versions work as before; nothing has to be set. If a server and VERTEX have no version in common, the error names the versions of both.
+
 ## Claude Code requests use less of the limit
 
 Commit messages, AI reviews, screenshot recognition and other single requests through Claude Code or EPAM CodeMie no longer write a prompt cache that nothing reads. Chat runs keep the cache for five minutes instead of an hour, which costs less to write. If a run waits longer than five minutes for you, its next request writes the cache again.

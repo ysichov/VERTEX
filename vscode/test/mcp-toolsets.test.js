@@ -157,6 +157,7 @@ function fakeServer(extraTools = [], source = null, beforeCall = async () => {},
       const message = JSON.parse(body);
       if (message.method === "tools/call") await beforeCall(message.params);
       if (message.id === undefined) { res.writeHead(202); res.end(); return; }
+      if (message.method === "server/discover") { res.writeHead(400); res.end(); return; }
       const result = message.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, instructions: "fake" }
         : message.method === "tools/list" ? { tools }
         : (calls.push(message.params), { content: [{ type: "text", text: typeof source === "function"
@@ -485,6 +486,7 @@ test("GUI<->ABAP Script starts its server with the configured debugger script na
   fs.writeFileSync(script, `
     require("readline").createInterface({ input: process.stdin }).on("line", line => {
       const m = JSON.parse(line); if (m.id === undefined) return;
+      if (m.method === "server/discover") return console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } }));
       const result = m.method === "initialize" ? { protocolVersion: "2025-11-25", capabilities: {} }
         : { tools: [{ name: "smd_start", description: process.env.SMD_MCP_SCRIPT, inputSchema: { type: "object", properties: {} } }] };
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
@@ -509,6 +511,7 @@ test("GUI<->ABAP Script runs reports, reads their code through ADT when the GUI'
       properties: name === "sap_run_report" ? { program: {}, sources: {} } : {} } }));
     require("readline").createInterface({ input: process.stdin }).on("line", line => {
       const m = JSON.parse(line); if (m.id === undefined) return;
+      if (m.method === "server/discover") return console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } }));
       const text = value => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
       const a = m.params && m.params.arguments;
       const result = m.method === "initialize" ? { protocolVersion: "2025-11-25", capabilities: {} } : m.method === "tools/list" ? { tools }

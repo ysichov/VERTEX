@@ -75,6 +75,55 @@ function missingCommand(entry) {
   return error;
 }
 
+/* Two eras of the protocol. From 2026-07-28 on there is no handshake and no session: every request names its version
+   and client in _meta. Earlier versions open with initialize. A server is asked server/discover first, and its answer
+   says which of the two it speaks (the specification's rules for a client that knows both). */
+const MODERN = "2026-07-28";
+const LEGACY = "2025-06-18";
+const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const META = "io.modelcontextprotocol/";
+const CLIENT = { name: "vertex", version: "1" };
+const modernParams = params => ({ ...params, _meta: { [META + "protocolVersion"]: MODERN, [META + "clientInfo"]: CLIENT, [META + "clientCapabilities"]: {} } });
+const LEGACY_OPEN = { protocolVersion: LEGACY, capabilities: {}, clientInfo: CLIENT };
+/* How long a stdio server may stay silent on server/discover before initialize is sent after it. */
+const PROBE_WAIT = 10000;
+
+/* Whether the answer to server/discover - a result, or the JSON-RPC error - comes from a server of the new era.
+   No single error code means "old": old servers refuse an unknown method each in their own way. */
+function isModern(entry, result, rpc) {
+  const versions = result && Array.isArray(result.supportedVersions) ? result.supportedVersions
+    : rpc && rpc.code === -32022 ? rpc.data && rpc.data.supported || [] : null;
+  if (versions) {
+    if (versions.includes(MODERN)) return true;
+    if (versions.some(version => LEGACY_VERSIONS.includes(version))) return false;
+    throw new Error("MCP server " + entry.name + " speaks MCP " + (versions.join(", ") || "of an unnamed version") + "; VERTEX speaks " + [MODERN, ...LEGACY_VERSIONS].join(", ") + ".");
+  }
+  // HeaderMismatch and MissingRequiredClientCapability: a new server that refuses this request.
+  if (rpc && (rpc.code === -32020 || rpc.code === -32021)) throw rpcError(entry, rpc);
+  return false;
+}
+function rpcError(entry, rpc) {
+  return Object.assign(new Error("MCP server " + entry.name + ": " + (rpc.message || JSON.stringify(rpc))), { rpc });
+}
+
+/* REQUEST in the new era: _meta on every request, and only a finished result is an answer. */
+function modernRequest(entry, request) {
+  return async (method, params, ms) => {
+    let state = {};
+    for (let turn = 0; turn < 10; turn++) {
+      const result = await request(method, modernParams({ ...params, ...state }), ms);
+      const type = result && result.resultType || "complete";
+      if (type === "complete") return result;
+      if (type !== "input_required") throw new Error("MCP server " + entry.name + " answered " + method + " with an unknown result type: " + type + ".");
+      const asked = Object.values(result.inputRequests || {}).map(r => r && r.method).filter(Boolean);
+      if (asked.length || result.requestState === undefined) throw new Error("MCP server " + entry.name + " asks for input VERTEX cannot give to finish " + method + (asked.length ? " (" + asked.join(", ") + ")" : "") + ".");
+      // No question, only a state to hand back: the server wants the same request once more.
+      state = { requestState: result.requestState };
+    }
+    throw new Error("MCP server " + entry.name + " did not finish " + method + " after 10 requests.");
+  };
+}
+
 /* One stdio MCP server: newline-delimited JSON-RPC. */
 function startClient(entry, env, timeoutMs, cleanup, cwd) {
   const win = process.platform === "win32";
@@ -108,7 +157,7 @@ function startClient(entry, env, timeoutMs, cleanup, cwd) {
       if (message.id === undefined || !pending.has(message.id)) continue;
       const p = pending.get(message.id);
       pending.delete(message.id);
-      if (message.error) p.reject(new Error("MCP server " + entry.name + ": " + (message.error.message || JSON.stringify(message.error))));
+      if (message.error) p.reject(rpcError(entry, message.error));
       else p.resolve(message.result);
     }
   });
@@ -126,15 +175,34 @@ function startClient(entry, env, timeoutMs, cleanup, cwd) {
       send({ jsonrpc: "2.0", id, method, params: params || {} });
     });
   };
+  let ask = request;
   return {
     async open() {
       // The first start may download the package through npx: allow it time.
-      const init = await request("initialize", { protocolVersion: "2025-06-18", capabilities: {},
-        clientInfo: { name: "vertex", version: "1" } }, Math.max(timeoutMs, 180000));
+      const first = Math.max(timeoutMs, 180000);
+      const settle = promise => promise.then(result => ({ result }), error => ({ error }));
+      const probe = settle(request("server/discover", modernParams(), first));
+      let timer;
+      let found = await Promise.race([probe, new Promise(resolve => { timer = setTimeout(resolve, PROBE_WAIT); })]);
+      clearTimeout(timer);
+      // Silence is a package still downloading or an old server that ignores what it does not know. initialize goes
+      // after the question on the same pipe, and the first of the two to be answered tells which it was.
+      const init = found ? null : settle(request("initialize", LEGACY_OPEN, first));
+      if (!found) {
+        const answer = await Promise.race([probe, init.then(init => ({ init }))]);
+        found = !answer.init ? answer : answer.init.error ? await probe : { silent: true };
+      }
+      if (exited) throw exitError();
+      if (isModern(entry, found.result, found.error && found.error.rpc)) {
+        ask = modernRequest(entry, request);
+        return opened(found.result || await ask("server/discover"), await listTools(ask));
+      }
+      const answer = await (init || settle(request("initialize", LEGACY_OPEN, first)));
+      if (answer.error) throw answer.error;
       send({ jsonrpc: "2.0", method: "notifications/initialized" });
-      return opened(init, await listTools(request));
+      return opened(answer.result, await listTools(request));
     },
-    call: (name, args) => request("tools/call", { name, arguments: args || {} },
+    call: (name, args) => ask("tools/call", { name, arguments: args || {} },
       entry.name === SAP_GUI && name === "sap_run_report" && !args?.screen_only ? 3600000
         : entry.name === SAP_GUI && name === "flow" ? Math.max(timeoutMs, 600000) : timeoutMs),
     alive: () => !exited,
@@ -142,7 +210,7 @@ function startClient(entry, env, timeoutMs, cleanup, cwd) {
   };
 }
 
-/* Every page of a server's tools/list, and what VERTEX keeps of its initialize answer: the same for both transports. */
+/* Every page of a server's tools/list, and what VERTEX keeps of its initialize or server/discover answer: the same for both transports. */
 async function listTools(request) {
   const tools = [];
   let cursor;
@@ -153,17 +221,66 @@ async function listTools(request) {
   } while (cursor);
   return tools;
 }
-const opened = (init, tools) => ({ instructions: init && init.instructions || "", tools, version: String(init && init.serverInfo && init.serverInfo.version || "") });
+const opened = (init, tools) => {
+  const info = init && (init.serverInfo || init._meta && init._meta[META + "serverInfo"]);
+  return { instructions: init && init.instructions || "", tools, version: String(info && info.version || "") };
+};
+
+/* The arguments a tool's schema wants repeated as HTTP headers (x-mcp-header): [{ header, path }]. An annotation the
+   specification does not allow makes the whole tool invalid, and this throws with the reason. */
+function headerArguments(schema) {
+  const found = [], names = new Set();
+  const walk = (node, path) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(item => walk(item, null)); return; }
+    if (Object.hasOwn(node, "x-mcp-header")) {
+      const name = node["x-mcp-header"];
+      if (!path || !path.length) throw new Error("x-mcp-header stands where no argument is reached directly");
+      if (typeof name !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) throw new Error("x-mcp-header is not a header name: " + JSON.stringify(name));
+      if (!["string", "integer", "boolean"].includes(node.type)) throw new Error("x-mcp-header " + name + " is on an argument of type " + JSON.stringify(node.type));
+      if (names.has(name.toLowerCase())) throw new Error("x-mcp-header " + name + " is used twice");
+      names.add(name.toLowerCase());
+      found.push({ header: "Mcp-Param-" + name, path });
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (["enum", "const", "default", "examples"].includes(key)) continue;
+      if (["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"].includes(key) && value && typeof value === "object")
+        for (const [name, part] of Object.entries(value)) walk(part, key === "properties" && path ? [...path, name] : null);
+      else walk(value, null);
+    }
+  };
+  walk(schema, []);
+  return found;
+}
+/* A header carries visible ASCII only; anything else travels as Base64 in the specification's own wrapping. */
+function headerValue(value) {
+  const text = String(value);
+  return /^[\x20-\x7e\t]*$/.test(text) && text.trim() === text && !/^=\?base64\?.*\?=$/.test(text) ? text
+    : "=?base64?" + Buffer.from(text, "utf8").toString("base64") + "?=";
+}
 
 /* One MCP server over Streamable HTTP that something else already runs (SAP's ADT MCP Server): each request is a
-   POST, answered as JSON or as an event stream whose last data line is the answer; the session id it hands out
-   goes with every later request. entry.notRunning explains what to switch on when nothing listens. */
+   POST, answered as JSON or as an event stream whose last data line is the answer; the session id a server of the
+   old era hands out goes with every later request. entry.notRunning explains what to switch on when nothing listens. */
 function startHttpClient(entry, timeoutMs) {
-  let session = null, stopped = false, nextId = 1;
+  let session = null, stopped = false, nextId = 1, modern = false, headerArgs = new Map();
   const post = async (message, ms) => {
     if (stopped) throw new Error("MCP server " + entry.name + " was stopped.");
     const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...(entry.headers || {}) };
-    if (session) headers["Mcp-Session-Id"] = session;
+    const params = message.params || {};
+    // The request itself says its era: server/discover goes out before the era of the server is known.
+    const version = params._meta && params._meta[META + "protocolVersion"];
+    if (version) {
+      headers["MCP-Protocol-Version"] = version;
+      headers["Mcp-Method"] = message.method;
+      if (message.method === "tools/call") {
+        headers["Mcp-Name"] = headerValue(params.name);
+        for (const { header, path } of headerArgs.get(params.name) || []) {
+          const value = path.reduce((part, key) => part === undefined || part === null ? undefined : part[key], params.arguments);
+          if (value !== undefined && value !== null) headers[header] = headerValue(value);
+        }
+      }
+    } else if (session) headers["Mcp-Session-Id"] = session;
     let response;
     try {
       response = await fetch(entry.url, { method: "POST", headers, body: JSON.stringify(message), signal: AbortSignal.timeout(ms || timeoutMs) });
@@ -171,27 +288,59 @@ function startHttpClient(entry, timeoutMs) {
       if (error.name === "TimeoutError") throw new Error("MCP server " + entry.name + " did not answer " + message.method + " within " + Math.round((ms || timeoutMs) / 1000) + " s.");
       throw new Error("MCP server " + entry.name + " does not answer at " + entry.url + "." + (entry.notRunning ? " " + entry.notRunning : "") + "\nDetails: " + (error.cause && error.cause.code || error.message));
     }
-    if (response.headers.get("mcp-session-id")) session = response.headers.get("mcp-session-id");
+    if (!version && response.headers.get("mcp-session-id")) session = response.headers.get("mcp-session-id");
     const text = await response.text();
     if (response.status === 401 || response.status === 403) throw new Error("MCP server " + entry.name + " refused the token (HTTP " + response.status + ")." + (entry.notRunning ? " " + entry.notRunning : ""));
-    if (!response.ok) throw new Error("MCP server " + entry.name + " answered HTTP " + response.status + (text ? ": " + text.slice(0, 300) : "."));
+    if (!response.ok) {
+      let rpc = null;
+      try { rpc = JSON.parse(text).error || null; } catch (_) { /* Not a JSON-RPC answer: the status is all there is. */ }
+      throw Object.assign(new Error("MCP server " + entry.name + " answered HTTP " + response.status + (text ? ": " + text.slice(0, 300) : ".")), { answered: true, rpc });
+    }
     if (message.id === undefined) return null;
     const body = /event-stream/.test(response.headers.get("content-type") || "")
       ? text.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).filter(Boolean).pop()
       : text;
-    const answer = body ? JSON.parse(body) : null;
-    if (!answer) throw new Error("MCP server " + entry.name + " sent no answer to " + message.method + ".");
-    if (answer.error) throw new Error("MCP server " + entry.name + ": " + (answer.error.message || JSON.stringify(answer.error)));
+    let answer;
+    try { answer = body ? JSON.parse(body) : null; }
+    catch (error) { throw Object.assign(new Error("MCP server " + entry.name + " did not answer " + message.method + " in JSON: " + error.message), { answered: true }); }
+    if (!answer) throw Object.assign(new Error("MCP server " + entry.name + " sent no answer to " + message.method + "."), { answered: true });
+    if (answer.error) throw Object.assign(rpcError(entry, answer.error), { answered: true });
     return answer.result;
   };
   const request = (method, params, ms) => post({ jsonrpc: "2.0", id: nextId++, method, params: params || {} }, ms);
+  const ask = modernRequest(entry, request);
+  const modernTools = async () => {
+    const args = new Map();
+    const tools = (await listTools(ask)).filter(tool => {
+      try { args.set(tool.name, headerArguments(tool.inputSchema)); return true; }
+      catch (error) { console.warn("VERTEX: tool " + tool.name + " of MCP server " + entry.name + " is left out: " + error.message + "."); return false; }
+    });
+    headerArgs = args;
+    return tools;
+  };
   return {
     async open() {
-      const init = await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "vertex", version: "1" } });
+      let found = null, refused = null;
+      try { found = await request("server/discover", modernParams()); }
+      // Not reached, too slow or a refused token says nothing about the era; any other refusal does.
+      catch (error) { if (!error.answered) throw error; refused = error; }
+      modern = isModern(entry, found, refused && refused.rpc);
+      if (modern) return opened(found || await ask("server/discover"), await modernTools());
+      const init = await request("initialize", LEGACY_OPEN);
       await post({ jsonrpc: "2.0", method: "notifications/initialized" });
       return opened(init, await listTools(request));
     },
-    call: (name, args) => request("tools/call", { name, arguments: args || {} }),
+    async call(name, args) {
+      const params = { name, arguments: args || {} };
+      if (!modern) return request("tools/call", params);
+      try { return await ask("tools/call", params); }
+      catch (error) {
+        // HeaderMismatch: the tool's schema has changed since it was listed. The server ran nothing.
+        if (!error.rpc || error.rpc.code !== -32020) throw error;
+        await modernTools();
+        return ask("tools/call", params);
+      }
+    },
     alive: () => !stopped,
     stop() { stopped = true; }
   };

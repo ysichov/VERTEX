@@ -135,6 +135,7 @@ function fakeServer() {
     request.on("end", () => {
       const message = JSON.parse(body);
       if (message.id === undefined) { response.writeHead(202); response.end(); return; }
+      if (message.method === "server/discover") { response.writeHead(400); response.end(); return; }
       const result = message.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {} }
         : message.method === "tools/list" ? { tools }
         : (calls.push(message.params), { content: [{ type: "text", text: "ran " + message.params.name }] });

@@ -1,3 +1,17 @@
+## Prepare VSIX 0.9.165
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
+## Both protocol eras in the client of external MCP servers
+
+MCP 2026-07-28 removed `initialize` and the session. `mcp-external.js` knew only the handshake with 2025-06-18, so a server without the old era could not be used. `startClient` and `startHttpClient` now ask `server/discover` first; `isModern` reads the answer. A discovery result means the new era, every other answer except the new era's own errors (-32020, -32021, -32022) means `initialize`. A stdio server silent for ten seconds gets `initialize` on the same pipe, and the first answer decides: it may still be downloading through npx.
+
+In the new era `modernRequest` puts version, client and capabilities in `_meta`. HTTP also sends `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` and the arguments marked `x-mcp-header`; a tool with an invalid mark is left out with a console warning, as the specification demands. VERTEX declares no capabilities, so a result that asks for input is an error.
+
+VERTEX's own servers still speak the versions up to 2025-11-25; clients of both eras fall back to them.
+
+Fakes in the MCP tests took any unknown method for a tool call and now refuse `server/discover`. Opened with the real servers and invented SAP data: ARC-1, vibing-steampunk, GUI<->ABAP Script and `sap-gui-java`. mcp-abap-adt stops without a reachable SAP system, with the old client too. Not checked: SAP ADT over HTTP, SAP GUI DIAG, a real server of the new era. Open: an old stdio server that exits on a request before `initialize` is reported as stopped, not started again.
+
 ## Prompt cache of Claude Code runs
 
 On a subscription Claude Code writes its cache for one hour, at twice the input price. In the December logs (221 runs, 6.27M cache-write tokens) 153 runs were a single call and held 64% of those writes; 130 of 133 commit messages were one call. Within the longer runs no two calls were more than five minutes apart.
