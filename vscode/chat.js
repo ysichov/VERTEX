@@ -933,7 +933,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
       let orchestration = null;
       const executeTool = (name, args) => {
         if (superseded()) throw new Error("This request was superseded by a new conversation.");
-        if (!toolSchemas.some(tool => tool.name === name)) throw new Error("Tool is unavailable for this request: " + name);
+        if (!toolSchemas.some(tool => tool.name === name) && !orchestration?.added(name)) throw new Error("Tool is unavailable for this request: " + name);
         if (name === "list_execution_logs") {
           return Promise.resolve(vscode.commands.executeCommand("vertex.listExecutionLogs", {
             kind: args?.kind, filter: args?.filter, limit: args?.limit
@@ -1471,6 +1471,9 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
           + (unavailableServers.length ? "\nSelected MCP servers failed to start: "+unavailableServers.join(", ")+". Their tools are unavailable." : "");
         const initialContext=executorContext.slice(0,12000);
         const quiet=event=>onModelCall({...event,withheld:true});
+        // The instructions go out as written. A tool name in them can be a plain word (Read, flow), so it is never replaced.
+        const notSupplied=()=>"\nA tool these instructions mention but the request does not supply cannot be called directly."
+          +(orchestration?.hasReserve()?" Look for it, or for any capability you miss, with "+routing.FIND+" before you report it as unavailable.":"");
         plannedRun=async()=>{
           const decision=await routing.select(vscode,prompt,{context:initialContext,sap_identity:identity(),missing_skill_tools:missingRequiredTools},available,{decideMode:true,requiredTools:fixedTools,connection:jevConnection,signal:turn.controller.signal});
           if(!["direct","staged"].includes(decision.executionMode))throw new Error("Jev did not return a valid execution mode.");
@@ -1525,10 +1528,10 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
           if(decision.executionMode==="direct") {
             orchestration=makeSession(decision);
             await orchestration.start(prompt,{id:1,direct:true});
-            reportProgress({status:"Jev selected direct execution: "+toolSchemas.length+" functions."});
+            reportProgress({status:"Jev selected direct execution: "+toolSchemas.filter(tool=>tool.name!==routing.FIND&&tool.name!==routing.USE).length+" functions."});
             stageController=new AbortController();const cancel=()=>stageController?.abort();turn.controller.signal.addEventListener("abort",cancel,{once:true});
             const directRequest={...requestOptions,signal:stageController.signal,maxRounds:34,
-              instructions:routing.expose([{name:"__host_instructions",description:requestOptions.instructions},...toolSchemas],available)[0].description
+              instructions:requestOptions.instructions+notSupplied()
                 +"\nJev selected direct execution. Complete the original task with this selected function set. Read actual schemas, avoid identical failed retries, reuse supplied evidence and report unverified requirements honestly. Original authorization and host review remain enforced."
                 +(plan ? "\nThe plan has already been shown to the user. Execute it with the selected tools and give the final result." : "")+debugGuidance,
               prompt:JSON.stringify({task:contextProtection.text(prompt),sap_identity:identity(),context:executorContext,...(plan ? {published_plan:plan} : {})})};
@@ -1564,7 +1567,7 @@ function create(vscode, codeTools, server, secrets, debugContext, originContext,
               const abortStage=()=>stageController?.abort();turn.controller.signal.addEventListener("abort",abortStage,{once:true});
               const stageUsage={};
               const stageRequest={...requestOptions,
-                instructions:routing.expose([{name:"__host_instructions",description:requestOptions.instructions},...toolSchemas],available)[0].description
+                instructions:requestOptions.instructions+notSupplied()
                   +"\nExecute ONLY the current JSON stage. Other stages are controlled by VERTEX. Do not call stage-transition tools or describe future work instead of executing. Return the required JSON stage report: complete only when the supplied completion checks are met; otherwise blocked with remaining items. A metadata hit is not source evidence. Do not infer dates or latest historical versions from request numbers or active/inactive comparison. Original user constraints remain authoritative. "
                   +"Give only a concise stage result. A separate tool-free synthesis answers the original request after all feasible stages."+debugGuidance,
                 prompt:JSON.stringify({original_task:contextProtection.text(prompt),sap_identity:identity(),current_stage:stage,dependency_results:context.previous_reports,cached_results:context.cached_results,action_budget:context.action_budget,previous_attempt:context.previous_attempt,context:executorContext}),

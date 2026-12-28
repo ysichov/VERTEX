@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: {{CSP}}; style-src 'unsafe-inline'; script-src 'nonce-{{NONCE}}' {{CSP}};">
+<title>Version Stack</title>
+<style>
+/*CONTROLS*/
+html,body{height:100%;margin:0;padding:0}
+body{display:flex;flex-direction:column;overflow:hidden;background:var(--vscode-editor-background,Canvas);color:var(--vscode-editor-foreground,CanvasText);font:var(--vscode-font-size,13px) var(--vscode-font-family,sans-serif)}
+#tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--vscode-panel-border,GrayText)}
+#tools label{display:inline-flex;align-items:center;gap:5px}
+#place{width:160px}
+#zoom{width:90px}
+#status{padding:4px 8px;min-height:1.4em;overflow-wrap:anywhere;color:var(--vscode-descriptionForeground,GrayText)}
+#status.error{color:var(--vscode-errorForeground,red)}
+#view{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--vscode-editor-background,Canvas)}
+#view canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;outline:none}
+</style>
+</head>
+<body>
+<div id="tools">
+  <button id="older" title="Older version (Alt+Left)" disabled>&#8592;</button><label title="Left: the oldest version. Right: the newest"><input id="place" type="range" min="0" max="0" step="1" value="0" aria-label="Version in front"></label><button id="newer" title="Newer version (Alt+Right)" disabled>&#8594;</button>
+  <button id="identical" class="vertex-toggle on" aria-pressed="true" title="Skip versions equal to the one before them; case and indentation do not count">Skip identical</button>
+  <button id="copies" class="vertex-toggle on" aria-pressed="true" title="Skip versions written by transports of copies">Skip TOCs</button>
+  <button id="only" class="vertex-toggle" aria-pressed="false" title="Show only the changed lines with three lines around them, and the marked ones">Only diff</button>
+  <button id="blame" title="Search the stack for the version the marked lines came in with. Click a line to mark it, or double-click it to search at once">Blame</button>
+  <button id="compare" title="Compare the version in front with the one before it in the editor">Compare</button>
+  <label title="Size of the text">Zoom <input id="zoom" type="range" min="-1" max="1" step="0.05" value="0" aria-label="Zoom"></label>
+  <button id="reset" title="Put the pulled out versions back and show the newest">Reset</button>
+</div>
+<div id="status" role="status"></div>
+<div id="view"></div>
+<script nonce="{{NONCE}}" src="{{CLASS3D}}"></script>
+<script nonce="{{NONCE}}">
+"use strict";
+const host = acquireVsCodeApi(), $ = id => document.getElementById(id);
+/* The versions stand one behind the other, the one in front at AT; what is newer than it is taken off the stack. */
+let versions = [], plates = [], title = "", at = -1, view = null, step = 0, batch = 0, search = 0, wanted = false, pick = null, asked = false, lit = new Set();
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function say(text, error) { $("status").textContent = text; $("status").classList.toggle("error", !!error); }
+function about(v) { return [v.id === "tab" ? "Editor" : "Version " + v.id, v.author + (v.name ? " (" + v.name + ")" : ""), (v.date + " " + v.time).trim(), v.request, v.description].filter(Boolean).join(" \u00b7 "); }
+function heading(v) { return [v.id, v.author, v.date, v.added.length || v.removed.length ? "+" + v.added.length + " \u2212" + v.removed.length : ""].filter(Boolean).join(" \u00b7 "); }
+/* SCAN: the version the search looks at. It is lit, as those it has pulled out stay. */
+function draw(scan, how = {}) {
+  if (at < 0) return;
+  try {
+    if (!view) view = vertexClass3d.mount($("view"), { source: m => m.source, onZoom: value => { $("zoom").value = value; }, onChoose: m => go(plates.indexOf(m)),
+      onCode: (m, line) => mark(m, line), onOpen: (m, line) => { if (!line) return; wanted = true; if (!asked) blame(); } });
+    view.sync({ step: step++, stack: plates.slice(0, at + 1).map((m, i) => ({ method: m, line: versions[i].picked.length ? versions[i].line : 0, look: versions[i].line, one: true, cool: !lit.has(i) && i !== scan, scan: lit.has(i) || i === scan, lift: how.lift && lit.has(i) })), ahead: how.search ? [] : plates.slice(at + 1).map((m, j) => ({ method: m, line: 0, look: versions[at + 1 + j].line, cool: true })), vars: [], playing: false, glide: how.glide });
+  } catch (error) { say(error.message, true); throw error; }
+  $("place").max = versions.length - 1; $("place").value = at; $("older").disabled = at < 1; $("newer").disabled = at >= versions.length - 1; $("compare").disabled = at < 1;
+}
+/* The code of a card with the difference in it: what the version before had more stands in red at its old place, without a number. */
+function code(v) {
+  const source = { first: 1, lines: [], numbers: [], marks: {}, picked: new Set() }, added = new Set(v.added), picked = new Set(v.picked); let next = 0;
+  const gone = until => { while (next < v.removed.length && v.removed[next].at <= until) { source.marks[source.lines.length] = "gone"; source.lines.push(v.removed[next++].text); source.numbers.push(undefined); } };
+  v.lines.forEach((line, i) => { gone(i); if (added.has(i)) source.marks[source.lines.length] = "add"; if (picked.has(i)) source.picked.add(source.lines.length); source.lines.push(line); source.numbers.push(i + 1); });
+  gone(v.lines.length); return $("only").classList.contains("on") && v !== versions[0] ? onlyDiff(source) : source;
+}
+/* The changed rows of SOURCE with three around each, and the marked ones; what is left out between them is one row of dots. The oldest version
+   has nothing to differ from and is shown whole. */
+function onlyDiff(source) {
+  const keep = new Set(); for (const row of [...Object.keys(source.marks).map(Number), ...source.picked]) for (let i = Math.max(0, row - 3); i <= Math.min(source.lines.length - 1, row + 3); i++) keep.add(i);
+  const short = { first: 1, lines: [], numbers: [], marks: {}, picked: new Set() }, dots = () => { short.lines.push("\u22ef"); short.numbers.push(undefined); };
+  if (!keep.size) return { ...short, lines: ["No difference to the version before"], numbers: [undefined] };
+  let last = -1; for (const row of [...keep].sort((x, y) => x - y)) {
+    if (row > last + 1) dots(); last = row; const at = short.lines.length;
+    if (source.marks[row]) short.marks[at] = source.marks[row]; if (source.picked.has(row)) short.picked.add(at); short.lines.push(source.lines[row]); short.numbers.push(source.numbers[row]);
+  }
+  if (last < source.lines.length - 1) dots(); return short;
+}
+function here() { const v = versions[at]; say((at + 1) + " of " + versions.length + " \u00b7 " + about(v) + (at ? "" : " \u00b7 the oldest version kept")); }
+function stop() { search++; wanted = false; }
+function release() { lit.clear(); if (view) view.release(); }
+function go(to) { if (to < 0 || to >= versions.length) return; stop(); at = to; draw(); here(); }
+
+function ask() { stop(); asked = true; say("Comparing the versions\u2026"); host.postMessage({ call: "select", identical: $("identical").classList.contains("on"), copies: $("copies").classList.contains("on"), pick }); }
+function mark(m, line) { const v = versions[plates.indexOf(m)]; if (!v || asked) return; if (!line) { wanted = false; say("No line of version " + v.id + " stands here: a red one was deleted in it. Mark that one in the version before to see where it came from."); return; } const again = wanted; pick = { id: v.id, lines: [line - 1] }; ask(); wanted = again; }
+/* The cards for VERSIONS, made anew: their keys change, so the view does not keep an old text. */
+function build() {
+  batch++; release(); const group = { c: title, zcode: true, ms: [] };
+  plates = versions.map((v, i) => ({ k: batch + "|" + v.id, m: heading(v), sub: [v.request, v.description].filter(Boolean).join(" "), right: i === versions.length - 1 ? title : "", kind: "VERSION", access: "", group, source: code(v) })); group.ms = plates;
+  if (!view) draw(); view.setModel({ groups: [group], events: plates.slice(1).map((m, i) => ({ u: plates[i], v: m })) }); draw();
+}
+function show(data) {
+  asked = false; title = data.title; const front = versions[at] && versions[at].id; versions = data.versions; at = versions.findIndex(v => v.id === front); if (at < 0) at = versions.length - 1; build();
+  if (data.lost) { pick = null; say("The marked line stands in a version that is skipped now. Click a line to mark another one."); return; }
+  if (wanted) blame(); else { here(); if (data.notice) say($("status").textContent + " \u00b7 " + data.notice); else if (pick) say($("status").textContent + " \u00b7 line marked: Blame finds the version it came in with"); }
+}
+
+/* Blame as a search one can watch: from the marked lines' version into the depth, each version lit as it is looked at. The one
+   that brought a line is pulled out of the stack. */
+async function blame() {
+  wanted = false; const mine = ++search, start = versions.findLastIndex(v => v.picked.length); release();
+  if (start < 0) { say("Click a line of the code first, or select lines in the editor before opening the stack."); return; }
+  const last = versions.findIndex(v => v.picked.length), pause = calm ? 0 : Math.max(90, Math.min(380, 4500 / (start - last + 1))), found = [];
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  // The stack stays as it is and only the light moves back through the cards seen. For a deeper one the stack glides on evenly.
+  const seen = 3; at = start; draw(-1, { search: true }); await wait(calm ? 0 : 400); if (mine !== search) return;
+  for (let i = start; i >= last; i--) {
+    const glide = at - i > seen; if (glide) at = i + seen; draw(i, { search: true, lift: true, glide: glide ? pause : 0 }); say("Looking at " + about(versions[i]) + " \u00b7 " + versions[i].picked.length + (versions[i].picked.length === 1 ? " line" : " lines"));
+    await wait(pause); if (mine !== search) return;
+    if (versions[i].born) { found.push(i); lit.add(i); draw(i, { search: true, lift: true }); await wait(calm ? 0 : 500); if (mine !== search) return; }
+  }
+  // What was found stands raised a little; now it is pulled out to the front.
+  at = start; draw(); found.forEach((i, nth) => view.pullOut(plates[i], nth)); await wait(calm ? 0 : 1300); if (mine !== search) return;
+  at = start; draw();
+  say(found.map(i => (start === last || found.length === 1 ? "" : versions[i].born + (versions[i].born === 1 ? " line: " : " lines: ")) + about(versions[i]) + (i ? "" : " \u00b7 the oldest version kept, the line may be older")).join("  |  "));
+}
+
+$("older").onclick = () => go(at - 1);
+$("newer").onclick = () => go(at + 1);
+$("place").oninput = function () { go(Number(this.value)); };
+for (const id of ["identical", "copies"]) $(id).onclick = function () { if (asked) return; const on = this.classList.toggle("on"); this.setAttribute("aria-pressed", String(on)); ask(); };
+$("only").onclick = function () { if (asked) return; stop(); const on = this.classList.toggle("on"); this.setAttribute("aria-pressed", String(on)); build(); here(); };
+$("blame").onclick = () => { if (!asked) blame(); };
+$("compare").onclick = () => { if (at > 0) host.postMessage({ call: "compare", older: versions[at - 1].id, newer: versions[at].id }); };
+$("zoom").oninput = function () { if (view) view.setZoom(Number(this.value)); };
+$("reset").onclick = () => { if (!view) return; release(); view.setZoom(0); go(versions.length - 1); };
+document.addEventListener("keydown", event => {
+  if (event.altKey && event.key === "ArrowLeft") { event.preventDefault(); go(at - 1); }
+  else if (event.altKey && event.key === "ArrowRight") { event.preventDefault(); go(at + 1); }
+});
+window.addEventListener("message", ({ data }) => {
+  if (data.kind === "versions") show(data);
+  else if (data.kind === "progress") say(data.text);
+  else if (data.kind === "error") { asked = false; say(data.text, true); }
+});
+window.addEventListener("error", event => say(event.message, true));
+say("Reading the versions\u2026"); host.postMessage({ call: "ready" });
+</script>
+</body>
+</html>

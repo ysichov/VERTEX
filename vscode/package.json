@@ -132,7 +132,7 @@
       },
       {
         "command": "vertex.open3d",
-        "title": "VERTEX: Open in 3D"
+        "title": "VERTEX: Open as Stack"
       },
       {
         "command": "vertex.watchVariable",
@@ -253,6 +253,18 @@
       {
         "command": "vertex.abapDocumentation",
         "title": "VERTEX: ABAP Documentation"
+      },
+      {
+        "command": "vertex.blameSelection",
+        "title": "VERTEX: Blame Selection"
+      },
+      {
+        "command": "vertex.hideBlame",
+        "title": "VERTEX: Hide Blame"
+      },
+      {
+        "command": "vertex.versionStack",
+        "title": "VERTEX: Version Stack"
       },
       {
         "command": "vertex.runAtc",
@@ -1215,7 +1227,7 @@
         "vertex.debug.view3d": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "VERTEX Smart Debugger: show **Flow → 3D** and draw **Constellations** on the graphics card. In the ABAP editor: show **Open in 3D** in the context menu. Off by default, because it is slow on weak machines; Constellations is then drawn in 2D. A view already open takes a change when it is opened again."
+          "markdownDescription": "VERTEX Smart Debugger: draw **Constellations** on the graphics card. Off by default, because it is slow on weak machines; it is then drawn in 2D. A view already open takes a change when it is opened again."
         },
         "vertex.review.storage": {
           "type": "string",
@@ -1313,7 +1325,7 @@
         },
         {
           "command": "vertex.open3d",
-          "when": "(resourceScheme == vertex-sap || resourceScheme == vertex-source || resourceScheme == file) && editorLangId == abap && config.vertex.debug.view3d",
+          "when": "(resourceScheme == vertex-sap || resourceScheme == vertex-source || resourceScheme == file) && editorLangId == abap",
           "group": "navigation@6"
         },
         {
@@ -1345,6 +1357,21 @@
           "command": "vertex.runAtc",
           "when": "resourceScheme == vertex-sap && editorLangId == abap",
           "group": "navigation@12"
+        },
+        {
+          "command": "vertex.blameSelection",
+          "when": "resourceScheme == vertex-sap && editorLangId == abap && editorHasSelection",
+          "group": "navigation@15"
+        },
+        {
+          "command": "vertex.hideBlame",
+          "when": "resourceScheme == vertex-sap && editorLangId == abap && vertex.blameShown",
+          "group": "navigation@16"
+        },
+        {
+          "command": "vertex.versionStack",
+          "when": "resourceScheme == vertex-sap && editorLangId == abap",
+          "group": "navigation@17"
         },
         {
           "command": "vertex.runSelect",
@@ -1457,6 +1484,18 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "vertex.blameSelection",
+          "when": "resourceScheme == vertex-sap && editorLangId == abap && editorHasSelection"
+        },
+        {
+          "command": "vertex.hideBlame",
+          "when": "vertex.blameShown"
+        },
+        {
+          "command": "vertex.versionStack",
+          "when": "resourceScheme == vertex-sap && editorLangId == abap"
+        },
         {
           "command": "vertex.copyLink",
           "when": "false"
@@ -1571,7 +1610,7 @@
         },
         {
           "command": "vertex.open3d",
-          "when": "editorLangId == abap && config.vertex.debug.view3d"
+          "when": "editorLangId == abap"
         },
         {
           "command": "vertex.watchVariable",

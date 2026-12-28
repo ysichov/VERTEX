@@ -368,7 +368,10 @@ async function openCommitReview(vscode, folder, commit) {
       }catch(error){await panel.webview.postMessage({reviewRefreshError:error.message});}finally{commitBusy=false;}return;
     }
     if (working && message?.action === "generateCommit") {
-      if(commitBusy||committed)return;commitBusy=true;
+      // The page shows its indicator until an answer comes: a refused request is answered too.
+      if(committed){await panel.webview.postMessage({commitError:"These changes are already committed."});return;}
+      if(commitBusy){await panel.webview.postMessage({commitError:"Another Git operation is running. Try again when it finishes."});return;}
+      commitBusy=true;
       try {
         if(!snapshot?.file_count)throw new Error("No text changes to send to AI. Enter the commit message manually.");
         const result=await vscode.commands.executeCommand("vertex.generateCommitMessage",snapshot,{summary:message.summary,description:message.description});
@@ -378,7 +381,10 @@ async function openCommitReview(vscode, folder, commit) {
       }catch(error){await panel.webview.postMessage({commitError:error.message,...(error.generation?{commitGeneration:error.generation}:{})});}finally{commitBusy=false;}return;
     }
     if (working && message?.action === "commitChanges") {
-      if(commitBusy||committed)return;commitBusy=true;
+      // The page shows its indicator until an answer comes: a refused request is answered too.
+      if(committed){await panel.webview.postMessage({commitError:"These changes are already committed."});return;}
+      if(commitBusy){await panel.webview.postMessage({commitError:"Another Git operation is running. Try again when it finishes."});return;}
+      commitBusy=true;
       try {
         const result=await require("./git-commit").commit(folder,expectedHead,changes,message);committed=true;
         snapshot=null;reviewSnapshots.delete(panel);panel.title="Commit "+result.hash;await panel.webview.postMessage({commitDone:result});

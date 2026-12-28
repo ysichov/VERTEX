@@ -1871,7 +1871,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
   }
   const navigationDocuments = [{ scheme: "vertex-sap", language: "abap" }, { scheme: "vertex-source", language: "abap" },
     { scheme: "file", language: "abap" }, { scheme: "untitled", language: "abap" }];
-  // GO is what is done with the place found: the editor moves there, or Open in 3D takes it.
+  // GO is what is done with the place found: the editor moves there, or Open as Stack takes it.
   async function goToClassMethod(chosenEditor, chosenPosition, quiet, go = moveTo) {
     const editor = chosenEditor || vscode.window.activeTextEditor;
     const at = chosenPosition || (editor && editor.selection && editor.selection.active);
@@ -2527,6 +2527,109 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       ...(elsewhere.length ? { not_openable: elsewhere.length } : {}) };
   }
   command("vertex.runAtc", () => atcOf());
+  // Blame of the selected lines: author, date and transport beside each, from the object's versions. It stays until it is
+  // hidden or the text changes, and comes back when the tab is shown again.
+  const blames = new Map();
+  let blameMark = null;
+  const drawBlame = () => {
+    for (const editor of vscode.window.visibleTextEditors || []) {
+      if (!blameMark || editor.document.uri.scheme !== "vertex-sap") { continue; }
+      const shown = blames.get(editor.document.uri.toString());
+      editor.setDecorations(blameMark, shown ? shown.marks : []);
+    }
+    const active = vscode.window.activeTextEditor;
+    void vscode.commands.executeCommand("setContext", "vertex.blameShown", !!active && blames.has(active.document.uri.toString()));
+  };
+  const blameHover = (key, row, index) => {
+    const hover = new vscode.MarkdownString("", true);
+    if (!row.entry) { hover.appendText(require("./code-blame").label(row)); return hover; }
+    const { date, time } = require("./code-blame").when(row.time);
+    hover.appendText(row.users.map((user, at) => user + (row.names[at] ? " (" + row.names[at] + ")" : "")).join(" or ") + "\n" + date + " " + time + ", version " + row.version);
+    if (row.request) { hover.appendText("\n" + row.request + (row.description ? " " + row.description : "")); }
+    if (row.oldest) { hover.appendText("\nThe oldest version SAP keeps: the line may be older."); }
+    if (row.before) {
+      hover.isTrusted = { enabledCommands: ["vertex.blameCompare"] };
+      hover.appendMarkdown("\n\n[Compare with the version before](command:vertex.blameCompare?" + encodeURIComponent(JSON.stringify([key, index])) + ")");
+    }
+    return hover;
+  };
+  command("vertex.blameSelection", async () => {
+    const editor = vscode.window.activeTextEditor, document = editor && editor.document;
+    if (!document || document.uri.scheme !== "vertex-sap") { throw new Error("Open a SAP source tab first."); }
+    const selection = editor.selection;
+    if (!selection || selection.isEmpty) { throw new Error("Select the lines to blame first."); }
+    const entry = await fileEntry(document.uri), key = document.uri.toString(), source = document.getText(), at = document.version;
+    const from = selection.start.line;
+    // A selection that ends at the start of a line does not hold that line.
+    const to = selection.end.character === 0 && selection.end.line > from ? selection.end.line - 1 : selection.end.line;
+    const { blame, label } = require("./code-blame");
+    const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, cancellable: true,
+      title: "Blame: " + entry.data.object_name }, async (progress, token) => {
+      try {
+        return await blame(entry.repo.api, entry.data, source, from, to, (index, count, open) => {
+          if (token && token.isCancellationRequested) { throw Object.assign(new Error("Blame was stopped."), { stopped: true }); }
+          progress.report({ message: "version " + index + " of " + count + ", " + open + " line(s) left" });
+        });
+      } catch (error) { if (error.stopped) { return null; } throw error; }
+    });
+    if (!result) { return; }
+    if (document.version !== at) { throw new Error("The text changed while its versions were read. Run Blame again."); }
+    if (!blameMark) {
+      blameMark = vscode.window.createTextEditorDecorationType({ after: { margin: "0 0 0 3ch", color: new vscode.ThemeColor("editorCodeLens.foreground") } });
+      context.subscriptions.push(blameMark, vscode.window.onDidChangeVisibleTextEditors(drawBlame), vscode.window.onDidChangeActiveTextEditor(drawBlame),
+        vscode.workspace.onDidChangeTextDocument(event => { if (event.contentChanges.length && blames.delete(event.document.uri.toString())) { drawBlame(); } }),
+        vscode.workspace.onDidCloseTextDocument(closed => { blames.delete(closed.uri.toString()); }));
+    }
+    blames.set(key, { ...result, entry, marks: result.rows.map((row, index) => {
+      const end = document.lineAt(row.line).range.end;
+      return { range: new vscode.Range(end, end), hoverMessage: blameHover(key, row, index), renderOptions: { after: { contentText: label(row) } } };
+    }) });
+    drawBlame();
+    if (result.notice) { vscode.window.showInformationMessage("VERTEX: " + result.notice); }
+  });
+  // The versions of the source, or of the method at the cursor, as a stack of cards; Blame searches it in depth.
+  command("vertex.versionStack", async () => {
+    const editor = vscode.window.activeTextEditor, document = editor && editor.document;
+    if (!document || document.uri.scheme !== "vertex-sap") { throw new Error("Open a SAP source tab first."); }
+    const entry = await fileEntry(document.uri), selection = editor.selection, source = document.getText(), stack = require("./version-stack");
+    const from = selection.start.line, to = selection.end.character === 0 && selection.end.line > from ? selection.end.line - 1 : selection.end.line;
+    const panel = vscode.window.createWebviewPanel("vertex.versionStack", "Versions · " + entry.data.object_name, vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
+    let data = null;
+    panel.webview.onDidReceiveMessage(async message => {
+      let answer = null;
+      try {
+        if (message.call === "ready") {
+          data = await stack.read(entry.repo.api, entry.data, source, from, to, (done, count) => { void panel.webview.postMessage({ kind: "progress", text: "Reading version " + done + " of " + count + "…" }); });
+          if (selection.isEmpty) { data.picked = []; }
+          answer = await stack.select(data, { identical: true, copies: true });
+        } else if (message.call === "select") { answer = await stack.select(data, message); }
+        else if (message.call === "compare") {
+          const [older, newer] = await Promise.all([message.older, message.newer].map(id => {
+            const version = data.list.find(one => one.id === id);
+            return snapshot(version.lines.join("\n"), data.title + " " + id);
+          }));
+          await vscode.commands.executeCommand("vscode.diff", older.uri, newer.uri, data.title + ": " + message.older + " : " + message.newer, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+        }
+        if (answer) { answer = { kind: "versions", title: data.title, notice: data.notice, ...answer }; }
+      } catch (error) { answer = { kind: "error", text: String(error.message || error) }; }
+      if (answer) { await panel.webview.postMessage(answer); }
+    });
+    panel.webview.html = require("./code-3d").html(require("crypto").randomBytes(18).toString("hex"), panel.webview.cspSource || "",
+      name => panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "resources", name)).toString(), "version-stack.html");
+  });
+  command("vertex.hideBlame", () => {
+    const editor = vscode.window.activeTextEditor;
+    if (editor) { blames.delete(editor.document.uri.toString()); }
+    drawBlame();
+  });
+  command("vertex.blameCompare", async (key, index) => {
+    const shown = blames.get(key), row = shown && shown.rows[index];
+    if (!row || !row.before) { throw new Error("This blame is no longer shown. Run Blame again."); }
+    const name = shown.entry.data.object_name, number = one => one.id === "00000" ? "active" : one.id;
+    const [older, newer] = await Promise.all([row.before, row.entry || row.before].map(shown.sourceOf));
+    const [before, after] = [await snapshot(older, name + " " + number(row.before)), await snapshot(newer, name + " " + row.version)];
+    await vscode.commands.executeCommand("vscode.diff", before.uri, after.uri, name + ": " + number(row.before) + " : " + row.version, { preview: true });
+  });
   // Where-used as VS Code's references: Shift+F12 peeks them, Shift+Alt+F12
   // lists them. SAP searches the saved source, so a tab with unsaved changes
   // is refused - the cursor would point at a different place than SAP's.
@@ -2689,10 +2792,9 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     });
     } finally { await parser.close(); }
   });
-  // Open in 3D: the code at the cursor as glass plates, browsed without a run. A name followed there leads where F12
+  // Open as Stack: the code at the cursor as cards, browsed without a run. A name followed there leads where F12
   // leads; where-used is SAP's, or abaplint's over local files. Nothing is changed from it.
   command("vertex.open3d", async () => {
-    if (!require("./tools-window").view3d(vscode)) { throw new Error("3D is switched off. Turn on vertex.debug.view3d in Settings."); }
     const local = require("./local-analysis"), view = require("./code-3d");
     const editor = vscode.window.activeTextEditor, first = editor && editor.document;
     // A tab VS Code restored after a restart is known again by its address.
@@ -2739,7 +2841,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         await vscode.window.showTextDocument(target, { viewColumn: column, selection: new vscode.Range(start, start), preview: true });
       }
     }, source => parser.parse(source));
-    const panel = vscode.window.createWebviewPanel("vertex.open3d", "3D · " + describe(first).name, vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
+    const panel = vscode.window.createWebviewPanel("vertex.open3d", "Stack · " + describe(first).name, vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
     panel.onDidDispose(() => { void parser.close(); });
     panel.webview.onDidReceiveMessage(async message => {
       let answer;

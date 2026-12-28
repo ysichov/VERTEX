@@ -32,7 +32,7 @@ function html(pages, initial) {
 // The docked panel deliberately contains only the debugger page.  Its source
 // stays in the normal VS Code editor next to it; unlike Tools it has no object
 // picker, chat or duplicate source tab.
-/* vertex.debug.view3d: the 3D view of Flow, and Constellations on the graphics card. A page built outside VS Code (a test) has no setting: off. */
+/* vertex.debug.view3d: Constellations on the graphics card. A page built outside VS Code (a test) has no setting: off. */
 function view3d(vscode) {
   if (!vscode) { try { vscode = require("vscode"); } catch (_) { return false; } }
   return vscode.workspace.getConfiguration("vertex").get("debug.view3d", false) === true;

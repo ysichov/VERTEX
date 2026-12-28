@@ -129,6 +129,30 @@ test('Stop during a later stage preserves the previous set and refuses late exec
  assert.deepEqual(schemas.map(t=>t.name),['read',router.STEP,router.CALL]);await assert.rejects(session.run('read',{},async()=>{}),/stopped/);
 });
 
+test('Left-out functions keep the permissions, the budget and the plan rule of the request',async()=>{
+ const tool=(name,readOnlyHint,actions)=>({name,description:name,...(readOnlyHint===undefined?{}:{annotations:{readOnlyHint}}),inputSchema:{type:'object',properties:actions?{action:{type:'string',enum:actions}}:{}}});
+ const tools=[tool('read',true),tool('unknown'),tool('writer',false),tool('SAPDiagnose',undefined,['dumps','unittest']),tool('smd_step',false),tool('sap_screen',true)];
+ const open=async(permissions,selected=['read'])=>{const schemas=[],events=[];
+  const session=router.createSession({vscode:{},task:'t',context:{},tools,schemas,options:{managed:true,permissions,selection:{tools:tools.filter(t=>selected.includes(t.name)),permissions},onEvent:e=>events.push(e)}});
+  await session.start('t',{id:1});return {session,schemas,events};};
+ const listed=async state=>(await state.session.run(router.FIND,{},null)).functions.map(t=>t.name);
+ const safe=await open({write:false,execute:false});
+ assert.deepEqual(await listed(safe),['SAPDiagnose']);
+ assert.deepEqual((await safe.session.run(router.FIND,{names:['SAPDiagnose']},null)).functions[0].inputSchema.properties.action.enum,['dumps']);
+ const ran=[];const invoke=async(name,args)=>{ran.push(name);return 'ok '+JSON.stringify(args);};
+ await assert.rejects(safe.session.run(router.USE,{name:'SAPDiagnose',arguments:{action:'unittest'}},invoke),/not authorized/);
+ await assert.rejects(safe.session.run(router.USE,{name:'unknown',arguments:{}},invoke),/does not authorize/);
+ await assert.rejects(safe.session.run(router.USE,{name:'smd_step',arguments:{}},invoke),/no function called/);
+ await assert.rejects(safe.session.run(router.USE,{name:'read',arguments:{}},invoke),/call it directly/);
+ assert.deepEqual(ran,[]);
+ for(let i=0;i<5;i++)await safe.session.run(router.USE,{name:'SAPDiagnose',arguments:{action:'dumps',i}},invoke);
+ await assert.rejects(safe.session.run(router.USE,{name:'SAPDiagnose',arguments:{action:'dumps',i:9}},invoke),/action limit/);
+ assert.deepEqual(safe.events.filter(e=>e.kind==='tool_added').map(e=>e.tool),['SAPDiagnose']);
+ assert.deepEqual(await listed(await open({write:true,execute:true})),['unknown','writer','SAPDiagnose']);
+ const all=await open({write:true,execute:true},['read','unknown','writer','SAPDiagnose']);
+ assert.deepEqual(all.schemas.map(t=>t.name),['read','unknown','writer','SAPDiagnose']);
+});
+
 test('Only selected function guidance is exposed; hidden names are removed from nested schema descriptions',()=>{
  const selected={name:'SAPRead',description:'Read source. For dependencies use SAPContext.',inputSchema:{type:'object',properties:{name:{type:'string',description:'Discover with SAPSearch first.'}}}};
  const result=router.expose([selected],[selected,{name:'SAPContext'},{name:'SAPSearch'}]);

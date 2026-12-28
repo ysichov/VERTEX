@@ -1512,6 +1512,51 @@ test('Jev chooses direct execution and functions in one request without a planni
  const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),routingTools(),null,{});
  const result=await ask('user question',{contextMode:'sap'});assert.deepEqual(events,['jev','execute']);assert.equal(result.answer,'done');assert.equal(result.planner.usage.input_tokens,10);assert.equal(result.taskVerification,null);ask.dispose();
 });
+for(const mode of ['direct','staged'])test('The host instructions reach a '+mode+' execution unchanged when a tool that was not selected is named like a word in them',async t=>{
+ const router=require('../orchestrator-plan'),seen=[];
+ const schemas=['read_evidence','Read'].map(name=>({name,description:name,inputSchema:{type:'object',properties:{}}}));
+ t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
+ t.mock.method(router,'verifyStage',async()=>({status:'passed',usage:{}}));
+ t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
+ t.mock.method(router,'select',async(_v,_t,_c,tools)=>({tools:tools.filter(t=>t.name==='read_evidence'),executionMode:mode,model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}}));
+ t.mock.method(compatible,'ask',async options=>{
+  if(options.tools.length)seen.push(options);
+  return {plan:options.schema.properties.stages?jsonPlan():options.schema.properties.stage_id?stageReport('done'):{answer:'done',navigation:null,build_command:''},model:'weak'};
+ });
+ const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),{...routingTools(),schemas,orchestratorTools:async()=>schemas},null,{});
+ try{await ask('user question',{contextMode:'sap'});}finally{ask.dispose();}
+ assert.equal(seen.length,1);assert.deepEqual(seen[0].tools.map(t=>t.name),['read_evidence',router.FIND,router.USE]);
+ assert.ok(seen[0].instructions.includes(router.HOST_INSTRUCTIONS));
+ assert.match(seen[0].instructions,/does not supply cannot be called directly\. Look for it.*orchestrator_find_tool/);
+});
+for(const mode of ['direct','staged'])test('A tool Jev left out can be found and called in the same '+mode+' run, a writing one cannot in a read-only task',async t=>{
+ const router=require('../orchestrator-plan'),called=[];
+ const make=(name,readOnlyHint)=>({name,description:name+' does it',annotations:{readOnlyHint},inputSchema:{type:'object',properties:{id:{type:'string'}}}});
+ const schemas=[make('read_evidence',true),make('list_dumps',true),make('change_it',false)];
+ t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
+ t.mock.method(router,'verifyStage',async()=>({status:'passed',usage:{}}));
+ t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
+ t.mock.method(router,'select',async(_v,_t,_c,tools)=>({tools:tools.filter(t=>t.name==='read_evidence'),executionMode:mode,model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}}));
+ let ran=0;
+ t.mock.method(compatible,'ask',async options=>{
+  if(options.tools.length){
+   ran++;
+   const before=options.tools.map(t=>t.name);
+   await assert.rejects(async()=>options.callTool('list_dumps',{id:'1'}),/unavailable/);
+   const list=await options.callTool(router.FIND,{});
+   assert.deepEqual(list.functions.map(t=>t.name),['list_dumps']);assert.deepEqual(list.not_authorized,['change_it']);
+   assert.deepEqual((await options.callTool(router.FIND,{names:['list_dumps']})).functions[0].inputSchema,schemas[1].inputSchema);
+   assert.equal(await options.callTool(router.USE,{name:'list_dumps',arguments:{id:'1'}}),'ran list_dumps');
+   await assert.rejects(async()=>options.callTool(router.USE,{name:'change_it',arguments:{}}),/does not authorize/);
+   assert.deepEqual(options.tools.map(t=>t.name),before);
+  }
+  return {plan:options.schema.properties.stages?jsonPlan():options.schema.properties.stage_id?stageReport('done'):{answer:'done',navigation:null,build_command:''},model:'weak'};
+ });
+ const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),{...routingTools(),schemas,orchestratorTools:async()=>schemas,
+  execute:async(name,args)=>{called.push([name,args]);return 'ran '+name;}},null,{});
+ try{await ask('user question',{contextMode:'sap'});}finally{ask.dispose();}
+ assert.equal(ran,1);assert.deepEqual(called,[['list_dumps',{id:'1'}]]);
+});
 test('SAP GUI debugging publishes a tool-free plan before direct tool execution',async t=>{
  const router=require('../orchestrator-plan'),events=[];
  const step={name:'smd_step',description:'Record a block',inputSchema:{type:'object',properties:{action:{enum:['F8_STEPS','F5']}}}};

@@ -1,3 +1,29 @@
+## Stack instead of 3D
+
+**Flow → 3D** of Smart Debugger is now **Flow → Stack**, and **Open in 3D** is **Open as Stack**: the running routine and its callers stand as cards one behind the other, in letters as sharp as in the editor. Text of the front card can be selected and copied. **Variables** hides the panels beside the cards. A click opens a card in its place and hides none: the earlier ones stand above it, the later ones wait below. In **Open as Stack** a card goes only when you close it with its cross, which the first and the last one have. Both need no setting and no graphics card any more. The glass sphere around the cards is gone; **Overview** shows the stack from its side.
+
+The setting `vertex.debug.view3d` now only draws **Constellations** on the graphics card.
+
+## Generating a commit message no longer hangs
+
+**Generate with AI** or **Commit** chosen while another Git operation of the review was still running, for example during a VSIX build, left the dialog waiting until VS Code was reloaded. It now says that another Git operation is running, and you can try again.
+
+## Version Stack
+
+**VERTEX: Version Stack** in the context menu of a SAP tab shows the versions of a source or method as a stack, the newest in front, with the difference to the version before shown in the code: new lines green, deleted ones red. **Only diff** hides the unchanged code. **Skip identical** and **Skip TOCs** leave versions out. Mark a line and choose **Blame**: the cards light up one after the other into the depth, and the one that brought the line is pulled out to the front. Each card names its request and the request's description.
+
+## Blame of selected lines in the editor
+
+Select lines in a SAP tab and choose **VERTEX: Blame Selection**: beside each line stand its author, date, transport and the transport's description. Hover it to compare the version with the one before. Only as many old versions are read as the selected lines need. Blame in the transport review is unchanged.
+
+## VERTEX Orchestrator can reach a tool that was left out
+
+When the tools Jev selected are not enough, the model can now find another one and call it in the same answer, also in Claude Code and Codex. Before, it could only report that the tool was missing, and you had to ask again. What the request may do does not change: a read-only question still cannot write or run anything. Tools of a server that was not started for the request are not included.
+
+## Clear instructions in VERTEX Orchestrator
+
+VERTEX Orchestrator no longer changes words of its instructions to the model. Before, a word such as "Read" or "flow" was replaced when a tool of the same name had not been selected, and the sentence lost its meaning.
+
 ## VSIX 0.9.165
 
 The VS Code extension version is 0.9.165. The VSIX is built on a separate request.

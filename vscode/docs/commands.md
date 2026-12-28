@@ -16,8 +16,8 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
 - **VERTEX: Open Jev** — opens the VERTEX Jev editor tab. The **Jev Decisions** button at the bottom of the chat opens the same tab.
   The panel holds the VERTEX chat, the active SAP-system selector, provider and
   model controls, and the **VERTEX DevTools** button.
-- **VERTEX: Open in 3D** — in the context menu of an ABAP editor, while `vertex.debug.view3d` is on: shows the class or
-  program as a sphere to read and follow its code.
+- **VERTEX: Open as Stack** — in the context menu of an ABAP editor: shows the routines of a class or
+  program as a stack of cards to read and follow its code.
 - **VERTEX DevTools** — opens the unified tools window. Choose an object type,
   enter its name (a name with `*` or `+`, such as `Z_VX*`, lists the objects of that type that
   match; pick one with the mouse or the arrow keys and Enter; a plain name that is not found
@@ -187,6 +187,23 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
 - **VERTEX: ABAP Documentation** — F1 or the context menu in a SAP tab: SAP's keyword
   documentation for the statement under the cursor, beside the source. In these tabs F1 replaces
   the command palette key; Ctrl+Shift+P still opens it.
+- **VERTEX: Blame Selection** — context menu of a SAP tab with lines selected. Beside each selected
+  line stand its author, date, transport and the transport's description. Hover the text for the
+  full names and **Compare with the version before**. Case and indentation do not count as a change.
+  A class method uses its own history when the selection lies inside it and VERTEX's ABAP is
+  installed. The result is only as detailed as SAP's versions, which usually appear when a transport
+  is released; lines of the oldest version are marked, because they may be older. **VERTEX: Hide Blame**
+  removes the text, and so does any change of the source.
+- **VERTEX: Version Stack** — context menu of a SAP tab. The versions
+  of the source, or of the class method at the cursor, stand one behind the other, the newest in front. A click on
+  a card, the arrows and the slider open another version; the newer ones wait below it; each card shows its difference to the version before in the code: new
+  lines green, deleted ones red at their old place. **Only diff** leaves the
+  changed lines with three around them. **Skip identical**
+  and **Skip TOCs** leave out equal versions and those of transports of copies. Click a line to mark it and
+  choose **Blame**, or double-click it: the cards light up one after the other into the depth of the stack, and the
+  one that brought the line is pulled out to the front. Each card names its
+  request and the request's description. Lines selected in the editor are marked already.
+  **Compare** opens the version in front and the one before it side by side.
 - **VERTEX: Run ATC Check** — Ctrl+Shift+F2, the checklist in the editor title, or **VERTEX: Run ATC Check**
   in the command palette. Checks the object with the system's default ATC variant; the findings
   appear in the Problems view and underlined in the tab, priority 1 as errors, 2 as warnings,

@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { routineAt, rowOf, arrange, stackOf, stackPlace } = require("../../org.vertex.abap.ui/resources/vertex-class3d.js");
+const { routineAt, rowOf, stackOf, stackPose, fanPoses, inside, pieces } = require("../../org.vertex.abap.ui/resources/vertex-class3d.js");
 const { build } = require("../../org.vertex.abap.ui/resources/vertex-impulse.js");
 const read = (name) => fs.readFileSync(path.resolve(__dirname, "../..", name), "utf8");
 
@@ -28,16 +28,16 @@ test("A source line finds its row, also where only analyzed statements are shown
   assert.equal(rowOf(null, 5), -1);
 });
 
-test("Plates get one place each and the sphere grows with their number", () => {
-  let radius = 0;
-  for (const n of [1, 7, 20, 60]) {
-    const { cells, radius: r } = arrange(n);
-    assert.equal(cells.length, n);
-    assert.equal(new Set(cells.map((c) => c.yaw.toFixed(3) + "/" + c.tilt.toFixed(3))).size, n);
-    assert.ok(r >= radius);
-    radius = r;
+test("The whole stack is fitted into the view from its side, every card with its heading free", () => {
+  for (const n of [1, 2, 12, 60]) for (const view of [{ w: 1200, h: 800 }, { w: 420, h: 300 }]) {
+    const poses = fanPoses(n, 900, 500, view); assert.equal(poses.length, n);
+    for (const [k, p] of poses.entries()) {
+      const xs = [p.x, p.x + p.sx * 900], ys = [p.y, p.y + p.skew * 900, p.y + p.sy * 500, p.y + p.skew * 900 + p.sy * 500];
+      assert.ok(Math.min(...xs) >= 0 && Math.max(...xs) <= view.w && Math.min(...ys) >= 0 && Math.max(...ys) <= view.h, n + " cards, card " + k);
+      if (k) assert.ok(p.x > poses[k - 1].x && p.y < poses[k - 1].y && p.sy < poses[k - 1].sy);
+    }
+    assert.ok(poses[n - 1].y - 0.5 * 500 * poses[n - 1].sy >= 0, "a raised card is seen too");
   }
-  assert.deepEqual(arrange(1).cells[0], { yaw: 0, tilt: 0 });
 });
 
 test("The stack of a stop is read outermost first, without the frames the filter hides", () => {
@@ -47,31 +47,30 @@ test("The stack of a stop is read outermost first, without the frames the filter
   assert.deepEqual(stackOf(model, undefined), []);
 });
 
-test("Every caller stands farther back and shows a strip of its window above the one before it", () => {
-  for (const eye of [{ x: 0, y: 0.8, d: 5 }, { x: 1.5, y: 0.8, d: 12 }]) {
-    let above = null;
-    for (let k = 0; k <= 4; k++) {
-      const p = stackPlace(k, eye), seen = { x: eye.x + (p.x - eye.x) * p.ratio, y: eye.y + (p.y - eye.y) * p.ratio };
-      if (above) {
-        assert.ok(p.z < above.z);
-        assert.ok(seen.x > above.seen.x);
-        assert.ok(Math.abs(seen.y - above.seen.y - 0.58 * p.ratio) < 1e-9);
-      }
-      above = { z: p.z, seen };
-    }
-  }
+test("Every caller stands higher and smaller behind the front card; what is deeper than four is not seen", () => {
+  const front = { x: 40, y: 200, w: 900 }; let last = stackPose(0, front, 44); assert.deepEqual([last.x, last.y, last.sx, last.a], [40, 200, 1, 1]);
+  for (let k = 1; k <= 4; k++) { const p = stackPose(k, front, 44); assert.ok(p.y < last.y && p.sx < last.sx && p.x > last.x); assert.ok(last.y - p.y > 30, "its heading is free"); assert.equal(p.a, 1); last = p; }
+  assert.deepEqual(stackPose(9, front, 44), { ...last, a: 0 });
 });
 
-test("Both debugger hosts offer the 3D view and ship its files", () => {
+test("A point of the view leads back to the point of a slanted card", () => {
+  const p = { x: 100, y: 50, sx: 0.6, sy: 0.75, skew: 0.12 }, { u, v } = inside(p, 100 + 0.6 * 300, 50 + 0.12 * 300 + 0.75 * 80);
+  assert.ok(Math.abs(u - 300) < 1e-9 && Math.abs(v - 80) < 1e-9);
+});
+
+test("A line of ABAP is cut into coloured pieces that keep their columns", () => {
+  const line = "  WRITE 'a b' && get( 12 ). \" note", list = pieces(line);
+  for (const [at, text] of list) assert.equal(line.slice(at, at + text.length), text);
+  assert.deepEqual(list.filter(([, , kind]) => kind !== "text").map(([, text, kind]) => [text, kind]), [["WRITE", "keyword"], ["'a b'", "string"], ["get", "call"], ["12", "literal"], ["\" note", "comment"]]);
+});
+
+test("Both debugger hosts offer the stack without a setting and ship its file", () => {
   const pages = ["vscode/pages/visual-debug.html", "org.vertex.abap.ui/assistant/visual-debug.html"].map(read);
   assert.equal(pages[0], pages[1]);
-  assert.match(pages[0], /<button id="class3d"[^>]*>3D</);
-  assert.match(pages[0], /class3dAsset\("three"/);
-  assert.match(pages[0], /vertexClass3d\.mount/);
-  for (const file of ["vscode/extension.js", "vscode/package.js", "org.vertex.abap.ui/src/org/vertex/abap/ui/DebugMonitorView.java"]) {
-    assert.match(read(file), /vertex-class3d\.js/);
-    assert.match(read(file), /three\.min\.js/);
-  }
+  assert.match(pages[0], /<button id="class3d"[^>]*>Stack</);
+  assert.doesNotMatch(pages[0], /\$\("class3d"\)\.hidden/);
+  assert.match(pages[0], /vertexClass3d\.mount\(\$\("class3dView"\),\{/);
+  for (const file of ["vscode/extension.js", "vscode/package.js", "org.vertex.abap.ui/src/org/vertex/abap/ui/DebugMonitorView.java"]) assert.match(read(file), /vertex-class3d\.js/);
 });
 
 test("A caller chosen in 3D shows the values of its own last stop before the call", () => {
@@ -139,4 +138,21 @@ test("The plate of a selection screen holds every event the run stood in", () =>
   const model = build(shown, false, null, (name) => /^Z/.test(name));
   new Function("texts", "norm", "window", page.slice(from, page.indexOf("\n}\n", from) + 2) + "return flowSources;")({ u: lines }, (x) => x, { vertexClass3d: { routineAt } })(model, null, shown);
   assert.deepEqual(model.sourceOf(model.methodOf(frames[0])), { first: 2, lines: lines.slice(1, 5) });
+});
+
+test("A step does not set the size of the canvas again: that wipes it for one frame", () => {
+  let wiped = 0, frames = []; const sizes = {};
+  const context = new Proxy({}, { get: (o, k) => k in o ? o[k] : k === "measureText" ? (t) => ({ width: t.length * 8 }) : k === "getImageData" ? () => ({ data: [30, 30, 30, 255] }) : k === "createRadialGradient" ? () => ({ addColorStop() {} }) : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
+  const element = (tag) => { const e = { style: {}, setAttribute() {}, addEventListener() {}, remove() {}, focus() {}, getContext: () => context };
+    if (tag === "canvas") for (const k of ["width", "height"]) Object.defineProperty(e, k, { get: () => sizes[k], set: (v) => { sizes[k] = v; wiped++; } }); return e; };
+  const doc = { createElement: element, documentElement: {}, body: {} }, host = Object.assign(element("div"), { ownerDocument: doc, clientWidth: 900, clientHeight: 700, prepend() {}, append() {} });
+  const old = {}, fakes = { getComputedStyle: () => ({ getPropertyValue: () => "", backgroundColor: "" }), ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} }, requestAnimationFrame: (f) => frames.push(f), cancelAnimationFrame() {} };
+  for (const k of Object.keys(fakes)) { old[k] = globalThis[k]; globalThis[k] = fakes[k]; }
+  try {
+    const group = { c: "ZCL_A", ms: [] }, m = (k) => ({ k, m: k, kind: "METHOD", group, source: { first: 1, lines: ["METHOD " + k + ".", "  a = 1.", "ENDMETHOD."] } }), a = m("A"), b = m("B"); group.ms.push(a, b);
+    const view = require("../../org.vertex.abap.ui/resources/vertex-class3d.js").mount(host, { source: (x) => x.source });
+    view.setModel({ groups: [group], events: [] }); view.sync({ step: 0, stack: [{ method: a, line: 2 }] }); const before = wiped;
+    for (const stack of [[a, b], [a], [a, b]]) { view.sync({ step: 1, stack: stack.map((method) => ({ method, line: 2 })), playing: true }); frames.splice(0).forEach((f) => f()); }
+    assert.equal(wiped, before); view.dispose();
+  } finally { Object.assign(globalThis, old); }
 });

@@ -46,14 +46,14 @@ test("A source changed after it was read is not followed by its old lines", asyn
 function page() {
   const text = html("n", "csp", name => name), script = text.slice(text.lastIndexOf('<script nonce="n">') + 18, text.lastIndexOf("</script>"));
   assert.doesNotMatch(text, /\{\{/);
-  const elements = new Map(), sent = [], shown = []; let options, listen;
+  const elements = new Map(), sent = [], shown = []; let options, listen, ahead = [], links = [];
   const element = () => ({ classList: { set: new Set(), toggle(name, on) { on ? this.set.add(name) : this.set.delete(name); }, contains(name) { return this.set.has(name); } }, style: {}, dataset: {}, children: [], value: "", setAttribute() {}, appendChild(child) { this.children.push(child); }, querySelectorAll() { return this.children.filter(child => child.onclick); } });
-  const sandbox = { acquireVsCodeApi: () => ({ postMessage: message => sent.push(message) }), THREE: {}, console,
+  const sandbox = { acquireVsCodeApi: () => ({ postMessage: message => sent.push(message) }), console,
     document: { getElementById: id => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); }, createElement: element, addEventListener() {} },
     window: { addEventListener: (name, fn) => { if (name === "message") listen = fn; } },
-    vertexClass3d: { mount: (_host, _three, given) => { options = given; return { setModel() {}, sync: state => shown.push(state.stack.map(level => level.method.m + ":" + level.line)), info: () => ({ hidden: 0 }), overview: () => false, setZoom() {} }; } } };
+    vertexClass3d: { mount: (_host, given) => { options = given; return { setModel() {}, sync: state => { ahead = state.ahead.map(level => level.method.m); links = state.stack.concat(state.ahead).map(level => level.from); return shown.push(state.stack.map(level => level.method.m + ":" + level.line)); }, info: () => ({ hidden: 0 }), overview: () => false, setZoom() {} }; } } };
   vm.runInNewContext(script, sandbox);
-  return { sent, shown, elements, give: data => listen({ data }), options: () => options };
+  return { ahead: () => ahead, links: () => links, sent, shown, elements, give: data => listen({ data }), options: () => options };
 }
 const source = (id, name, text) => ({ id, name, type: "PROG", custom: true, lines: text.split("\n"), units: units(parsed(text, name)) });
 
@@ -70,7 +70,15 @@ test("Each jump puts a plate in front, back takes it away and forward brings it 
   p.elements.get("forward").onclick(); assert.deepEqual(at(), ["START-OF-SELECTION:10", "FAR:1"]);
   m.onChoose(null, 0); assert.deepEqual(at(), ["START-OF-SELECTION:10"], "a click on a plate behind goes back to it");
   p.give({ kind: "arrive", source: first, key: "ZREP → FORM GO", line: 12 });
-  assert.deepEqual(at(), ["START-OF-SELECTION:10", "GO:12"], "a new jump replaces the way forward");
+  assert.deepEqual(at(), ["START-OF-SELECTION:10", "GO:12"], "a new jump comes after the card in front");
+  assert.deepEqual([...p.ahead()], ["FAR"], "what is not closed waits");
+  m.onClose(null, 1); assert.deepEqual([at(), [...p.ahead()]], [["START-OF-SELECTION:10", "GO:12"], ["FAR"]], "a card in the middle stays");
+  assert.deepEqual([...p.links()], [null, 1, 1], "each card knows the one it was opened from, also when another came between");
+  m.onClose(null, 0); assert.deepEqual([at(), [...p.ahead()]], [["GO:12"], ["FAR"]], "the cross takes the first card away and leaves the others");
+  m.onClose(null, 0); assert.deepEqual([at(), [...p.ahead()]], [["FAR:1"], []]);
+  m.onClose(null, 0); assert.deepEqual(at(), ["FAR:1"], "the last card stays");
+  p.give({ kind: "arrive", source: first, key: "ZREP → FORM GO", line: 12 }); p.elements.get("back").onclick();
+  p.give({ kind: "arrive", source: first, key: "ZREP → FORM GO", line: 13 }); assert.deepEqual([at(), [...p.ahead()]], [["FAR:1", "GO:13"], []], "a routine has one card");
   p.elements.get("used").onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(p.sent.at(-1))), { call: "whereUsed", id: "a", line: 12, column: 5 });
 });
@@ -88,8 +96,8 @@ test("The page asks for a name with its exact place, only on Ctrl+click", () => 
   assert.equal(p.sent.at(-1).index, 1);
 });
 
-test("Open in 3D is offered only where 3D is switched on, and its files are shipped", () => {
+test("Open as Stack is offered without a setting, and its files are shipped", () => {
   const root = path.join(__dirname, ".."), manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  for (const menu of ["editor/context", "commandPalette"]) assert.match(manifest.contributes.menus[menu].find(item => item.command === "vertex.open3d").when, /config\.vertex\.debug\.view3d/);
+  for (const menu of ["editor/context", "commandPalette"]) assert.doesNotMatch(manifest.contributes.menus[menu].find(item => item.command === "vertex.open3d").when, /config\./);
   for (const file of ["extension/pages/code-3d.html", "extension/code-3d.js"]) assert.ok(fs.readFileSync(path.join(root, "package.js"), "utf8").includes('"' + file + '"'));
 });

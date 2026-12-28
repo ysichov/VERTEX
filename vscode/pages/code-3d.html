@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: {{CSP}}; style-src 'unsafe-inline'; script-src 'nonce-{{NONCE}}' {{CSP}};">
-<title>Open in 3D</title>
+<title>Open as Stack</title>
 <style>
 /*CONTROLS*/
 html,body{height:100%;margin:0;padding:0}
@@ -15,7 +15,7 @@ body{display:flex;flex-direction:column;overflow:hidden;background:var(--vscode-
 #status.error{color:var(--vscode-errorForeground,red);white-space:normal}
 #main{flex:1;display:flex;min-height:0}
 #view{position:relative;flex:1;min-width:0;overflow:hidden;background:var(--vscode-editor-background,Canvas)}
-#view canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none;outline:none}
+#view canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;outline:none}
 #side{display:flex;flex-direction:column;width:min(340px,45%);border-left:1px solid var(--vscode-panel-border,GrayText);background:var(--vscode-sideBar-background,var(--vscode-editor-background,Canvas))}
 #side[hidden]{display:none}
 #side h3{margin:0;padding:7px 8px;font-size:inherit;overflow-wrap:anywhere}
@@ -32,29 +32,28 @@ body{display:flex;flex-direction:column;overflow:hidden;background:var(--vscode-
   <button id="back" title="Back (Alt+Left)" disabled>&#8592;</button><button id="forward" title="Forward (Alt+Right)" disabled>&#8594;</button>
   <button id="used" title="Where the clicked name is used; without one, the routine in front">Where used</button>
   <button id="routines" class="vertex-toggle" aria-pressed="false" title="All routines of this source">Routines</button>
-  <button id="overview" class="vertex-toggle" aria-pressed="false" title="Show the whole class from inside">Overview</button>
-  <label title="Right: closer to the code. Left: out of the sphere">Zoom <input id="zoom" type="range" min="-1" max="1" step="0.05" value="0" aria-label="Zoom"></label>
+  <button id="overview" class="vertex-toggle" aria-pressed="false" title="Show the whole stack from its side">Overview</button>
+  <label title="Size of the text">Zoom <input id="zoom" type="range" min="-1" max="1" step="0.05" value="0" aria-label="Zoom"></label>
   <button id="reset" title="Back to the plate in front">Reset</button>
   <span id="status" role="status"></span>
 </div>
 <div id="main"><div id="view"></div>
   <div id="side" hidden><h3 id="heading"></h3><input id="filter" type="search" placeholder="Filter" aria-label="Filter the list"><div id="list"></div></div>
 </div>
-<script nonce="{{NONCE}}" src="{{THREE}}"></script>
 <script nonce="{{NONCE}}" src="{{CLASS3D}}"></script>
 <script nonce="{{NONCE}}">
 "use strict";
 const host = acquireVsCodeApi(), $ = id => document.getElementById(id);
-/* The trail is the way taken: every jump puts a plate in front, the ones it came from stand behind it. AT is the plate
-   in front; what lies after it is the way forward. */
+/* The trail is the way taken: every jump puts a card in front, the ones it came from stand behind it. AT is the card
+   in front; those after it wait below it until they are closed. */
 const sources = new Map(), methods = new Map(), groups = new Map(), calls = [];
-let trail = [], at = -1, view = null, picked = null, busy = false, listed = null, step = 0;
+let trail = [], at = -1, made = 0, view = null, picked = null, busy = false, listed = null, step = 0;
 
 function say(text, error) { $("status").textContent = text; $("status").title = text; $("status").classList.toggle("error", !!error); }
 function ask(message, text) {
   if (busy) return; busy = true; say(text); host.postMessage(message);
 }
-/* A source's routines as the 3D view's model: a sphere for each class, an entry of METHODS for each routine. */
+/* A source's routines as the stack's model: a group for each class, an entry of METHODS for each routine. */
 function learn(source) {
   const old = sources.get(source.id); if (old && old.lines.length === source.lines.length && old.lines.every((line, i) => line === source.lines[i])) return;
   sources.set(source.id, source);
@@ -67,31 +66,36 @@ function learn(source) {
   for (const [name, group] of groups) if (!group.ms.length) groups.delete(name);
 }
 function sourceOf(m) { return { first: m.unit.first, lines: sources.get(m.id).lines.slice(m.unit.first - 1, m.unit.last) }; }
+const entryOf = x => ({ method: x.m, line: x.line, id: x.id, from: x.from });
 function draw() {
   const place = trail[at]; if (!place) return;
   try {
-    if (!view) view = vertexClass3d.mount($("view"), THREE, { source: sourceOf, onZoom: value => { $("zoom").value = value; }, onCode: code, onChoose: choose,
+    if (!view) view = vertexClass3d.mount($("view"), { source: sourceOf, onZoom: value => { $("zoom").value = value; }, onCode: code, onChoose: choose, onClose: (m, depth) => close(depth),
       onOpen: (m, line, column, number) => { if (number) host.postMessage({ call: "open", id: m.id, line, column }); else dive(); } });
     view.setModel({ groups: [...groups.values()], events: calls.filter(call => methods.has(call.u.k) && methods.has(call.v.k)) });
-    view.sync({ step: step++, stack: trail.slice(0, at + 1).map(x => ({ method: x.m, line: x.line })), vars: [], playing: false });
+    view.sync({ step: step++, stack: trail.slice(0, at + 1).map(entryOf), ahead: trail.slice(at + 1).map(entryOf), vars: [], playing: false });
   } catch (error) { say(error.message, true); throw error; }
   $("back").disabled = at < 1; $("forward").disabled = at >= trail.length - 1;
   if (listed === "routines") routines();
 }
 function here() {
-  const m = trail[at].m, info = view && view.info(); picked = null;
-  say(m.group.c + " · " + m.m + " · " + m.group.ms.length + (m.group.ms.length === 1 ? " plate" : " plates") + (info && info.hidden ? " · " + info.hidden + " more only in Routines" : "") + " · double-click a name to follow it");
+  const m = trail[at].m; picked = null;
+  say(m.group.c + " · " + m.m + " · " + m.group.ms.length + (m.group.ms.length === 1 ? " routine" : " routines") + " · double-click a name to follow it");
 }
 // USE: the plate comes from a where-used list, so it is the one that calls the plate it is opened from.
 function push(m, line, use) {
   const from = trail[at];
   if (from && from.m === m) { from.line = line; }
   else {
-    trail = trail.slice(0, at + 1); trail.push({ m, line }); at++;
+    // a routine has one card: a jump to it brings that one to the front
+    const known = trail.findIndex(x => x.m === m); if (known >= 0) { at = known; trail[at].line = line; } else { trail.splice(++at, 0, { m, line, id: ++made, from: from && !use ? from.id : null }); }
     const call = from && (use ? { u: m, v: from.m } : { u: from.m, v: m });
     if (call && !calls.some(known => known.u === call.u && known.v === call.v)) calls.push(call);
   }
   leaveOverview(); draw(); here();
+}
+function close(i) {
+  if (trail.length < 2 || i !== 0 && i !== trail.length - 1) return; trail.splice(i, 1); if (i < at || i === at && at > 0) at--; leaveOverview(); draw(); here();
 }
 function move(to) { if (to < 0 || to >= trail.length) return; at = to; leaveOverview(); draw(); here(); }
 function word(text, column) {

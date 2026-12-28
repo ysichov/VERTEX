@@ -55,7 +55,7 @@ VERTEX can work as an AI coding agent for an ordinary local Git repository: Pyth
 
 The **Flow** tab in Smart Debugger animates recorded calls between methods, functions, forms and screen modules in Constellations and Board. Filter by group or routine, then use **Go to step** to inspect the call in replay.
 
-**Flow → 3D** in Smart Debugger, off until switched on in the settings, shows the same steps from inside the running class: a glass sphere whose routines are plates with their source, with the stack, the calls and the values at the step. It moves with the slider of the recording, or with the slider of the static calls. In VS Code, **Open in 3D** in the ABAP editor's context menu shows plain code the same way, without a recording.
+**Flow → Stack** in Smart Debugger shows the same steps as a stack of cards: the running routine in front with its source and values, its callers behind it. It moves with the slider of the recording, or with the slider of the static calls. In VS Code, **Open as Stack** in the ABAP editor's context menu shows plain code the same way, and **Version Stack** the versions of a source.
 
 The **Flame** tab in Smart Debugger groups recorded steps by stack path. Click a bar to zoom into its callees or use **First step** to inspect the first visit in replay.
 

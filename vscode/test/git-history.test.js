@@ -288,6 +288,8 @@ test('uncommitted refresh updates the same panel and clears obsolete review cont
  fs.writeFileSync(path.join(folder,'a.txt'),'second');await receive({action:'refresh'});assert.match(html,/second/);assert.equal(panels,1);
  // A refresh asked for while another runs is answered, or the page would show its indicator for good.
  const running=receive({action:'refresh'});await receive({action:'refresh'});assert.match(posted.at(-1).reviewRefreshError,/Another Git operation is running/);await running;
+ // So are a commit message and a commit: unanswered, the dialog kept "Generating commit message" on until a reload.
+ for(const action of ['generateCommit','commitChanges']){const busy=receive({action:'loadBranches'});await receive({action,summary:'x'});assert.match(posted.at(-1).commitError,/Another Git operation is running/);await busy;}
  git('checkout','--','a.txt');await receive({action:'refresh'});assert.match(html,/0 files/);assert.doesNotMatch(html,/id="commit-open"/);assert.match(html,/id="review-refresh"/);
 });
 test('uncommitted .md and .log files are hidden until toggled, left out of the AI snapshot, and still committed',async t=>{

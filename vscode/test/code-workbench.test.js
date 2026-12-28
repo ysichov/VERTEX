@@ -1467,3 +1467,71 @@ test("Open in 3D follows a call into an SAP standard class and lists every use, 
   await panel.receive({ call: "place", index: 0 });
   assert.equal(sent[3].key, "ZTEST → RUN"); assert.equal(sent[3].use, true);
 });
+
+test("Blame Selection writes beside the selected lines only, hides on demand, on a change of the text, and compares versions", async () => {
+  const h = host();
+  const decorated = [], contexts = [];
+  let changed;
+  h.vscode.ThemeColor = class { constructor(id) { this.id = id; } };
+  h.vscode.MarkdownString = class { value = ""; appendText(t) { this.value += t; return this; } appendMarkdown(t) { this.value += t; return this; } };
+  h.vscode.window.createTextEditorDecorationType = options => ({ options, dispose() {} });
+  h.vscode.window.onDidChangeVisibleTextEditors = h.vscode.window.onDidChangeActiveTextEditor = () => ({ dispose() {} });
+  h.vscode.workspace.onDidChangeTextDocument = fn => { changed = fn; return { dispose() {} }; };
+  h.vscode.window.withProgress = (_options, work) => work({ report() {} }, { isCancellationRequested: false });
+  const execute = h.vscode.commands.executeCommand;
+  h.vscode.commands.executeCommand = async (...args) => { if (args[0] === "setContext") contexts.push(args.slice(1)); return execute(...args); };
+  await h.tools.execute("open_sap_object", { object_name: "ZTEST", object_type: "CLAS" });
+  const editor = h.vscode.window.activeTextEditor, document = editor.document, api = h.repositoryApis[0];
+  const lines = document.getText().split("\n"), old = lines.slice(); old[1] = "  PROTECTED SECTION.";
+  document.lineAt = line => ({ range: { end: { line, character: lines[line].length } } });
+  document.version = 1;
+  editor.setDecorations = (_type, marks) => decorated.push(marks);
+  h.vscode.window.visibleTextEditors = [editor];
+  Object.assign(api, { revisions: async () => [{ id: "00000", uri: "/0", author: "ANNA", transport: "", time: "2025-01-02T10:00:00Z" },
+    { id: "00001", uri: "/1", author: "BOB", transport: "", time: "2025-01-01T10:00:00Z" }],
+    revisionSource: async uri => (uri === "/0" ? lines : old).join("\n"), query: async () => ({ values: [] }) });
+  await h.commands.get("vertex.blameSelection")();
+  assert.match(h.errors.at(-1), /Select the lines to blame first/);
+  document.selection = { isEmpty: false, start: { line: 0, character: 2 }, end: { line: 2, character: 0 } };
+  await h.commands.get("vertex.blameSelection")();
+  const marks = decorated.at(-1);
+  assert.deepEqual(marks.map(m => m.range.start.line), [0, 1]);
+  assert.match(marks[0].renderOptions.after.contentText, /^BOB .*oldest version kept/);
+  assert.match(marks[1].renderOptions.after.contentText, /^ANNA · 2025-01-02$/);
+  assert.deepEqual([...contexts.at(-1)], ["vertex.blameShown", true]);
+  assert.doesNotMatch(marks[0].hoverMessage.value, /blameCompare/);
+  const args = JSON.parse(decodeURIComponent(/blameCompare\?([^)]+)\)/.exec(marks[1].hoverMessage.value)[1]));
+  await h.commands.get("vertex.blameCompare")(...args);
+  const diff = h.diffs.findLast(call => call[0] === "vscode.diff");
+  assert.equal(diff[3], "ZTEST: 00001 : active");
+  changed({ document, contentChanges: [{}] });
+  assert.equal(decorated.at(-1).length, 0);
+  assert.deepEqual([...contexts.at(-1)], ["vertex.blameShown", false]);
+  await h.commands.get("vertex.blameSelection")();
+  assert.equal(decorated.at(-1).length, 2);
+  await h.commands.get("vertex.hideBlame")();
+  assert.equal(decorated.at(-1).length, 0);
+});
+
+test("Version Stack sends the versions to its page, compares two of them and says what fails", async () => {
+  const h = host(), sent = [];
+  h.vscode.Uri.joinPath = (_base, ...parts) => parts.join("/");
+  h.vscode.ViewColumn.Active = -1;
+  await h.tools.execute("open_sap_object", { object_name: "ZTEST", object_type: "CLAS" });
+  const document = h.vscode.window.activeTextEditor.document, text = document.getText();
+  document.selection = { isEmpty: true, start: { line: 0, character: 0 }, end: { line: 0, character: 0 } };
+  Object.assign(h.repositoryApis[0], { revisions: async () => [{ id: "00000", uri: "/0", author: "ANNA", transport: "", time: "2025-01-02T10:00:00Z" },
+    { id: "00001", uri: "/1", author: "BOB", transport: "", time: "2025-01-01T10:00:00Z" }], revisionSource: async uri => uri === "/0" ? text : "* first", query: async () => ({ values: [] }) });
+  await h.commands.get("vertex.versionStack")();
+  const panel = h.panels.at(-1);
+  panel.webview.postMessage = async message => { sent.push(message); };
+  assert.match(panel.webview.html, /Version Stack/);
+  await panel.receive({ call: "ready" });
+  assert.deepEqual([sent.at(-1).kind, sent.at(-1).title, sent.at(-1).versions.map(v => v.id)], ["versions", "ZTEST", ["00001", "active"]]);
+  assert.ok(sent.at(-1).versions.every(v => !v.picked.length), "nothing is marked without a selection");
+  await panel.receive({ call: "compare", older: "00001", newer: "active" });
+  assert.equal(h.diffs.findLast(call => call[0] === "vscode.diff")[3], "ZTEST: 00001 : active");
+  h.repositoryApis[0].revisions = async () => { throw new Error("SAP says no"); };
+  await panel.receive({ call: "ready" });
+  assert.deepEqual([sent.at(-1).kind, sent.at(-1).text], ["error", "SAP says no"]);
+});

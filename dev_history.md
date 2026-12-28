@@ -1,3 +1,45 @@
+## The stack is drawn on a 2D canvas
+
+The user found the text of the WebGL windows poor: letters were a texture scaled on the way to the screen. `vertex-class3d.js` is rewritten for a 2D canvas behind the same calls (`mount` without THREE, `setModel`, `sync`, `pullOut`, `release`, `overview`), so Smart Debugger, Open as Stack and Version Stack share it. A card's place is an affine transform (`stackPose`, `fanPoses`) and every letter is drawn at its final size in each frame; at rest the front card stands on whole pixels unscaled. An unseen DOM layer over it makes its text selectable. The order of the cards never changes: `arrange` opens the active one, and what comes after it (`ahead`, or the callees of a chosen caller) waits below as headings, three at most. A card in the middle of a trail cannot be closed, and the line of a call is drawn only to a card opened from that line (`from`): after a card was closed or put between, it had shown calls that do not exist. The size of the canvas is set only when it changes: set at every step it wiped the picture, and each step of a recording blinked for one frame.
+
+Gone with the sphere: the plates on its wall, neighbour classes, the sky and the call beams between plates. Kept: calls along the left edge, the variables panel, placed cards, the chosen caller, playback without fading. The names `class3d` in the page and the file stay.
+
+Constellations still uses WebGL when `vertex.debug.view3d` is on, and the log report uses three.min.js; neither was touched. Checked in the built-in browser with invented stacks and versions. Not checked: VS Code, Eclipse, a real recording. Eclipse was not built.
+
+## Commit dialog answered when Git is busy
+
+`generateCommit` and `commitChanges` in `git-history.js` returned without a word when `commitBusy` was set, while the page kept its indicator on and its buttons off. Seen on a generation started during a VSIX build: no request in the log, no model process. Which operation held `commitBusy` is not recorded. The other actions already answered.
+
+## Version Stack
+
+`version-stack.js` reads the versions with `versionsOf`, now split out of `blame`, and `select` compares neighbours after the skipped copies are gone. On the page `version-stack.html` a version is a card of the shared stack. It puts the deleted lines into the code of a card as rows without a number; **Only diff** keeps three rows around each change. The search for a line first moved the stack at each step, and the user found that jerky: then `fan` turned the whole stack to its side, which the user did not want either. Now the stack stays as it is, only the light moves through the cards seen, and beyond the third the stack glides on at an even speed (`glide`). `lift` raises what was found and `pullOut` brings it to the front. `fan` is left for **Overview**.
+
+Not checked: VS Code with a real SAP system, an object with very many versions. Not in Eclipse.
+
+## Blame Selection
+
+`code-blame.js` is a new module beside the Blame of the review, which was not touched; only its `ownerResolver` is called. `follow` goes from the text of the tab back through the feed and ends when every selected line has its version. Lines are followed by their place through `versions.diff`, not by their text as in `blameOf`, so repeated lines are not mixed up. A selection inside one method uses `historyOf` for METH; without VERTEX's ABAP the method is cut from the class versions. Versions of transports of copies are left out, as in Versions.
+
+One version can bring released tasks of several developers; then all of them are named. The notes are `after` decorations, kept per tab and redrawn when it is shown again; any change of the text removes them.
+
+Tested with invented histories and the editor stand-in of the tests. Not checked: VS Code itself with a real SAP system. Not in Eclipse.
+
+## Tools the orchestrator left out stay reachable
+
+In the logs since October 7 of 377 orchestrator questions ended with the model naming a missing tool. Some causes were fixed before (folder tools and the SAP GUI toolbox are fixed parts of the set), but nothing helped when Jev dropped a single function.
+
+`createSession` adds `orchestrator_find_tool` and `orchestrator_use_tool` when `reserveOf` finds something to offer. The second calls the function through `run`, so `restrict`, `assertAllowed`, the action budget, the cache and the log work as for a direct call, and the log gets a `tool_added` event. The offered schemas stay the same: CLI providers cannot take new ones in the middle of a run, and the prompt cache keeps its prefix.
+
+Jev never chose these functions, so one that does not declare whether it writes needs both permissions. SAP GUI tools are left out of the list: their server brings all of them, and their actions may need the published plan. Codex refuses a tool that is not read-only unless it is approved in its command line, so `orchestrator_use_tool` is approved there. The authorization is the one VERTEX applies.
+
+Not checked: a live run with a model. Open: starting a server Jev did not select.
+
+## Host instructions of the orchestrator are not rewritten
+
+`expose` replaces the names of tools that were not selected with "another capability". `chat.js` passed the host instructions through it as well, for direct and staged execution. In the December logs 16 of 80 orchestrator requests were changed that way: up to 21 places on December 1, before the folder tools joined the fixed set, and one to three later, such as "and another capability it with sap_press" for `flow`.
+
+The instructions now go out as written, with one sentence that a tool they mention but the request does not supply is unavailable. Descriptions of tools are still cleaned. Not checked: whether a model now calls such a tool more often; the host refuses the call as before.
+
 ## Prepare VSIX 0.9.165
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.

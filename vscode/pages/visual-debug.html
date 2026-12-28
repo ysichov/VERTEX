@@ -240,7 +240,7 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 #impulseLegend strong{width:100%;font-size:12px}
 #impulseLegend button::before{content:"";display:inline-block;border-radius:50%;width:10px;height:10px;background:var(--impulse-hue);margin-right:5px}
 #class3dView{position:relative;flex:1;min-height:160px;overflow:hidden;background:var(--vscode-editor-background,Canvas)}
-#class3dView canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+#class3dView canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 /* Under the scene, never over the code: the history of a variable or the rows of a table. */
 #class3dHistory{flex:none;max-height:38%;overflow:auto;border-top:1px solid var(--vscode-panel-border,GrayText);background:var(--vscode-editor-background,Canvas)}
 #class3dHistory>.row{position:sticky;left:0;top:0;z-index:2;background:var(--vscode-editorWidget-background,var(--vscode-editor-background,Canvas))}
@@ -252,7 +252,7 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 #class3dHistory tr.hit{cursor:pointer}
 #class3dHistory tr.now td{background:var(--vscode-list-inactiveSelectionBackground,color-mix(in srgb,currentColor 15%,transparent))}
 #class3dStatus{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-/* In the whole window the modes and the tools of 3D share one row; a narrow window keeps the two. */
+/* In the whole window the modes and the tools of Stack share one row; a narrow window keeps the two. */
 @media (min-width:900px){
   #class3dpane.full:not([hidden]){display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto auto}
   #class3dpane.full>*{grid-column:1/-1}
@@ -494,7 +494,7 @@ body.source-hidden #right{flex:1;min-width:0}
     <section id="outsec" hidden><h3><span>Output</span><span class="grow"></span><button id="runback" hidden title="Back to the selection screen, to run again (F3)">Back (F3)</button></h3><pre id="outbox" class="list"></pre></section>
     <section id="impulsepane" hidden>
       <h3 id="callModes">
-        <span class="vertex-segment-toggle" role="group" aria-label="Flow view"><button id="callDiagram" class="active" aria-pressed="true">Calls</button><button id="impulseSpheres" aria-pressed="false">Constellations</button><button id="impulseBoard" aria-pressed="false">Board</button><button id="class3d" aria-pressed="false" title="Inside the running class: its routines as glass plates with their source">3D</button></span>
+        <span class="vertex-segment-toggle" role="group" aria-label="Flow view"><button id="callDiagram" class="active" aria-pressed="true">Calls</button><button id="impulseSpheres" aria-pressed="false">Constellations</button><button id="impulseBoard" aria-pressed="false">Board</button><button id="class3d" aria-pressed="false" title="The running routine and its callers as a stack of cards with their source">Stack</button></span>
         <span class="vertex-segment-toggle" role="group" aria-label="Flow source"><button id="callStatic">Static</button><button id="callHistory">History</button></span>
         <small id="callHidden" class="dim" title="Tick the boxes in Analysis to show them again"></small>
       </h3>
@@ -522,15 +522,16 @@ body.source-hidden #right{flex:1;min-width:0}
     </section>
     <section id="class3dpane" hidden>
       <h3 id="class3dTools">
-        <button id="class3dOverview" class="vertex-toggle" aria-pressed="false" title="Show the whole class from inside">Overview</button>
-        <label class="fdepth" title="Right: to the running line. Left: out of the sphere">Zoom <input id="class3dZoom" type="range" min="-1" max="1" step="0.05" value="0" aria-label="Zoom"></label>
+        <button id="class3dVars" class="vertex-toggle on" aria-pressed="true" title="Show the variables beside the cards">Variables</button>
+        <button id="class3dOverview" class="vertex-toggle" aria-pressed="false" title="Show the whole stack from its side">Overview</button>
+        <label class="fdepth" title="Size of the text">Zoom <input id="class3dZoom" type="range" min="-1" max="1" step="0.05" value="0" aria-label="Zoom"></label>
         <button id="class3dReset" title="Back to the running routine">Reset</button>
         <span id="class3dStatus" class="dim" role="status"></span>
         <span class="grow"></span><button id="class3dFull" title="The whole window (Esc to leave)">&#10530;</button>
       </h3>
       <div id="class3dView"></div>
       <div id="class3dHistory" hidden><div class="row"><b id="class3dHistoryName"></b><button id="class3dHistoryClose" class="x" title="Close" aria-label="Close">&#215;</button></div><div id="class3dHistoryRows"></div></div>
-      <small>Drag to look around · Scroll the code · Click a line for its next step · Click a variable for its history, a structure for its fields, the rows of a table to open them · Zoom out to leave the sphere</small>
+      <small>Scroll the code · Pull a card by its heading · Click a line for its next step · Click a variable for its history, a structure for its fields, the rows of a table to open them · Select text to copy it</small>
     </section>
     <section id="flamepane" hidden>
       <h3>
@@ -1212,9 +1213,8 @@ var PANES=["varsec","flowpane","spacepane","flamepane","impulsepane","class3dpan
 function paneOn(id){return !$(id).hidden;}
 function tabOf(id){return document.querySelector('#panes [data-pane="'+id+'"]');}
 var callMode="callDiagram",callCursor=null;
-// 3D is a setting of the host, off unless switched on: without it Flow has no 3D view and Constellations is drawn in 2D.
+// A setting of the host, off unless switched on: Constellations on the graphics card; without it it is drawn in 2D.
 var view3d=window.vertexView3d===true;
-$("class3d").hidden=!view3d;
 function refreshCallModes(){
   var analysis=flowSource()==="analysis";
   $("callStatic").disabled=!staticFlow;
@@ -2467,7 +2467,7 @@ function drawImpulse(){
       if(!impulseAsset){
         $("impulseStatus").textContent="Loading Flow…";
         // The graphics library comes first; without it, or without WebGL, the same view is drawn in 2D.
-        // With 3D switched off neither is read.
+        // With the setting off neither is read.
         impulseAsset=(view3d?class3dAsset("three",function(){return !!window.THREE;}).catch(function(error){console.warn("Constellations in 2D:",error.message);})
           .then(function(){return class3dAsset("class3d",function(){return !!window.vertexClass3d;});}).catch(function(error){console.warn("No source on the plates:",error.message);}):Promise.resolve())
           .then(function(){return ask(function(){sdeAsset("impulse");},true);}).then(function(text){
@@ -2532,7 +2532,7 @@ function drawImpulse(){
 $("impulseFull").onclick=function(){$("impulsepane").classList.toggle("full");};
 document.addEventListener("keydown",function(e){if(e.key==="Escape")$("impulsepane").classList.remove("full");});
 
-/* 3D stands in the same steps as the other Flow views: the recording's slider moves it in History, the slider of the
+/* Stack stands in the same steps as the other Flow views: the recording's slider moves it in History, the slider of the
    static calls in Static. The routines and what they call come from the graph of Constellations. */
 var class3dState=null,class3dAssets=null,class3dFrame=null,class3dRead=null;
 function class3dAsset(name,ready){
@@ -2540,12 +2540,11 @@ function class3dAsset(name,ready){
   return ask(function(){sdeAsset(name);},true).then(function(text){
     if(/^ERROR:/.test(text))throw new Error(String(text).slice(6));
     var tag=document.createElement("script");tag.textContent=String(text);document.head.appendChild(tag);
-    if(!ready())throw new Error("Could not load "+name+" for the 3D view.");
+    if(!ready())throw new Error("Could not load "+name+" for the stack.");
   });
 }
 function loadClass3d(){
-  if(!class3dAssets)class3dAssets=class3dAsset("three",function(){return !!window.THREE;})
-    .then(function(){return class3dAsset("impulse",function(){return !!window.vertexImpulse;});})
+  if(!class3dAssets)class3dAssets=class3dAsset("impulse",function(){return !!window.vertexImpulse;})
     .then(function(){return class3dAsset("class3d",function(){return !!window.vertexClass3d;});})
     .catch(function(error){class3dAssets=null;throw error;});
   return class3dAssets;
@@ -2654,7 +2653,7 @@ function class3dModel(path,steps,shown){
   flowSources(model,path,shown);
   return model;
 }
-/* The source of a routine as the 3D views show it: cut from the recorded source, or the analyzed statements in Static. */
+/* The source of a routine as the stack shows it: cut from the recorded source, or the analyzed statements in Static. */
 function flowSources(model,path,shown){
   var places=new Map();
   shown.forEach(function(stop){(stop.stack||[]).forEach(function(frame,j){var m=model.methodOf(frame);if(!m)return;var kept=places.get(m);
@@ -2676,8 +2675,8 @@ function drawClass3d(){
   class3dFrame=requestAnimationFrame(function(){
     class3dFrame=null;
     if(!paneOn("class3dpane"))return;
-    if(!window.vertexClass3d||!window.THREE||!window.vertexImpulse){
-      $("class3dStatus").textContent="Loading 3D…";
+    if(!window.vertexClass3d||!window.vertexImpulse){
+      $("class3dStatus").textContent="Loading the stack…";
       loadClass3d().then(drawClass3d).catch(function(error){$("class3dStatus").textContent=error.message;});
       return;
     }
@@ -2738,7 +2737,7 @@ function syncClass3d(){
   try{
     if(!state){
       state=class3dState={};
-      state.view=window.vertexClass3d.mount($("class3dView"),window.THREE,{
+      state.view=window.vertexClass3d.mount($("class3dView"),{
         source:function(m){return state.model.sourceOf(m);},
         varsOf:function(level){
           if(state.path)return null;
@@ -2755,6 +2754,7 @@ function syncClass3d(){
           $("class3dStatus").textContent="Line "+line+(state.path?" makes no analyzed call":" has no recorded step");
         }});
     }
+    if(!state.panels){state.panels=true;state.view.showPanels($("class3dVars").classList.contains("on"));}
     state.view.resume();
     if(state.path!==path||state.timeline!==steps||state.length!==steps.length||state.tail!==steps[steps.length-1]||state.standard!==showSapStandard||state.selection!==selectionKey()){
       state.path=path;state.timeline=steps;state.length=steps.length;state.tail=steps[steps.length-1];state.standard=showSapStandard;state.selection=selectionKey();state.shown=shown;
@@ -2774,6 +2774,7 @@ function syncClass3d(){
 }
 function class3dSite(step){return step&&step.site?Number(step.site.aceLine||step.site.line)||0:0;}
 $("class3dZoom").oninput=function(){if(class3dState)class3dState.view.setZoom(Number(this.value));};
+$("class3dVars").onclick=function(){var on=this.classList.toggle("on");this.setAttribute("aria-pressed",String(on));if(class3dState)class3dState.view.showPanels(on);if(!on)openClass3dHistory(null);};
 $("class3dOverview").onclick=function(){if(!class3dState)return;var on=class3dState.view.overview();this.classList.toggle("on",on);this.setAttribute("aria-pressed",String(on));};
 $("class3dReset").onclick=function(){if(!class3dState)return;if($("class3dOverview").classList.contains("on"))$("class3dOverview").onclick();class3dState.view.setZoom(0);syncClass3d();};
 // The whole window, less the bar with the recording's slider: it moves this view.

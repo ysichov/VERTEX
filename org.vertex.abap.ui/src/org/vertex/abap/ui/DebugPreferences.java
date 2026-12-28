@@ -16,7 +16,7 @@ public class DebugPreferences extends PreferencePage implements IWorkbenchPrefer
 	private static final Preferences STORE = Preferences.userRoot().node("org/vertex/abap/debug");
 	private Button three;
 
-	/** Flow > 3D, and Constellations on the graphics card; off, Constellations is drawn in 2D. */
+	/** Constellations on the graphics card; off, it is drawn in 2D. */
 	static boolean view3d() {
 		return STORE.getBoolean("view3d", false);
 	}
@@ -30,7 +30,7 @@ public class DebugPreferences extends PreferencePage implements IWorkbenchPrefer
 		Composite box = new Composite(parent, SWT.NONE);
 		box.setLayout(new GridLayout(1, false));
 		three = new Button(box, SWT.CHECK);
-		three.setText("Show Flow > 3D and draw Constellations on the graphics card (slow on weak machines; applies when the view is opened again)");
+		three.setText("Draw Constellations on the graphics card (slow on weak machines; applies when the view is opened again)");
 		three.setSelection(view3d());
 		return box;
 	}

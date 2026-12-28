@@ -170,6 +170,24 @@ function assertAllowed(tool,args,permissions) {
 const STEP="orchestrator_step",CALL="orchestrator_call";
 const CONTROLS=[{name:STEP,annotations:{readOnlyHint:true},description:"Move to a new task stage, or recover missing tools, using one Jev selection packet. Supply a concrete subtask and a short evidence summary. Use at stage boundaries, not before every tool. Original user constraints remain fixed. Returns selected tool schemas available immediately, including via orchestrator_call for CLI providers.",inputSchema:{type:"object",additionalProperties:false,required:["subtask","evidence"],properties:{subtask:{type:"string",minLength:1,maxLength:2000},evidence:{type:"string",maxLength:8000}}}},
  {name:CALL,description:"Call a tool selected by Jev for the current stage. Use the exact name and arguments from the schemas returned by orchestrator_step. This is how CLI providers use newly selected tools without restarting the question. Unselected tools and prohibited actions are refused.",inputSchema:{type:"object",additionalProperties:false,required:["name","arguments"],properties:{name:{type:"string"},arguments:{type:"object",additionalProperties:true}}}}];
+// What Jev left out stays reachable: the executor looks a function up and calls it through the host. The offered
+// schemas do not change, so CLI providers can use it in the same run and the prompt cache keeps its prefix.
+const FIND="orchestrator_find_tool",USE="orchestrator_use_tool";
+const RESERVE=[{name:FIND,annotations:{readOnlyHint:true,destructiveHint:false},description:"Look for a function this request does not supply. Use it when the supplied functions cannot do something the task needs, before reporting that the capability is missing. Without names it lists the other functions with short descriptions; with names it returns their full schemas. It also names the functions the original task does not authorize; those cannot be called.",inputSchema:{type:"object",additionalProperties:false,properties:{names:{type:"array",minItems:1,maxItems:5,items:{type:"string"}}}}},
+ {name:USE,annotations:{readOnlyHint:false,destructiveHint:false},description:"Call a function found with orchestrator_find_tool. Read its schema there first and pass its exact name and arguments. Supplied functions are called directly, not through this one. Authorization, host review and the action budget are the same as for a direct call.",inputSchema:{type:"object",additionalProperties:false,required:["name","arguments"],properties:{name:{type:"string"},arguments:{type:"object",additionalProperties:true}}}}];
+// The functions left out, as far as the task authorizes them. Jev never chose these, so one that does not say whether it
+// writes needs both permissions. SAP GUI tools are not among them: they come as a whole with their server, and
+// their actions may need the published plan.
+function reserveOf(tools,selected,permissions) {
+ const allowed=new Map(),refused=[];
+ for(const tool of tools) {
+  if(selected.has(tool.name) || isGuiTool(tool))continue;
+  const declared=typeof tool.annotations?.readOnlyHint==="boolean" || !!READ_ACTIONS[tool.name] || cacheable(tool,{});
+  const safe=declared || permissions.write && permissions.execute ? restrict(tool,permissions) : null;
+  if(safe)allowed.set(tool.name,safe);else refused.push(tool.name);
+ }
+ return {allowed,refused};
+}
 // Only selected function instructions cross the boundary to the executor.
 function expose(selected, catalog) {
  const allowed=new Set(selected.map(t=>t.name));
@@ -211,6 +229,7 @@ function scopeTool(tool,operation) {
 }
 function createSession({vscode,task,context,tools,schemas,options={},onSelection=()=>{},choose=select}) {
  const fixedSelection=options.selection;
+ let reserve={allowed:new Map(),refused:[]};const added=new Set();
  let selected=new Map(),permissions=options.permissions||null,stage=0,transition=false,active=0,revision=0,lastBoundary="";
  const evidence=[],cache=new Map(),pendingReads=new Map();let cacheEpoch=0;
  let operation=null,calls=0,failures=0,argumentFailures=0,stageGuard=null;
@@ -246,7 +265,8 @@ function createSession({vscode,task,context,tools,schemas,options={},onSelection
          .map(tool=>scopeTool(tool,boundarySpec?.operation)).filter(Boolean)
          .filter(t=>mandatory.has(t.name) || isGuiTool(t) || otherTools++ < MAX_STAGE_TOOLS),tools);
        selected=new Map(allowed.map(tool=>[tool.name,tool]));
-       schemas.splice(0,schemas.length,...allowed,...(options.managed?[]:CONTROLS));
+       if(options.managed)reserve=reserveOf(tools,selected,fixed);
+       schemas.splice(0,schemas.length,...allowed,...(options.managed?reserve.allowed.size?RESERVE:[]:CONTROLS));
        onSelection({...result,tools:allowed,stage:next,subtask,permissions:fixed});
      }
      const sameStage=options.managed && boundarySpec?.id!=null && boundarySpec.id===planStageId;
@@ -267,7 +287,21 @@ function createSession({vscode,task,context,tools,schemas,options={},onSelection
      if(args.name===STEP || args.name===CALL)throw new Error("Call the stage controls directly, not through orchestrator_call.");
      return run(args.name,args.arguments,invoke);
    }
-   const tool=selected.get(name);
+   if(name===FIND && reserve.allowed.size) {
+     if(args?.names===undefined)return {functions:[...reserve.allowed.values()].map(tool=>({name:tool.name,description:clip(String(tool.description||"").replace(/\s+/g," "),200)})),not_authorized:reserve.refused};
+     if(!Array.isArray(args.names) || !args.names.length || args.names.length>5)throw new Error("Provide one to five function names, or none for the list.");
+     return {functions:args.names.map(wanted=>{const tool=reserve.allowed.get(wanted);return tool?{name:tool.name,description:tool.description,inputSchema:tool.inputSchema}
+       :{name:wanted,error:selected.has(wanted)?"Already supplied; call it directly.":reserve.refused.includes(wanted)?"The original task does not authorize this function.":"There is no function of this name."};})};
+   }
+   if(name===USE && reserve.allowed.size) {
+     if(typeof args?.name!=="string" || !args.arguments || typeof args.arguments!=="object" || Array.isArray(args.arguments))throw new Error("Provide a function name and an argument object.");
+     const found=reserve.allowed.get(args.name);
+     if(!found)throw new Error(reserve.refused.includes(args.name)?"Original task does not authorize this operation: "+args.name
+       :selected.has(args.name)?args.name+" is supplied; call it directly.":"There is no function called "+args.name+". List the others with "+FIND+".");
+     if(!added.has(args.name)){added.add(args.name);options.onEvent?.({kind:"tool_added",stage,tool:args.name});}
+     return run(args.name,args.arguments,invoke);
+   }
+   const tool=selected.get(name) || (added.has(name)?reserve.allowed.get(name):null);
    if(!tool)throw new Error("Tool is unavailable for this stage: "+name+"."+(options.managed?"":" Use orchestrator_step for the missing capability."));
    try {assertAllowed(tool,args,permissions);
    const scoped=scopeTool(tool,operation);
@@ -307,8 +341,8 @@ function createSession({vscode,task,context,tools,schemas,options={},onSelection
  }
  return {start:(subtask=task,spec=null)=>step(subtask,"",true,spec),advance:(subtask,summary,spec=null)=>step(subtask,summary,false,spec),
    recover:fixedSelection?undefined:(spec,report)=>step(spec.task,"The previous set could not complete this same stage. Missing evidence: "+JSON.stringify(report.remaining)+". Previously offered functions: "+[...selected.keys()].join(", ")+". Select a complementary capability that can obtain the missing evidence; do not repeat the same ineffective set. "+report.answer.slice(0,2500),false,spec),
-   cached:()=>[...cache.values()].filter(entry=>selected.has(entry.name)).map(entry=>({tool:entry.name,arguments:entry.args,result:clip(entry.result,5000),truncated:(JSON.stringify(entry.result)||"").length>5000,source_stage:entry.stage})),
-   guard:()=>({calls,limit:callLimit,failures,reason:stageGuard}),events:()=>stageEvents.slice(),snapshot:()=>evidence.slice(),proof:()=>stageEvidence.slice(),run,isControl:name=>name===STEP||name===CALL};
+   cached:()=>[...cache.values()].filter(entry=>selected.has(entry.name) || added.has(entry.name)).map(entry=>({tool:entry.name,arguments:entry.args,result:clip(entry.result,5000),truncated:(JSON.stringify(entry.result)||"").length>5000,source_stage:entry.stage})),
+   guard:()=>({calls,limit:callLimit,failures,reason:stageGuard}),events:()=>stageEvents.slice(),snapshot:()=>evidence.slice(),proof:()=>stageEvidence.slice(),run,added:name=>added.has(name),hasReserve:()=>reserve.allowed.size>0,isControl:name=>name===STEP||name===CALL||name===FIND};
 }
 const PLAN_SCHEMA={"type":"object","additionalProperties":false,"required":["goal","stages"],"properties":{"goal":{"type":"string","maxLength":2000},"stages":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"object","additionalProperties":false,"required":["id","task","depends_on","completion_checks","operation"],"properties":{"id":{"type":"integer","minimum":1,"maximum":6},"task":{"type":"string","maxLength":1500},"depends_on":{"type":"array","maxItems":5,"items":{"type":"integer","minimum":1,"maximum":6}},"completion_checks":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","maxLength":600}},"operation":{"type":"string","enum":["discover","read","compare","inspect","modify","execute"]}}}}}};
 // The steps of a direct run are a checklist: nothing enforces their operation, so it is not asked for.
@@ -411,4 +445,4 @@ async function runPlanned({plan,session,execute,verify,signal,onEvent=()=>{}}) {
  const answer=final.answer+(unfinished.length?"\n\n"+unfinished.map(s=>"• "+s).join("\n"):"");
  return {...result,usage,cost,plan:{answer,navigation:final.navigation||null,build_command:final.build_command||""},stageReports:reports,unfinished};
 }
-module.exports={OPERATION,VERIFY_OPERATION,verifyStage,assessStage,LIMIT,MAX_STAGE_TOOLS,MAX_STAGE_CALLS,BASE_TOOLS,input,apply,connect,select,restrict,assertAllowed,createSession,STEP,CALL,CONTROLS,expose,HOST_INSTRUCTIONS,PLAN_SCHEMA,DIRECT_PLAN_SCHEMA,PLAN_INSTRUCTIONS,DIRECT_PLAN_INSTRUCTIONS,SAP_GUI_PLAN_GUIDANCE,SAP_GUI_DEBUG_GUIDANCE,parsePlan,stageSchema,parseStage,runPlanned};
+module.exports={OPERATION,VERIFY_OPERATION,verifyStage,assessStage,LIMIT,MAX_STAGE_TOOLS,MAX_STAGE_CALLS,BASE_TOOLS,input,apply,connect,select,restrict,assertAllowed,createSession,STEP,CALL,CONTROLS,FIND,USE,expose,HOST_INSTRUCTIONS,PLAN_SCHEMA,DIRECT_PLAN_SCHEMA,PLAN_INSTRUCTIONS,DIRECT_PLAN_INSTRUCTIONS,SAP_GUI_PLAN_GUIDANCE,SAP_GUI_DEBUG_GUIDANCE,parsePlan,stageSchema,parseStage,runPlanned};

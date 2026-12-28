@@ -800,7 +800,8 @@ function codexCommand(options, dir) {
     // VERTEX's own tools that change SAP ask the user themselves (a modal in VS Code) before they do.
     // Source tools stage an unsaved editor change/draft. SAP persistence is
     // still performed by VERTEX's explicit save/apply/activation UI.
-    for (const name of ["modify_sap_object", "create_sap_object", "publish_sap_service_binding"]) {
+    // orchestrator_use_tool calls a tool Jev left out, within the permissions of the request.
+    for (const name of ["modify_sap_object", "create_sap_object", "publish_sap_service_binding", "orchestrator_use_tool"]) {
       if (options.tools.includes(name)) args.push("-c", "mcp_servers." + SERVER + ".tools." + name + '.approval_mode="approve"');
     }
     for (const name of options.externalTools || []) {

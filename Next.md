@@ -24,7 +24,7 @@ What is not done yet, in the order it is likely to be picked up. The work that l
 - The character-level highlight inside a changed line, and the pass that pairs a deletion with the
   insertion it belongs to. Both exist in AVE already, in the ABAP and in its browser port; see
   stage 12 of `dev_history.md` for why neither was copied wholesale.
-- Blame.
+- Blame Selection and Version Stack in Eclipse: they are in VS Code only.
 - `C_ALLOW_SELF_REVIEW` in the review resource is on for testing and has to come out: AVE refuses
   to let a developer approve their own block, and so should this.
 - Optimistic locking is one-sided. A write is refused when the review moved under the page, which

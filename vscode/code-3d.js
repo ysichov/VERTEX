@@ -1,5 +1,5 @@
 "use strict";
-/* Open in 3D: ABAP code browsed as the glass plates of vertex-class3d.js, without a run. This module cuts a source into
+/* Open as Stack: ABAP code browsed as the cards of vertex-class3d.js, without a run. This module cuts a source into
    its routines and answers the page (pages/code-3d.html); the host gives the reading (code-workbench.js):
    - text(id) -> the source's text now;
    - definition(id, line, column) -> { document, line } of what the name there leads to, or null;
@@ -85,7 +85,7 @@ function session(host, parse) {
   // The page's lines are those it was given. A source changed since then is given again, and the click is not guessed at.
   async function unchanged(id) {
     const held = sources.get(id); if (!held) throw new Error("This plate's source is not open any more.");
-    if (await host.text(id) !== held.text) throw Object.assign(new Error(held.name + " changed after it was read here. Open it in 3D again."), { changed: true });
+    if (await host.text(id) !== held.text) throw Object.assign(new Error(held.name + " changed after it was read here. Open it as a stack again."), { changed: true });
     return held;
   }
   return {
@@ -109,7 +109,7 @@ function session(host, parse) {
         return { ...await arrive(await place.load(), place.line), use: true };
       }
       if (message.call === "open") { await host.reveal(message.id, message.line, message.column); return null; }
-      throw new Error("Unknown request of the 3D page: " + message.call);
+      throw new Error("Unknown request of the stack page: " + message.call);
     }
   };
 }
@@ -124,12 +124,12 @@ function wordAt(text, column) {
   return line.slice(from, to);
 }
 
-function html(nonce, cspSource, script) {
+function html(nonce, cspSource, script, page = "code-3d.html") {
   const controls = [path.join(__dirname, "resources", "vertex-controls.css"), path.join(__dirname, "..", "org.vertex.abap.ui", "resources", "vertex-controls.css")].find(file => fs.existsSync(file));
-  return fs.readFileSync(path.join(__dirname, "pages", "code-3d.html"), "utf8")
+  return fs.readFileSync(path.join(__dirname, "pages", page), "utf8")
     .replace("/*CONTROLS*/", () => require("./vertex-logo").fill(fs.readFileSync(controls, "utf8")))
     .replace(/\{\{NONCE\}\}/g, nonce).replace(/\{\{CSP\}\}/g, () => cspSource)
-    .replace("{{THREE}}", () => script("three.min.js")).replace("{{CLASS3D}}", () => script("vertex-class3d.js"));
+    .replace("{{CLASS3D}}", () => script("vertex-class3d.js"));
 }
 
 module.exports = { units, unitAt, wordAt, session, html };
