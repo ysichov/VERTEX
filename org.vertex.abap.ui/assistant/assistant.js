@@ -473,6 +473,11 @@ async function ask(options) {
       env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1";
       env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
     }
+    if (claudeLike(options.assistant)) {
+      // On a subscription Claude Code writes its prompt cache for an hour, at twice the input price. A request without
+      // tools is one model call, so nothing reads that cache; the calls of a longer run follow within five minutes.
+      env[options.textOnly ? "DISABLE_PROMPT_CACHING" : "FORCE_PROMPT_CACHING_5M"] = "1";
+    }
     const timeout = options.timeout || TIMEOUT;
     const streaming = claudeLike(options.assistant) && typeof options.onProgress === "function";
     let pending = "", resultEvent = null, lastText = "", generated = "", structured = "", thinking = "", lastAnswer = "", lastStatus = "";

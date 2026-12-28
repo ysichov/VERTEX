@@ -162,9 +162,9 @@ test("a SAP recording snapshots the initial stop before stepping", () => {
   assert.ok(snapshot > next && snapshot < step, "the initial scope read completes before the first step");
 });
 
-test("recorded structures expand and table rows are paged", () => {
+test("recorded structures expand, and a table opens in the grid instead of a tree", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "latin1");
-  const start = html.indexOf("var recordedOpen={},recordedPages={};");
+  const start = html.indexOf("var recordedOpen={};");
   const end = html.indexOf("function drawRecordedVars(i){", start);
   assert.ok(start >= 0 && end > start);
   const rows = [];
@@ -184,18 +184,20 @@ test("recorded structures expand and table rows are paged", () => {
   rows[0].children[0].children[0].onclick();
   context.drawRecordedTree(table, "result", structure, 0, "result");
   assert.equal(rows.length, 4);
-  const tableValue = Array.from({ length: 1000 }, (_, i) => ({ amount: i }));
-  context.recordedOpen.lines = true;
-  context.drawRecordedTree(table, "lines", tableValue, 0, "lines");
-  assert.equal(rows.length, 106);
-  assert.match(rows.at(-1).children[0].textContent, /900 remaining/);
-  rows.at(-1).children[0].onclick();
-  assert.equal(context.recordedPages.lines, 2);
+  const opened = [];
+  context.openRecordedGrid = (key, name, value) => opened.push([key, name, value.length]);
+  context.recordedOpen["Locals/lines"] = true;
+  context.drawRecordedTree(table, "lines", Array.from({ length: 1000 }, (_, i) => ({ amount: i })), 0, "Locals/lines");
+  assert.equal(rows.length, 5, "one row, whatever the table holds");
+  const link = rows.at(-1).children[2].children[0];
+  assert.equal(link.textContent, "1000 rows");
+  link.onclick();
+  assert.deepEqual(opened, [["Locals/lines", "lines", 1000]]);
 });
 
-test("local recorded structures open initially and keep an explicit collapse", () => {
+test("local recorded structures are closed until opened by a click", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "latin1");
-  const start = html.indexOf("var recordedOpen={},recordedPages={};");
+  const start = html.indexOf("var recordedOpen={};");
   const end = html.indexOf("function drawRecordedVars(i){", start);
   const rows = [];
   const document = { createElement(tag) { return { tag, children: [], style: {}, appendChild(child) { this.children.push(child); },
@@ -205,12 +207,12 @@ test("local recorded structures open initially and keep an explicit collapse", (
   vm.runInNewContext(html.slice(start, end), context);
   const table = { appendChild(row) { rows.push(row); } };
   context.drawRecordedTree(table, "ls_result", { amount: 12, currency: "EUR" }, 0, "Locals/ls_result");
-  assert.equal(rows.length, 3);
-  assert.equal(rows[0].children[0].children[0].textContent, "v");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].children[0].children[0].textContent, ">");
   rows[0].children[0].children[0].onclick();
   rows.length = 0;
   context.drawRecordedTree(table, "ls_result", { amount: 12, currency: "EUR" }, 0, "Locals/ls_result");
-  assert.equal(rows.length, 1);
+  assert.equal(rows.length, 3);
 });
 
 test("local recorded steps populate the step log", () => {
@@ -497,4 +499,18 @@ test("A SAP GUI recording names its source as CLASS=>METHOD, never by its addres
   ];
   context.flow.timeline.forEach((_, index) => context.showStop(index));
   assert.deepEqual(shown, ["ZCL_CALC_FACADE=>RUN", "ZCL_ABCDEFGHIJKLMNOPQRSTUVWXYZ=>ZIF_A~APPLY", "ZCL_CALC_FACADE CCIMP", "ZVERTEX_DEBUG_LAB", null]);
+});
+
+test("a structure recorded field by field is one row, marked only where a field changed", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "pages", "visual-debug.html"), "utf8").replace(/\r\n/g, "\n");
+  const start = html.indexOf("/* Whether a recorded value is initial"), end = html.indexOf("/* One stop into the record", start);
+  const routine = html.indexOf("function watchRoutine("), element = () => ({ appendChild() {} }), rows = [];
+  const stop = b => ({ cur: { owner: "ZCL_A", name: "RUN" }, stack: [{}], vars: [{ name: "Recorded values",
+    children: [["LV", "1"], ["LS-A", "5"], ["LS-B", b]].map(([name, value]) => ({ name, value })) }] });
+  const context = { document: { createElement: element }, INITIAL: {}, groupOn: () => true, initial: () => false,
+    $: id => id === "vars" ? element() : { value: "", classList: { contains: () => false } }, flow: { timeline: [stop("7"), stop("8")] } };
+  vm.runInNewContext(html.slice(routine, html.indexOf("\n", routine)) + html.slice(start, end), context);
+  context.drawRecordedTree = (table, name, value, depth, key, changed, before) => rows.push([name, value, changed, before]);
+  context.drawRecordedVars(1);
+  assert.deepEqual(JSON.parse(JSON.stringify(rows)), [["LV", "1", false, null], ["LS", { A: "5", B: "8" }, true, { A: "5", B: "7" }]].map(r => r[3] === null ? r.slice(0, 3).concat([null]) : r));
 });

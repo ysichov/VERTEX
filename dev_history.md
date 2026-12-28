@@ -1,3 +1,65 @@
+## Prompt cache of Claude Code runs
+
+On a subscription Claude Code writes its cache for one hour, at twice the input price. In the December logs (221 runs, 6.27M cache-write tokens) 153 runs were a single call and held 64% of those writes; 130 of 133 commit messages were one call. Within the longer runs no two calls were more than five minutes apart.
+
+`ask` in `assistant.js` now sets `DISABLE_PROMPT_CACHING=1` for `textOnly` requests and `FORCE_PROMPT_CACHING_5M=1` for the others, for Claude Code and CodeMie. The Eclipse copy is the same file.
+
+Open: the first call of a run reads almost nothing from the cache of earlier runs; what differs at the start of the request was not examined.
+
+## SAP standard in the player, and routines without a kind
+
+`updateReplayStops` kept the first stop of each standard section; the user wants none. `replayAsked` is for a step asked for by number, which may be hidden. The history of a variable and the status of 3D now count steps as the slider does.
+
+"This step is in SAP standard code" stood at `ZSDE2`, `%_SEL_SCREEN`: frames of SAP GUI recordings carry no `unitType`, and `identify` in `vertex-impulse.js` dropped every such frame outside a class pool, and recorded events with a kind too. A `U` include of a function group now means a function module, anything else goes by its name as an event does. `<SYSINI>` frames and screens stay out: they have no code. SAP calls all events of a selection screen `%_SEL_SCREEN`, so `flowSources` cuts an event's plate from the first to the last block the run stood in.
+
+Checked in the debugger's own page with a real recording: 562 of 635 steps with the switch off, none in standard code; with it on every step has a routine to show.
+
+## The content of structures and tables
+
+`class3dCards` joins the fields that share a root, whether a record keeps them under full names or as one object. `class3dRows` reads both forms of a recorded table: an array, and the JSON text of cells in SAP GUI recordings. `<table, n rows>` of stepped SAP recordings has no content, so there is no button.
+
+A first version opened the content as one more window of the scene. It covered the code, so it was dropped the same day: fields are cards under the card of their structure (`opened`), and a table is an HTML table in `#class3dHistory`, now a strip under the canvas instead of a panel over it.
+
+`recordedShape` gives the Variables list the same view. `drawRecordedVars` marked every value of a record that keeps full snapshots as changed; it now compares with the stop before in the same call. `drawRecordedTree` no longer opens the top-level structures of a transpiler run.
+
+Checked in the debugger's own page, outside VS Code, with real SAP GUI recordings.
+
+## 3D: variables on a panel of their window
+
+The variables were glass cards beside the stack, one set for the window in front, in larger letters than the code. The user wanted them compact and per level of the stack. `paintVars` draws them on one canvas per window (`p.panel`, a child of the window's group, so it moves with it), with the letter size of that window's code. `showVars` gives the front window and every placed one the values of its own frame, through `varsOf` for callers. The wire from a card to its line is gone; the history names the line. A chosen caller used to take the front place while everything it called was hidden, which left nothing to click on to return. `arrangeStack` now counts levels from the running routine whatever is chosen, and the active window is only drawn last and picked first.
+
+`class3dValues` gives `last` (the newest change among the routine's own variables) and `changed`; values present when the routine was entered are no change. Older values and the place of a change belong to the history only: `class3dHistory` is built on `recordedChanges` and `watchTable` of Watch. `recordedChanges` looked only inside structures and missed fields recorded under their full name. Windows no longer fade in or out: opaque, two texts lay over each other.
+
+## Code of SAP standard is read when it is switched on
+
+Opening a recording read every include it lacks, SAP standard too, although the page hides that code. `readMissingSources` now takes own code only; `standardSources` of the page asks for the rest at the first switch of **SAP standard**, and the host answers with the sources that are new. `importSession` and `importMcpRun` skip standard code as well and keep the lines the recording took along. `customer` in `sap-debug-history.js` is the page's rule. Eclipse does not read missing code, so the page asks only a host that sets `readsStandard`.
+
+## Methods with more than a name before the full stop
+
+`extract` in `sap-method.js` wanted the full stop right after the method name. A user's recording reported `CX_AMC_ERROR` (`METHOD constructor ##ADT_SUPPRESS_GENERATION.`) and `CL_ABAP_TEXTPOOL` (`method READ_BUFFERED by kernel module …`); both forms were confirmed in SAP. AMDP methods had the same gap in every caller of `extract`.
+
+In `code-3d.html` a double click calls `dive` with the name of its first click, since that click may scroll the plate. `onOpen` of the view says whether the line number was hit.
+
+## SY and tables of SAP GUI recordings
+
+These recordings hold all values in one group, "Recorded values", with SY as `SYST-…` names in front. The page knew SY by the group name only, so SYST did not apply and the first eight cards in 3D were system fields. `class3dValues`, `drawRecordedVars`, `drawSy` and `recordedSy` now also go by the name, and SY is one structure in `class3dCards` and `recordedShape`. A saved record no longer switches SYST on, a transpiler run no longer Initials.
+
+`drawRecordedTree` drew a table as a tree of rows. It now links to the grid of live stops (`openRecordedGrid`, `drawGrids`); `refreshRecordedGrids` finds the table again by its key at the next step. `#grids` stood in `#left`, which is hidden in the docked panel, so it moved under the list in `#varsec`.
+
+## 3D: a window moves out of the stack
+
+Pulling a window aside made a copy of it at one of two fixed places, so the same routine stood there twice; the user wants the window itself to move and every window of the stack to be placeable. `placed` in `vertex-class3d.js` keeps a position per routine and replaces `side`. `arrangeStack` gives such a routine its placed window, and the rest of the stack closes up. In a recursion the innermost call has the placed window. The camera ignores placed windows: stepping back for them made the text small. It starts nearer than before (`frameStack`): the heading of one caller fits above the front window, and `READ` is the least row height in pixels while the front window fits in width. `raise` puts the clicked window on top; the stack with its cards and wires is one layer (`lift`). The heading of a placed caller chooses it, since it no longer stands in the stack to be clicked. Positions last as long as the view and are not saved.
+
+Checked in the built-in browser with a stack of three: all placed, stepped back and forth, chosen by the heading, put back, theme changed. Not checked: VS Code and Eclipse.
+
+## 3D: sharp text on the plates
+
+Reported with a screenshot of small, broken letters. Three causes in `vertex-class3d.js`. `loop` lowered the resolution on slow frames and never raised it again. It is now always the full one: a first version still lowered it while something moved, and the user saw it. A machine with slow frames (`weak`) only rests after 1.2 s of motion instead of 20. `awake` counts seconds of animation, not of the clock, so slow frames still finish a movement. In playback, and on a weak machine, `quick` changes windows and cards without a fade: several steps faded through each other at once. With a positive zoom the camera followed every line, which shook it in playback; `lookY` now changes only when the line is about to leave the view. The canvas textures were not premultiplied, so mipmaps mixed the black of empty pixels into the letters; they are now, and both shaders take `t.rgb` accordingly. `fine` takes four samples per pixel with a mip bias of -1 instead of one. The blurred reflection of the text in the glass is removed.
+
+Also removed on request: the two lights in `env`, the streaks of `PLATE_FACE` and the plates mirrored on the shell, a loop over 12 plates for every pixel of it. Windows and cards are opaque; callers are told apart by `LIT` alone. The plates of the sphere fade out completely while the stack is in front.
+
+Checked in the built-in browser with a stand-in recording, dark and light, at a device ratio of 1.25; the 3D tests pass. Not checked: VS Code, Eclipse, the frame rate on a weak machine.
+
 ## Prompt cache for the Anthropic API
 
 After a look at the compaction of coddy-agent the user asked for the prompt cache. `anthropic.js` sent no `cache_control`, so every tool round of a request paid full input price for the whole conversation. A request that offers tools now carries the top-level `cache_control` (automatic caching, 5 minutes), which moves the cache point forward with each round. Requests without tools, `textOnly` and `structuredResult` are sent once and stay uncached: a cache write costs 1.25 of plain input. Prices and usage already counted cache reads and writes. The Eclipse copy is the same file.

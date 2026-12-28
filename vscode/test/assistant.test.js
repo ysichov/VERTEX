@@ -72,6 +72,24 @@ function common(spawn, kind, extra) {
   }, extra || {});
 }
 
+test("Claude Code caches a run with tools for five minutes and a single text request not at all", async () => {
+  const run = async options => {
+    const spawn = spawner(call => {
+      call.child.stdout.emit("data", JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "",
+        structured_output: PLAN, modelUsage: {} }));
+      call.child.emit("close", 0);
+    });
+    await assistant.ask(common(spawn, "claude", options));
+    return spawn.calls[0].options.env;
+  };
+  const chat = await run({});
+  assert.equal(chat.FORCE_PROMPT_CACHING_5M, "1");
+  assert.equal(chat.DISABLE_PROMPT_CACHING, process.env.DISABLE_PROMPT_CACHING);
+  const single = await run({ tools: [], textOnly: true });
+  assert.equal(single.DISABLE_PROMPT_CACHING, "1");
+  assert.equal(single.FORCE_PROMPT_CACHING_5M, process.env.FORCE_PROMPT_CACHING_5M);
+});
+
 test("Claude Code runs shut in: no built-in tool, one MCP server, the token only in the environment", async () => {
   let config = null, systemPrompt = null;
   const spawn = spawner(call => {

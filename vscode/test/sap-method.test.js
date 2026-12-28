@@ -2,6 +2,12 @@
 const test = require("node:test"), assert = require("node:assert/strict");
 const { extract } = require("../sap-method");
 
+test("a method is found whatever stands between its name and the full stop", () => {
+  const source = ["CLASS zcl IMPLEMENTATION.", "  METHOD constructor ##ADT_SUPPRESS_GENERATION.", "    a = 1.", "  ENDMETHOD.",
+    "method READ by kernel module ab_kmRead.", "endmethod.", "  METHOD amdp BY DATABASE PROCEDURE FOR HDB", "      LANGUAGE SQLSCRIPT.", "  ENDMETHOD.", "ENDCLASS."].join("\n");
+  assert.deepEqual(["CONSTRUCTOR", "READ", "AMDP"].map(name => extract(source, name).start_line), [2, 5, 7]);
+});
+
 const source = "CLASS zcl_test IMPLEMENTATION.\n  METHOD first.\n    first( ).\n  ENDMETHOD.\n  METHOD zif_test~second.\n    DATA(lv_value) = 1.\n    lv_value += 2.\n  ENDMETHOD.\nENDCLASS.";
 
 test("reads only the requested ABAP method", () => {

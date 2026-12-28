@@ -11,7 +11,8 @@ function extract(source, requested, fromLine = 1, limit = 120) {
   const methods = [];
   let start = -1, found = null;
   for (let i = 0; i < lines.length; i++) {
-    const opening = /^\s*METHOD\s+([A-Z0-9_~\/]+)\s*\./i.exec(lines[i]);
+    // More may stand between the name and the full stop: a pragma, BY KERNEL MODULE, BY DATABASE PROCEDURE.
+    const opening = /^\s*METHOD\s+([A-Z0-9_~\/]+)(?=[\s.]|$)/i.exec(lines[i]);
     if (opening) { start = i; methods.push(opening[1].toUpperCase()); }
     if (start >= 0 && /^\s*ENDMETHOD\s*\./i.test(lines[i])) {
       if (methods.at(-1) === name) { found = { start, end: i }; break; }

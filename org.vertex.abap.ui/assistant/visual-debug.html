@@ -241,7 +241,28 @@ table.grid th{position:sticky;top:0;background:var(--vscode-editorWidget-backgro
 #impulseLegend button::before{content:"";display:inline-block;border-radius:50%;width:10px;height:10px;background:var(--impulse-hue);margin-right:5px}
 #class3dView{position:relative;flex:1;min-height:160px;overflow:hidden;background:var(--vscode-editor-background,Canvas)}
 #class3dView canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+/* Under the scene, never over the code: the history of a variable or the rows of a table. */
+#class3dHistory{flex:none;max-height:38%;overflow:auto;border-top:1px solid var(--vscode-panel-border,GrayText);background:var(--vscode-editor-background,Canvas)}
+#class3dHistory>.row{position:sticky;left:0;top:0;z-index:2;background:var(--vscode-editorWidget-background,var(--vscode-editor-background,Canvas))}
+#class3dHistory table.rows{width:auto;table-layout:auto}
+#class3dHistory table.rows td{max-width:40em;padding-right:14px}
+#class3dHistory table.rows td:first-child{color:var(--vscode-descriptionForeground,GrayText);text-align:right}
+#class3dHistory[hidden]{display:none}
+#class3dHistory tr.heads td{font-weight:600;font-family:system-ui,sans-serif}
+#class3dHistory tr.hit{cursor:pointer}
+#class3dHistory tr.now td{background:var(--vscode-list-inactiveSelectionBackground,color-mix(in srgb,currentColor 15%,transparent))}
 #class3dStatus{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+/* In the whole window the modes and the tools of 3D share one row; a narrow window keeps the two. */
+@media (min-width:900px){
+  #class3dpane.full:not([hidden]){display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto auto}
+  #class3dpane.full>*{grid-column:1/-1}
+  #class3dpane.full>#callModes{grid-area:1/1}
+  #class3dpane.full>#class3dTools{grid-area:1/2;min-width:0;flex-wrap:nowrap}
+  #class3dpane.full>#spacePlayer{grid-row:2}
+  #class3dpane.full>#class3dView{grid-row:3}
+  #class3dpane.full>#class3dHistory{grid-row:4;max-height:38vh}
+  #class3dpane.full>small{grid-row:5}
+}
 #class3dpane>small{padding:4px 8px;color:var(--vscode-descriptionForeground,GrayText)}
 #impulsepane>small{padding:4px 8px;color:var(--vscode-descriptionForeground,GrayText)}
 #impulsepane{overflow:auto}
@@ -454,7 +475,6 @@ body.source-hidden #right{flex:1;min-width:0}
   <div id="left">
     <div id="codehead"><span>Source</span><b id="shownname"></b><button id="home" hidden title="Back to the object's own source">Object source</button><span id="codefind"><input id="codefindtext" placeholder="Find in code" aria-label="Find in code" title="Find in the code shown (Ctrl+F). Enter: next, Shift+Enter: previous, Esc: clear" spellcheck="false"><span id="codefindcount"></span><button id="codefindprev" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>&#8593;</button><button id="codefindnext" title="Next match (Enter)" aria-label="Next match" disabled>&#8595;</button></span></div>
     <pre id="code"></pre>
-    <div id="grids"><div id="gridtabs"></div><div id="gridbody"></div></div>
   </div>
   <div class="split" id="split" title="Drag to resize"></div>
   <div id="right">
@@ -463,7 +483,8 @@ body.source-hidden #right{flex:1;min-width:0}
       <div class="list" id="varlist">
         <div id="watchsec"><div id="watchhead"><span>Watch<span id="watchcount"></span></span><button id="watchadd" title="Watch a variable: enter its name here, or double-click it in the list">+ add</button><span class="grow"></span><button id="watchsearch" hidden title="Find the recorded stops where a watched variable changed and its condition is true; at a stop, also set the watches that are not set yet">Search</button><button id="watchclear" hidden title="Remove every watched variable and its watchpoint">Clear</button></div>
           <div id="watchbar" hidden><input id="watchname" placeholder="Watch variable" title="Variable whose change should stop the run; Enter adds it" spellcheck="false"><input id="watchwhen" placeholder="When (e.g. >= 10)" title="Optional condition on the new value: = 10, >= 10 or = 'DONE'" spellcheck="false"></div><div id="watchpoints"></div><div id="watchhits"></div></div>
-        <div id="standardVariables" class="empty">Variables at this stop are in SAP standard code. Turn on SAP standard to show them.</div><div id="vars"></div></div></section>
+        <div id="standardVariables" class="empty">Variables at this stop are in SAP standard code. Turn on SAP standard to show them.</div><div id="vars"></div></div>
+      <div id="grids"><div id="gridtabs"></div><div id="gridbody"></div></div></section>
     <section id="dumpsec" hidden><h3><span>Dump</span><span id="dumpwhen" class="dim"></span><span class="grow"></span>
       <button id="dumpcheck" title="Ask ST22 now whether this user has a new short dump since the run started">Check ST22</button>
       <button id="dumpfull" hidden title="Show the whole dump as SAP wrote it">Whole dump</button>
@@ -508,7 +529,8 @@ body.source-hidden #right{flex:1;min-width:0}
         <span class="grow"></span><button id="class3dFull" title="The whole window (Esc to leave)">&#10530;</button>
       </h3>
       <div id="class3dView"></div>
-      <small>Drag to look around · Scroll the code · Click a line for its next step · Click a value for the step that set it · Zoom out to leave the sphere</small>
+      <div id="class3dHistory" hidden><div class="row"><b id="class3dHistoryName"></b><button id="class3dHistoryClose" class="x" title="Close" aria-label="Close">&#215;</button></div><div id="class3dHistoryRows"></div></div>
+      <small>Drag to look around · Scroll the code · Click a line for its next step · Click a variable for its history, a structure for its fields, the rows of a table to open them · Zoom out to leave the sphere</small>
     </section>
     <section id="flamepane" hidden>
       <h3>
@@ -1944,25 +1966,24 @@ function snapshot(captured,pre,sy){
 }
 /* The values the player shows at a recorded stop: those read there, or the
    last ones read in the same routine before it. */
-var recordedOpen={},recordedPages={};
+var recordedOpen={};
 // The heading spans all columns, and a fixed table takes its widths from the first row: said here, names get their room.
 function nameColumns(table){["52%","14%","34%"].forEach(function(width){var col=document.createElement("col");col.style.width=width;table.appendChild(col);});}
 // before: the value until this stop; with it the components that differ are marked, not only the whole.
 function drawRecordedTree(table,name,value,depth,key,changed,before){
   var complex=value!==null&&typeof value==="object",list=Array.isArray(value);
-  // Show the components of a local run's top-level structures immediately;
-  // an explicit collapse is kept when the player moves to another stop.
-  if(INITIAL.local&&complex&&!list&&depth===0&&recordedOpen[key]===undefined)recordedOpen[key]=true;
   var tr=document.createElement("tr"),n=document.createElement("td"),type=document.createElement("td"),val=document.createElement("td");
   n.className="n";type.className="t";n.style.paddingLeft=(6+depth*14)+"px";
   var marker=document.createElement("span");marker.className="tw";
-  if(complex){marker.textContent=recordedOpen[key]?"v":">";marker.onclick=function(){recordedOpen[key]=!recordedOpen[key];drawRecordedVars(replayAt);};}
+  if(complex&&!list){marker.textContent=recordedOpen[key]?"v":">";marker.onclick=function(){recordedOpen[key]=!recordedOpen[key];drawRecordedVars(replayAt);};}
   n.appendChild(marker);n.appendChild(document.createTextNode(name));
   type.textContent=list?"TABLE":complex?"STRUCTURE":"";
-  val.textContent=list?value.length+" rows":complex?Object.keys(value).length+" fields":value==null?"":String(value);
-  val.title=val.textContent;tr.appendChild(n);tr.appendChild(type);tr.appendChild(val);table.appendChild(tr);
+  val.textContent=recordedText(value);val.title=val.textContent;
+  // A table opens as a table, in the grid a live stop uses.
+  if(list&&value.length){val.textContent="";val.appendChild(rowsLink(key,String(key).split("/").slice(1).join("-")||name,value));}
+tr.appendChild(n);tr.appendChild(type);tr.appendChild(val);table.appendChild(tr);
   // What this stop's operation wrote, among the values carried from earlier stops.
-  if(changed){val.classList.add("changed");val.title="Written at this stop: "+val.textContent;}
+  if(changed){val.classList.add("changed");val.title="Written at this stop: "+recordedText(value);}
   // key is group/name/component...: the path to follow is name-component, as SAP names it.
   var parts=String(key).split("/").slice(1);
   if(parts.length&&!parts.some(function(x){return /^\d+$/.test(x);})){var path=parts.join("-").toUpperCase();
@@ -1970,26 +1991,48 @@ function drawRecordedTree(table,name,value,depth,key,changed,before){
     if(chosenValue&&chosenValue.name===path)tr.classList.add("chosen-row");
     watchOnDoubleClick(tr,path);
     tr.oncontextmenu=function(e){e.preventDefault();e.stopPropagation();openValueMenu(path,e.clientX,e.clientY,list?"":complex?"":String(value==null?"":value));};}
-  if(!complex||!recordedOpen[key])return;
-  var keys=Object.keys(value),limit=list?Math.min(keys.length,(recordedPages[key]||1)*100):keys.length;
-  for(var j=0;j<limit;j++){var child=keys[j];var known=changed&&before!==null&&typeof before==="object",old=known?before[child]:undefined;
-    drawRecordedTree(table,list?"["+(Number(child)+1)+"]":child,value[child],depth+1,key+"/"+child,known&&JSON.stringify(old)!==JSON.stringify(value[child]),old);}
-  if(list&&limit<keys.length){
-    var more=document.createElement("tr"),cell=document.createElement("td");cell.colSpan=3;cell.className="n";
-    cell.style.paddingLeft=(20+depth*14)+"px";cell.textContent="Show 100 more rows ("+(keys.length-limit)+" remaining)";
-    cell.style.cursor="pointer";cell.onclick=function(){recordedPages[key]=(recordedPages[key]||1)+1;drawRecordedVars(replayAt);};
-    more.appendChild(cell);table.appendChild(more);
-  }
+  if(!complex||list||!recordedOpen[key])return;
+  Object.keys(value).forEach(function(child){var known=changed&&before!==null&&typeof before==="object",old=known?before[child]:undefined;
+    drawRecordedTree(table,child,value[child],depth+1,key+"/"+child,known&&JSON.stringify(old)!==JSON.stringify(value[child]),old);});
+}
+function recordedText(value){
+  var n=Array.isArray(value)?value.length:value!==null&&typeof value==="object"?Object.keys(value).length:-1;
+  return n<0?value==null?"":String(value):n+(Array.isArray(value)?n===1?" row":" rows":n===1?" field":" fields");
+}
+function rowsLink(key,name,value){
+  var a=document.createElement("span");a.className="tlink";a.textContent=recordedText(value);a.title="Open the rows";
+  a.onclick=function(){openRecordedGrid(key,name,value);};return a;
 }
 /* Whether a recorded value is initial, as `initial` says of one read live. A local run keeps the value itself, a SAP run
    the text SAP gave; a table's row count is missing from SAP records made before it was kept. */
 function recordedInitial(v){
   if(Array.isArray(v.value))return !v.value.length;
-  if(v.value!==null&&typeof v.value==="object")return false;
+  if(typeof v.value==="string"&&v.value.trim()==="[]")return true;
+  // A structure is empty when all its fields are.
+  if(v.value!==null&&typeof v.value==="object")return Object.keys(v.value).every(function(name){return recordedInitial({value:v.value[name]});});
   if(v.meta==="table")return v.lines===0;
   return initial({meta:v.meta||"simple",value:v.value==null?"":v.value});
 }
+/* The variables of a group as the list shows them: the fields a record keeps one by one stand in one row of their
+   structure, which opens; a table kept as text has its rows. */
+function recordedShape(children){
+  var out=[],by={};
+  function value(v){var rows=typeof v.value==="string"&&typeof class3dRows==="function"?class3dRows(v):null;return rows||v.value;}
+  children.forEach(function(v){
+    var name=String(v.name),at=name.indexOf("-");
+    if(at<1){out.push(Object.assign({},v,{value:value(v)}));return;}
+    var root=name.slice(0,at),whole=by[root];
+    if(!whole)out.push(whole=by[root]={name:root,value:{},fields:[]});
+    whole.value[name.slice(at+1)]=value(v);whole.fields.push(v);
+  });
+  return out;
+}
 function drawRecordedVars(i){
+  var roots={};drawRecordedList(i,roots);
+  if(typeof grids!=="undefined"&&grids.some(function(g){return g.recorded;}))refreshRecordedGrids(roots);
+}
+/* ROOTS takes the values shown, and those before where this stop changed them, for the open grids. */
+function drawRecordedList(i,roots){
   var tl=flow.timeline,t=tl[i],box=$("vars"),k=i,from=null;
   if(t&&t.stepsOnly){box.innerHTML='<div class="empty">Rec steps · positions and stack only. No variable values were recorded.</div>';return;}
   var filter=$("filter").value.trim().toUpperCase(),showInitials=$("initials").classList.contains("on");
@@ -2018,6 +2061,13 @@ function drawRecordedVars(i){
     });}
     from={vars:Object.keys(values).map(function(name){return {name:name,children:Object.keys(values[name]).map(function(key){return values[name][key];})};})};
   }else while(k>=0&&!from){var x=tl[k];if(x.vars&&x.cur&&t.cur&&x.cur.name===t.cur.name&&x.stack.length===t.stack.length)from=x;else if(x.stack.length<t.stack.length)break;k--;}
+  // Such a record holds all values at each stop: changed are those that differ from the stop before in the same call.
+  if(from&&from===t&&Array.isArray(t.vars)&&!INITIAL.local&&!t.varsDelta&&!tl.some(function(x){return x.varsDelta;})){
+    var prior=null;for(var b=i-1;b>=0&&!prior;b--){if((tl[b].stack||[]).length<(t.stack||[]).length)break;if(Array.isArray(tl[b].vars)&&watchRoutine(tl[b])===watchRoutine(t))prior=tl[b];}
+    changedHere={};var held={};
+    if(prior){prior.vars.forEach(function(g){(g.children||[]).forEach(function(v){held[g.name+"/"+v.name]=v.value;});});
+      t.vars.forEach(function(g){(g.children||[]).forEach(function(v){var key=g.name+"/"+v.name;if(JSON.stringify(held[key])!==JSON.stringify(v.value)){changedHere[key]=true;was[key]=held[key];}});});}
+  }
   box.textContent="";
   if(!from){box.innerHTML='<div class="empty">No values recorded here - a flow reads them where a routine starts and ends.</div>';return;}
   if(from.vars.error){box.innerHTML='';var e=document.createElement("div");e.className="empty";e.textContent="The values could not be read at this stop: "+from.vars.error;box.appendChild(e);return;}
@@ -2029,14 +2079,23 @@ function drawRecordedVars(i){
     var tr=document.createElement("tr");tr.className="grp";var td=document.createElement("td");td.colSpan=3;
     td.textContent=g.name+" · "+(k+1===i?"read at this stop":"as read at stop "+(k+2));tr.appendChild(td);table.appendChild(tr);
     // The system fields are all shown, as the fields of SY are at a live stop: SY-SUBRC 0 says something.
-    if(system&&g.children.length===1&&g.children[0].value&&typeof g.children[0].value==="object"){
+    if(filter&&system&&g.children.length===1&&g.children[0].value&&typeof g.children[0].value==="object"){
       // SY kept as one structure: each field is a row of its own, as it is named in the source.
       var sy=g.children[0],syKey=g.name+"/"+sy.name,old=was[syKey];
       Object.keys(sy.value).forEach(function(field){if(!named({name:"SY-"+field}))return;
         drawRecordedTree(table,"SY-"+field,sy.value[field],0,syKey+"/"+field,!!changedHere[syKey]&&!!old&&old[field]!==sy.value[field]);});
       return;
     }
-    g.children.forEach(function(v){if(!named(v)||!showInitials&&!system&&recordedInitial(v))return;drawRecordedTree(table,v.name,v.value,0,g.name+"/"+v.name,!!changedHere[g.name+"/"+v.name],was[g.name+"/"+v.name]);});
+    // A value cleared at this very step is a change, and shown although it is initial.
+    function cleared(g,v){var key=g.name+"/"+v.name;return !!changedHere[key]&&was[key]!==undefined;}
+    recordedShape(g.children).forEach(function(v){var key=g.name+"/"+v.name;roots[key]={value:v.value,before:v.fields||!changedHere[key]?undefined:recordedShape([{name:v.name,value:was[key]}])[0].value};});
+    // A name being searched for is shown as the record has it, field by field.
+    (filter?g.children:recordedShape(g.children)).forEach(function(v){var sy=/^SY(?:ST)?(?:-|$)/i.test(String(v.name)),key=g.name+"/"+v.name;
+      if(!named(v)||sy&&!$("syst").classList.contains("on")||!showInitials&&!system&&!sy&&(v.fields?v.fields.every(function(f){return recordedInitial(f)&&!cleared(g,f);}):recordedInitial(v)&&!cleared(g,v)))return;
+      if(!v.fields){drawRecordedTree(table,v.name,v.value,0,key,!!changedHere[key],was[key]);return;}
+      var changed=false,before=Object.assign({},v.value);
+      v.fields.forEach(function(f){var own=g.name+"/"+f.name;if(changedHere[own]){changed=true;before[f.name.slice(v.name.length+1)]=was[own];}});
+      drawRecordedTree(table,v.name,v.value,0,key,changed,before);});
   });
   box.appendChild(table);
 }
@@ -2503,14 +2562,63 @@ function class3dFrameStep(i,frame){
   }
   return -1;
 }
+/* The rows of a recorded table: as the transpiler keeps them, or as the text of cells a SAP GUI recording holds. null when
+   the record has no more than their number. */
+var class3dTables=new Map();
+function class3dRow(cells){
+  var row={};cells.forEach(function(c){var name=String(c.NAME||"").replace(/^-/,"");if(!name&&cells.length>1&&!c.AVAILABLE)return;
+    var inner=c.ROWS_JSON||[];
+    row[name||"VALUE"]=c.IS_TABLE?inner.every(Array.isArray)?inner.map(class3dRow):inner.length+" rows":c.AVAILABLE===false?"<"+(c.ISSUE||"not read")+">":c.VALUE;});
+  return row;
+}
+function class3dRows(v){
+  var x=v.value;
+  if(typeof x==="string"&&/^\s*\[/.test(x)&&v.meta===undefined){
+    if(!class3dTables.has(x)){var parsed=null;try{parsed=JSON.parse(x);}catch(_){/* a text that only begins like a table */}
+      class3dTables.set(x,Array.isArray(parsed)&&parsed.every(Array.isArray)?parsed.map(class3dRow):null);}
+    x=class3dTables.get(x);
+  }
+  return Array.isArray(x)?x.map(function(row){return row!==null&&typeof row==="object"&&!Array.isArray(row)?row:{VALUE:row};}):null;
+}
+function class3dText(v){
+  var x=v.value,rows=class3dRows(v),text=rows?rows.length+(rows.length===1?" row":" rows"):x!==null&&typeof x==="object"?Object.keys(x).length+" fields":v.meta==="table"&&v.lines!=null?v.lines+" rows":x==null?"":String(x);
+  return text===""?"' '":text;
+}
+/* Fields of one structure stand on one card. The one field that changed last keeps a card of its own, so its new value is
+   seen; ALL also has the fields left out as initial, for the window that lists them. */
+function class3dCards(list,all){
+  var out=[],done={};
+  function root(v){if(v.system)return "SYST";var cut=String(v.name).indexOf("-");return cut>0?v.group+"/"+v.name.slice(0,cut):"";}
+  var parts={};all.forEach(function(v){var key=root(v);if(key)(parts[key]=parts[key]||[]).push(v);});
+  list.forEach(function(v){
+    var key=root(v),fields=null,name=v.name,x=v.value;
+    if(key){if(done[key])return;done[key]=true;fields=parts[key];name=v.system?"SYST":v.name.slice(0,v.name.indexOf("-"));fields.forEach(function(f){f.label=f.system||f.name.slice(name.length+1);});}
+    else if(!v.system&&x!==null&&typeof x==="object"&&!Array.isArray(x)){
+      var old=v.prior!==null&&typeof v.prior==="object"?v.prior:null;
+      fields=Object.keys(x).map(function(f){return Object.assign({},v,{name:v.name+"-"+f,label:f,value:x[f],meta:undefined,text:class3dText({value:x[f]}),last:v.last&&(!old||JSON.stringify(old[f])!==JSON.stringify(x[f]))});});
+    }
+    if(!fields){if((class3dRows(v)||[]).length)v.data="table";out.push(v);return;}
+    var last=fields.filter(function(f){return f.last;}),newest=fields.reduce(function(a,b){return (b.changed-a.changed||b.born-a.born)>0?b:a;});
+    if(last.length===1)out.push(last[0]);
+    out.push(Object.assign({},newest,{name:name,data:"structure",fields:fields,last:last.length>1,fresh:last.length>1&&newest.fresh,
+      text:fields.length+(fields.length===1?" field":" fields")+(last.length>1?" \u00b7 "+last.length+" changed":""),raw:JSON.stringify(fields.map(function(f){return [f.name,f.text,f.last];}))}));
+  });
+  return out;
+}
+/* The rows of a table as text, under the names of all their columns. */
+function class3dTable(v){
+  var rows=class3dRows(v)||[],names=[],known={};
+  rows.forEach(function(r){Object.keys(r).forEach(function(n){if(!known[n]){known[n]=1;names.push(n);}});});
+  function cell(x){return x===null||x===undefined?"":Array.isArray(x)?x.length+" rows":typeof x==="object"?Object.keys(x).length+" fields":String(x).trimEnd();}
+  return {names:names,rows:rows.map(function(r){return names.map(function(n){return cell(r[n]);});})};
+}
 function class3dValues(i){
   var tl=flow.timeline||[],t=tl[i];
   if(!t||t.stepsOnly)return [];
   var system=$("syst").classList.contains("on"),initials=$("initials").classList.contains("on"),values={},before=-1,own=-1;
-  function text(v){var x=v.value;return Array.isArray(x)?x.length+" rows":x!==null&&typeof x==="object"?Object.keys(x).length+" fields":v.meta==="table"&&v.lines!=null?v.lines+" rows":x==null?"":String(x);}
   function line(k){var x=tl[k];return x&&(x.at&&x.at.line||x.stack&&x.stack[0]&&x.stack[0].line)||0;}
-  function keep(key,name,v,k,prior){var shown=text(v),old=values[key];if(old&&old.raw===JSON.stringify(v.value))return;
-    values[key]={name:name,text:shown===""?"' '":shown,raw:JSON.stringify(v.value),born:k,step:prior>=0?prior:k,from:line(prior),group:v.group,initial:recordedInitial(v)};}
+  function keep(key,name,v,k,prior){var old=values[key],raw=JSON.stringify(v.value);if(old&&old.raw===raw)return;
+    values[key]={name:name,value:v.value,meta:v.meta,lines:v.lines,prior:old?old.value:null,raw:raw,born:k,step:prior>=0?prior:k,from:line(prior),group:v.group,system:v.system,initial:!v.system&&recordedInitial(v)};}
   if(t.watch)return (t.watch.read||[]).map(function(v){return {name:v.name,text:v.value==null?"":String(v.value),born:i,step:i,from:0,fresh:false};});
   var delta=INITIAL.local||tl.some(function(x){return x.varsDelta;});
   for(var k=0;k<=i;k++){
@@ -2520,13 +2628,25 @@ function class3dValues(i){
     if(!Array.isArray(x.vars))continue;
     var seen={};
     x.vars.forEach(function(g){
-      var sy=/^SY(?:ST)?$/i.test(String(g.name));if(!here&&!sy||!groupOn(g)||sy&&!system)return;
-      (g.children||[]).forEach(function(v){var key=g.name+"/"+v.name;seen[key]=true;if(v.deleted)delete values[key];else keep(key,v.name,Object.assign({group:g.name},v),k,here?before:k-1);});
+      var sy=/^SY(?:ST)?$/i.test(String(g.name));if(!here&&!sy||!groupOn(g))return;
+      var children=g.children||[];
+      // SY kept as one structure: each field is a value of its own.
+      if(sy&&children.length===1&&children[0].value&&typeof children[0].value==="object")children=Object.keys(children[0].value).map(function(field){return {name:"SY-"+field,value:children[0].value[field]};});
+      children.forEach(function(v){var own=/^SY(?:ST)?-(.+)$/i.exec(String(v.name)),field=own?own[1].toUpperCase():sy?String(v.name).toUpperCase():"";if(field&&!system)return;
+        v=Object.assign({},v,{system:field});var key=g.name+"/"+v.name;seen[key]=true;if(v.deleted)delete values[key];else keep(key,v.name,Object.assign({group:g.name},v),k,here?before:k-1);});
     });
     if(here&&!delta)Object.keys(values).forEach(function(key){if(!seen[key])delete values[key];});
   }
-  return Object.keys(values).map(function(key){return values[key];}).filter(function(v){return initials||!v.initial||v.born===i;})
-    .map(function(v){v.fresh=v.born===i&&v.born!==v.step;return v;}).sort(function(a,b){return b.born-a.born;});
+  var all=Object.keys(values).map(function(key){return values[key];}),latest=-1;
+  // The latest change stays marked until another variable changes: what a routine had when it was entered is no change.
+  all.forEach(function(v){v.changed=!v.system&&v.born!==v.step;if(v.changed&&v.born>latest)latest=v.born;});
+  all.forEach(function(v){v.last=v.changed&&v.born===latest;});
+  all.forEach(function(v){v.text=class3dText(v);v.fresh=v.born===i&&v.born!==v.step;});
+  return class3dCards(all.filter(function(v){return initials||!v.initial||v.last||v.changed&&v.born===i;}),all)
+    .map(function(v){v.fresh=v.born===i&&v.born!==v.step;return v;}).sort(function(a,b){
+      // the routine's own variables first, the latest change at the top, SY after them
+      if(!a.system!==!b.system)return a.system?1:-1;
+      return !!b.last-!!a.last||b.changed-a.changed||b.born-a.born;});
 }
 function class3dModel(path,steps,shown){
   var model=window.vertexImpulse.build(shown,showSapStandard,function(frame){return frame.url?texts[norm(frame.url)]:null;},path?analysisCustomer:customer,null);
@@ -2537,14 +2657,18 @@ function class3dModel(path,steps,shown){
 /* The source of a routine as the 3D views show it: cut from the recorded source, or the analyzed statements in Static. */
 function flowSources(model,path,shown){
   var places=new Map();
-  shown.forEach(function(stop){(stop.stack||[]).forEach(function(frame,j){var m=model.methodOf(frame);if(!m||places.has(m)&&places.get(m).url)return;
-    places.set(m,{url:frame.url||!j&&stop.at&&stop.at.url||"",line:frame.line||!j&&stop.at&&stop.at.line||0,scope:String(frame.program+"\u2192"+frame.unit).toUpperCase()});});});
+  shown.forEach(function(stop){(stop.stack||[]).forEach(function(frame,j){var m=model.methodOf(frame);if(!m)return;var kept=places.get(m);
+    if(kept&&kept.url){if(m.kind==="EVENT"&&frame.line>0&&(frame.url||kept.url)===kept.url){kept.from=Math.min(kept.from,frame.line);kept.to=Math.max(kept.to,frame.line);}return;}
+    places.set(m,{url:frame.url||!j&&stop.at&&stop.at.url||"",line:frame.line||!j&&stop.at&&stop.at.line||0,scope:String(frame.program+"\u2192"+frame.unit).toUpperCase()});var place=places.get(m);place.from=place.to=place.line;});});
   var scopes=new Map();
   if(path)path.rows.forEach(function(row){var key=String(row.scope||"").toUpperCase(),rows=scopes.get(key);if(!rows)scopes.set(key,rows=new Map());if(!rows.has(row.line))rows.set(row.line,row.text||"");});
   model.sourceOf=function(m){
     var place=places.get(m);if(!place)return null;
     if(path){var rows=scopes.get(place.scope);if(!rows||!rows.size)return null;var numbers=[...rows.keys()].sort(function(a,b){return a-b;});return {numbers:numbers,lines:numbers.map(function(n){return rows.get(n);})};}
-    return window.vertexClass3d.routineAt(texts[norm(place.url)],place.line);
+    var text=texts[norm(place.url)],routine=window.vertexClass3d.routineAt(text,place.from);
+    // SAP names every event of a selection screen %_SEL_SCREEN: the plate holds all of them the run stood in.
+    if(routine&&place.to>=routine.first+routine.lines.length){var end=window.vertexClass3d.routineAt(text,place.to);if(end)routine={first:routine.first,lines:text.slice(routine.first-1,end.first-1+end.lines.length)};}
+    return routine;
   };
 }
 function drawClass3d(){
@@ -2566,6 +2690,48 @@ function drawClass3d(){
     showHiddenCalls(path);
   });
 }
+/* The history of the variable whose card was clicked: every value the record holds of it, the statement that set it and
+   its line. The search is the one of Watch; a local variable is looked for in its own routine. */
+function class3dHistory(h){
+  var tl=flow.timeline||[],home=tl[h.at]&&tl[h.at].cur,rows=[],held;
+  function same(a,b){return !!a&&!!b&&a.owner===b.owner&&a.name===b.name;}
+  recordedChanges(h.name).forEach(function(c){
+    if(c.gone||!h.all&&home&&!same(c.step.cur,home))return;
+    var text=class3dText({value:c.value}),raw=JSON.stringify(c.value);
+    if(raw===held)return;held=raw;
+    // A stop is read before its statement runs: the value comes from the stop before it in the same call.
+    var set=c.stop;if(rows.length)for(var k=c.stop-1;k>=0;k--){if((tl[k].stack||[]).length<(c.step.stack||[]).length)break;if(watchRoutine(tl[k])===c.routine){set=k;break;}}
+    rows.push({stop:set,seen:c.stop,text:text,cur:tl[set].cur,line:tl[set].at&&tl[set].at.line||0});
+  });
+  return rows;
+}
+function openClass3dHistory(h){
+  var state=class3dState;if(!state)return;
+  state.history=h;$("class3dHistory").hidden=!h;drawClass3dHistory();
+}
+function drawClass3dHistory(){
+  var state=class3dState,h=state&&state.history;if(!h)return;
+  if(h.table){drawClass3dTable(state,h);return;}
+  var rows=class3dHistory(h),now=-1;rows.forEach(function(r,i){if(r.seen<=state.at)now=i;});
+  $("class3dHistoryName").textContent=h.name+" \u00b7 "+rows.length+(rows.length===1?" value":" values");
+  watchTable("class3dHistoryRows",["Step","Value","Routine","Line"],rows.map(function(r,i){
+    var tr=watchRow([String(replayPosition(r.stop)+1),r.text,r.cur?String(r.cur.name):"",String(r.line||"")]);
+    tr.className="hit"+(i===now?" now":"");tr.title="Show step "+(replayPosition(r.stop)+1);tr.onclick=function(){if(playing)playing.stop=true;replay(r.stop);};return tr;
+  }).reverse());
+}
+/* The open table follows the steps; where the step has no such table, the last rows stay and that is said. */
+function drawClass3dTable(state,h){
+  var now=state.at===undefined?null:class3dValues(state.at).find(function(v){return v.name===h.name;}),fresh=h.drawn===undefined;
+  if(now&&!fresh)h.table=now;
+  var missing=!now&&!fresh,key=h.table.raw+"|"+missing+"|"+h.limit;if(h.drawn===key)return;h.drawn=key;
+  var data=class3dTable(h.table),shown=data.rows.slice(0,h.limit);
+  $("class3dHistoryName").textContent=h.name+" \u00b7 "+h.table.text+(missing?" \u00b7 not at this step":"");
+  watchTable("class3dHistoryRows",[""].concat(data.names),shown.map(function(row,i){return watchRow([String(i+1)].concat(row));}));
+  $("class3dHistoryRows").firstChild.classList.add("rows");
+  if(shown.length<data.rows.length){var more=document.createElement("button");more.textContent="Show 100 more rows ("+(data.rows.length-shown.length)+" remaining)";
+    more.onclick=function(){h.limit+=100;drawClass3dTable(state,h);};$("class3dHistoryRows").appendChild(more);}
+}
+$("class3dHistoryClose").onclick=function(){openClass3dHistory(null);};
 function syncClass3d(){
   if(!paneOn("class3dpane")||!window.vertexClass3d)return;
   var path=activeCallPath(),steps=path?spaceSteps||[]:flow.timeline||[],shown=path?steps:selectedTimeline(steps),state=class3dState;
@@ -2575,13 +2741,13 @@ function syncClass3d(){
       state.view=window.vertexClass3d.mount($("class3dView"),window.THREE,{
         source:function(m){return state.model.sourceOf(m);},
         varsOf:function(level){
-          if(state.path)return [];
-          var step=class3dFrameStep(state.at,level.frame),name=level.method.m;
-          $("class3dStatus").textContent=step<0?"No recorded stop of "+name+" before this call":"Variables of "+name+" at its last stop before the call, step "+(step+1);
-          return step<0?[]:class3dValues(step);
+          if(state.path)return null;
+          var step=class3dFrameStep(state.at,level.frame);
+          return step<0?{vars:[],note:"no stop before the call"}:{vars:class3dValues(step),sy:class3dSy(step),note:"before the call, step "+(replayPosition(step)+1)};
         },
         onZoom:function(value){$("class3dZoom").value=value;},
-        onVariable:function(v){if(!state.path&&v.step>=0){if(playing)playing.stop=true;replay(v.step);}},
+        onVariable:function(v){if(!state.path)openClass3dHistory(state.history&&!state.history.table&&state.history.name===v.name?null:{name:v.name,at:v.born,all:!!v.system||groupKind(v.group)==="globals"});},
+        onTable:function(v){openClass3dHistory(state.history&&state.history.table&&state.history.name===v.name?null:{name:v.name,table:v,limit:100});},
         onLine:function(m,line){
           var n=state.shown.length;
           for(var j=1;j<=n;j++){var k=(state.at+j)%n,stack=window.vertexClass3d.stackOf(state.model,state.shown[k]),own=stack[stack.length-(state.path?2:1)];
@@ -2600,9 +2766,10 @@ function syncClass3d(){
       var leaf=state.model.sourceOf(stack[stack.length-1].method);if(leaf)stack[stack.length-1].line=leaf.numbers[0];
       if(stack.length>1)stack[stack.length-2].line=class3dSite(shown[at]);
     }
-    state.view.sync({step:at,stack:stack,vars:path?[]:class3dValues(at),playing:path?spaceTimer!==null&&+$("spaceSpeed").value>2:!!playing&&(+$("fspeed").value===0||+$("fspeed").value>2)});
+    state.view.sync({step:at,stack:stack,vars:path?[]:class3dValues(at),sy:path?[]:class3dSy(at),playing:path?spaceTimer!==null&&+$("spaceSpeed").value>2:!!playing&&(+$("fspeed").value===0||+$("fspeed").value>2)});
+    if(path&&state.history)openClass3dHistory(null);else drawClass3dHistory();
     var info=state.view.info();
-    $("class3dStatus").textContent=!steps.length?"Analyze flow path in Breakpoints or record a run":!stack.length?"This step is in SAP standard code. Turn on SAP standard to show it.":info?stack[stack.length-1].method.group.c+" · "+stack[stack.length-1].method.group.ms.length+(stack[stack.length-1].method.group.ms.length===1?" routine":" routines")+(info.hidden?" · "+info.hidden+" more not drawn":""):"";
+    $("class3dStatus").textContent=!steps.length?"Analyze flow path in Breakpoints or record a run":!path&&!replayCount()?"Every recorded step is in SAP standard code. Turn on SAP standard to show them.":!stack.length?"This step is in SAP standard code. Turn on SAP standard to show it.":info?stack[stack.length-1].method.group.c+" · "+stack[stack.length-1].method.group.ms.length+(stack[stack.length-1].method.group.ms.length===1?" routine":" routines")+(info.hidden?" · "+info.hidden+" more not drawn":""):"";
   }catch(error){if(state&&!state.view)class3dState=null;$("class3dStatus").textContent=error.message;console.error(error);}
 }
 function class3dSite(step){return step&&step.site?Number(step.site.aceLine||step.site.line)||0:0;}
@@ -3066,6 +3233,20 @@ $("diagTrial").onclick=function(){diagStart(diagState.trial,null);};
 $("diagRecord").onclick=function(){var profile;try{profile=diagCurrentProfile();}catch(e){failed(e);return;}diagStart("F8",profile);};
 $("diagStop").onclick=function(){diagAsk({action:"stop"}).then(function(){diagStatus("Stopping after this block…");}).catch(failed);};
 $("diagOpenRec").onclick=function(){if(diagState.replay)diagAsk({action:"openRecording",file:diagState.replay}).catch(failed);};
+/* The code of SAP standard a recording lacks is not read when it opens, but once SAP standard is switched on. */
+var standardRead=false;
+function readStandard(){
+  if(!INITIAL.savedRecord||!INITIAL.readsStandard||standardRead)return;
+  standardRead=true;
+  debug("standardSources").then(function(d){
+    var urls=Object.keys(d.sources||{});if(!urls.length)return;
+    urls.forEach(function(url){texts[norm(url)]=String(d.sources[url]||"").split(/\r?\n/);INITIAL.savedRecord.sources[url]=d.sources[url];});
+    INITIAL.savedRecord.meta.supplemented=d.supplemented;INITIAL.savedRecord.meta.sourceSystem=d.sourceSystem;
+    if(replayAt!=null)replay(replayAt);
+    if(class3dState&&class3dState.model&&!class3dState.path){window.vertexImpulse.access(class3dState.model,impulseDefinitions());class3dState.view.refresh();}
+    showFlow();
+  }).catch(function(error){standardRead=false;failed(error);});
+}
 $("sapStandard").onclick=function(){
   showSapStandard=this.classList.toggle("on");
   this.setAttribute("aria-pressed",String(showSapStandard));
@@ -3084,6 +3265,7 @@ $("sapStandard").onclick=function(){
   drawFlame();
   drawSpace();
   showFlow();
+  if(showSapStandard)readStandard();
 };
 $("spaceFull").onclick=function(){$("spacepane").classList.toggle("full");};
 document.addEventListener("keydown",function(e){if(e.key==="Escape")$("spacepane").classList.remove("full");});
@@ -3915,11 +4097,8 @@ function updateReplayStops(){
   replayStops=null;
   if(!INITIAL.savedRecord||INITIAL.local||showSapStandard)return;
   replayStops=[];
-  var insideStandard=false;
   (flow.timeline||[]).forEach(function(stop,index){
-    var standard=!customer(stop.stack?.[0]?.program||stop.cur?.owner);
-    if(!standard||!insideStandard)replayStops.push(index);
-    insideStandard=standard;
+    if(customer(stop.stack?.[0]?.program||stop.cur?.owner))replayStops.push(index);
   });
 }
 function replayCount(){return replayStops?.length??stops();}
@@ -3934,14 +4113,22 @@ function replayPosition(index){
   }
   return Math.min(low,replayStops.length-1);
 }
+/* SY-SUBRC, SY-TABIX and SY-INDEX as last read at or before stop I. */
+function syUpto(tl,i,into){
+  function read(t,into){(Array.isArray(t.vars)?t.vars:[]).forEach(function(g){(g.children||[]).forEach(function(v){
+    if(v.deleted||g.name!=="SY"&&!/^SY(?:ST)?-/i.test(String(v.name)))return;
+    if(v.value&&typeof v.value==="object")Object.keys(v.value).forEach(function(f){if(into[f.toUpperCase()]===undefined)into[f.toUpperCase()]=v.value[f];});
+    else{var name=String(v.name).split("-").pop().toUpperCase();if(into[name]===undefined)into[name]=v.value;}});});}
+  for(;i>=0&&(into.SUBRC===undefined||into.TABIX===undefined||into.INDEX===undefined);i--)read(tl[i],into);
+}
+function class3dSy(i){
+  var now={};syUpto(flow.timeline||[],i,now);
+  return ["SUBRC","TABIX","INDEX"].filter(function(f){return now[f]!==undefined;}).map(function(f){var text=String(now[f]).trim();return {name:f,text:text,bad:f==="SUBRC"&&Number(text)!==0};});
+}
 /* SY-SUBRC, SY-TABIX and SY-INDEX at the recorded stop shown, beside the place as SAP's debugger has them. */
 function drawSy(){
   var box=$("sysvars"),tl=flow.timeline||[],now={},before={};box.textContent="";
-  function read(t,into){(Array.isArray(t.vars)?t.vars:[]).forEach(function(g){if(g.name!=="SY")return;(g.children||[]).forEach(function(v){
-    if(v.deleted)return;
-    if(v.value&&typeof v.value==="object")Object.keys(v.value).forEach(function(f){if(into[f.toUpperCase()]===undefined)into[f.toUpperCase()]=v.value[f];});
-    else{var name=String(v.name).split("-").pop().toUpperCase();if(into[name]===undefined)into[name]=v.value;}});});}
-  function upto(i,into){for(;i>=0&&(into.SUBRC===undefined||into.TABIX===undefined||into.INDEX===undefined);i--)read(tl[i],into);}
+  function upto(i,into){syUpto(tl,i,into);}
   if(replayAt!=null){upto(Math.min(replayAt,tl.length-1),now);upto(replayAt-1,before);}
   ["SUBRC","TABIX","INDEX"].forEach(function(field){if(now[field]===undefined)return;
     var chip=document.createElement("span"),value=document.createElement("b"),text=String(now[field]).trim(),fresh=before[field]!==undefined&&String(before[field]).trim()!==text;
@@ -4076,7 +4263,9 @@ function replay(i){
   // Formula and Expression are of the value at the stop shown: built again once the slider settles.
   clearTimeout(formulaAtStop);if(chosenValue&&paneOn("flowpane"))formulaAtStop=setTimeout(function(){if(!playing)showFlow();},300);}
 var formulaAtStop=null;
-window.sdeReplayStep=function(step){if(Number.isInteger(step)&&step>=1&&step<=stops())replay(step-1);};
+window.sdeReplayStep=function(step){if(Number.isInteger(step)&&step>=1&&step<=stops())replayAsked(step-1);};
+/* A step asked for by its number - a citation - may be one the switch hides: then what is shown is another one, and that is said. */
+function replayAsked(i){replay(i);if(replayStops&&replayStops.indexOf(i)<0)notice("The step asked for is in SAP standard code. "+(replayStops.length?"The next step in your own code is shown instead. ":"")+"Turn on SAP standard to see it.");}
 $("fprev").onclick=function(){if(playing)return;if(replayPosition(replayAt)>0)replay(replayIndex(replayPosition(replayAt)-1));};
 $("fforward").onclick=function(){if(!playing&&replayAt!=null&&replayPosition(replayAt)<replayCount()-1)replay(replayIndex(replayPosition(replayAt)+1));};
 $("fnext").onclick=function(){$("fplay").click();};
@@ -4263,7 +4452,7 @@ $("run").onclick=function(){
       ranges.forEach(function(range){if(!rangeStands(range))selection.$ranges[range.getAttribute("data-range")]=readRange(range);});}
     var given=document.querySelectorAll('#local-selection [data-parameter]');if(given.length){selection.$parameters={};
       given.forEach(function(input){if(!defaultStands(input))selection.$parameters[input.getAttribute("data-parameter")]=input.type==="checkbox"?(input.checked?"X":""):input.value;});}
-    flow={edges:{},nodes:{},order:[]};flowPath=[];localVarCache={};recordedOpen={};recordedPages={};replayAt=null;recKey="";localEnded=false;localFetching=false;drawPos();
+    flow={edges:{},nodes:{},order:[]};flowPath=[];localVarCache={};recordedOpen={};replayAt=null;recKey="";localEnded=false;localFetching=false;drawPos();
     $("stats").textContent="";waitState("Transpiling and running to the first breakpoint.");$("bse-workspace").hidden=true;
     notice("");debug("run",{selection:selection}).then(function(result){
       if(runId!==localRunSequence)return;
@@ -4590,7 +4779,10 @@ function recordedChanges(name){
       last[routine]=sig;out.push({stop:i,routine:routine,value:value,step:t,same:!!same});
     }
     if(Array.isArray(t.vars))t.vars.forEach(function(g){(g.children||[]).forEach(function(v){
-      if(String(v.name).toUpperCase()!==parts[0])return;
+      var name=String(v.name).toUpperCase();
+      // Some records keep a structure field by field, under the full name of each.
+      if(parts.length>1&&name===parts.join("-")){if(v.deleted){delete last[routine];out.push({stop:i,routine:routine,gone:true,step:t});}else seen(v.value,v.same);return;}
+      if(name!==parts[0])return;
       if(v.deleted){delete last[routine];out.push({stop:i,routine:routine,gone:true,step:t});}else seen(inside(v.value),v.same);});});
     (t.watch&&t.watch.read||[]).forEach(function(v){if(String(v.name).toUpperCase()===parts.join("-"))seen(v.value);});
   });
@@ -5102,7 +5294,7 @@ function drawStaticVars(box){
 /* SYST and Initials are about values, which a program that has not stopped does not have: they are there while it is
    stopped, and Initials at a recorded stop too. */
 /* A saved recording that kept SY, as an imported Smart Debugger run does. */
-function recordedSy(){return (flow.timeline||[]).some(function(t){return Array.isArray(t.vars)&&t.vars.some(function(g){return g.name==="SY";});});}
+function recordedSy(){return (flow.timeline||[]).some(function(t){return Array.isArray(t.vars)&&t.vars.some(function(g){return g.name==="SY"||(g.children||[]).some(function(v){return /^SY(?:ST)?-/i.test(String(v.name));});});});}
 function syncVarSwitches(){
   var live=!!picture.stopped;
   $("syst").style.display=live||INITIAL.local||INITIAL.savedRecord&&recordedSy()?"":"none";
@@ -5271,7 +5463,7 @@ function drawVars(){
   drawChosen();
   drawWatchpoints();
   // The player stands at a stop of the record: its values are what Variables shows, whatever was chosen meanwhile.
-  if(replayAt!=null&&(flow.timeline||[]).length){drawRecordedVars(replayAt);return;}
+  if(replayAt!=null&&(flow.timeline||[]).length){drawRecordedVars(replayAt);if(typeof drawClass3d==="function")drawClass3d();return;}
   var box=$("vars");box.textContent="";
   var waiting=picture.stopped?scopesLoading:variablesLoading;
   $("partial").textContent="";
@@ -5343,15 +5535,38 @@ switched("syst",function(){return scopes.sy?Promise.resolve():debug("vars",{name
 var grids=[],gridOn=null;
 function openGrid(v){
   // One tab per table: SAP may give the same table another ID at the next stop.
-  var have=grids.filter(function(g){return g.id===v.id||String(g.name).toUpperCase()===String(v.name).toUpperCase();})[0];
+  var have=grids.filter(function(g){return !g.recorded&&(g.id===v.id||String(g.name).toUpperCase()===String(v.name).toUpperCase());})[0];
   if(have){gridOn=have;drawGrids();return;}
   debug("rows",{id:v.id,from:1,to:100}).then(function(d){var g={id:v.id,name:v.name,data:d};grids.push(g);gridOn=g;drawGrids();}).catch(failed);
+}
+/* A table of the record in the same grid: its rows are here already. RECORDED is its key in the list, by which the next
+   stop finds it again. */
+function openRecordedGrid(key,name,value,before){
+  var g=grids.filter(function(x){return x.recorded===key;})[0];
+  if(!g){g={recorded:key,name:name,limit:100};grids.push(g);}
+  gridOn=g;recordedRows(g,value,before);drawGrids();
+  if(!before&&replayAt!=null)drawRecordedVars(replayAt);
+}
+function recordedRows(g,value,before){
+  g.missing=!value;if(!value)return;
+  g.value=value;g.before=before;g.data={rows:value.length,from:1,shown:value.slice(0,g.limit)};
+}
+function refreshRecordedGrids(roots){
+  grids.forEach(function(g){
+    if(!g.recorded)return;
+    var root=Object.keys(roots).filter(function(key){return g.recorded===key||g.recorded.indexOf(key+"/")===0;})[0],value,before;
+    if(root){value=roots[root].value;before=roots[root].before;
+      g.recorded.slice(root.length+1).split("/").filter(Boolean).forEach(function(part){
+        value=value!==null&&typeof value==="object"?value[part]:undefined;before=before!==null&&typeof before==="object"?before[part]:undefined;});}
+    recordedRows(g,Array.isArray(value)?value:null,Array.isArray(before)?before:undefined);
+  });
+  drawGrids();
 }
 function drawGrids(){
   var box=$("grids"),tabs=$("gridtabs"),body=$("gridbody");
   box.classList.toggle("on",grids.length>0);tabs.textContent="";body.textContent="";
   grids.forEach(function(g){
-    var t=document.createElement("span");t.className="tab"+(g===gridOn?" on":"");t.textContent=g.name+" ("+g.data.rows+")";
+    var t=document.createElement("span");t.className="tab"+(g===gridOn?" on":"");t.textContent=g.name+" ("+g.data.rows+")"+(g.missing?" \u00b7 not at this step":"");
     t.onclick=function(){gridOn=g;drawGrids();};
     var x=document.createElement("button");x.className="x";x.textContent="×";x.style.border="0";x.title="Close";
     x.onclick=function(e){e.stopPropagation();grids.splice(grids.indexOf(g),1);if(gridOn===g)gridOn=grids[0]||null;drawGrids();};
@@ -5363,15 +5578,22 @@ function drawGrids(){
   var table=document.createElement("table");table.className="grid";
   var head=document.createElement("tr");["#"].concat(cols.length?cols:["VALUE"]).forEach(function(c){var th=document.createElement("th");th.textContent=c;head.appendChild(th);});table.appendChild(head);
   rows.forEach(function(r,i){var tr=document.createElement("tr"),no=document.createElement("td");no.textContent=first+i;tr.appendChild(no);
-    (cols.length?cols.map(function(c){return r[c];}):[r]).forEach(function(value){var td=document.createElement("td");td.textContent=value==null?"":String(value);tr.appendChild(td);});table.appendChild(tr);});
+    (cols.length?cols.map(function(c){return r[c];}):[r]).forEach(function(value){var td=document.createElement("td");td.textContent=recordedText(value);
+      if(gridOn.recorded){
+        var column=cols[tr.childNodes.length-1],old=gridOn.before&&gridOn.before[i];if(column!==undefined&&old&&typeof old==="object")old=old[column];
+        // A table inside a row is one more grid.
+        if(Array.isArray(value)&&value.length){td.textContent="";td.appendChild(rowsLink(gridOn.recorded+"/"+i+"/"+column,gridOn.name+"["+(i+1)+"]-"+column,value));}
+        if(gridOn.before&&JSON.stringify(old)!==JSON.stringify(value))td.className="changed";
+      }
+      tr.appendChild(td);});table.appendChild(tr);});
   body.appendChild(table);
   var last=first+rows.length-1;
   if(last<d.rows){var more=document.createElement("button");more.textContent="Next rows from "+(last+1)+" of "+d.rows;
-    var g=gridOn;more.onclick=function(){debug("rows",{id:g.id,from:last+1,to:last+100}).then(function(n){g.data=n;drawGrids();}).catch(failed);};body.appendChild(more);}
+    var g=gridOn;more.onclick=function(){if(g.recorded){g.limit+=100;recordedRows(g,g.value,g.before);drawGrids();return;}debug("rows",{id:g.id,from:last+1,to:last+100}).then(function(n){g.data=n;drawGrids();}).catch(failed);};body.appendChild(more);}
 }
 /* A new stop: the rows of the open grids are those of before. Read them again. */
 function refreshGrids(){
-  return grids.reduce(function(p,g){return p.then(function(){return debug("rows",{id:g.id,from:g.data.from||1,to:(g.data.from||1)+99}).then(function(d){g.data=d;}).catch(function(){grids.splice(grids.indexOf(g),1);});});},Promise.resolve()).then(drawGrids);
+  return grids.filter(function(g){return !g.recorded;}).reduce(function(p,g){return p.then(function(){return debug("rows",{id:g.id,from:g.data.from||1,to:(g.data.from||1)+99}).then(function(d){g.data=d;}).catch(function(){grids.splice(grids.indexOf(g),1);});});},Promise.resolve()).then(drawGrids);
 }
 
 /* ---------- the picture ---------- */
@@ -5563,8 +5785,7 @@ $("split").addEventListener("mousedown",function(e){if(e.button!==0)return;e.pre
     ["run","recompile","sapTranspile","into","over","out","cont","terminate","stop","recmode","program","zonly"].forEach(function(id){if($(id))$(id).disabled=true;});
     $("run").hidden=true;$("recompile").hidden=true;$("sapTranspile").hidden=true;$("stop").hidden=true;$("terminate").hidden=true;
     replayAt=Number.isInteger(INITIAL.replayStep)?Math.max(0,Math.min(timeline.length-1,INITIAL.replayStep-1)):0;
-    if(recordedSy()){$("syst").classList.add("on");}
-    updateReplayStops();replay(replayAt);publishDebugContext();return;
+    updateReplayStops();if(Number.isInteger(INITIAL.replayStep))replayAsked(replayAt);else replay(replayAt);publishDebugContext();return;
   }
   $("title").textContent=INITIAL.name+(INITIAL.local?" · VERTEX Smart Debugger (transpiler)":" · VERTEX Smart Debugger");
   if(INITIAL.local){
@@ -5585,7 +5806,7 @@ $("split").addEventListener("mousedown",function(e){if(e.button!==0)return;e.pre
       $("recompile").onclick=function(){runFailure="";notice("");waitState("Recompiling "+INITIAL.sapBuild.name+" from SAP.");
         debug("sapRecompile").catch(function(error){$("state").textContent="Recompile failed.";failed(error);});};
       if(built)$("state").textContent="Build of "+built+".";}
-    variablesStarted=true;$("initials").classList.add("on");
+    variablesStarted=true;
     $("recmode").querySelector('[data-rec="values"]').click();$("recmode").hidden=true;
     $("bpscope").hidden=false;
     var selection=$("local-selection");

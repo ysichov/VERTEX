@@ -108,7 +108,7 @@ test("SYST can be shown for a recording that kept SY, and only for one", async (
 
 test("SY-SUBRC and SY-TABIX stand at the top with the stop's values, a failed one red", () => {
   const html = fs.readFileSync(path.join(__dirname, "../pages/visual-debug.html"), "utf8");
-  const code = html.slice(html.indexOf("function drawSy(){"), html.indexOf("function drawPos(){"));
+  const code = html.slice(html.indexOf("function syUpto("), html.indexOf("function drawPos(){"));
   const element = () => ({ childNodes: [], className: "", appendChild(child) { this.childNodes.push(child); }, set textContent(text) { this.childNodes = text ? [{ text }] : []; } });
   const box = element(), text = node => node.text ?? node.childNodes.map(text).join("");
   const sy = value => ({ vars: [{ name: "SY", children: [{ name: "SY", value }] }] });
@@ -121,7 +121,7 @@ test("SY-SUBRC and SY-TABIX stand at the top with the stop's values, a failed on
   at(null); assert.equal(box.hidden, true);
 });
 
-test("SY is listed field by field, the changed component is marked and an empty SAP date is initial", async () => {
+test("SY is one structure, the changed component is marked and an empty SAP date is initial", async () => {
   const html = fs.readFileSync(path.join(__dirname, "../pages/visual-debug.html"), "utf8");
   const cut = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
   const rows = [], box = { textContent: "", appendChild() {} }, data = run();
@@ -131,8 +131,8 @@ test("SY is listed field by field, the changed component is marked and an empty 
     drawRecordedTree: (table, name, value, depth, key, changed, before) => rows.push({ name, value, changed, before }) });
   vm.runInContext(cut("function initial(v){", "/* Which switch a group") + cut("/* Whether a recorded value is initial", "/* One stop into the record, once") + "drawRecordedVars(4)", context);
   const row = name => rows.find(item => item.name === name);
-  assert.deepEqual([row("SY-SUBRC").value, row("SY-SUBRC").changed], ["0", true]);
-  assert.equal(row("SY"), undefined); assert.equal(row("LV_DATE"), undefined);
+  assert.deepEqual([row("SY").value.SUBRC, row("SY").changed], ["0", true]);
+  assert.equal(row("SY-SUBRC"), undefined); assert.equal(row("LV_DATE"), undefined);
   assert.deepEqual([row("LS").before.AMOUNT, row("LS").value.AMOUNT, row("LS").changed], ["", "1100", true]);
 });
 
@@ -259,13 +259,17 @@ test("opening a recording reads the code it lacks through ADT, without a warning
   assert.deepEqual(record.sources[url("ZSDE2")].split("\n"), adt["/sap/bc/adt/programs/programs/zsde2/source/main"], "the lines outside the recorded part are filled in");
   assert.equal(record.sources[url(viewer + "CM002")], "  METHOD constructor.\n    a = 1.\n  ENDMETHOD.");
   assert.equal(record.sources[url(viewer + "CM003")], "\n    b = 1.\n    b = 2.", "a part that holds every step stays as it was recorded");
-  assert.equal(record.sources[url("LSDTOU06")].split("\n")[2], "  EXIT.");
+  assert.equal(record.sources[url("LSDTOU06")], undefined, "SAP standard is switched off, so its code is not read");
+  assert.ok(!calls.some(call => call.includes("lsdtou06")));
+  await importer.readMissingSources(record, host, true);
+  assert.equal(record.sources[url("LSDTOU06")].split("\n")[2], "  EXIT.", "it is read once standard code is asked for");
   assert.equal(calls.filter(call => call.includes("/oo/classes/")).length, 1, "a class is read once for all its methods");
   assert.ok(calls.every(call => call.startsWith("A4H ")), "from the selected system, as the recording names none");
   assert.deepEqual(record.meta.supplemented, ["ZSDE2", viewer + "CM002", "LSDTOU06"]);
   assert.equal(record.meta.sourceSystem, "A4H");
   await importer.readMissingSources(record, host);
-  assert.equal(titles.length, 1, "a recording that has its code is not read again");
+  await importer.readMissingSources(record, host, true);
+  assert.equal(titles.length, 2, "a recording that has its code is not read again");
 });
 
 test("the code a recording lacks comes from the system it was made on, whichever is selected", async () => {
@@ -291,7 +295,9 @@ test("code changed since the recording, or not read, is said and leaves the reco
   assert.deepEqual(record.sources, before);
   assert.equal(said.length, 2);
   assert.match(said[0], /not read from A4H: ZCL_SDE_TABLE_VIEWER=+CM002\. .*404/);
-  assert.match(said[1], /no longer matches the recording: ZSDE2, LSDTOU06/);
+  assert.match(said[1], /no longer matches the recording: ZSDE2\./);
+  await importer.readMissingSources(record, host, true);
+  assert.match(said[2], /no longer matches the recording: LSDTOU06/);
   assert.equal(record.meta.sourceSystem, undefined);
 });
 

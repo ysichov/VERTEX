@@ -1,3 +1,47 @@
+## Claude Code requests use less of the limit
+
+Commit messages, AI reviews, screenshot recognition and other single requests through Claude Code or EPAM CodeMie no longer write a prompt cache that nothing reads. Chat runs keep the cache for five minutes instead of an hour, which costs less to write. If a run waits longer than five minutes for you, its next request writes the cache again.
+
+## SAP standard off means no standard steps
+
+With **SAP standard** off, the player of a recording no longer stops at the entry of each standard section: only steps in your own code are counted and shown. With it on, standard routines look in **Flow → 3D** like your own. If a citation asks for a step in hidden standard code, VERTEX says so and shows the next own step.
+
+Events and forms of a program, such as its selection screen, and function modules of SAP GUI recordings now appear in 3D, Constellations and Board. Before, 3D called such steps SAP standard code even in your own program.
+
+## A structure is one row
+
+In **Flow → 3D** a structure is one line of the panel, which opens its fields under it when clicked. The row count of a table opens its rows below the scene, so neither covers the code; the history of a variable opens there too. A field that changed last keeps a line of its own.
+
+**Variables** also shows a structure of a SAP GUI recording as one row that opens, and its tables as rows and columns instead of raw text. Only what changed at the shown step is marked; before, every value of such a recording was. A variable cleared at that step is shown too, although its value is initial. Structures of a transpiler run no longer open by themselves: every structure is closed until you click it.
+
+## Variables docked to their code window in 3D
+
+In **Flow → 3D**, the variables stand in a panel docked to the code window, one line each, in letters of the size of the code. Every window of the stack has its own: click a caller, or place several windows side by side, and each shows the variables of its own level. A clicked window becomes active at its own place; the windows of the routines it called no longer disappear, and a click on them goes back. SY-SUBRC, SY-TABIX and SY-INDEX come first, then the variable changed last, marked, which stays marked until another one changes. Click a variable for its history: every recorded value with its step, routine and line.
+
+**Search** of Watch now also finds the fields of a structure in recordings that keep it field by field.
+
+## Double-click follows a name in Open in 3D
+
+A double click on a name in **Open in 3D** goes into it, in a plate in front of the earlier ones, as Ctrl+click does. To open a line in the editor, double-click its line number.
+
+Opening a recording no longer reports methods such as `CX_AMC_ERROR=>CONSTRUCTOR` as not found: a method is now read also when a pragma, `BY KERNEL MODULE` or `BY DATABASE PROCEDURE` follows its name.
+
+## Tables as tables, and Show for every view
+
+In **Variables**, a recorded table opens as a table with columns, below the list, instead of a tree of rows. Click its row count; several tables stand in tabs, follow the steps and mark the cells that changed. In VS Code the rows of a table at a live stop open there too: before, the table was drawn beside the hidden source and could not be seen.
+
+The **Show** menu now rules the lists and **Flow → 3D** alike. **SYST** and **Initials** are off when a recording or a transpiler run opens. With **SYST** on, the system fields are one structure that opens, not separate variables. With **Initials** off, empty variables, tables and structures are left out, unless they were cleared at the shown step. SY-SUBRC, SY-TABIX and SY-INDEX stand above the code, also for recordings made with Smart Debugger.
+
+## Place the windows of the stack in 3D
+
+In **Flow → 3D** and **Open in 3D**, a window dragged by its heading now moves instead of leaving a second one like it in the stack, and stays exactly where you let it go. Every window of the stack can be placed this way. Dragged back to the front place, it returns to the stack. A click on a window brings it to the top. The view starts nearer, so the code is readable without zooming.
+
+## Sharper code in 3D
+
+The code, headings and variables in **Flow → 3D** and **Open in 3D** are easier to read: small letters are no longer blurred or dimmed at their edges, and the faint second copy behind the text is gone. The picture keeps its full resolution while it moves, also on a slow machine, where it used to get blurred. In fast playback windows and variables change at once instead of fading through each other, and with **Zoom** right of the middle the camera no longer shakes at every step: it moves only when the running line leaves the view.
+
+The streaks of light on the windows and the reflections on the sphere are gone. Windows are no longer see-through, and the dim plates on the wall of the sphere show only when you zoom out. In the whole window (**⤢**) the modes and the tools of 3D share one row, which leaves more room for the scene.
+
 ## Anthropic API: prompt cache
 
 A chat request to the Anthropic API that uses tools now turns on the prompt cache, so its later steps read the unchanged part of the conversation at the cache price instead of the full input price. The usage figures already show cache reads and writes. Claude by subscription and Codex have their own cache.
@@ -10,7 +54,7 @@ abapGit folders in which two classes have a local or test class of the same name
 
 ## Recordings read their missing code through ADT
 
-A recording made with Smart Debugger that lacks the code of some classes, function modules or includes used to open with a warning, and the steps there showed no code. VERTEX now reads that code through ADT as you open the recording from **SAP & Transpiler Logs**, from a citation in the chat or after a DIAG recording. Where only a few lines around some stops were recorded, it adds the rest. A recording that has all its code is opened as it is.
+A recording made with Smart Debugger that lacks the code of some classes, function modules or includes used to open with a warning, and the steps there showed no code. VERTEX now reads that code through ADT as you open the recording from **SAP & Transpiler Logs**, from a citation in the chat or after a DIAG recording. Where only a few lines around some stops were recorded, it adds the rest. A recording that has all its code is opened as it is. Missing code of SAP standard is not read then, but when you switch **SAP standard** on, so opening is faster and no longer warns about standard classes.
 
 The code comes from the system the recording was made on, whichever system is selected; new recordings name their system. Older ones do not, and use the selected system. The line above the tabs says **missing code read from** that system, since it is the code of today. Recorded lines are kept. A warning appears only when an include cannot be read, or when its code no longer matches the recording.
 

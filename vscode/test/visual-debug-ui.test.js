@@ -97,10 +97,10 @@ test("The next replay button advances one stop without starting playback", () =>
   assert.deepEqual(positions, [1, 2]);
 });
 
-test("Saved SAP replay keeps the entry step of each standard-code section", () => {
+test("Saved SAP replay has no step of standard code while SAP standard is off", () => {
   const timeline = ["SAPLSMTR_NAVIGATION", "Z_ACE", "CL_GUI_COLUMN_TREE", "CL_GUI_CONTROL", "SAPLZTOOLS", "SAPMSSY0", "SAPLSYST"]
     .map(program => ({ stack: [{ program }], cur: { owner: "Z_ACE" } }));
-  const positions = [], controls = { fprev: {}, fforward: {}, fnext: {}, ffirst: {}, flast: {}, fslide: { value: "4" } };
+  const positions = [], controls = { fprev: {}, fforward: {}, fnext: {}, ffirst: {}, flast: {}, fslide: { value: "2" } };
   const context = vm.createContext({
     INITIAL: { savedRecord: {} }, flow: { timeline }, replayAt: 1, playing: null, showSapStandard: false,
     stops: () => timeline.length, $: id => controls[id], replay: index => positions.push(index)
@@ -108,13 +108,13 @@ test("Saved SAP replay keeps the entry step of each standard-code section", () =
   vm.runInContext(line("customer") + part("var playSpeed=0", "function drawPos("), context);
   vm.runInContext(part('$("fprev").onclick', '$("fplay").onclick=function(){'), context);
   context.updateReplayStops();
-  assert.equal(context.replayCount(), 5);
-  assert.deepEqual(Array.from(context.replayStops), [0, 1, 2, 4, 5]);
+  assert.equal(context.replayCount(), 2);
+  assert.deepEqual(Array.from(context.replayStops), [1, 4]);
   controls.fforward.onclick();
   controls.fslide.oninput();
   context.replayAt = 4;
   controls.fprev.onclick();
-  assert.deepEqual(positions, [2, 4, 2]);
+  assert.deepEqual(positions, [4, 4, 1]);
   context.showSapStandard = true;
   context.updateReplayStops();
   assert.equal(context.replayCount(), 7);
@@ -1052,7 +1052,7 @@ test("Filter and Initials thin the variables of a recorded stop as they do a liv
     { name: "SY", children: [{ name: "SY-SUBRC", value: 0 }] }] }];
   assert.deepEqual(recordedList(timeline, 0, { on: ["initials", "syst"] }).length, 11, "Initials on: every variable, and its groups");
   assert.deepEqual(recordedList(timeline, 0, { on: ["syst"] }),
-    ["Locals \u00b7 read at this stop", "  lv_sum", "  lt_rows", "  ls_x", "SY \u00b7 read at this stop", "  SY-SUBRC"], "off: the filled ones, and SY whole");
+    ["Locals \u00b7 read at this stop", "  lv_sum", "  lt_rows", "SY \u00b7 read at this stop", "  SY"], "off: the filled ones, and SY as one structure");
   assert.deepEqual(recordedList(timeline, 0, { filter: " Lt_ ", on: ["initials"] }), ["Locals \u00b7 read at this stop", "  lt_empty", "  lt_rows"]);
   const sap = [{ cur, stack: [1], varsDelta: true, vars: [{ name: "Locals", children: [{ name: "LV_A", value: "0", meta: "simple" }, { name: "LT_0", value: "<table, 0 rows>", meta: "table", lines: 0 },
     { name: "LT_2", value: "<table, 2 rows>", meta: "table", lines: 2 }, { name: "LT_OLD", value: "<table, 2 rows>", meta: "table" }, { name: "LO_A", value: "<objectref>", meta: "objectref" }] }] }];

@@ -20,14 +20,16 @@
       const raw = String(f.unit || f.label || "").trim();
       const type = String(f.unitType || "").trim().toUpperCase() ||
         (raw.match(/^(METHOD|FUNCTION(?: MODULE)?|FORM|MODULE(?: *\((?:PAI|PBO)\))?)\s+/i)?.[1] || "").toUpperCase();
-      const kind = staticCall && type === "EVENT" ? "EVENT" : /^(FUNCTION(?: MODULE)?|FUNC)$/.test(type) ? "FUNCTION"
+      const kind = type === "EVENT" ? "EVENT" : /^(FUNCTION(?: MODULE)?|FUNC)$/.test(type) ? "FUNCTION"
         : type === "FORM" ? "FORM"
         : /^MODULE(?: *\((?:PAI|PBO)\)| (?:PAI|PBO))?$/.test(type) ? "MODULE"
-        : type === "METHOD" || pool || (!type && /^(?:ZCL_|YCL_|CL_|LCL_)/i.test(program)) ? "METHOD" : "";
+        : type === "METHOD" || pool || (!type && /^(?:ZCL_|YCL_|CL_|LCL_)/i.test(program)) ? "METHOD"
+        // SAP GUI recordings name no kind: a function module stands in a U include of its group, the rest goes by its name
+        : type ? "" : /^SAPL/i.test(program) && /^L.+U\w\w$/i.test(include) ? "FUNCTION" : "EVENT";
       const unit = raw.replace(/^(?:METHOD|FUNCTION(?: MODULE)?|FORM|MODULE(?: *\((?:PAI|PBO)\))?)\s+/i, "");
       const custom = customer(program);
       let method = null;
-      if (owner && unit && kind && (full || custom)) {
+      if (owner && unit && kind && !include.startsWith("<") && (full || custom)) { // <SYSINI> is the kernel: there is no code to show
         if (kind !== "METHOD") {
           owner = kind === "FUNCTION" ? "FG " + program.replace(/^SAPL/i, "") : "PROG " + program;
         } else if (!staticCall && (/CCIMP$/i.test(include) || !pool) && source) {

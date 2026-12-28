@@ -119,7 +119,7 @@ function addSubrc(session, timeline) {
 const squeeze = line => String(line || "").replace(/\s+/g, " ").trim();
 
 /* readSource(url) reads through ADT; without it, or where it fails, the replay shows the executed lines the export took along. */
-async function sourcesOf(session, readSource) {
+async function sourcesOf(session, readSource, wanted = () => true) {
   const includes = new Map(), sources = {}, unread = [], changed = [], supplemented = [], cache = new Map();
   for (const step of session.STEPS) {
     const include = step.INCLUDE || step.PROGRAM;
@@ -130,7 +130,7 @@ async function sourcesOf(session, readSource) {
   for (let index = 0; index < list.length; index += 4) await Promise.all(list.slice(index, index + 4).map(async ([include, steps]) => {
     const { url } = history.replayFrame({ program: steps[0].PROGRAM, include });
     const recorded = steps.filter(step => step.LINE > 0 && step.LINE <= 100000 && step.CODE);
-    try {
+    if (wanted(steps[0].PROGRAM)) try {
       if (!readSource) throw new Error("no SAP connection");
       const text = await history.readAdtSource({ program: steps[0].PROGRAM, include, event: steps[0].EVENTNAME }, readSource, cache);
       if (typeof text !== "string" || !text.trim()) throw new Error("ADT returned no source");
@@ -178,7 +178,7 @@ async function importSession(folder, session, readSource) {
   const id = [hash.slice(0, 8), hash.slice(8, 12), "8" + hash.slice(13, 16), "8" + hash.slice(17, 20), hash.slice(20, 32)].join("-");
   const timeline = timelineOf(session);
   addSubrc(session, timeline);
-  const { sources, unread, changed, supplemented } = await sourcesOf(session, readSource);
+  const { sources, unread, changed, supplemented } = await sourcesOf(session, readSource, history.customer);
   const file = path.join(folder, id + ".vertex-debug.json"), previous = fs.existsSync(file) ? history.load(file) : null;
   const first = session.STEPS[0], owner = String(first.PROGRAM || first.INCLUDE);
   const name = /=*CP$/.test(owner) && owner.length === 32 ? owner.slice(0, 30).replace(/=+$/, "") : owner;
@@ -203,15 +203,14 @@ function sourceGaps(record) {
     const unseen = [...frames.keys()].filter(line => !lines[line - 1]?.trim());
     if (!unseen.length && held.some(line => !frames.has(line))) continue;
     const [frame] = frames.values();
-    gaps.push({ url, include: frame.include, unseen, steps: [...new Set([...frames.keys(), ...held])].map(LINE => ({ LINE, CODE: lines[LINE - 1] || "",
+    gaps.push({ url, include: frame.include, program: frame.program, unseen, steps: [...new Set([...frames.keys(), ...held])].map(LINE => ({ LINE, CODE: lines[LINE - 1] || "",
       PROGRAM: frame.program, INCLUDE: frame.include, EVENTNAME: frame.unit })) });
   }
   return gaps;
 }
 
 /* What was recorded is what ran: it stays, and the code read now goes only where it agrees with it. */
-async function completeReplay(record, readSource) {
-  const gaps = sourceGaps(record);
+async function completeReplay(record, readSource, gaps = sourceGaps(record)) {
   if (!gaps.length) return;
   const { sources, unread, changed, supplemented: mixed } = await sourcesOf({ STEPS: gaps.flatMap(gap => gap.steps) }, readSource);
   const failed = new Set([...changed, ...unread.map(item => item.split(": ")[0])]), supplemented = [];
@@ -227,9 +226,10 @@ async function completeReplay(record, readSource) {
 }
 
 /* A recording being opened gets the code it lacks through ADT: from the system it was made on, or from the selected
-   one when it names none. The file stays as it was recorded. HOST: vscode, systems(), active(), read(system, url). */
-async function readMissingSources(record, { vscode, systems, active, read }) {
-  const gaps = record.meta.offline ? [] : sourceGaps(record);
+   one when it names none. The file stays as it was recorded. STANDARD: the code of SAP standard, asked for when it is
+   switched on; else own code only. HOST: vscode, systems(), active(), read(system, url). */
+async function readMissingSources(record, { vscode, systems, active, read }, standard = false) {
+  const gaps = record.meta.offline ? [] : sourceGaps(record).filter(gap => history.customer(gap.program) !== standard);
   if (!gaps.length) return;
   const few = names => names.slice(0, 5).join(", ") + (names.length > 5 ? " and " + (names.length - 5) + " more" : "");
   const warn = text => void vscode.window.showWarningMessage("VERTEX: " + text);
@@ -241,7 +241,7 @@ async function readMissingSources(record, { vscode, systems, active, read }) {
     return;
   }
   const { unread, changed, supplemented } = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification,
-    title: "VERTEX: reading the code the recording lacks from " + system }, () => completeReplay(record, url => read(system, url)));
+    title: "VERTEX: reading the code the recording lacks from " + system }, () => completeReplay(record, url => read(system, url), gaps));
   if (supplemented.length) record.meta.sourceSystem = system;
   if (unread.length) warn("not read from " + system + ": " + few(unread.map(item => item.split(": ")[0])) + ". " + unread[0]);
   if (changed.length) warn("the code in " + system + " no longer matches the recording: " + few(changed) + ". Only the recorded lines are shown there.");

@@ -136,6 +136,9 @@ function remove(folder, file) {
   fs.unlinkSync(containedFile(folder, file));
 }
 
+/* Own code, by the rule of the Smart Debugger page: SAP standard is switched off there, and its code is read only once it is switched on. */
+const customer = program => /^(?:SAPL|SAPM|SAPD)?[ZY]/i.test(String(program || ""));
+
 const replayFrame = ({ program, include, line, event, level }) => ({
   url: "vertex-source:/mcp/" + encodeURIComponent(include || program), line, label: event, unit: event, program, include, level });
 
@@ -190,6 +193,7 @@ async function importMcpRun(folder, file, readSource) {
   for (const step of new Map(run.steps.map(step => [step.include, step])).values()) {
     const key = replayFrame(step).url;
     if (!readSource) { if (run.sources?.[step.include]?.length) sources[key] = run.sources[step.include].join("\n"); else unread.push(step.include); continue; }
+    if (!customer(step.program)) { if (run.sources?.[step.include]?.length) sources[key] = run.sources[step.include].join("\n"); continue; }
     try {
       sources[key] = await readAdtSource(step, readSource, read);
     } catch (error) { unread.push(step.include + ": " + error.message); }
@@ -312,4 +316,4 @@ function importMcpBlock(folder, block, created = new Date().toISOString()) {
   return checkpoint(folder, record);
 }
 
-module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun, replayFrame, readAdtSource };
+module.exports = { save, checkpoint, load, list, rename, remove, importMcpBlock, importMcpRun, replayFrame, readAdtSource, customer };

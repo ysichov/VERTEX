@@ -573,3 +573,11 @@ test("Constellation labels never cover each other and the larger group keeps its
   const kept = clearLabels([label(1, 1, 50, 20), label(2, 5, 90, 25), label(3, 1, 50, 60), label(4, 1, 300, 20)]);
   assert.deepEqual(kept.map((l) => l.order), [2, 3, 4]);
 });
+
+test("Events, forms and function modules of a recording that names no kind are routines too, own code and SAP standard alike", () => {
+  const f = (program, include, unit) => ({ program, include, unit, line: 1 });
+  const stack = [f("SAPLSDTO", "LSDTOU06", "DDUT_TEXTTABLE_GET"), f("ZSDE2", "ZSDE2", "%_SEL_SCREEN"), f("ZSDE2", "<SYSINI>", "SYSTEM-EXIT")];
+  const names = (full) => { const model = build([{ stack }], full, null, customer); return stack.map((x) => model.methodOf(x)?.k ?? null); };
+  assert.deepEqual(names(true), ["FG SDTO → FUNCTION DDUT_TEXTTABLE_GET", "PROG ZSDE2 → %_SEL_SCREEN", null]);
+  assert.deepEqual(names(false), [null, "PROG ZSDE2 → %_SEL_SCREEN", null]);
+});

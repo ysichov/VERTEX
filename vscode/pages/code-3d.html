@@ -71,7 +71,7 @@ function draw() {
   const place = trail[at]; if (!place) return;
   try {
     if (!view) view = vertexClass3d.mount($("view"), THREE, { source: sourceOf, onZoom: value => { $("zoom").value = value; }, onCode: code, onChoose: choose,
-      onOpen: (m, line, column) => host.postMessage({ call: "open", id: m.id, line, column }) });
+      onOpen: (m, line, column, number) => { if (number) host.postMessage({ call: "open", id: m.id, line, column }); else dive(); } });
     view.setModel({ groups: [...groups.values()], events: calls.filter(call => methods.has(call.u.k) && methods.has(call.v.k)) });
     view.sync({ step: step++, stack: trail.slice(0, at + 1).map(x => ({ method: x.m, line: x.line })), vars: [], playing: false });
   } catch (error) { say(error.message, true); throw error; }
@@ -80,7 +80,7 @@ function draw() {
 }
 function here() {
   const m = trail[at].m, info = view && view.info(); picked = null;
-  say(m.group.c + " · " + m.m + " · " + m.group.ms.length + (m.group.ms.length === 1 ? " plate" : " plates") + (info && info.hidden ? " · " + info.hidden + " more only in Routines" : "") + " · Ctrl+click a name to follow it");
+  say(m.group.c + " · " + m.m + " · " + m.group.ms.length + (m.group.ms.length === 1 ? " plate" : " plates") + (info && info.hidden ? " · " + info.hidden + " more only in Routines" : "") + " · double-click a name to follow it");
 }
 // USE: the plate comes from a where-used list, so it is the one that calls the plate it is opened from.
 function push(m, line, use) {
@@ -98,13 +98,17 @@ function word(text, column) {
   const part = /[\w/]/; let a = Math.min(column, text.length), b = a; while (a > 0 && part.test(text[a - 1])) a--; while (b < text.length && part.test(text[b])) b++;
   return { name: text.slice(a, b), column: a };
 }
+/* A double click goes into the name under its first click: that one may have moved the code, so the second is not asked. */
+let clicked = 0;
+function dive() { if (picked) ask({ call: "go", id: picked.id, line: picked.line, column: picked.column }, "Following " + picked.name + "…"); else say("No name there to follow"); }
 function code(m, line, column, follow) {
+  const again = Date.now() - clicked < 400; clicked = again ? 0 : Date.now(); if (again && !follow) return;
   const hit = word(sources.get(m.id).lines[line - 1] || "", column);
   if (trail[at].m === m) { trail[at].line = line; draw(); }
   if (!hit.name) { picked = null; say("Line " + line + ": no name there"); return; }
   picked = { id: m.id, line, column: hit.column, name: hit.name };
   if (follow) ask({ call: "go", id: m.id, line, column: hit.column }, "Following " + hit.name + "…");
-  else say(hit.name + " · line " + line + " · Ctrl+click follows it, Where used lists its uses, double-click opens the editor");
+  else say(hit.name + " · line " + line + " · double-click follows it, Where used lists its uses, double-click a line number to open the editor");
 }
 function choose(m, depth) { if (depth >= 0) move(depth); else push(m, m.unit.first); }
 

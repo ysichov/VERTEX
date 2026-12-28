@@ -960,8 +960,16 @@ function activate(context) {
       { agentRun: true, screenOnly: args.screen_only === true, entryLine: request.entryLine,
         selection: request.selection, interventions: request.interventions, history: transpilerHistory });
   }, transpilerHistory);
-  const readMissingSources = record => require("./smart-debugger-json").readMissingSources(record,
-    { vscode, systems, active, read: (system, url) => pinTo(system, () => sapCode.sourceAt(url)) });
+  const readMissingSources = (record, standard) => require("./smart-debugger-json").readMissingSources(record,
+    { vscode, systems, active, read: (system, url) => pinTo(system, () => sapCode.sourceAt(url)) }, standard);
+  // SAP standard switched on in a recording: the code it lacks there, read now, for the page that shows it.
+  const standardSources = async record => {
+    if (!record) throw new Error("No recording is shown.");
+    const before = { ...record.sources };
+    await readMissingSources(record, true);
+    return { sources: Object.fromEntries(Object.entries(record.sources).filter(([url, text]) => before[url] !== text)),
+      supplemented: record.meta.supplemented || [], sourceSystem: record.meta.sourceSystem || "" };
+  };
   // The chat's SAP tools: VERTEX's own, or those of the MCP server picked in the VERTEX panel.
   const chatMcp = require("./mcp-external").create({ vscode, active, password: system => authFacade.password(system),
     storage: context.globalStorageUri && context.globalStorageUri.fsPath,
@@ -1139,7 +1147,7 @@ function activate(context) {
     parameters: dockedDebugSource.local ? require("./local-run").parametersFor(dockedDebugSource.document) : [],
     // The whole selection screen with its texts, which the panel draws.
     screen: dockedDebugSource.local ? require("./local-run").screenFor(dockedDebugSource.document) : null,
-    savedRecord: dockedDebugSource.storedDebugRecord || null,
+    savedRecord: dockedDebugSource.storedDebugRecord || null, readsStandard: true,
     autoSaveSapRecording: true,
     // Names whose values the page masks in the text it gives the chat and the clipboard, as context protection does.
     secretFields: vscode.workspace.getConfiguration("vertex.ai").get("context.secretFields", []),
@@ -1598,6 +1606,7 @@ function activate(context) {
           }
           // The SAP program run with the ABAP transpiler: its sources are read into a folder of their own, and the panel
           // turns to the transpiler's, on the program written there.
+          if (command === "standardSources") { await replyTo(JSON.stringify(await standardSources(dockedDebugSource?.storedDebugRecord))); return; }
           if (command === "sapTranspile") {
             await replyTo("{}");
             // The page has its answer already; a failure after it is sent to the page too, where it stays.
@@ -2071,6 +2080,8 @@ function activate(context) {
                   if (command === "copy") {
                     await vscode.env.clipboard.writeText(String(args.text || ""));
                     answer = {};
+                  } else if (command === "standardSources") {
+                    answer = await standardSources(activeReplay.record);
                   } else if (command === "source") {
                     const file = activeReplay.files.get(String(args.url || "").toLowerCase());
                     if (!file) throw new Error("Source is unavailable in this recording.");
@@ -2088,7 +2099,7 @@ function activate(context) {
             } else if (message.action === "open") {
               const item = recordings().find(run => run.key === message.key);
               if (!item) throw new Error("The selected execution recording is no longer available.");
-              const initial = {recordingsReplay:true, secretFields:vscode.workspace.getConfiguration("vertex.ai").get("context.secretFields", [])};
+              const initial = {recordingsReplay:true, readsStandard:true, secretFields:vscode.workspace.getConfiguration("vertex.ai").get("context.secretFields", [])};
               const files = new Map();
               if (item.kind === "transpiler") {
                 const run = transpilerHistory.get(item.run_id);
@@ -2105,7 +2116,7 @@ function activate(context) {
                 Object.assign(initial, {name:record.meta.name, type:record.meta.type, savedRecord:record});
               }
               const replayHtml = require("./tools-window").debugHtml(initial, ++generation);
-              activeReplay = {files, classes:require("./tools-window").recordedClasses(initial.savedRecord)};
+              activeReplay = {files, record:initial.savedRecord, classes:require("./tools-window").recordedClasses(initial.savedRecord)};
               panel.webview.html = replayHtml;
             } else if (message.action === "importFile" || message.action === "importClipboard") {
               let text;
