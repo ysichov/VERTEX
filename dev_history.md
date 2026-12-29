@@ -1,3 +1,35 @@
+## Cache accounting
+
+- `prompt_tokens_details.cache_write_tokens` (OpenAI from GPT-5.6, OpenRouter) and Codex's `cache_write_input_tokens` were not read. Reads and writes can overlap (a reported example has 3945 + 4580 in a prompt of 4583), so the write is capped at the input that was not read. `responseTokens`, `codexTokens` and `normalize` apply the same rule.
+- `codex-pricing.js` compared the 272,000 limit of one request with the total of a turn. Codex reports no size per request, so short-context rates are always used; a turn with a really long request is under-estimated. Cache writes cost 1.25 of input (30-minute rate).
+- The assistant record of a Codex answer keeps reads apart from input, and `priceUsage` ignored them: the second pass replaced the right estimate with one without cached tokens. It now accepts both shapes.
+- `parseUsage` replaced a turn's tokens with `usage` of the CLI run, which covers the main model only. It now uses `modelUsage` when present, and adds a row, not counted as a call, for a model without a streamed message.
+- The same edits were made in the Eclipse copies (`logs.js`, `log-flow.js`, `assistant.js`). `eclipse/prepare.js` was not run, as it would also take in unrelated pending changes, so the bundle test still fails as before. Not checked in VS Code or Eclipse, nor against real logs.
+
+## Dups on class parts
+
+`versions-front.js` collapsed identical revisions whenever a part had `where.cut`, even with Dups off; that also affected a method's own VRSD history. It now excludes missing parts separately and collapses duplicates only for `dups=X`. Class-feed fallback can therefore show unchanged class snapshots when Dups is off. Targeted versions and method-history tests passed (21 tests) in the review copy using the real project's dependencies; not checked in VS Code against SAP.
+
+## Prepare VSIX 0.9.167
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
+## Prepare VSIX 0.9.166
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
+## Bash ends its process group, not only the shell
+
+The `timeout` and `signal` options of `spawn` killed `/bin/sh` only. A `grep` of its pipeline kept stdout open, `close` never fired, and `chat.js` waited in `localTools.settled()` after the CLI had ended (session of 12/28/2026, 22:21). The shell is now started detached and `folder-tools.js` ends its group on timeout and on dispose: SIGTERM, then SIGKILL after 2 s; Windows uses `taskkill /T /F`, which was not run. The result carries `ETIMEDOUT` or `ABORT_ERR`. The dialog title of Flow no longer joins the step name with the prompt text.
+
+## DDLS found by exact name and opened read only
+
+`search_sap_objects` searched only PROG, INCL, CLAS, FUNC, INTF and DEVC through ADT, and its TADIR fallback had no DDLS, so `ask.openObject` found no CDS view. The fallback now lists DDLS, skipping entries with `DELFLAG`, and `open_sap_object` opens one as a read-only snapshot of `cdsSource`. Searching with an `object_type` still does not cover DDLS.
+
+The CDS tab was not registered, so `documentObject` returned nothing and **Diff** asked to select an object. `cdsView` now registers it in `readOnly` with its type and ADT source URL.
+
+**Version Stack** was offered and accepted for `vertex-sap` tabs only. It now takes a CDS tab too (`resourceExtname == .ddls`); `cdsView` also sets `object_url`, which `code-blame.js` reads the revision feed from. **Open as Stack** shows code; its **Versions** button posts `versions` with the line of the card in front, and `showVersions`, shared with the command, opens the page. A local file is refused, as it has no SAP versions.
+
 ## The stack is drawn on a 2D canvas
 
 The user found the text of the WebGL windows poor: letters were a texture scaled on the way to the screen. `vertex-class3d.js` is rewritten for a 2D canvas behind the same calls (`mount` without THREE, `setModel`, `sync`, `pullOut`, `release`, `overview`), so Smart Debugger, Open as Stack and Version Stack share it. A card's place is an affine transform (`stackPose`, `fanPoses`) and every letter is drawn at its final size in each frame; at rest the front card stands on whole pixels unscaled. An unseen DOM layer over it makes its text selectable. The order of the cards never changes: `arrange` opens the active one, and what comes after it (`ahead`, or the callees of a chosen caller) waits below as headings, three at most. A card in the middle of a trail cannot be closed, and the line of a call is drawn only to a card opened from that line (`from`): after a card was closed or put between, it had shown calls that do not exist. The size of the canvas is set only when it changes: set at every step it wiped the picture, and each step of a recording blinked for one frame.
@@ -20,9 +52,9 @@ Not checked: VS Code with a real SAP system, an object with very many versions. 
 
 `code-blame.js` is a new module beside the Blame of the review, which was not touched; only its `ownerResolver` is called. `follow` goes from the text of the tab back through the feed and ends when every selected line has its version. Lines are followed by their place through `versions.diff`, not by their text as in `blameOf`, so repeated lines are not mixed up. A selection inside one method uses `historyOf` for METH; without VERTEX's ABAP the method is cut from the class versions. Versions of transports of copies are left out, as in Versions.
 
-One version can bring released tasks of several developers; then all of them are named. The notes are `after` decorations, kept per tab and redrawn when it is shown again; any change of the text removes them.
+One version can bring released tasks of several developers; then all of them are named. The per-tab editor decorations use full-height gutter strips with light/dark palettes, grouped by request and authors; recent, active and the connected user's changes are brighter. Palette colours can repeat. Hover retains details and the comparison link. Summary is the default and reuses the existing themed `after` decoration for one author/date label at the first line of each consecutive version block (including unversioned lines); distinct versions do not merge even if their colours match. A context-menu command selects full per-line labels or summary without rereading SAP. Any source edit removes the blame.
 
-Tested with invented histories and the editor stand-in of the tests. Not checked: VS Code itself with a real SAP system. Not in Eclipse.
+VS Code's public decoration API exposes text hover but not a gutter-specific hover message, so the details are on the source text, not on the strip. The block label reuses the editor's existing decoration; the VS Code and shared Eclipse review renderers were checked for existing Blame presentation. The Blame and workbench test files passed (109 tests) in the review copy with the project's dependencies, including summary/full and unversioned blocks. Actual rendering and hover have not been checked in VS Code or with SAP; not in Eclipse.
 
 ## Tools the orchestrator left out stay reachable
 

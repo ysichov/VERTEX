@@ -583,7 +583,8 @@
   function usageLines(usage) {
     const total = usage.input + usage.cacheRead + usage.cacheWrite;
     const tokens = "Spent " + total.toLocaleString() + " in (" + usage.input.toLocaleString() + " new, "
-      + usage.cacheRead.toLocaleString() + " cache read) · " + usage.output.toLocaleString() + " out";
+      + usage.cacheRead.toLocaleString() + " cache read"
+      + (usage.cacheWrite ? ", " + usage.cacheWrite.toLocaleString() + " cache write" : "") + ") · " + usage.output.toLocaleString() + " out";
     const money = !usage.costReported ? "Cost not reported" : (usage.costEstimated ? "Estimated" : "Reported")
       + " cost " + (usage.costEstimated ? "≈ " : "") + "$" + usage.cost.toFixed(6)
       + (usage.costMissing ? " · partial; total unavailable" : "");
@@ -614,10 +615,11 @@
     const stage = make("div", "flow-stage"), viewport = make("div", "flow-viewport"), world = make("div", "flow-world");
     viewport.tabIndex = 0; viewport.setAttribute("aria-label", "Conversation flow; scroll horizontally for prompts");
     const space = make("div", "flow-space"); space.appendChild(world); viewport.appendChild(space); stage.appendChild(viewport); shell.appendChild(stage);
-    const dialog = make("dialog", "flow-dialog"), dialogHead = make("div", "flow-dialog-head"), dialogTitle = make("strong"), close = make("button", "", "Close");
+    const dialog = make("dialog", "flow-dialog"), dialogHead = make("div", "flow-dialog-head"), dialogTitle = make("strong"), close = make("button", "", "Close"), dialogPrompt = make("div", "flow-dialog-prompt");
+    Object.assign(dialogPrompt.style, { color: "var(--vscode-descriptionForeground)", margin: "6px 0" });
     const inspector = make("div", "flow-inspector"); inspector.setAttribute("aria-live", "polite");
     close.type = "button"; close.onclick = () => dialog.close();
-    dialogHead.append(dialogTitle, close); dialog.append(dialogHead, inspector); shell.appendChild(dialog);
+    dialogHead.append(dialogTitle, close); dialog.append(dialogHead, dialogPrompt, inspector); shell.appendChild(dialog);
     rootElement.appendChild(shell);
     let renderer = null, scene = null, camera = null, geometry = null, frame = 0, disposed = false, page = 0, zoom = 1, selectedKey = "", view = "steps";
     const revealTimers = new Set();
@@ -714,7 +716,10 @@
     function choose(prompt, node, button) {
       selectedKey = String(prompt.key || prompt.time) + ":" + node.kind + ":" + node.title;
       world.querySelectorAll(".flow-node").forEach(item => item.classList.toggle("selected", item === button));
-      dialogTitle.textContent = node.title + " · " + String(prompt.text || "").slice(0, 100);
+      // The request is named as such: beside the title it read as the outcome of the step.
+      dialogTitle.textContent = node.title + (node.kind === "tool" && node.fileName ? " · " + node.fileName : "");
+      const promptText = String(prompt.text || "").replace(/\s+/g, " ").trim();
+      dialogPrompt.textContent = promptText ? "Prompt: " + promptText.slice(0, 100) + (promptText.length > 100 ? "…" : "") : "";
       inspector.replaceChildren();
       if (!dialog.open) dialog.showModal();
       options.details(prompt, node, inspector);

@@ -583,7 +583,8 @@
   function usageLines(usage) {
     const total = usage.input + usage.cacheRead + usage.cacheWrite;
     const tokens = "Spent " + total.toLocaleString() + " in (" + usage.input.toLocaleString() + " new, "
-      + usage.cacheRead.toLocaleString() + " cache read) · " + usage.output.toLocaleString() + " out";
+      + usage.cacheRead.toLocaleString() + " cache read"
+      + (usage.cacheWrite ? ", " + usage.cacheWrite.toLocaleString() + " cache write" : "") + ") · " + usage.output.toLocaleString() + " out";
     const money = !usage.costReported ? "Cost not reported" : (usage.costEstimated ? "Estimated" : "Reported")
       + " cost " + (usage.costEstimated ? "≈ " : "") + "$" + usage.cost.toFixed(6)
       + (usage.costMissing ? " · partial; total unavailable" : "");

@@ -2,7 +2,7 @@
 
 AI coding agent, ABAP development tools and SAP MCP integration.
 
-**Version: 0.9.165**
+**Version: 0.9.167**
 
 
 [**VERTEX DevTools**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -358,8 +358,10 @@ Currently supported:
 - Hover, double-click and Go to work inside a read-only view too.
 - Interfaces open as editable VERTEX tabs, like programs and classes; creating one is not offered.
 - Double-click the class in `NEW zcl_foo( )` to open its constructor.
-- Select lines and choose **VERTEX: Blame Selection** in the context menu to see who wrote each of them,
-  when and in which transport. Hover the note to compare the version with the one before it.
+- Select lines and choose **VERTEX: Blame Selection** in the context menu. Gutter strips mark the
+  changes, and the default summary shows the author and date once per consecutive version block. Hover the marked
+  source text for details or to compare versions. Use **VERTEX: Blame: Summary / Full** in the context menu
+  to show details beside every line or return to the summary.
 - The Outline view lists a class's sections and methods, or a program's events, forms, modules and
   local classes; a click goes to the implementation. Ctrl+Shift+O, the breadcrumbs and sticky
   scroll use the same list.
@@ -1159,7 +1161,7 @@ Choose **Flow → Stack** to read the run as a stack of cards with the source of
 
 To walk through the history of a source, right-click in a SAP tab and choose **Version Stack**. The versions stand in a stack, each with its difference to the one before. Double-click a line to search the stack for the version it came in with. **Skip identical** and **Skip TOCs** thin the stack, **Only diff** hides the unchanged code.
 
-To read code this way without a recording, right-click in an ABAP editor and choose **Open as Stack**. The class or program opens in its own tab, with the routine under the cursor in front.
+To read code this way without a recording, right-click in an ABAP editor and choose **Open as Stack**. The class or program opens in its own tab, with the routine under the cursor in front. **Versions** opens the Version Stack of the method in front, or of the whole source.
 
 - Double-click or Ctrl+click a name to follow it, also into another class or SAP standard. Each jump puts a card in front of the earlier ones; **←** and **→** walk the trail, and a click on any card opens it. The others stay in view: the earlier ones above it, the later ones below. The cross closes the first or the last card. A name that cannot be resolved is reported in the toolbar.
 - Click a name, then **Where used**, to list its uses: own code first, then SAP standard. Click a use to go there.

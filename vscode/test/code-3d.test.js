@@ -81,6 +81,8 @@ test("Each jump puts a plate in front, back takes it away and forward brings it 
   p.give({ kind: "arrive", source: first, key: "ZREP → FORM GO", line: 13 }); assert.deepEqual([at(), [...p.ahead()]], [["FAR:1", "GO:13"], []], "a routine has one card");
   p.elements.get("used").onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(p.sent.at(-1))), { call: "whereUsed", id: "a", line: 12, column: 5 });
+  p.give({ kind: "said", text: "" }); p.elements.get("versions").onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.sent.at(-1))), { call: "versions", id: "a", line: 12 });
 });
 
 test("The page asks for a name with its exact place, only on Ctrl+click", () => {

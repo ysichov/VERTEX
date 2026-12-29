@@ -1,3 +1,29 @@
+## Cache tokens in usage and cost
+
+**Usage** and Session Logs now show the cache writes that OpenAI models and Codex report; they were counted as new input before. The estimate for Codex includes cache reads and writes and no longer doubles the rates of a long turn made of short requests. A Claude Code run of several models keeps the tokens of each model. The **Spent** line in **Flow** names cache writes, so its parts add up to the total. Existing logs are recounted when the report is opened; cache writes appear where the log kept the provider's response.
+
+## Dups in Versions
+
+Turning **Dups** off now shows identical versions of methods and class sections too. When a part is read from class history, revisions where it does not exist remain hidden.
+
+## VSIX 0.9.167
+
+The VS Code extension version is 0.9.167. The VSIX is built on a separate request.
+
+## VSIX 0.9.166
+
+The VS Code extension version is 0.9.166. The VSIX is built on a separate request.
+
+## A stopped command no longer hangs the chat
+
+When a local command ran out of time or was stopped, a program it had started could keep running, and the chat waited for it without end. The whole command is now ended and the chat goes on.
+
+In **Flow**, the window of a step showed your request right after the step name, as in "Edit · not found", which read as an error. The title now names the file, and the request stands below it as **Prompt**.
+
+## CDS names open from the chat
+
+A click on the name of a CDS view in a chat answer said **SAP object not found**. The view now opens as its source, read only. A deleted view is still reported as not found. **VERTEX → Diff** in the context menu of that tab shows the versions of the view, and **VERTEX: Version Stack** shows them as a stack. **Open as Stack** has a **Versions** button that opens that stack for the card in front, of a CDS view, a program or a method.
+
 ## Stack instead of 3D
 
 **Flow → 3D** of Smart Debugger is now **Flow → Stack**, and **Open in 3D** is **Open as Stack**: the running routine and its callers stand as cards one behind the other, in letters as sharp as in the editor. Text of the front card can be selected and copied. **Variables** hides the panels beside the cards. A click opens a card in its place and hides none: the earlier ones stand above it, the later ones wait below. In **Open as Stack** a card goes only when you close it with its cross, which the first and the last one have. Both need no setting and no graphics card any more. The glass sphere around the cards is gone; **Overview** shows the stack from its side.
@@ -14,7 +40,7 @@ The setting `vertex.debug.view3d` now only draws **Constellations** on the graph
 
 ## Blame of selected lines in the editor
 
-Select lines in a SAP tab and choose **VERTEX: Blame Selection**: beside each line stand its author, date, transport and the transport's description. Hover it to compare the version with the one before. Only as many old versions are read as the selected lines need. Blame in the transport review is unchanged.
+Select lines in a SAP tab and choose **VERTEX: Blame Selection**. Coloured strips in the gutter mark changes; the default summary shows the author and date once at the start of each consecutive version block. Hover the marked source text for the author, date, transport and comparison with the version before. **Blame: Summary / Full** switches between that summary and details beside each line. Only as many old versions are read as the selected lines need. Blame in the transport review is unchanged.
 
 ## VERTEX Orchestrator can reach a tool that was left out
 

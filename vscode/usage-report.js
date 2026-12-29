@@ -24,8 +24,12 @@ function priced(provider, model, usage) {
 }
 function normalize(usage={}) {
  const estimated=number(usage.cost_usd??usage.gateway_cost??usage.cost)===null&&number(usage.estimated_cost_usd)!==null;
- const cacheRead=number(usage.cache_read_input_tokens??usage.prompt_tokens_details?.cached_tokens??usage.cached_input_tokens)||0,cacheWrite=number(usage.cache_creation_input_tokens)||0;
- return {input:usage.prompt_tokens!=null?Math.max(0,(number(usage.prompt_tokens)||0)-cacheRead-cacheWrite):Math.max(0,(number(usage.input_tokens??usage.total_input_tokens)||0)-(usage.cached_input_tokens!=null?cacheRead:0)),output:number(usage.output_tokens??usage.completion_tokens??usage.total_output_tokens)||0,cacheRead,cacheWrite,cost:number(usage.cost_usd??usage.gateway_cost??usage.cost??usage.estimated_cost_usd),...(estimated?{estimated:true}:{})};
+ const cacheRead=number(usage.cache_read_input_tokens??usage.prompt_tokens_details?.cached_tokens??usage.cached_input_tokens)||0;
+ const prompt=number(usage.prompt_tokens??(usage.cached_input_tokens!=null||usage.cache_write_input_tokens!=null?usage.input_tokens:null));
+ // OpenAI counts a cache write inside the input total, and it can overlap the read part: a token is counted once.
+ const written=number(usage.prompt_tokens_details?.cache_write_tokens??usage.cache_write_input_tokens)||0;
+ const cacheWrite=number(usage.cache_creation_input_tokens)||(prompt===null?0:Math.min(written,Math.max(0,prompt-cacheRead)));
+ return {input:prompt!==null?Math.max(0,prompt-cacheRead-cacheWrite):number(usage.input_tokens??usage.total_input_tokens)||0,output:number(usage.output_tokens??usage.completion_tokens??usage.total_output_tokens)||0,cacheRead,cacheWrite,cost:number(usage.cost_usd??usage.gateway_cost??usage.cost??usage.estimated_cost_usd),...(estimated?{estimated:true}:{})};
 }
 function readUsage(root,filter={}){
  root=require("./session-log").resolveRoot(root);
@@ -71,6 +75,11 @@ function parseUsage(files){
     if(hadResponses){
      const estimates=cliEstimates(record.provider||provider,record.response);
      const turn=[...turnResponses].map(key=>records.get(key)).filter(Boolean);
+     const named=name=>row=>row.model===name||row.model===name.replace(/\[1m\]$/,"");
+     const runModels=Object.entries(record.response?.modelUsage||{}).map(([model,u])=>({model,usage:normalize({input_tokens:u.inputTokens,output_tokens:u.outputTokens,cache_read_input_tokens:u.cacheReadInputTokens,cache_creation_input_tokens:u.cacheCreationInputTokens})}))
+      .filter(({usage})=>usage.input||usage.output||usage.cacheRead||usage.cacheWrite);
+     // A model that worked in the run without a streamed message still has its row, not counted as a call.
+     if(turn.length)for(const {model} of runModels)if(!turn.some(named(model))){const key=(record.provider||provider)+":"+entry.name+":cli:"+(++sequence),row={id:key,provider:record.provider||provider,model,time:Number.isFinite(time)?time:null,operation,input:0,output:0,cacheRead:0,cacheWrite:0,cost:null,costOnly:true};records.set(key,row);turn.push(row);}
      for(const estimate of estimates){
       const held=estimate.unallocated?turn:turn.filter(row=>row.model===estimate.model||row.model===estimate.canonicalModel);
       if(!held.length||held.some(row=>row.cost!=null&&!row.estimated))continue;
@@ -80,8 +89,12 @@ function parseUsage(files){
      }
      // The run's own usage is the provider's total for the turn. The streamed messages under-report it: a
      // structured answer retried by the CLI shows two output tokens per message and thousands in the run.
+     // usage covers the main model only; modelUsage, when reported, has every model of the run.
      const runUsage=normalize(record.response?.usage);
-     if(turn.length&&(runUsage.input||runUsage.output||runUsage.cacheRead||runUsage.cacheWrite)){
+     if(turn.length&&runModels.length){
+      for(const row of turn){row.input=0;row.output=0;row.cacheRead=0;row.cacheWrite=0;}
+      for(const {model,usage} of runModels){const row=turn.filter(named(model)).pop();for(const field of ["input","output","cacheRead","cacheWrite"])row[field]+=usage[field];}
+     }else if(turn.length&&(runUsage.input||runUsage.output||runUsage.cacheRead||runUsage.cacheWrite)){
       for(const row of turn){row.input=0;row.output=0;row.cacheRead=0;row.cacheWrite=0;}
       Object.assign(turn[turn.length-1],{input:runUsage.input,output:runUsage.output,cacheRead:runUsage.cacheRead,cacheWrite:runUsage.cacheWrite});
      }

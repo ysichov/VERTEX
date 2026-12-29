@@ -69,8 +69,12 @@ function priced(provider, model, usage) {
 }
 function normalize(usage={}) {
  const estimated=number(usage.cost_usd??usage.gateway_cost??usage.cost)===null&&number(usage.estimated_cost_usd)!==null;
- const cacheRead=number(usage.cache_read_input_tokens??usage.prompt_tokens_details?.cached_tokens??usage.cached_input_tokens)||0,cacheWrite=number(usage.cache_creation_input_tokens)||0;
- return {input:usage.prompt_tokens!=null?Math.max(0,(number(usage.prompt_tokens)||0)-cacheRead-cacheWrite):Math.max(0,(number(usage.input_tokens??usage.total_input_tokens)||0)-(usage.cached_input_tokens!=null?cacheRead:0)),output:number(usage.output_tokens??usage.completion_tokens??usage.total_output_tokens)||0,cacheRead,cacheWrite,cost:number(usage.cost_usd??usage.gateway_cost??usage.cost??usage.estimated_cost_usd),...(estimated?{estimated:true}:{})};
+ const cacheRead=number(usage.cache_read_input_tokens??usage.prompt_tokens_details?.cached_tokens??usage.cached_input_tokens)||0;
+ const prompt=number(usage.prompt_tokens??(usage.cached_input_tokens!=null||usage.cache_write_input_tokens!=null?usage.input_tokens:null));
+ // OpenAI counts a cache write inside the input total, and it can overlap the read part: a token is counted once.
+ const written=number(usage.prompt_tokens_details?.cache_write_tokens??usage.cache_write_input_tokens)||0;
+ const cacheWrite=number(usage.cache_creation_input_tokens)||(prompt===null?0:Math.min(written,Math.max(0,prompt-cacheRead)));
+ return {input:prompt!==null?Math.max(0,prompt-cacheRead-cacheWrite):number(usage.input_tokens??usage.total_input_tokens)||0,output:number(usage.output_tokens??usage.completion_tokens??usage.total_output_tokens)||0,cacheRead,cacheWrite,cost:number(usage.cost_usd??usage.gateway_cost??usage.cost??usage.estimated_cost_usd),...(estimated?{estimated:true}:{})};
 }
 function readUsage(root,filter={}){
  root=__vertexRequire(4).resolveRoot(root);
@@ -116,6 +120,11 @@ function parseUsage(files){
     if(hadResponses){
      const estimates=cliEstimates(record.provider||provider,record.response);
      const turn=[...turnResponses].map(key=>records.get(key)).filter(Boolean);
+     const named=name=>row=>row.model===name||row.model===name.replace(/\[1m\]$/,"");
+     const runModels=Object.entries(record.response?.modelUsage||{}).map(([model,u])=>({model,usage:normalize({input_tokens:u.inputTokens,output_tokens:u.outputTokens,cache_read_input_tokens:u.cacheReadInputTokens,cache_creation_input_tokens:u.cacheCreationInputTokens})}))
+      .filter(({usage})=>usage.input||usage.output||usage.cacheRead||usage.cacheWrite);
+     // A model that worked in the run without a streamed message still has its row, not counted as a call.
+     if(turn.length)for(const {model} of runModels)if(!turn.some(named(model))){const key=(record.provider||provider)+":"+entry.name+":cli:"+(++sequence),row={id:key,provider:record.provider||provider,model,time:Number.isFinite(time)?time:null,operation,input:0,output:0,cacheRead:0,cacheWrite:0,cost:null,costOnly:true};records.set(key,row);turn.push(row);}
      for(const estimate of estimates){
       const held=estimate.unallocated?turn:turn.filter(row=>row.model===estimate.model||row.model===estimate.canonicalModel);
       if(!held.length||held.some(row=>row.cost!=null&&!row.estimated))continue;
@@ -125,8 +134,12 @@ function parseUsage(files){
      }
      // The run's own usage is the provider's total for the turn. The streamed messages under-report it: a
      // structured answer retried by the CLI shows two output tokens per message and thousands in the run.
+     // usage covers the main model only; modelUsage, when reported, has every model of the run.
      const runUsage=normalize(record.response?.usage);
-     if(turn.length&&(runUsage.input||runUsage.output||runUsage.cacheRead||runUsage.cacheWrite)){
+     if(turn.length&&runModels.length){
+      for(const row of turn){row.input=0;row.output=0;row.cacheRead=0;row.cacheWrite=0;}
+      for(const {model,usage} of runModels){const row=turn.filter(named(model)).pop();for(const field of ["input","output","cacheRead","cacheWrite"])row[field]+=usage[field];}
+     }else if(turn.length&&(runUsage.input||runUsage.output||runUsage.cacheRead||runUsage.cacheWrite)){
       for(const row of turn){row.input=0;row.output=0;row.cacheRead=0;row.cacheWrite=0;}
       Object.assign(turn[turn.length-1],{input:runUsage.input,output:runUsage.output,cacheRead:runUsage.cacheRead,cacheWrite:runUsage.cacheWrite});
      }
@@ -280,31 +293,38 @@ var require=__vertexRequire;
 // A Codex run is paid for by a subscription, not by these prices: the result is an estimate at API list
 // price, never a bill, so it is reported as estimated_cost_usd. Kept separate from the transport, as the
 // Claude table is, so old logs and Eclipse use the same calculation.
-// Rates are [input, output, cached input]; the second set applies above the short-context limit.
-const SHORT_CONTEXT = 272000;
+// Rates are [input, output, cached input]; a cache write costs 1.25 of the input rate (30-minute cache).
+// OpenAI charges higher rates for a request above 272,000 input tokens. Codex reports one total for a turn of many
+// requests, so its size says nothing about any of them: the short-context rates are used, and a turn that did hold
+// such a request is under-estimated.
+const CACHE_WRITE = 1.25;
 const RATES = {
-  "gpt-6.1-sol": [[2, 10, 0.1], [4, 15, 0.2]],
-  "gpt-6.1-terra": [[1, 5, 0.05], [2, 7.5, 0.1]],
-  "gpt-6-luna": [[0.1, 0.5, 0.01], [0.2, 0.75, 0.02]],
+  "gpt-6.1-sol": [2, 10, 0.1],
+  "gpt-6.1-terra": [1, 5, 0.05],
+  "gpt-6-luna": [0.1, 0.5, 0.01],
   // GPT-5.6 Sol carries a promotional price whose stated end date, 2026-11-30, has passed; the pricing page
   // still lists these rates and names no successor, so they are used until the page states another.
-  "gpt-5.6-sol": [[4, 20, 0.4], [8, 30, 0.8]],
-  "gpt-5.6-terra": [[2, 12, 0.2], [4, 18, 0.4]],
-  "gpt-5.6-luna": [[0.2, 1.2, 0.02], [0.4, 1.8, 0.04]]
+  "gpt-5.6-sol": [4, 20, 0.4],
+  "gpt-5.6-terra": [2, 12, 0.2],
+  "gpt-5.6-luna": [0.2, 1.2, 0.02]
 };
 /** Codex usage priced at list, or the usage untouched when the model or the numbers are not known. */
 function priceUsage(model, usage) {
   if (!usage || typeof usage.cost_usd === "number" || typeof usage.estimated_cost_usd === "number") return usage;
-  const rates = RATES[String(model || "").toLowerCase()];
-  if (!rates) return usage;
-  const total = usage.input_tokens, cached = usage.cached_input_tokens || 0, output = usage.output_tokens;
-  if ([total, cached, output].some(value => !Number.isFinite(value) || value < 0) || cached > total) return usage;
-  // The reported input total already includes the cached part; reasoning tokens are inside the output total.
-  const rate = rates[total > SHORT_CONTEXT ? 1 : 0];
-  const cost = ((total - cached) * rate[0] + output * rate[1] + cached * rate[2]) / 1e6;
+  const rate = RATES[String(model || "").toLowerCase()];
+  if (!rate) return usage;
+  // Codex's own total includes the cached and written parts. The usage VERTEX logs with an answer keeps them apart.
+  const apart = usage.cached_input_tokens == null && (usage.cache_read_input_tokens != null || usage.cache_creation_input_tokens != null);
+  const cached = (apart ? usage.cache_read_input_tokens : usage.cached_input_tokens) || 0, output = usage.output_tokens;
+  const reported = (apart ? usage.cache_creation_input_tokens : usage.cache_write_input_tokens) || 0;
+  const total = apart ? usage.input_tokens + cached + reported : usage.input_tokens;
+  if ([total, cached, reported, output].some(value => !Number.isFinite(value) || value < 0) || cached > total) return usage;
+  // A token has one rate, though the reported read and written counts can overlap. Reasoning is inside the output total.
+  const written = Math.min(reported, total - cached);
+  const cost = ((total - cached - written) * rate[0] + written * rate[0] * CACHE_WRITE + output * rate[1] + cached * rate[2]) / 1e6;
   return { ...usage, estimated_cost_usd: Number(cost.toPrecision(15)), cost_source: "openai_list_price", pricing_date: "2026-12-01" };
 }
-module.exports = { priceUsage, SHORT_CONTEXT };
+module.exports = { priceUsage };
 
 },
 function(module,exports,__vertexRequire){
@@ -3116,7 +3136,8 @@ var require=__vertexRequire;
   function usageLines(usage) {
     const total = usage.input + usage.cacheRead + usage.cacheWrite;
     const tokens = "Spent " + total.toLocaleString() + " in (" + usage.input.toLocaleString() + " new, "
-      + usage.cacheRead.toLocaleString() + " cache read) · " + usage.output.toLocaleString() + " out";
+      + usage.cacheRead.toLocaleString() + " cache read"
+      + (usage.cacheWrite ? ", " + usage.cacheWrite.toLocaleString() + " cache write" : "") + ") · " + usage.output.toLocaleString() + " out";
     const money = !usage.costReported ? "Cost not reported" : (usage.costEstimated ? "Estimated" : "Reported")
       + " cost " + (usage.costEstimated ? "≈ " : "") + "$" + usage.cost.toFixed(6)
       + (usage.costMissing ? " · partial; total unavailable" : "");

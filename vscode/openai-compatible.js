@@ -298,12 +298,22 @@ async function probe(id, apiKey, model, request = requestJson, options = {}) {
   const answer = typeof message?.content === "string" ? message.content.trim() : Array.isArray(message?.content) ? message.content.filter(part => part?.type === "text").map(part => part.text || "").join("\n").trim() : "";
   options.onProviderResponse?.({provider:id,scope:"model_response",response:{...response,finish_reason:response.choices?.[0]?.finish_reason,
     message_diagnostics:{content_characters:answer.length,reasoning_tokens:Number(response.usage?.completion_tokens_details?.reasoning_tokens||0)}}});
-  const raw=response.usage||{},cached=Number(raw.prompt_tokens_details?.cached_tokens??raw.cache_read_input_tokens??0)||0,created=Number(raw.cache_creation_input_tokens||0);
-  const usage={input_tokens:raw.prompt_tokens==null?Number(raw.input_tokens||0):Math.max(0,Number(raw.prompt_tokens)-cached-created),output_tokens:Number(raw.completion_tokens??raw.output_tokens??0)||0,cache_read_input_tokens:cached,cache_creation_input_tokens:created,...(["vercel-api","openrouter-api","opencode-api"].includes(id)?await generationCost(response,{...options,assistant:id,apiKey},request):{})};
+  const usage={...responseTokens(response.usage||{}),...(["vercel-api","openrouter-api","opencode-api"].includes(id)?await generationCost(response,{...options,assistant:id,apiKey},request):{})};
   const reasoning=typeof message?.reasoning_content==="string"?message.reasoning_content:typeof message?.reasoning==="string"?message.reasoning:"";
   options.onModelCall?.({model:response.model||model,usage,text:answer,...(reasoning?{reasoning}:{})});
   if (!message) throw new Error(PROVIDERS[id].label + " answered without a chat message.");
   return {model:response.model||model,usage};
+}
+
+// prompt_tokens includes cache reads and, from GPT-5.6 on, cache writes. The two can overlap, so a token is counted once.
+function responseTokens(raw) {
+  const cached = Number(raw.prompt_tokens_details?.cached_tokens ?? raw.cache_read_input_tokens ?? 0) || 0;
+  const prompt = Number(raw.prompt_tokens ?? raw.input_tokens ?? 0) || 0, inclusive = raw.prompt_tokens != null;
+  const written = Number(raw.cache_creation_input_tokens ?? 0)
+    || (inclusive ? Math.min(Number(raw.prompt_tokens_details?.cache_write_tokens ?? 0) || 0, Math.max(0, prompt - cached)) : 0);
+  return { input_tokens: inclusive ? Math.max(0, prompt - cached - written) : prompt,
+    output_tokens: Number(raw.completion_tokens ?? raw.output_tokens ?? 0) || 0,
+    cache_read_input_tokens: cached, cache_creation_input_tokens: written };
 }
 
 // Actual Gateway debit, never an estimate from catalog token prices.
@@ -423,13 +433,7 @@ async function ask(options) {
     const onModelCall=options.onModelCall&&(event=>options.onModelCall(reasoningText?{...event,reasoning:reasoningText}:event));
     let roundUsage = null;
     if (response.usage) {
-      const raw = response.usage;
-      const cached = Number(raw.prompt_tokens_details?.cached_tokens ?? raw.cache_read_input_tokens ?? 0) || 0;
-      const created = Number(raw.cache_creation_input_tokens ?? 0) || 0;
-      const prompt = Number(raw.prompt_tokens ?? raw.input_tokens ?? 0) || 0;
-      const next = { input_tokens: raw.prompt_tokens == null ? prompt : Math.max(0, prompt - cached - created),
-        output_tokens: Number(raw.completion_tokens ?? raw.output_tokens ?? 0) || 0,
-        cache_read_input_tokens: cached, cache_creation_input_tokens: created };
+      const next = responseTokens(response.usage);
       roundUsage = next;
       if (!usage) usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
       for (const key of Object.keys(next)) usage[key] = (usage[key] || 0) + next[key];

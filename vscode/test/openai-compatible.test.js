@@ -194,7 +194,7 @@ test("OpenAI-compatible provider executes SAP tools and accepts a final plan", a
   const requests = [], toolCalls = [], modelCalls = [];
   const answers = [{ usage: { prompt_tokens: 120, completion_tokens: 15, prompt_tokens_details: { cached_tokens: 20 } }, choices: [{ message: { role: "assistant", content: null, tool_calls: [{
     id: "call-1", type: "function", function: { name: "read_sap_object", arguments: '{"object_name":"ZCL_A"}' }
-  }] } }] }, { usage: { prompt_tokens: 160, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 30 } }, choices: [{ message: { role: "assistant", content: null, tool_calls: [{
+  }] } }] }, { usage: { prompt_tokens: 160, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 30, cache_write_tokens: 40 } }, choices: [{ message: { role: "assistant", content: null, tool_calls: [{
     id: "call-2", type: "function", function: { name: "submit_vertex_answer",
       arguments: '{"answer":"Класс прочитан","navigation":null}' }
   }] } }] }];
@@ -205,10 +205,10 @@ test("OpenAI-compatible provider executes SAP tools and accepts a final plan", a
     request: async (id, key, route, body) => { requests.push({ id, key, route, body }); return answers.shift(); },
     callTool: async (name, args) => { toolCalls.push([name, args]); return { source: "CLASS zcl_a." }; } });
   assert.deepEqual(result.plan, { answer: "Класс прочитан", navigation: null });
-  assert.deepEqual(result.usage, { input_tokens: 230, output_tokens: 40,
-    cache_read_input_tokens: 50, cache_creation_input_tokens: 0 });
+  assert.deepEqual(result.usage, { input_tokens: 190, output_tokens: 40,
+    cache_read_input_tokens: 50, cache_creation_input_tokens: 40 });
   assert.equal(modelCalls.length, 2);
-  assert.deepEqual(modelCalls.map(call => call.usage.input_tokens), [100, 130]);
+  assert.deepEqual(modelCalls.map(call => call.usage.input_tokens), [100, 90]);
   assert.equal(modelCalls[1].text, "Класс прочитан");
   assert.deepEqual(toolCalls, [["read_sap_object", { object_name: "ZCL_A" }]]);
   assert.equal(requests[0].route, "/chat/completions");
