@@ -36,12 +36,12 @@ function fakeGui(controls, windows) {
 
 test("the tools and their arguments are those of sap-gui-mcp.exe", async () => {
   assert.deepEqual(TOOLS().map(tool => tool.name), ["sap_run_report", "smd_history", "smd_source", "sap_sessions", "sap_screen", "sap_grid", "sap_open_row",
-    "sap_tree", "sap_open_node", "sap_fill", "sap_press", "sap_transaction", "smd_discover", "smd_state", "flow", "smd_step", "smd_start"]);
+    "sap_tree", "sap_open_node", "sap_fill", "sap_press", "sap_transaction", "smd_discover", "smd_state", "flow", "smd_step", "smd_start", "smd_profile"]);
   let bridged = 0;
   const lines = [];
   const server = createServer({ connectGui: async () => { bridged++; throw new Error("no SAP GUI"); }, write: line => lines.push(JSON.parse(line)) });
   await server.line(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
-  assert.equal(lines[0].result.tools.length, 17);
+  assert.equal(lines[0].result.tools.length, 18);
   await server.line(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "sap_screen", arguments: { connection: 0, session: 0, extra: 1 } } }));
   assert.match(lines[1].error.message, /Unknown argument/);
   await server.line(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "smd_step", arguments: { connection: 0, session: 1, revision: 1, action: "F8", line: 3 } } }));
@@ -128,4 +128,30 @@ test("a table row of the compact format: an elementary line, an unreadable field
   assert.deepEqual(Recording.row('{"ID":"1","NAME":{"#ISSUE":"No scalar representation"},"ITEMS":[{"POS":"10"},"x"]}'),
     { ID: "1", NAME: "<No scalar representation>", ITEMS: [{ POS: "10" }, "x"] });
   assert.throws(() => Recording.row('[{"NAME":"-ID","VALUE":"1"}]'), /older Smart Debugger script/);
+});
+
+test("smd_profile writes the profile, or OFF, into the request field and presses Profile; an older script is refused", async () => {
+  const w = "/app/con[0]/ses[1]", shell = w + "/wnd[0]/shellcont/shell";
+  const panel = names => {
+    const state = { PROTOCOL: "smd-mcp/1", REVISION: 7, STATUS: "stopped" }, written = [];
+    const output = { Type: "GuiShell", SubType: "TextEdit", Text: JSON.stringify(state) };
+    const controls = {
+      [w]: { ActiveWindow: { Id: w + "/wnd[0]", Text: "ABAP Debugger" } }, [w + "/wnd[0]"]: {}, [w + "/wnd[0]/shellcont"]: {},
+      [shell + "[0]"]: { Type: "GuiShell", SubType: "Toolbar", ButtonCount: names.length, GetButtonId: i => names[i],
+        PressButton: name => { assert.equal(name, "PROFILE"); written.push(controls[shell + "[1]"].Text); output.Text = JSON.stringify({ ...state, REVISION: ++state.REVISION, PROFILE: "x" }); } },
+      [shell + "[1]"]: { Type: "GuiShell", SubType: "TextEdit", Text: "" },
+      [shell + "[2]"]: output
+    };
+    return { written, shared: screens(fakeGui(controls, [{ id: w }])) };
+  };
+  const now = panel(["SMD_MCP_V1", "PROFILE"]), profile = { skip: ["LCL_X=>RUN"], variables: [{ name: "<LS>" }] };
+  assert.equal((await now.shared.snapshot({ connection: 0, session: 1, profile }, "PROFILE", false)).state.REVISION, 8);
+  assert.equal((await now.shared.snapshot({ connection: 0, session: 1, profile: null }, "PROFILE", false)).state.REVISION, 9);
+  assert.deepEqual(now.written, [JSON.stringify(profile), "OFF"]);
+  const old = panel(["SMD_MCP_V1"]);
+  await assert.rejects(old.shared.snapshot({ connection: 0, session: 1, profile }, "PROFILE", false), /Update the Smart Debugger script/);
+  assert.deepEqual(old.written, []);
+  const server = createServer({ connectGui: async () => { throw new Error("no SAP GUI"); }, write: () => { } });
+  await assert.rejects(server.call("smd_profile", { connection: 0, session: 1 }), /Expected profile/);
+  await assert.rejects(server.call("smd_profile", { connection: 0, session: 1, profile: [] }), /Expected profile/);
 });

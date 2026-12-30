@@ -501,6 +501,7 @@ function screens(gui) {
         if (buttons.has("SMD_MCP_V1")) {
           if (panel.bar) throw new Error("Multiple MCP panels");
           panel.bar = item.Id;
+          panel.profile = buttons.has("PROFILE");
         }
         panel.toolbar ||= buttons.has("CPYCTX") && buttons.has("EXPCTX");
       }
@@ -626,18 +627,28 @@ function screens(gui) {
     return null;
   }
 
+  async function writeRequest(input, payload) {
+    await gui.set(input, "Text", payload);
+    if ((await gui.read(input, "Text")).trim() !== payload) throw new Error("Request write failed");
+  }
+
   async function execute(panel, session, id, args, action, options = {}) {
     if (panel.edits.length !== 2) throw new Error("Expected request and snapshot TextEdit controls");
     // The splitter children are ordered by row. Validate the output before any write.
     const [input, output] = panel.edits, bar = panel.bar;
     let state = await readPanel(output, bar);
     if (action === null) return { session: id, state };
-    const revision = index(args, "revision", -1);
+    // A profile moves nothing, so it goes to whatever state the panel is in now.
+    const revision = action === "PROFILE" ? state.REVISION : index(args, "revision", -1);
     if (revision < 1 || state.REVISION !== revision) throw new Error("Stale snapshot. Read smd_state again.");
     if (state.STATUS !== "stopped" && action !== "SMD_MCP_V1") throw new Error("Debugger is not stopped");
     const hasTarget = ["program", "include", "line"].some(key => Object.hasOwn(args, key));
     if (action === "FLOW" && !Object.hasOwn(state, "FLOW_SUPPORTED")) throw new Error("Update the Smart Debugger script in SAP before recording flow.");
     if (action === "SET_BREAKPOINT" && !Object.hasOwn(state, "BREAKPOINT_SUPPORTED")) throw new Error("Update the Smart Debugger script in SAP before setting a breakpoint.");
+    if (action === "PROFILE") {
+      if (!panel.profile) throw new Error("Update the Smart Debugger script in SAP before using a recording profile.");
+      await writeRequest(input, args.profile === null ? "OFF" : JSON.stringify(args.profile));
+    }
     if (["RUN_TO", "F8_STEPS", "SET_BREAKPOINT"].includes(action)) {
       let payload = "";
       const stopOnZExit = args.stop_on_z_exit === true;
@@ -650,8 +661,7 @@ function screens(gui) {
         if (line < 1 || !program.trim() || !include.trim() || program.length > 40 || include.length > 40) throw new Error("Invalid target");
         payload = JSON.stringify({ PROGNAME: program, INCLNAME: include, LINE: line, STOP_ON_Z_EXIT: stopOnZExit, INCLUDE_SOURCES: includeSources });
       } else if (action === "F8_STEPS") payload = JSON.stringify({ STOP_ON_Z_EXIT: stopOnZExit, INCLUDE_SOURCES: includeSources });
-      await gui.set(input, "Text", payload);
-      if ((await gui.read(input, "Text")).trim() !== payload) throw new Error("Target write failed");
+      await writeRequest(input, payload);
     }
     const initial = state, title = await text(session, "ActiveWindow.Text");
     try {

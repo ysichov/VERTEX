@@ -23,7 +23,7 @@ CLASS cl_abap_structdescr DEFINITION PUBLIC INHERITING FROM cl_abap_complexdescr
           p_langu                  TYPE syst-langu DEFAULT sy-langu
           p_including_substructres TYPE abap_bool DEFAULT abap_false
         RETURNING
-          VALUE(rt_components)     TYPE ddfields
+          VALUE(p_field_list)      TYPE ddfields
         EXCEPTIONS
           not_found
           no_ddic_type.
@@ -53,10 +53,10 @@ CLASS cl_abap_structdescr DEFINITION PUBLIC INHERITING FROM cl_abap_complexdescr
 
     CLASS-METHODS create
       IMPORTING
-        p_components TYPE component_table
-        p_strict     TYPE abap_bool OPTIONAL
+        p_components    TYPE component_table
+        p_strict        TYPE abap_bool OPTIONAL
       RETURNING
-        VALUE(ref)   TYPE REF TO cl_abap_structdescr.
+        VALUE(p_result) TYPE REF TO cl_abap_structdescr.
 
     METHODS get_symbols
       RETURNING
@@ -126,19 +126,19 @@ CLASS cl_abap_structdescr IMPLEMENTATION.
       ENDIF.
     ENDLOOP.
 
-    CREATE OBJECT ref.
+    CREATE OBJECT p_result.
     LOOP AT p_components INTO ls_component.
       CLEAR ls_ref.
       ls_ref-name       = ls_component-name.
       ls_ref-type       = ls_component-type.
       ls_ref-as_include = ls_component-as_include.
       ls_ref-suffix     = ls_component-suffix.
-      APPEND ls_ref TO ref->mt_refs.
+      APPEND ls_ref TO p_result->mt_refs.
     ENDLOOP.
-    ref->update_components( ).
+    p_result->update_components( ).
 
-    ref->type_kind = typekind_struct2.
-    ref->kind = kind_struct.
+    p_result->type_kind = typekind_struct2.
+    p_result->kind = kind_struct.
   ENDMETHOD.
 
   METHOD get_included_view.
@@ -159,12 +159,12 @@ CLASS cl_abap_structdescr IMPLEMENTATION.
 
     DATA lt_components TYPE component_table.
     DATA ls_component  LIKE LINE OF lt_components.
-    DATA ls_return     LIKE LINE OF rt_components.
+    DATA ls_return     LIKE LINE OF p_field_list.
     DATA lv_name       TYPE string.
     DATA lv_keyfield   TYPE string.
     DATA lo_elemdescr  TYPE REF TO cl_abap_elemdescr.
     DATA ls_field      TYPE dfies.
-    FIELD-SYMBOLS <component> LIKE LINE OF rt_components.
+    FIELD-SYMBOLS <component> LIKE LINE OF p_field_list.
 
     lt_components = get_components( ).
 
@@ -179,7 +179,7 @@ CLASS cl_abap_structdescr IMPLEMENTATION.
       IF ls_component-type->kind = cl_abap_typedescr=>kind_elem.
         lo_elemdescr ?= ls_component-type.
         ls_field = lo_elemdescr->get_ddic_field( ).
-        ls_return-leng      = lo_elemdescr->output_length.
+        ls_return-leng      = ls_field-leng.
         ls_return-intlen    = lo_elemdescr->length.
         ls_return-outputlen = lo_elemdescr->output_length.
         ls_return-decimals  = lo_elemdescr->decimals.
@@ -188,15 +188,28 @@ CLASS cl_abap_structdescr IMPLEMENTATION.
         ls_return-domname   = ls_field-domname.
         ls_return-rollname  = ls_field-rollname.
         ls_return-convexit  = ls_field-convexit.
+        ls_return-fieldtext = ls_field-fieldtext.
+        ls_return-reptext   = ls_field-reptext.
+        ls_return-scrtext_s = ls_field-scrtext_s.
+        ls_return-scrtext_m = ls_field-scrtext_m.
+        ls_return-scrtext_l = ls_field-scrtext_l.
+        ls_return-headlen   = ls_field-headlen.
+        ls_return-scrlen1   = ls_field-scrlen1.
+        ls_return-scrlen2   = ls_field-scrlen2.
+        ls_return-scrlen3   = ls_field-scrlen3.
+* a field typed with a built-in type has no data element, its text is the field's own
+        IF ls_return-fieldtext IS INITIAL.
+          ls_return-fieldtext = lo_elemdescr->internal_description.
+        ENDIF.
       ENDIF.
-      APPEND ls_return TO rt_components.
+      APPEND ls_return TO p_field_list.
     ENDLOOP.
 
 *    WRITE '@KERNEL console.dir(abap.DDIC[lv_name.get()]?.keyFields);'.
     WRITE '@KERNEL for (const keyfield of abap.DDIC[lv_name.get()]?.keyFields || [] ) {'.
     WRITE '@KERNEL lv_keyfield.set(keyfield);'.
-*    WRITE '@KERNEL console.dir(rt_components.array()[0].get());'.
-    READ TABLE rt_components ASSIGNING <component> WITH KEY fieldname = lv_keyfield.
+*    WRITE '@KERNEL console.dir(p_field_list.array()[0].get());'.
+    READ TABLE p_field_list ASSIGNING <component> WITH KEY fieldname = lv_keyfield.
     ASSERT sy-subrc = 0.
     <component>-keyflag = abap_true.
     WRITE '@KERNEL }'.

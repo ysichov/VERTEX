@@ -646,7 +646,9 @@ function entryFor(project, document, selection = {}) {
   }
   const wrapper = path.join(outputRoot, "vertex-local-entry.mjs");
   const relative = "./" + path.relative(outputRoot, candidates[0]).replaceAll("\\", "/");
-  fs.writeFileSync(wrapper, "await import(" + JSON.stringify(relative) + ");\n" +
+  fs.writeFileSync(wrapper, "const program = await import(" + JSON.stringify(relative) + ");\n" +
+    // Since transpiler 2.15 the program's statements are in a function that only a direct start calls.
+    "if (program.$main) await program.$main();\n" +
     "if (globalThis.abap?.console?.get) { const text = abap.console.get(); process.stdout.write(text + '\\n');" +
     " if (process.env.VERTEX_LOCAL_OUTPUT_FILE) (await import('node:fs')).writeFileSync(process.env.VERTEX_LOCAL_OUTPUT_FILE, text); }\n");
   return wrapper;

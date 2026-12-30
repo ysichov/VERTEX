@@ -64,7 +64,10 @@ const TOOLS = () => [
         stop_on_z_exit: { type: "boolean", description: "F8_STEPS only. Stop after leaving the last application frame." },
         include_sources: { type: "boolean", description: "F8_STEPS only. Include source from SAP Debugger when ADT is unavailable." } } } },
   { name: "smd_start", description: "Load and start the installed " + scriptName() + " in a paused SAP ABAP Debugger, or read its existing panel. Does not issue a step or continue.",
-    inputSchema: { type: "object", additionalProperties: false, required: ["connection", "session"], properties: { connection: { type: "integer", minimum: 0 }, session: { type: "integer", minimum: 0 } } } }
+    inputSchema: { type: "object", additionalProperties: false, required: ["connection", "session"], properties: { connection: { type: "integer", minimum: 0 }, session: { type: "integer", minimum: 0 } } } },
+  { name: "smd_profile", description: "Set the recording profile of " + scriptName() + " for the rest of the session, or switch it off with profile null. The profile says what later steps record: record and skip (masks of programs, classes and routines), skip_events, depth, skip_rfc, table_rows and variables. Attach with smd_start first. Moves nothing; the answer has a new revision and the active profile in PROFILE.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["connection", "session", "profile"],
+      properties: { connection: { type: "integer", minimum: 0 }, session: { type: "integer", minimum: 0 }, profile: { type: ["object", "null"], additionalProperties: true } } } }
 ];
 
 const ARGUMENTS = {
@@ -74,7 +77,7 @@ const ARGUMENTS = {
   sap_open_row: ["connection", "session", "grid", "row", "column"], sap_tree: ["connection", "session", "tree", "node", "from_row", "limit"],
   sap_open_node: ["connection", "session", "tree", "node"], sap_fill: ["connection", "session", "values"], sap_press: ["connection", "session", "key", "button"],
   sap_transaction: ["connection", "session", "code"], smd_discover: [], smd_state: ["connection", "session"], flow: ["connection", "session", "revision"],
-  smd_start: ["connection", "session"], smd_step: null
+  smd_start: ["connection", "session"], smd_profile: ["connection", "session", "profile"], smd_step: null
 };
 
 function stepArguments(args) {
@@ -102,13 +105,14 @@ function createServer({ connectGui = connect, write = line => process.stdout.wri
     if (name === "smd_history") return history(args);
     if (name === "smd_source") return source(args);
     // The debugger tools' arguments are checked before SAP GUI is reached.
-    const flow = name === "flow", step = name === "smd_step", start = name === "smd_start";
+    const flow = name === "flow", step = name === "smd_step", start = name === "smd_start", profile = name === "smd_profile";
     let action = null;
     try {
-      if ((start || flow) && !(Object.hasOwn(args, "connection") && Object.hasOwn(args, "session"))) throw new Error("Expected connection and session");
+      if ((start || flow || profile) && !(Object.hasOwn(args, "connection") && Object.hasOwn(args, "session"))) throw new Error("Expected connection and session");
       if (flow && !Object.hasOwn(args, "revision")) throw new Error("Expected connection, session and revision");
-      action = flow ? "FLOW" : step ? stepArguments(args) : null;
-      if (flow || step || start || name === "smd_state") index(args, "connection", 0);
+      if (profile && (args.profile === undefined || Array.isArray(args.profile) || typeof args.profile !== "object")) throw new Error("Expected profile, an object or null");
+      action = flow ? "FLOW" : profile ? "PROFILE" : step ? stepArguments(args) : null;
+      if (flow || step || start || profile || name === "smd_state") index(args, "connection", 0);
     } catch (error) { throw Object.assign(error, { invalid: true }); }
     const { shared, runs } = await parts();
     if (name === "sap_run_report") {

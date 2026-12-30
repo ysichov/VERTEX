@@ -22,15 +22,15 @@ their `LICENSE` and `COPYING` texts accompany them.
 - Licence: `MIT`.
 - Licence text: `licenses/abaplint-MIT.txt` (the npm package has no standalone licence file).
 
-## @abaplint/runtime 2.14.3
+## @abaplint/runtime 2.15.7
 
-- Installed version: `2.14.3`.
+- Installed version: `2.15.7`.
 - Licence: `MIT`.
 - Licence/notice text: `node_modules/@abaplint/runtime/LICENSE`.
 
-## @abaplint/transpiler-cli 2.14.3
+## @abaplint/transpiler-cli 2.15.7
 
-- Installed version: `2.14.3`.
+- Installed version: `2.15.7`.
 - Licence: `MIT`.
 - Licence/notice text: `node_modules/@abaplint/transpiler-cli/LICENSE`.
 
@@ -394,9 +394,9 @@ their `LICENSE` and `COPYING` texts accompany them.
 - Licence: `MIT`.
 - Licence/notice text: `node_modules/strnum/LICENSE`.
 
-## temporal-polyfill 1.0.5
+## temporal-polyfill 1.0.9
 
-- Installed version: `1.0.5`.
+- Installed version: `1.0.9`.
 - Licence: `MIT`.
 - Licence/notice text: `node_modules/temporal-polyfill/LICENSE`.
 
@@ -406,9 +406,9 @@ their `LICENSE` and `COPYING` texts accompany them.
 - Licence: `Apache-2.0`.
 - Licence/notice text: `node_modules/temporal-spec/LICENSE`.
 
-## temporal-utils 1.0.3
+## temporal-utils 1.0.5
 
-- Installed version: `1.0.3`.
+- Installed version: `1.0.5`.
 - Licence: `MIT`.
 - Licence/notice text: `node_modules/temporal-utils/LICENSE`.
 
@@ -949,7 +949,7 @@ their `LICENSE` and `COPYING` texts accompany them.
 ## Vendored open-abap-core
 
 The vendored DDIC subset is from `open-abap/open-abap-core`, revision
-`5af9e69469ca5515f0306373d2a1f4ed92d14b78`, under MIT. Its licence text is
+`153c37a5a7ff51048b82e206b6887155f19ac910`, under MIT. Its licence text is
 `vendor/open-abap-core/LICENSE`; provenance is in `vendor/open-abap-core/REVISION`.
 
 ## Vendored sap-ui-automation DIAG reader

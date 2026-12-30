@@ -86,7 +86,7 @@ const keyOf = (object, name) => Object.keys(object).find(key => key.toUpperCase(
 /* An object of the transpiler's runtime as its attributes; everything else as it is. */
 function attributes(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) || !("INTERNAL_ID" in value)) return value;
-  const { me, INTERNAL_ID, FRIENDS_ACCESS_INSTANCE, ...shown } = value;
+  const { me, INTERNAL_ID, CONSTRUCTING, FRIENDS_ACCESS_INSTANCE, ...shown } = value;
   return { ...shown, ...(FRIENDS_ACCESS_INSTANCE || {}) };
 }
 /* The value of a variable among those of the routine, by its parts; undefined when it is not among them. */

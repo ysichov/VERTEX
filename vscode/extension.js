@@ -1515,14 +1515,14 @@ function activate(context) {
             return;
           }
           if (message.call === "diag") {
-            // Recording through SAP GUI DIAG from this window, without a model: the debugger, the profile file, a run.
+            // Recording through a SAP GUI server from this window, without a model: the debugger, the profile file, a run.
             const request = JSON.parse(String((message.args || [])[0] || "{}"));
             const recorder = require("./diag-recorder");
-            const call = (tool, args) => chatMcp.debuggerTool(recorder.SERVER, tool, args);
+            const call = (tool, args) => chatMcp.debuggerTool(recorder.serverOf(request.way), tool, args);
             const folder = String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
               || path.join(context.globalStorageUri.fsPath, "sap-debug-runs");
             if (request.action === "discover") {
-              await replyTo(JSON.stringify(await recorder.discover(call, request.debugger)));
+              await replyTo(JSON.stringify(await recorder.discover(call, request.debugger, request.way)));
             } else if (request.action === "stop") {
               if (diagRun) diagRun.stop = true;
               await replyTo(JSON.stringify({ stopping: !!diagRun }));
@@ -1538,9 +1538,9 @@ function activate(context) {
               await openVisualDebug(false, { object_name: record.meta.name, object_type: record.meta.type,
                 storedDebugRecord: record, replayStep: 1, autoRun: false });
             } else if (request.action === "record") {
-              if (diagRun) throw new Error("A recording through SAP GUI DIAG is already running.");
-              const found = await recorder.discover(call, request.debugger);
-              if (!found.debugger) throw new Error("Several debuggers have Z_SMART_DEBUGGER_DIAG loaded: choose one.");
+              if (diagRun) throw new Error("A recording in SAP GUI is already running.");
+              const found = await recorder.discover(call, request.debugger, request.way);
+              if (!found.debugger) throw new Error("Several debuggers are open: choose one with Find debugger.");
               const run = diagRun = { stop: false };
               await replyTo(JSON.stringify({ started: true, debugger: found.debugger }));
               const post = payload => view.webview.postMessage({ type: "diag", payload: JSON.stringify(payload) });
@@ -1548,7 +1548,7 @@ function activate(context) {
                 { progress: event => void post({ progress: event }), stopped: () => run.stop })
                 .then(result => post({ done: result }), error => post({ error: error.message, replay: error.replay || null }))
                 .finally(() => { if (diagRun === run) diagRun = null; });
-            } else throw new Error("Unknown SAP GUI DIAG request " + request.action + ".");
+            } else throw new Error("Unknown SAP GUI recording request " + request.action + ".");
             return;
           }
           if (message.call === "debug" && (message.args || [])[0] === "copy") {

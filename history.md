@@ -1,3 +1,15 @@
+## VSIX 0.9.166
+
+The VS Code extension version is 0.9.166. The VSIX is built on a separate request.
+
+## Local runs calculate DECFLOAT34 as SAP does
+
+**Run with ABAP Transpiler** now uses the abaplint transpiler 2.15.7. `DECFLOAT34` keeps all 34 digits: the freight demo gives `11302.0036424476576744186046511628`, the same as in SAP, where it stopped at about 16 digits before. The library of SAP's standard classes for local runs is updated with it. The new version checks ABAP more strictly, so code the old one let through can now stop with a syntax error.
+
+## Recording through GUI Scripting without AI
+
+VERTEX Smart Debugger can now record a program stopped in the SAP GUI debugger through SAP GUI Scripting too, without the chat and without an AI provider. **DIAG recording** in **Calls** is now **SAP GUI recording**: choose **GUI Scripting** or **DIAG** there, then **Find debugger**, **Trial run** and **Record** work alike. With GUI Scripting, Smart Debugger is loaded in the debugger by itself, and a list the program shows is left with Back, so the recording reaches the end of the program unattended. It needs the current `Z_SMART_DEBUGGER_MCP` and, on Windows, the current `sap-gui-mcp.exe`; an older one is named in the error. A profile SAP does not accept now stops the recording instead of recording everything, both ways.
+
 ## Stack instead of 3D
 
 **Flow → 3D** of Smart Debugger is now **Flow → Stack**, and **Open in 3D** is **Open as Stack**: the running routine and its callers stand as cards one behind the other, in letters as sharp as in the editor. Text of the front card can be selected and copied. **Variables** hides the panels beside the cards. A click opens a card in its place and hides none: the earlier ones stand above it, the later ones wait below. In **Open as Stack** a card goes only when you close it with its cross, which the first and the last one have. Both need no setting and no graphics card any more. The glass sphere around the cards is gone; **Overview** shows the stack from its side.

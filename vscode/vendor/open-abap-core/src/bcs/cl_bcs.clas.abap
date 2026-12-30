@@ -89,19 +89,47 @@ CLASS cl_bcs DEFINITION PUBLIC.
       RAISING
         cx_send_req_bcs.
 
+    METHODS create_link
+      IMPORTING
+        i_appl_object TYPE any
+      RAISING
+        cx_send_req_bcs.
+
+    METHODS oid
+      RETURNING
+        VALUE(result) TYPE os_guid.
+
+    METHODS set_note
+      IMPORTING
+        i_note TYPE any
+      RAISING
+        cx_bcs.
+
 ENDCLASS.
 
 CLASS cl_bcs IMPLEMENTATION.
+  METHOD set_note.
+    ASSERT 1 = 'todo'.
+  ENDMETHOD.
+
+  METHOD create_link.
+    ASSERT 1 = 'todo'.
+  ENDMETHOD.
+
+  METHOD oid.
+    ASSERT 1 = 'todo'.
+  ENDMETHOD.
+
   METHOD create_link_to_app.
-    RETURN. " todo, implement method
+    ASSERT 1 = 'todo'.
   ENDMETHOD.
 
   METHOD set_priority.
-    RETURN. " todo, implement method
+    ASSERT 1 = 'todo'.
   ENDMETHOD.
 
   METHOD set_disclosure.
-    RETURN. " todo, implement method
+    ASSERT 1 = 'todo'.
   ENDMETHOD.
 
   METHOD document.

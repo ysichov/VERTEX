@@ -40,7 +40,7 @@ test("only the routine the program stands in shows values", () => {
 });
 
 test("a hover writes a value, a structure by components and a table by its first rows", () => {
-  const values = { ls_c: { amount: "8370,648", text: "  " }, lt_s: [{ no: 1 }, { no: 2 }], lo_a: { me: {}, INTERNAL_ID: 1, FRIENDS_ACCESS_INSTANCE: { mv_p: 5 }, mv_q: 6 }, "<ls>": "x" };
+  const values = { ls_c: { amount: "8370,648", text: "  " }, lt_s: [{ no: 1 }, { no: 2 }], lo_a: { me: {}, INTERNAL_ID: 1, CONSTRUCTING: false, FRIENDS_ACCESS_INSTANCE: { mv_p: 5 }, mv_q: 6 }, "<ls>": "x" };
   assert.equal(hoverText("LS_C-AMOUNT", valueOf(values, ["LS_C", "AMOUNT"])), "LS_C-AMOUNT = 8370,648");
   assert.equal(hoverText("LS_C", valueOf(values, ["LS_C"])), "LS_C\n  amount = 8370,648\n  text = ''");
   assert.equal(hoverText("LT_S", valueOf(values, ["LT_S"])), "LT_S = [2 rows]\n  1  (no = 1)\n  2  (no = 2)");

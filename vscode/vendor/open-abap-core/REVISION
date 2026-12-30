@@ -1,4 +1,4 @@
 open-abap/open-abap-core
-Commit: 5af9e69469ca5515f0306373d2a1f4ed92d14b78
+Commit: 153c37a5a7ff51048b82e206b6887155f19ac910
 Included: src without its ABAP Unit test classes (*.testclasses.abap), for local ABAP transpilation.
 License: MIT (see LICENSE).

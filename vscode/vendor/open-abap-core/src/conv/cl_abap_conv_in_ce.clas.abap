@@ -9,7 +9,7 @@ CLASS cl_abap_conv_in_ce DEFINITION PUBLIC.
           ignore_cerr TYPE abap_bool DEFAULT abap_false
           endian      TYPE char1 OPTIONAL
         RETURNING
-          VALUE(ret)  TYPE REF TO cl_abap_conv_in_ce.
+          VALUE(conv) TYPE REF TO cl_abap_conv_in_ce.
 
     TYPES ty_char2 TYPE c LENGTH 2.
 
@@ -48,27 +48,27 @@ CLASS cl_abap_conv_in_ce IMPLEMENTATION.
     ASSERT replacement = '#'. " todo
     ASSERT endian IS INITIAL. " todo
 
-    CREATE OBJECT ret.
+    CREATE OBJECT conv.
 
     CASE encoding.
       WHEN 'UTF-16'.
-        ret->mv_js_encoding = 'utf-16le'.
-      WHEN 'UTF-8'.
-        ret->mv_js_encoding = 'utf8'.
+        conv->mv_js_encoding = 'utf-16le'.
+      WHEN 'UTF-8' OR '4110'.
+        conv->mv_js_encoding = 'utf8'.
       WHEN '4103'.
-        ret->mv_js_encoding = 'utf-16le'.
+        conv->mv_js_encoding = 'utf-16le'.
       WHEN 'UTF-16LE'.
-        ret->mv_js_encoding = 'utf-16le'.
+        conv->mv_js_encoding = 'utf-16le'.
       WHEN 'UTF-16BE'.
-        ret->mv_js_encoding = 'utf-16be'.
+        conv->mv_js_encoding = 'utf-16be'.
       WHEN 'ISO-8859-1' OR 'iso-8859-1'.
-        ret->mv_js_encoding = 'iso-8859-1'.
+        conv->mv_js_encoding = 'iso-8859-1'.
       WHEN OTHERS.
         ASSERT 1 = 'not supported'.
     ENDCASE.
 
-    ret->mv_input = input.
-    ret->mv_ignore_cerr = ignore_cerr.
+    conv->mv_input = input.
+    conv->mv_ignore_cerr = ignore_cerr.
   ENDMETHOD.
 
   METHOD uccp.
@@ -111,6 +111,12 @@ CLASS cl_abap_conv_in_ce IMPLEMENTATION.
     " workaround # js private
     encoding = mv_js_encoding.
     ignore_cerr = mv_ignore_cerr.
+
+    " TextDecoder treats ISO-8859-1 as Windows-1252, remapping bytes 80 through 9F.
+    IF encoding = 'iso-8859-1'.
+      WRITE '@KERNEL data.set(buf.toString("latin1"));'.
+      RETURN.
+    ENDIF.
 
     " Try TextDecoder first, if it runs in browser,
     WRITE '@KERNEL const decoder = TextDecoder || await import("util").TextDecoder;'.

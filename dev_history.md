@@ -1,3 +1,31 @@
+## Prepare VSIX 0.9.166
+
+The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.
+
+## Transpiler 2.15.7
+
+`@abaplint/transpiler-cli` and `@abaplint/runtime` from 2.14.3 to 2.15.7, `vendor/open-abap-core` from 5af9e694 to 153c37a (its src without `*.testclasses.abap`, as before; the old copy had no changes of ours). The two go together: 2.15.7 refuses the old library with syntax errors (`output_length` readonly outside its class, `SUPER->CONSTRUCTOR` missing), and 13 tests failed on it. `@abaplint/core` stays at 2.120.68.
+
+A program's statements are now in an exported `$main`, which runs only when the file is started directly. The entry `local-run.js` writes imports the program, so it ran nothing, with an empty output and no error; it now calls `$main` when there is one. Instances have a new internal field `CONSTRUCTING`, left out of the hover as the others are.
+
+2.15.7 fills the work area of `SELECT ... ENDSELECT` with a list of columns itself (abaplint/transpiler pull 2384). On ZVERTEX_DEBUG_LAB the result is the same without `repairSelectLoops`; it stays for a project that brings its own older transpiler.
+
+Compared on the five scenarios of ZVERTEX_DEBUG_LAB, with the setup report's data in SQLite: the same steps, and for CLEAN the amount of the SAP list to the last digit. A first build and a repeated run take as long as before; the packages and the library grow by about 3 MB unpacked. Not checked: a VSIX, VS Code, large programs.
+
+## SAP GUI recording through GUI scripting, without a model
+
+`diag-recorder.js` takes the way to SAP GUI (`serverOf`: `diag` or `scripting`), sent by the page as `way` with every request. The block loop is shared. Discovery differs: the GUI scripting servers name no `script_loaded`, since `smd_start` loads the script, so any open debugger will do, and busy windows it could not look at are named in the error. `discover` answers `ready` instead of `debuggers`, so the page no longer filters.
+
+The GUI scripting servers lacked `smd_profile`. Added to `sap-gui-java` and to `Server.cs` of SAP-GUI-MCP, with the arguments of the DIAG server: the profile JSON, or `OFF`, goes into the request field and the panel's **Profile** button is pressed. JSON and not a file, because `gui_upload` can raise SAP GUI's security prompt. .NET writes `>` as `\u003e`, so `PlainJson` puts `< > & '` back: masks are `CLASS=>METHOD`, and older `/UI2/CL_JSON` may not read the escape. Without the button the script is too old, and the call fails.
+
+`debugger_closed` (the program ended and took the debugger along) has no state; the recorder now makes it an error that keeps the replay of the earlier blocks. `Profile not taken` in the state's message stops the run for both ways. The debugger list starts empty when several are open: with the first one shown as chosen, picking it fired no change.
+
+The panel was checked in the built-in browser with invented debuggers, light and dark. `sap-gui-mcp.exe` was rebuilt and passes its smoke test. With `diag-recorder.js` and `mcp-external.js` driven from a script, a real system was recorded over SAP GUI for Windows: a profile set, refused and switched off, 173 steps with values to `event_end`, then the end of the program. Not checked: the panel in VS Code, macOS, Trial run.
+
+That run hung at the end: the report showed its list and the debugger waited for Back. The Java server already left such lists (`releaseList`); `StepLeavingLists` in `Report.cs` now does it for `smd_step` and `flow`. The whole step runs on a background STA thread and the main thread reads the windows. Reading them from the background thread hung, and so did moving only the press there: both threads shared the .NET wrapper of the debugger window, so the calls went back to the main thread. The press returns before the step ends, so the list text is taken when the step answers.
+
+Open: `HISTORY_TRUNCATED` is set on every recording made with a profile or up to `event_end`, with nothing cut: `ZCL_SMD_AGENT_ENGINE` takes any `snapshot-message` for a value it could not read. Eclipse has no `sdeDiag` and hides the button.
+
 ## The stack is drawn on a 2D canvas
 
 The user found the text of the WebGL windows poor: letters were a texture scaled on the way to the screen. `vertex-class3d.js` is rewritten for a 2D canvas behind the same calls (`mount` without THREE, `setModel`, `sync`, `pullOut`, `release`, `overview`), so Smart Debugger, Open as Stack and Version Stack share it. A card's place is an affine transform (`stackPose`, `fanPoses`) and every letter is drawn at its final size in each frame; at rest the front card stands on whole pixels unscaled. An unseen DOM layer over it makes its text selectable. The order of the cards never changes: `arrange` opens the active one, and what comes after it (`ahead`, or the callees of a chosen caller) waits below as headings, three at most. A card in the middle of a trail cannot be closed, and the line of a call is drawn only to a card opened from that line (`from`): after a card was closed or put between, it had shown calls that do not exist. The size of the canvas is set only when it changes: set at every step it wiped the picture, and each step of a recording blinked for one frame.

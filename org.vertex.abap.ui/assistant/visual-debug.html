@@ -551,7 +551,7 @@ body.source-hidden #right{flex:1;min-width:0}
         <label class="fdepth"><input id="spaceZoom" type="range" min="1" max="300" value="100" aria-label="Diagram zoom"><output id="spaceZoomValue" for="spaceZoom">100%</output></label>
         <button id="spaceAutoFit" class="vertex-toggle on" aria-pressed="true" title="Fit automatically as the call diagram or pane changes size">Auto fit</button>
         <button id="spaceFit" title="Fit the diagram to the window">Fit</button>
-        <button id="spaceDiag" class="vertex-toggle" aria-pressed="false" hidden title="Choose what Smart Debugger records, from the objects of this diagram, and record through SAP GUI DIAG">DIAG recording</button>
+        <button id="spaceDiag" class="vertex-toggle" aria-pressed="false" hidden title="Choose what Smart Debugger records, from the objects of this diagram, and record in SAP GUI, through GUI scripting or SAP GUI DIAG">SAP GUI recording</button>
         <span class="grow"></span><button id="spaceFull" title="The whole window (Esc to leave)">&#10530;</button>
       </h3>
       <h3 id="spacePlayer" class="grp" hidden>
@@ -565,7 +565,7 @@ body.source-hidden #right{flex:1;min-width:0}
       </h3>
       <h3 id="spaceStatus">Analyze flow path in Breakpoints or record a run</h3>
       <div id="spaceBody"><div id="spaceViewport" aria-label="Calls. Drag to pan, Ctrl-scroll to zoom."><div id="spaceDiagram"></div></div>
-      <aside id="diagPanel" hidden aria-label="Recording through SAP GUI DIAG">
+      <aside id="diagPanel" hidden aria-label="Recording in SAP GUI">
         <h3><span>What is recorded</span><span class="grow"></span><button id="diagOpen" title="Open a profile saved before">Open…</button><button id="diagSave" title="Save this profile to a file">Save…</button></h3>
         <div id="diagObjects" class="list"></div>
         <div class="diagopts">
@@ -582,7 +582,8 @@ body.source-hidden #right{flex:1;min-width:0}
         <div class="diagopts"><button id="diagRebuild" hidden title="Write the profile again from the checkboxes, dropping the edits made by hand">Rebuild from the list</button><span id="diagWarn" class="dim"></span></div>
         <div id="diagRun">
         <h3><span>Run in SAP GUI</span></h3>
-        <div class="diagopts"><button id="diagFind" title="Look for the ABAP Debugger with Z_SMART_DEBUGGER_DIAG in SAP GUI connections through the VERTEX DIAG router">Find debugger</button><select id="diagDebugger" hidden aria-label="Debugger"></select></div>
+        <div class="diagopts"><span class="vertex-segment-toggle" role="group" aria-label="Way to SAP GUI"><button data-diag-way="scripting" aria-pressed="false" title="Through SAP GUI Scripting: the server GUI&lt;-&gt;ABAP Script loads Smart Debugger in the paused debugger itself">GUI Scripting</button><button data-diag-way="diag" class="active" aria-pressed="true" title="Where GUI scripting is switched off: through the VERTEX DIAG router, with Z_SMART_DEBUGGER_DIAG loaded by hand">DIAG</button></span></div>
+        <div class="diagopts"><button id="diagFind" title="Look for a paused ABAP Debugger in SAP GUI, the way chosen above">Find debugger</button><select id="diagDebugger" hidden aria-label="Debugger"></select></div>
         <div class="diagopts">
           <span class="vertex-segment-toggle" role="group" aria-label="Trial run"><button data-diag-trial="FLOW" class="active" aria-pressed="true" title="Calls and returns only">Calls</button><button data-diag-trial="F8_STEPS" aria-pressed="false" title="Every line, without values">Lines</button></span>
           <button id="diagTrial" title="Record without values and without the profile, to see what runs">Trial run</button>
@@ -2968,7 +2969,7 @@ $("spaceLens").addEventListener("click",function(){
   if(svg&&window.vertexLens)window.vertexLens.install(svg,true);
 });
 $("spaceFit").onclick=function(){if(spaceView)spaceView.fit();};
-/* ---------- DIAG recording: what Smart Debugger records, and a run through SAP GUI DIAG ---------- */
+/* ---------- DIAG recording: what Smart Debugger records, and a run through SAP GUI DIAG or GUI scripting ---------- */
 /* The object of a frame as a Smart Debugger profile names it: a class pool gives the class, SAPL<group> the function
    group, any other program itself. */
 function diagObject(program){
@@ -3067,7 +3068,7 @@ function diagSliceValues(points,chosen){
   return out;
 }
 /* ---------- DIAG recording: end of the model ---------- */
-var diagState=Object.assign({checks:{},skip:{},events:{},depth:0,skipRfc:false,tableRows:null,values:[],json:null,trial:"FLOW",debugger:"",replay:""},
+var diagState=Object.assign({checks:{},skip:{},events:{},depth:0,skipRfc:false,tableRows:null,values:[],json:null,trial:"FLOW",way:"diag",debugger:"",replay:""},
   (typeof vertexDiagState==="function"&&vertexDiagState())||{}),diagCurrentTree=[],diagRunning=false;
 function diagKeep(){if(typeof vertexDiagState==="function")vertexDiagState(diagState);}
 function diagFrames(){
@@ -3156,18 +3157,19 @@ function diagFocus(index){
 function diagRunUi(running){
   diagRunning=running;
   ["diagRecord","diagTrial","diagFind","diagOpen"].forEach(function(id){$(id).disabled=running;});
+  document.querySelectorAll("[data-diag-way]").forEach(function(b){b.disabled=running;});
   $("diagStop").disabled=!running;
 }
 function diagStatus(text){$("diagStatus").textContent=text||"";}
-function diagAsk(request){return ask(function(){sdeDiag(request);});}
+function diagAsk(request){return ask(function(){sdeDiag(Object.assign({way:diagState.way},request));});}
 function diagPick(found){
-  var select=$("diagDebugger"),ready=(found.debuggers||[]).filter(function(d){return d.script_loaded;});
+  var select=$("diagDebugger"),ready=found.ready||[];
   select.textContent="";
   ready.forEach(function(d){var o=document.createElement("option");o.value=d.id;o.textContent=d.id+" "+(d.system||"")+"/"+(d.client||"")+" "+(d.user||"");select.appendChild(o);});
   select.hidden=ready.length<2;
   var chosen=found.debugger||ready.filter(function(d){return d.id===diagState.debugger;})[0]||null;
-  diagState.debugger=chosen?chosen.id:"";if(chosen)select.value=chosen.id;diagKeep();
-  diagStatus(chosen?"Debugger "+chosen.id+", "+(chosen.system||"")+"/"+(chosen.client||"")+" "+(chosen.user||"")+".":"Several debuggers have Z_SMART_DEBUGGER_DIAG loaded: choose one.");
+  diagState.debugger=chosen?chosen.id:"";select.selectedIndex=-1;if(chosen)select.value=chosen.id;diagKeep();
+  diagStatus(chosen?"Debugger "+chosen.id+", "+(chosen.system||"")+"/"+(chosen.client||"")+" "+(chosen.user||"")+".":"Several debuggers are open: choose one.");
 }
 function diagStart(mode,profile){
   notice("");
@@ -3229,6 +3231,14 @@ document.querySelectorAll("[data-diag-trial]").forEach(function(b){
   b.classList.toggle("active",b.dataset.diagTrial===diagState.trial);b.setAttribute("aria-pressed",String(b.dataset.diagTrial===diagState.trial));
   b.onclick=function(){diagState.trial=b.dataset.diagTrial;diagKeep();
     document.querySelectorAll("[data-diag-trial]").forEach(function(x){x.classList.toggle("active",x===b);x.setAttribute("aria-pressed",String(x===b));});};
+});
+/* The debuggers found one way have no meaning the other way. */
+document.querySelectorAll("[data-diag-way]").forEach(function(b){
+  b.classList.toggle("active",b.dataset.diagWay===diagState.way);b.setAttribute("aria-pressed",String(b.dataset.diagWay===diagState.way));
+  b.onclick=function(){if(diagState.way===b.dataset.diagWay)return;
+    diagState.way=b.dataset.diagWay;diagState.debugger="";diagKeep();
+    $("diagDebugger").textContent="";$("diagDebugger").hidden=true;diagStatus("");
+    document.querySelectorAll("[data-diag-way]").forEach(function(x){x.classList.toggle("active",x===b);x.setAttribute("aria-pressed",String(x===b));});};
 });
 $("diagTrial").onclick=function(){diagStart(diagState.trial,null);};
 $("diagRecord").onclick=function(){var profile;try{profile=diagCurrentProfile();}catch(e){failed(e);return;}diagStart("F8",profile);};

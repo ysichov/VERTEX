@@ -11,21 +11,24 @@ CLASS cl_abap_tstmp DEFINITION PUBLIC.
         tstmp1        TYPE p
         tstmp2        TYPE p
       RETURNING
-        VALUE(r_secs) TYPE i.
+        VALUE(r_secs) TYPE tzntstmpl
+      RAISING
+        cx_parameter_invalid_range
+        cx_parameter_invalid_type.
 
     CLASS-METHODS add
       IMPORTING
-        tstmp       TYPE p
-        secs        TYPE numeric
+        tstmp          TYPE p
+        secs           TYPE numeric
       RETURNING
-        VALUE(time) TYPE timestamp.
+        VALUE(r_tstmp) TYPE tzntstmpl.
 
     CLASS-METHODS subtractsecs
       IMPORTING
-        tstmp       TYPE p
-        secs        TYPE numeric
+        tstmp          TYPE p
+        secs           TYPE numeric
       RETURNING
-        VALUE(time) TYPE timestamp.
+        VALUE(r_tstmp) TYPE tzntstmpl.
 
     CLASS-METHODS td_add
       IMPORTING
@@ -52,6 +55,15 @@ CLASS cl_abap_tstmp DEFINITION PUBLIC.
         cx_parameter_invalid_range.
 
     CLASS-METHODS move_to_short
+      IMPORTING
+        tstmp_src        TYPE tzntstmpl
+      RETURNING
+        VALUE(tstmp_out) TYPE tzntstmps
+      RAISING
+        cx_parameter_invalid_type
+        cx_parameter_invalid_range.
+
+    CLASS-METHODS move_to_short_trunc
       IMPORTING
         tstmp_src        TYPE tzntstmpl
       RETURNING
@@ -186,9 +198,17 @@ CLASS cl_abap_tstmp IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD move.
-* todo, this is most likely wrong, but will also work in some cases
-* todo, input is generic packed? which is unknown to abaplint
+    DATA lv_decimals TYPE i.
+    DATA lv_whole    TYPE timestamp.
+
     tstmp_tgt = tstmp_src.
+    DESCRIBE FIELD tstmp_tgt DECIMALS lv_decimals.
+    IF lv_decimals = 0 AND tstmp_tgt MOD 100 = 60.
+* Packed rounding carried into the next minute. Advance from the last valid second.
+      lv_whole = tstmp_tgt - 1.
+      tstmp_tgt = add( tstmp = lv_whole
+                       secs  = 1 ).
+    ENDIF.
   ENDMETHOD.
 
   METHOD systemtstmp_syst2utc.
@@ -201,39 +221,73 @@ CLASS cl_abap_tstmp IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD subtract.
-* todo: this can be done easier and faster, just subtract the two values?
+* the whole seconds through Date, the fractions (up to 7 digits) as packed
+* numbers below one - a 21 digit timestamp must not pass through a double
     DATA str      TYPE string.
-    DATA lv_dummy TYPE string.
+    DATA lv_frac  TYPE string.
+    DATA lv_part1 TYPE p LENGTH 16 DECIMALS 7.
+    DATA lv_part2 TYPE p LENGTH 16 DECIMALS 7.
+    DATA lv_secs  TYPE p LENGTH 16 DECIMALS 0.
+    DATA lv_min   TYPE p LENGTH 16 DECIMALS 7 VALUE '10101000000'.
+
+* timestamps before 0001-01-01, including the initial one, are invalid
+    IF tstmp1 < lv_min OR tstmp2 < lv_min.
+      RAISE EXCEPTION TYPE cx_parameter_invalid_range.
+    ENDIF.
 
     str = |{ tstmp1 TIMESTAMP = ISO }|.
     IF str CA ','.
-      SPLIT str AT ',' INTO str lv_dummy.
+      SPLIT str AT ',' INTO str lv_frac.
+      IF lv_frac CO '0123456789'.
+        lv_part1 = |0.{ lv_frac }|.
+      ENDIF.
     ENDIF.
-    WRITE '@KERNEL let t1 = Date.parse(str.get());'.
+    WRITE '@KERNEL let t1 = Date.parse(str.get() + "Z");'.
     str = |{ tstmp2 TIMESTAMP = ISO }|.
     IF str CA ','.
-      SPLIT str AT ',' INTO str lv_dummy.
+      SPLIT str AT ',' INTO str lv_frac.
+      IF lv_frac CO '0123456789'.
+        lv_part2 = |0.{ lv_frac }|.
+      ENDIF.
     ENDIF.
-    WRITE '@KERNEL let t2 = Date.parse(str.get());'.
-    WRITE '@KERNEL r_secs.set((t1 - t2)/1000);'.
+    WRITE '@KERNEL let t2 = Date.parse(str.get() + "Z");'.
+    WRITE '@KERNEL lv_secs.set(Math.round((t1 - t2) / 1000));'.
+    r_secs = lv_secs + lv_part1 - lv_part2.
   ENDMETHOD.
 
   METHOD add.
-    DATA str      TYPE string.
-    DATA lv_dummy TYPE string.
+* the whole seconds through Date, the fraction as text: a 21 digit
+* timestamp must not pass through a double
+    DATA str       TYPE string.
+    DATA lv_frac   TYPE string.
+    DATA lv_digits TYPE string.
+    DATA lv_part   TYPE p LENGTH 16 DECIMALS 7.
+    DATA lv_whole  TYPE p LENGTH 16 DECIMALS 0.
+
     str = |{ tstmp TIMESTAMP = ISO }|.
     IF str CA ','.
-      SPLIT str AT ',' INTO str lv_dummy.
+      SPLIT str AT ',' INTO str lv_frac.
+      IF lv_frac CO '0123456789'.
+        lv_part = |0.{ lv_frac }|.
+      ENDIF.
     ENDIF.
+    lv_part = lv_part + secs.
+    lv_whole = floor( lv_part ).
+    lv_part = lv_part - lv_whole.
+
     WRITE '@KERNEL let t1 = new Date(Date.parse(str.get() + "Z"));'.
-    WRITE '@KERNEL t1.setSeconds( t1.getSeconds() + secs.get() );'.
-    WRITE '@KERNEL time.set(t1.toISOString().slice(0, 19).replace(/-/g, "").replace(/:/g, "").replace("T", ""));'.
+    WRITE '@KERNEL t1.setUTCSeconds(t1.getUTCSeconds() + Number(lv_whole.get()));'.
+    WRITE '@KERNEL lv_digits.set(t1.toISOString().slice(0, 19).replace(/-/g, "").replace(/:/g, "").replace("T", ""));'.
+
+    lv_frac = |{ lv_part }|.
+    SPLIT lv_frac AT '.' INTO str lv_frac.
+    r_tstmp = |{ lv_digits }.{ lv_frac }|.
   ENDMETHOD.
 
   METHOD subtractsecs.
-    DATA lv_secs TYPE i.
+    DATA lv_secs TYPE p LENGTH 16 DECIMALS 7.
     lv_secs = secs * -1.
-    time = add(
+    r_tstmp = add(
       tstmp = tstmp
       secs  = lv_secs ).
   ENDMETHOD.
@@ -244,6 +298,11 @@ CLASS cl_abap_tstmp IMPLEMENTATION.
         tstmp_src = tstmp_src
       IMPORTING
         tstmp_tgt = tstmp_out ).
+  ENDMETHOD.
+
+  METHOD move_to_short_trunc.
+* drops the fractional seconds instead of rounding
+    tstmp_out = trunc( tstmp_src ).
   ENDMETHOD.
 
   METHOD td_subtract.
@@ -307,12 +366,13 @@ CLASS cl_abap_tstmp IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD tstmp2utclong.
-    WRITE '@KERNEL const str = String(timestamp.get());'.
+* Keep the packed fraction out of JavaScript Number and Date.
+    WRITE '@KERNEL const [str, fraction] = timestamp.toFixed(7).split(".");'.
     WRITE '@KERNEL if (str.length < 14) throw new Error("CX_SY_CONVERSION_NO_DATE_TIME");'.
     WRITE '@KERNEL const iso = str.slice(0,4) + "-" + str.slice(4,6) + "-" + str.slice(6,8) + "T" +'.
     WRITE '@KERNEL              str.slice(8,10) + ":" + str.slice(10,12) + ":" + str.slice(12,14) + "Z";'.
     WRITE '@KERNEL const d = new Date(iso);'.
-    WRITE '@KERNEL utclong.value = d.toISOString().replace(/\.\d{3}Z$/, ".0000000");'.
+    WRITE '@KERNEL utclong.value = d.toISOString().slice(0, 19) + "." + fraction;'.
   ENDMETHOD.
 
   METHOD get_system_timezone.

@@ -26,9 +26,16 @@ CLASS cl_http_client DEFINITION PUBLIC CREATE PRIVATE.
         plugin_not_active
         internal_error.
 
+    "! open-abap does not compress, SET_COMPRESSION is not possible
+    CONSTANTS c_compression_supported TYPE i VALUE 0.
+
     METHODS constructor
       IMPORTING
         url TYPE string.
+
+    METHODS set_path_prefix
+      IMPORTING
+        im_path_prefix TYPE clike.
 
   PRIVATE SECTION.
     CLASS-METHODS parse_url
@@ -48,6 +55,14 @@ CLASS cl_http_client DEFINITION PUBLIC CREATE PRIVATE.
 ENDCLASS.
 
 CLASS cl_http_client IMPLEMENTATION.
+
+  METHOD set_path_prefix.
+    RETURN. " todo, implement method
+  ENDMETHOD.
+
+  METHOD if_http_client~set_compression.
+    RAISE compression_not_possible.
+  ENDMETHOD.
 
   METHOD parse_url.
 
@@ -79,7 +94,7 @@ CLASS cl_http_client IMPLEMENTATION.
       uri = lv_url+lv_path_offset.
     ELSE.
       host = lv_url.
-      uri = '/'.
+      CLEAR uri.
     ENDIF.
 
   ENDMETHOD.
@@ -114,7 +129,7 @@ CLASS cl_http_client IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD if_http_client~escape_url.
-    ASSERT 1 = 'todo'.
+    escaped = cl_http_utility=>escape_url( unescaped ).
   ENDMETHOD.
 
   METHOD create_by_url.
@@ -125,8 +140,29 @@ CLASS cl_http_client IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD if_http_client~authenticate.
+* the credentials are taken as ASCII, any other character becomes "#"
+    CONSTANTS lc_hash TYPE x LENGTH 1 VALUE '23'.
+
+    DATA lv_utf8   TYPE xstring.
+    DATA lv_ascii  TYPE xstring.
+    DATA lv_byte   TYPE x LENGTH 1.
+    DATA lv_value  TYPE i.
+    DATA lv_pos    TYPE i.
     DATA lv_base64 TYPE string.
-    lv_base64 = cl_http_utility=>encode_base64( |{ username }:{ password }| ).
+
+    lv_utf8 = cl_abap_codepage=>convert_to( |{ username }:{ password }| ).
+    WHILE lv_pos < xstrlen( lv_utf8 ).
+      lv_byte = lv_utf8+lv_pos(1).
+      lv_value = lv_byte.
+      IF lv_value >= 192.
+        CONCATENATE lv_ascii lc_hash INTO lv_ascii IN BYTE MODE.
+      ELSEIF lv_value < 128.
+        CONCATENATE lv_ascii lv_byte INTO lv_ascii IN BYTE MODE.
+      ENDIF.
+      lv_pos = lv_pos + 1.
+    ENDWHILE.
+
+    lv_base64 = cl_http_utility=>encode_x_base64( lv_ascii ).
     if_http_client~request->set_header_field(
       name  = 'authorization'
       value = |Basic { lv_base64 }| ).
@@ -147,7 +183,50 @@ CLASS cl_http_client IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD if_http_client~create_abs_url.
-    ASSERT 1 = 'todo'.
+* scheme in lower case, the port always given, no user information; without
+* a PATH the path of the request URI, without its query. Nothing is escaped,
+* and a PATH that does not start with "/" is appended as it is
+    DATA lv_scheme    TYPE string.
+    DATA lv_authority TYPE string.
+    DATA lv_path      TYPE string.
+    DATA lv_query     TYPE string.
+    DATA lv_offset    TYPE i.
+    DATA lv_length    TYPE i.
+
+    FIND FIRST OCCURRENCE OF '://' IN mv_host MATCH OFFSET lv_offset.
+    IF sy-subrc = 0.
+      lv_scheme = to_lower( substring( val = mv_host
+                                       len = lv_offset ) ).
+      lv_authority = substring( val = mv_host
+                                off = lv_offset + 3 ).
+    ELSE.
+      lv_scheme = 'http'.
+      lv_authority = mv_host.
+    ENDIF.
+
+    FIND REGEX '^.*@' IN lv_authority MATCH LENGTH lv_length.
+    IF sy-subrc = 0.
+      lv_authority = substring( val = lv_authority
+                                off = lv_length ).
+    ENDIF.
+
+    FIND REGEX ':[0-9]*$' IN lv_authority.
+    IF sy-subrc <> 0.
+      IF lv_scheme = 'https'.
+        lv_authority = lv_authority && ':443'.
+      ELSE.
+        lv_authority = lv_authority && ':80'.
+      ENDIF.
+    ENDIF.
+
+    lv_path = path.
+    IF lv_path IS INITIAL.
+      lv_path = if_http_client~request->get_header_field( '~request_uri' ).
+      REPLACE FIRST OCCURRENCE OF mv_host IN lv_path WITH ''.
+      SPLIT lv_path AT '?' INTO lv_path lv_query.
+    ENDIF.
+
+    url = lv_scheme && '://' && lv_authority && lv_path.
   ENDMETHOD.
 
   METHOD if_http_client~send.

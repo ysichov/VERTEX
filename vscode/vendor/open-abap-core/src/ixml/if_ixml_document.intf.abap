@@ -1,6 +1,7 @@
 INTERFACE if_ixml_document PUBLIC.
   INTERFACES if_ixml_node.
 
+  ALIASES get_type FOR if_ixml_node~get_type.
   ALIASES create_filter_name_ns FOR if_ixml_node~create_filter_name_ns.
   ALIASES create_filter_name FOR if_ixml_node~create_filter_name.
   ALIASES append_child FOR if_ixml_node~append_child.
@@ -99,10 +100,10 @@ INTERFACE if_ixml_document PUBLIC.
         VALUE(val) TYPE REF TO if_ixml_element,
     get_elements_by_tag_name_ns
       IMPORTING
-        name               TYPE string
-        namespace          TYPE string OPTIONAL
-        uri                TYPE string OPTIONAL
-      RETURNING VALUE(val) TYPE REF TO if_ixml_node_collection,
+        name                TYPE string
+        namespace           TYPE string OPTIONAL
+        uri                 TYPE string OPTIONAL
+      RETURNING VALUE(rval) TYPE REF TO if_ixml_node_collection,
     get_elements_by_tag_name
       IMPORTING
         depth              TYPE i OPTIONAL

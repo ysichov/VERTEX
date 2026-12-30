@@ -1,11 +1,12 @@
-CLASS cl_abap_elemdescr DEFINITION PUBLIC INHERITING FROM cl_abap_datadescr.
+CLASS cl_abap_elemdescr DEFINITION PUBLIC INHERITING FROM cl_abap_datadescr
+  GLOBAL FRIENDS cl_abap_typedescr.
   PUBLIC SECTION.
     TYPES:
       BEGIN OF fixvalue,
         low        TYPE c LENGTH 10,
         high       TYPE c LENGTH 10,
         option     TYPE c LENGTH 2,
-        ddlanguage TYPE c,
+        ddlanguage TYPE c LENGTH 1,
         ddtext     TYPE c LENGTH 60,
       END OF fixvalue.
     TYPES fixvalues TYPE STANDARD TABLE OF fixvalue WITH DEFAULT KEY.
@@ -62,6 +63,15 @@ CLASS cl_abap_elemdescr DEFINITION PUBLIC INHERITING FROM cl_abap_datadescr.
     CLASS-METHODS get_xstring
       RETURNING
         VALUE(p_result) TYPE REF TO cl_abap_elemdescr.
+    CLASS-METHODS get_by_kind
+      IMPORTING
+        p_type_kind     TYPE abap_typekind
+        p_length        TYPE i OPTIONAL
+        p_decimals      TYPE i OPTIONAL
+      RETURNING
+        VALUE(p_result) TYPE REF TO cl_abap_elemdescr
+      RAISING
+        cx_parameter_invalid_range.
 
   PRIVATE SECTION.
     "! open-abap: DDIC datatype derived from the internal type, when no dictionary type is known
@@ -70,9 +80,61 @@ CLASS cl_abap_elemdescr DEFINITION PUBLIC INHERITING FROM cl_abap_datadescr.
         typekind           TYPE abap_typekind
       RETURNING
         VALUE(rv_datatype) TYPE string.
+    "! open-abap: DDIC length derived from the internal type, when no dictionary length is known
+    METHODS ddic_length_from_typekind
+      RETURNING
+        VALUE(rv_length) TYPE i.
 ENDCLASS.
 
 CLASS cl_abap_elemdescr IMPLEMENTATION.
+
+  METHOD get_by_kind.
+* the types with a length need one, the others ignore length and decimals
+    CASE p_type_kind.
+      WHEN typekind_char OR typekind_num OR typekind_hex OR typekind_packed.
+        IF p_length <= 0.
+          RAISE EXCEPTION TYPE cx_parameter_invalid_range
+            EXPORTING
+              parameter = 'P_LENGTH'.
+        ENDIF.
+    ENDCASE.
+
+    CASE p_type_kind.
+      WHEN typekind_char.
+        p_result = get_c( p_length ).
+      WHEN typekind_num.
+        p_result = get_n( p_length ).
+      WHEN typekind_hex.
+        p_result = get_x( p_length ).
+      WHEN typekind_packed.
+        p_result = get_p( p_length   = p_length
+                          p_decimals = p_decimals ).
+      WHEN typekind_string.
+        p_result = get_string( ).
+      WHEN typekind_xstring.
+        p_result = get_xstring( ).
+      WHEN typekind_int.
+        p_result = get_i( ).
+      WHEN typekind_int8.
+        p_result = get_int8( ).
+      WHEN typekind_float.
+        p_result = get_f( ).
+      WHEN typekind_date.
+        p_result = get_d( ).
+      WHEN typekind_time.
+        p_result = get_t( ).
+      WHEN typekind_decfloat16.
+        p_result = get_decfloat16( ).
+      WHEN typekind_decfloat34.
+        p_result = get_decfloat34( ).
+      WHEN typekind_utclong.
+        p_result = get_utclong( ).
+      WHEN OTHERS.
+        RAISE EXCEPTION TYPE cx_parameter_invalid_range
+          EXPORTING
+            parameter = 'P_TYPE_KIND'.
+    ENDCASE.
+  ENDMETHOD.
 
   METHOD get_p.
     DATA foo TYPE REF TO data.
@@ -110,13 +172,14 @@ CLASS cl_abap_elemdescr IMPLEMENTATION.
 
   METHOD get_ddic_field.
     DATA lv_datatype TYPE string.
+    DATA lv_length   TYPE string.
+    DATA lv_decimals TYPE string.
 
     p_flddescr-tabname  = absolute_name.
     p_flddescr-rollname = relative_name.
     p_flddescr-inttype  = type_kind.
     p_flddescr-langu    = sy-langu.
     p_flddescr-position = 1.
-    p_flddescr-leng     = length.
     p_flddescr-decimals = decimals.
     p_flddescr-outputlen = output_length.
 
@@ -128,9 +191,63 @@ CLASS cl_abap_elemdescr IMPLEMENTATION.
     ENDIF.
     p_flddescr-datatype = lv_datatype.
 
+* LENG is the dictionary length in characters or digits, not the internal length in bytes
+    WRITE '@KERNEL lv_length.set(String(abap.DDIC[this.relative_name.get()]?.length ?? ""));'.
+    WRITE '@KERNEL lv_decimals.set(String(abap.DDIC[this.relative_name.get()]?.decimals ?? ""));'.
+    IF lv_length IS INITIAL.
+      p_flddescr-leng = ddic_length_from_typekind( ).
+    ELSE.
+      p_flddescr-leng = lv_length.
+    ENDIF.
+    IF lv_decimals IS NOT INITIAL.
+      p_flddescr-decimals = lv_decimals.
+    ENDIF.
+
     IF edit_mask CP '==*'.
       p_flddescr-convexit = edit_mask+2.
+    ELSE.
+      WRITE '@KERNEL p_flddescr.get().convexit.set(abap.DDIC[this.relative_name.get()]?.conversionExit || "");'.
     ENDIF.
+
+* field labels of the data element, and their maximum lengths
+    WRITE '@KERNEL const texts = abap.DDIC[this.relative_name.get()]?.texts || {};'.
+    WRITE '@KERNEL p_flddescr.get().scrtext_s.set(texts.short || "");'.
+    WRITE '@KERNEL p_flddescr.get().scrtext_m.set(texts.medium || "");'.
+    WRITE '@KERNEL p_flddescr.get().scrtext_l.set(texts.long || "");'.
+    WRITE '@KERNEL p_flddescr.get().reptext.set(texts.heading || "");'.
+    WRITE '@KERNEL const textLengths = abap.DDIC[this.relative_name.get()]?.textLengths || {};'.
+    WRITE '@KERNEL p_flddescr.get().scrlen1.set(textLengths.short ?? 0);'.
+    WRITE '@KERNEL p_flddescr.get().scrlen2.set(textLengths.medium ?? 0);'.
+    WRITE '@KERNEL p_flddescr.get().scrlen3.set(textLengths.long ?? 0);'.
+    WRITE '@KERNEL p_flddescr.get().headlen.set(textLengths.heading ?? 0);'.
+  ENDMETHOD.
+
+  METHOD ddic_length_from_typekind.
+* packed: the number of digits is odd here, DEC 4 and DEC 5 have the same internal length
+    CASE type_kind.
+      WHEN cl_abap_typedescr=>typekind_char
+          OR cl_abap_typedescr=>typekind_num
+          OR cl_abap_typedescr=>typekind_date
+          OR cl_abap_typedescr=>typekind_time.
+        rv_length = output_length.
+      WHEN cl_abap_typedescr=>typekind_packed.
+        rv_length = length * 2 - 1.
+      WHEN cl_abap_typedescr=>typekind_int1.
+        rv_length = 3.
+      WHEN cl_abap_typedescr=>typekind_int2.
+        rv_length = 5.
+      WHEN cl_abap_typedescr=>typekind_int.
+        rv_length = 10.
+      WHEN cl_abap_typedescr=>typekind_int8.
+        rv_length = 19.
+      WHEN cl_abap_typedescr=>typekind_float.
+        rv_length = 16.
+      WHEN cl_abap_typedescr=>typekind_string
+          OR cl_abap_typedescr=>typekind_xstring.
+        rv_length = 0.
+      WHEN OTHERS.
+        rv_length = length.
+    ENDCASE.
   ENDMETHOD.
 
   METHOD ddic_datatype_from_typekind.

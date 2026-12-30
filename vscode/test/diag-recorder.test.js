@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { discover, record } = require("../diag-recorder");
+const { discover, record, serverOf } = require("../diag-recorder");
 
 /* The SAP GUI DIAG server as debuggerTool answers it: each block stops with the next reason of REASONS. */
 function fakeCall(reasons, { debuggers } = {}) {
@@ -87,4 +87,28 @@ test("a script that does not know skip_events records nothing: it would record t
   const call = async (tool, args) => { const answer = await now.call(tool, args);
     if (tool === "smd_profile") answer.state.PROFILE = "profile: record all; events passed INITIALIZATION ZINC:4-6"; return answer; };
   assert.equal((await record(call, { connection: 0, session: 1, mode: "F8", profile })).status, "ended");
+});
+
+test("through GUI scripting any open ABAP Debugger will do, and what was not checked is said", async () => {
+  assert.equal(serverOf("scripting"), "GUI<->ABAP Script");
+  assert.equal(serverOf("diag"), "SAP GUI DIAG");
+  assert.throws(() => serverOf(undefined), /Unknown way/);
+  const one = { id: "/app/con[0]/ses[1]", connection: 0, session: 1 }, two = { id: "/app/con[1]/ses[1]", connection: 1, session: 1 };
+  assert.deepEqual(await discover(fakeCall([], { debuggers: [one] }).call, undefined, "scripting"), { debugger: one, ready: [one] });
+  assert.equal((await discover(fakeCall([], { debuggers: [one, two] }).call, undefined, "scripting")).debugger, null);
+  assert.equal((await discover(fakeCall([], { debuggers: [one, two] }).call, two.id, "scripting")).debugger, two);
+  const busy = async () => ({ debuggers: [], skipped: ["/app/con[0]/ses[1] busy"] });
+  await assert.rejects(discover(busy, undefined, "scripting"), /through SAP GUI Scripting.*Not checked: .*ses\[1\] busy/);
+  await assert.rejects(discover(fakeCall([], { debuggers: [one] }).call, two.id, "scripting"), /no longer open/);
+});
+
+test("a debugger closed by the program's end, and a profile SAP refused, are errors", async () => {
+  let n = 0;
+  const closed = async (tool, args) => tool === "smd_start" ? { state: { STATUS: "stopped", REVISION: 1 } }
+    : ++n === 2 ? { status: "debugger_closed" } : { state: { STATUS: "stopped", REASON: "limit", REVISION: args.revision + 1 }, summary: { replay: "r" } };
+  await assert.rejects(record(closed, { connection: 0, session: 1, mode: "F8" }), error => /closed the debugger/.test(error.message) && error.replay === "r" && error.blocks === 1);
+  const calls = [];
+  const refused = async tool => { calls.push(tool); return { state: { STATUS: "stopped", REVISION: 2, MESSAGE: "Profile not taken: TABLE_ROWS must be a whole number; no profile is active" } }; };
+  await assert.rejects(record(refused, { connection: 0, session: 1, mode: "F8", profile: { table_rows: "x" } }), /Profile not taken/);
+  assert.deepEqual(calls, ["smd_start", "smd_profile"]);
 });
