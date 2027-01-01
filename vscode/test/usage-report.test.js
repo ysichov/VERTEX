@@ -87,16 +87,16 @@ test('a CLI run is counted with the tokens the provider reports, not the streame
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('Codex tokens are priced at OpenAI list rates as an estimate, with the long-context tier and unknown models left alone',()=>{
+test('Codex tokens are priced at OpenAI list rates as an estimate, with unknown models left alone',()=>{
  const price=require('../codex-pricing');
  // Short context: 100k uncached input, 50k cached, 10k output at gpt-6.1-sol's $2 / $0.10 / $10.
  const short=price.priceUsage('gpt-6.1-sol',{input_tokens:150000,cached_input_tokens:50000,output_tokens:10000});
  assert.equal(Number(short.estimated_cost_usd.toFixed(6)),0.305);
  assert.equal(short.cost_usd,undefined);
  assert.equal(short.cost_source,'openai_list_price');
- // Above the short-context limit the same call is priced at the long-context rates ($4 / $0.20 / $15).
+ // A turn is the total of many requests: its size does not put it on the rates of one long request.
  const long=price.priceUsage('gpt-6.1-sol',{input_tokens:300000,cached_input_tokens:50000,output_tokens:10000});
- assert.equal(Number(long.estimated_cost_usd.toFixed(6)),1.16);
+ assert.equal(Number(long.estimated_cost_usd.toFixed(6)),0.605);
  // A model with no published rate, or a reported cost, is returned untouched: no invented money.
  assert.equal(price.priceUsage('gpt-6-astra',{input_tokens:10,cached_input_tokens:0,output_tokens:10}).estimated_cost_usd,undefined);
  assert.equal(price.priceUsage('gpt-6-luna',{input_tokens:10,cached_input_tokens:20,output_tokens:10}).estimated_cost_usd,undefined);
@@ -107,8 +107,7 @@ test('Codex tokens are priced at OpenAI list rates as an estimate, with the long
   log.providerResponse({provider:'codex',scope:'model_response',response:{id:'a',model:'gpt-6-luna',
    usage:{input_tokens:1000000,cached_input_tokens:0,output_tokens:1000000}}});
   const report=usage.aggregate(usage.readUsage(root).rows);
-  // A million input tokens is past the short-context limit, so the long-context rates apply: $0.20 + $0.75.
-  assert.equal(Number(report.total.cost.toFixed(6)),0.95);
+  assert.equal(Number(report.total.cost.toFixed(6)),0.6);
   assert.equal(report.total.estimated,1);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
@@ -141,4 +140,42 @@ test('model spending and Jev spending remain separate across provider and activi
  const records=[{type:'user',timestamp:'2026-11-14T10:00:00Z',vertex_operation:'Topic routing with Jev',message:{content:'route'}},{type:'assistant',timestamp:'2026-11-14T10:00:01Z',message:{model:'gemini-flash',usage:{estimated_cost_usd:0.0001},content:[]}}];
  const session=require('../log-report').parseSession(records.map(JSON.stringify).join('\n'),'gemini-api_20261114_120000.jsonl');
  assert.equal(session.prompts[0].costKind,'jev');
+});
+
+test('cache writes reported by OpenAI are separated from new input and never counted twice',()=>{
+ const pick=({input,cacheRead,cacheWrite})=>({input,cacheRead,cacheWrite});
+ assert.deepEqual(pick(usage.normalize({prompt_tokens:1000,prompt_tokens_details:{cached_tokens:300,cache_write_tokens:600}})),{input:100,cacheRead:300,cacheWrite:600});
+ // The two counts can overlap: together they are more than the whole prompt.
+ assert.deepEqual(pick(usage.normalize({prompt_tokens:4583,prompt_tokens_details:{cached_tokens:3945,cache_write_tokens:4580}})),{input:0,cacheRead:3945,cacheWrite:638});
+ assert.deepEqual(pick(usage.normalize({input_tokens:1000,cached_input_tokens:300,cache_write_input_tokens:600})),{input:100,cacheRead:300,cacheWrite:600});
+ // Anthropic keeps the parts apart already.
+ assert.deepEqual(pick(usage.normalize({input_tokens:100,cache_read_input_tokens:300,cache_creation_input_tokens:600})),{input:100,cacheRead:300,cacheWrite:600});
+});
+
+test('a logged Codex answer keeps the cache reads and writes in its estimate',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-codex-cache-'));
+ try{
+  const log=require('../session-log').create(root,'codex','20261229_100000',{questions:true});log.user('question');
+  log.providerResponse({provider:'codex',scope:'model_response',response:{id:'t:1',model:'gpt-6.1-sol',
+   usage:{input_tokens:200000,cached_input_tokens:180000,cache_write_input_tokens:10000,output_tokens:1000}}});
+  log.assistant({model:'gpt-6.1-sol',usage:{input_tokens:10000,output_tokens:1000,cache_read_input_tokens:180000,cache_creation_input_tokens:10000,generation_id:'t:1'},text:'answer'});
+  const total=usage.aggregate(usage.readUsage(root).rows).total;
+  // 10k new at $2, 10k written at $2.50, 180k read at $0.10, 1k output at $10.
+  assert.equal(Number(total.cost.toFixed(6)),0.073);assert.equal(total.calls,1);
+  assert.equal(total.input,10000);assert.equal(total.cacheRead,180000);assert.equal(total.cacheWrite,10000);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('a CLI run of several models keeps the tokens of each, also of one that streamed nothing',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-run-models-'));
+ try{
+  const log=require('../session-log').create(root,'claude','20261229_100000',{questions:true});log.user('question');
+  for(const [id,model] of [['a','main'],['b','side']])log.providerResponse({provider:'claude',scope:'model_response',response:{id,model,usage:{input_tokens:1,output_tokens:2}}});
+  log.providerResponse({provider:'claude',scope:'cli_run',response:{usage:{input_tokens:10,output_tokens:50,cache_read_input_tokens:1000},modelUsage:{
+   'main[1m]':{inputTokens:10,outputTokens:50,cacheReadInputTokens:1000},side:{inputTokens:5,outputTokens:20,cacheReadInputTokens:7000},silent:{inputTokens:3,outputTokens:4,cacheCreationInputTokens:500}}}});
+  const report=usage.aggregate(usage.readUsage(root).rows),model=name=>report.models.find(row=>row.model===name);
+  assert.equal(report.total.input,18);assert.equal(report.total.output,74);
+  assert.equal(report.total.cacheRead,8000);assert.equal(report.total.cacheWrite,500);assert.equal(report.total.calls,2);
+  assert.equal(model('main').cacheRead,1000);assert.equal(model('side').cacheRead,7000);assert.equal(model('silent').cacheWrite,500);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

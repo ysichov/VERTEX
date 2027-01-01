@@ -31,6 +31,7 @@ body{display:flex;flex-direction:column;overflow:hidden;background:var(--vscode-
 <div id="tools">
   <button id="back" title="Back (Alt+Left)" disabled>&#8592;</button><button id="forward" title="Forward (Alt+Right)" disabled>&#8594;</button>
   <button id="used" title="Where the clicked name is used; without one, the routine in front">Where used</button>
+  <button id="versions" title="The versions of the method in front, or of its whole source, as a stack">Versions</button>
   <button id="routines" class="vertex-toggle" aria-pressed="false" title="All routines of this source">Routines</button>
   <button id="overview" class="vertex-toggle" aria-pressed="false" title="Show the whole stack from its side">Overview</button>
   <label title="Size of the text">Zoom <input id="zoom" type="range" min="-1" max="1" step="0.05" value="0" aria-label="Zoom"></label>
@@ -149,6 +150,7 @@ $("used").onclick = () => {
   if (!target) { say("Click a name in the code first: this plate is no routine others can call"); return; }
   ask({ call: "whereUsed", id: target.id, line: target.line, column: target.column }, "Where used: " + target.name + "…");
 };
+$("versions").onclick = () => { const m = trail[at] && trail[at].m; if (m) ask({ call: "versions", id: m.id, line: m.unit.first }, "Opening the versions…"); };
 $("routines").onclick = () => { if (listed === "routines") show(null); else if (trail[at]) { $("filter").value = ""; routines(); } };
 $("overview").onclick = function () { if (!view) return; const on = view.overview(); this.classList.toggle("on", on); this.setAttribute("aria-pressed", String(on)); };
 $("zoom").oninput = function () { if (view) view.setZoom(Number(this.value)); };

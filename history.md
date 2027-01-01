@@ -14,6 +14,18 @@ A task of **VERTEX Orchestrator** is no longer cut off after a fixed number of m
 
 Web search now works in the chat with Google Antigravity, which was refused with “Web search is available with…”, and with Codex, where the request failed to start.
 
+## Cache tokens in usage and cost
+
+**Usage** and Session Logs now show the cache writes that OpenAI models and Codex report; they were counted as new input before. The estimate for Codex includes cache reads and writes and no longer doubles the rates of a long turn made of short requests. A Claude Code run of several models keeps the tokens of each model. The **Spent** line in **Flow** names cache writes, so its parts add up to the total. Existing logs are recounted when the report is opened; cache writes appear where the log kept the provider's response.
+
+## Dups in Versions
+
+Turning **Dups** off now shows identical versions of methods and class sections too. When a part is read from class history, revisions where it does not exist remain hidden.
+
+## VSIX 0.9.167
+
+The VS Code extension version is 0.9.167. The VSIX is built on a separate request.
+
 ## VSIX 0.9.166
 
 The VS Code extension version is 0.9.166. The VSIX is built on a separate request.
@@ -25,6 +37,16 @@ The VS Code extension version is 0.9.166. The VSIX is built on a separate reques
 ## Recording through GUI Scripting without AI
 
 VERTEX Smart Debugger can now record a program stopped in the SAP GUI debugger through SAP GUI Scripting too, without the chat and without an AI provider. **DIAG recording** in **Calls** is now **SAP GUI recording**: choose **GUI Scripting** or **DIAG** there, then **Find debugger**, **Trial run** and **Record** work alike. With GUI Scripting, Smart Debugger is loaded in the debugger by itself, and a list the program shows is left with Back, so the recording reaches the end of the program unattended. It needs the current `Z_SMART_DEBUGGER_MCP` and, on Windows, the current `sap-gui-mcp.exe`; an older one is named in the error. A profile SAP does not accept now stops the recording instead of recording everything, both ways.
+
+## A stopped command no longer hangs the chat
+
+When a local command ran out of time or was stopped, a program it had started could keep running, and the chat waited for it without end. The whole command is now ended and the chat goes on.
+
+In **Flow**, the window of a step showed your request right after the step name, as in "Edit · not found", which read as an error. The title now names the file, and the request stands below it as **Prompt**.
+
+## CDS names open from the chat
+
+A click on the name of a CDS view in a chat answer said **SAP object not found**. The view now opens as its source, read only. A deleted view is still reported as not found. **VERTEX → Diff** in the context menu of that tab shows the versions of the view, and **VERTEX: Version Stack** shows them as a stack. **Open as Stack** has a **Versions** button that opens that stack for the card in front, of a CDS view, a program or a method.
 
 ## Stack instead of 3D
 
@@ -42,7 +64,7 @@ The setting `vertex.debug.view3d` now only draws **Constellations** on the graph
 
 ## Blame of selected lines in the editor
 
-Select lines in a SAP tab and choose **VERTEX: Blame Selection**: beside each line stand its author, date, transport and the transport's description. Hover it to compare the version with the one before. Only as many old versions are read as the selected lines need. Blame in the transport review is unchanged.
+Select lines in a SAP tab and choose **VERTEX: Blame Selection**. Coloured strips in the gutter mark changes; the default summary shows the author and date once at the start of each consecutive version block. Hover the marked source text for the author, date, transport and comparison with the version before. **Blame: Summary / Full** switches between that summary and details beside each line. Only as many old versions are read as the selected lines need. Blame in the transport review is unchanged.
 
 ## VERTEX Orchestrator can reach a tool that was left out
 

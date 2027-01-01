@@ -688,7 +688,7 @@ async function ask(options) {
       : readCodex(result, command.answerFile,options.model);
     if(options.assistant==="codex"&&answer.usage&&options.onModelCall){
       const responses=codexUsage(result,options.model).responses;
-      responses.forEach((response,index)=>{const raw=response.usage,cached=Number(raw.cached_input_tokens||0);options.onModelCall({model:response.model||answer.model,usage:{input_tokens:Math.max(0,Number(raw.input_tokens||0)-cached),output_tokens:Number(raw.output_tokens||0),cache_read_input_tokens:cached,cache_creation_input_tokens:0,generation_id:response.id},text:index===responses.length-1?(options.structuredResult?JSON.stringify(answer.plan):answer.plan?.answer||""):""});});
+      responses.forEach((response,index)=>{const raw=response.usage;options.onModelCall({model:response.model||answer.model,usage:{...codexTokens(raw),generation_id:response.id},text:index===responses.length-1?(options.structuredResult?JSON.stringify(answer.plan):answer.plan?.answer||""):""});});
     }
     return answer;
   } finally {
@@ -930,6 +930,13 @@ function modelsUsed(usage) {
     .join(", ");
 }
 
+/* Codex counts cache reads and writes inside its input total. The two can overlap, so a token is counted once. */
+function codexTokens(raw) {
+  const total=Number(raw.input_tokens||0),cached=Number(raw.cached_input_tokens||0);
+  const written=Math.min(Number(raw.cache_write_input_tokens||0),Math.max(0,total-cached));
+  return {input_tokens:Math.max(0,total-cached-written),output_tokens:Number(raw.output_tokens||0),cache_read_input_tokens:cached,cache_creation_input_tokens:written};
+}
+
 function codexUsage(result,configuredModel) {
   const shown=/^model:\s*(\S+)/m.exec(result.stderr||""),model=shown?shown[1]:configuredModel||"";
   let thread="",turn=0,usage=null,error="";const responses=[];
@@ -938,7 +945,7 @@ function codexUsage(result,configuredModel) {
     if(event.type==="thread.started")thread=event.thread_id||"";
     if(event.type==="turn.failed"||event.type==="error")error=event.error?.message||event.message||error;
     if(event.type!=="turn.completed"||!event.usage)continue;
-    const raw=event.usage,cached=Number(raw.cached_input_tokens||0),current={input_tokens:Math.max(0,Number(raw.input_tokens||0)-cached),output_tokens:Number(raw.output_tokens||0),cache_read_input_tokens:cached,cache_creation_input_tokens:0};
+    const raw=event.usage,current=codexTokens(raw);
     if(!usage)usage={input_tokens:0,output_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0};for(const key of Object.keys(current))usage[key]+=current[key];
     responses.push({id:thread?thread+":"+(++turn):undefined,model:event.model||model,usage:raw});
   }

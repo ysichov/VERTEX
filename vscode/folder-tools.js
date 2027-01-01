@@ -383,15 +383,35 @@ function create(vscode, options) {
         const output = vscode.window?.createOutputChannel ? require("./build-runner").output(vscode) : null;
         output?.show(true);
         output?.appendLine("> " + args.command + "    (" + location.cwd + ")");
+        const limit = Math.min(900000, Math.max(1000, Number(args.timeout) || (location.purpose === "build" ? 900000 : 120000)));
         const child = spawn(win ? "powershell.exe" : "/bin/sh",
         win ? ["-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding; $OutputEncoding = [Console]::OutputEncoding; " + args.command] : ["-lc", args.command],
-        { cwd: location.cwd, env: require("./assistant").nodeEnv(), windowsHide: true, timeout: Math.min(900000, Math.max(1000, Number(args.timeout) || (location.purpose === "build" ? 900000 : 120000))),
-          signal: controller.signal });
+        { cwd: location.cwd, env: require("./assistant").nodeEnv(), windowsHide: true, detached: !win });
+        // The shell leads its own process group. Killing only the shell leaves its pipeline running with the
+        // output pipes open, so "close" never comes and the chat waits for the command without end.
+        let forceTimer;
+        const killTree = signal => {
+          if (!child.pid) return;
+          if (win) { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => child.kill()); return; }
+          try { process.kill(-child.pid, signal); } catch (_) { /* The group has already ended. */ }
+        };
+        const stop = error => {
+          if (failure) return;
+          failure = error;
+          killTree("SIGTERM");
+          forceTimer = setTimeout(() => killTree("SIGKILL"), 2000);
+        };
+        const onAbort = () => stop(Object.assign(new Error("The command was stopped."), { code: "ABORT_ERR" }));
+        const limitTimer = setTimeout(() => stop(Object.assign(new Error("The command timed out after " + limit + " ms and was stopped."), { code: "ETIMEDOUT" })), limit);
+        if (controller.signal.aborted) onAbort();
+        else controller.signal.addEventListener("abort", onAbort, { once: true });
         child.stdout?.setEncoding("utf8"); child.stderr?.setEncoding("utf8");
         child.stdout?.on("data", text => { capture.write("stdout", text); output?.append(text); });
         child.stderr?.on("data", text => { capture.write("stderr", text); output?.append(text); });
         child.on("error", error => { failure = error; });
         child.on("close", (code, signal) => {
+          clearTimeout(limitTimer); clearTimeout(forceTimer);
+          controller.signal.removeEventListener("abort", onAbort);
           output?.appendLine("[exit " + code + (signal ? ", " + signal : "") + "]");
           const captured = capture.finish();
           resolveCommand({ ...location, ...(unapplied.length ? { unapplied_changes: unapplied, warning: details.warning } : {}),

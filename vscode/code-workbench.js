@@ -52,7 +52,7 @@ const schemas = require("./schemas/sap-code-tools.json").concat([{
   // Opens the SAP editor without modifying repository data.
   annotations: { readOnlyHint: true, destructiveHint: false },
   inputSchema: { ...openSchema, properties: { ...openSchema.properties,
-    object_type: { ...openSchema.properties.object_type, enum: openSchema.properties.object_type.enum.concat("DEVC", "TABL", "FUGR") } } }
+    object_type: { ...openSchema.properties.object_type, enum: openSchema.properties.object_type.enum.concat("DEVC", "TABL", "FUGR", "DDLS") } } }
 }, {
   name: "run_abap_unit",
   description: "Run the ABAP Unit tests of a class or program in SAP and return the result: test classes, passed, failed and the failure messages. "
@@ -346,7 +346,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
   async function openToolSource(args, searched = new Set()) {
     const repo = await repository();
     if (args.type === 'DDLS') {
-      const document = await snapshot(await repo.api.cdsSource(args.name), args.name, 'abap', 'ddls');
+      const document = await cdsView(repo, args.name);
       await vscode.window.showTextDocument(document, { viewColumn: args.beside ? vscode.ViewColumn.Beside : vscode.ViewColumn.One, preserveFocus: args.preserveFocus === true, preview: true });
       return;
     }
@@ -1057,6 +1057,15 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     const declared = declaredIn(source, found, asked.word.name);
     return declared && { ...declared, url, source, repo };
   }
+  // A CDS view's read-only tab, known by object and kind, so Diff reads its versions.
+  async function cdsView(repo, name) {
+    const viewName = String(name).toUpperCase();
+    const document = await snapshot(await repo.api.cdsSource(viewName), viewName, "abap", "ddls");
+    const url = "/sap/bc/adt/ddic/ddl/sources/" + encodeURIComponent(viewName.toLowerCase());
+    readOnly.set(document.uri.toString(), { repo, document, data: { object_name: viewName, object_type: "DDLS",
+      object_url: url, source_url: url + "/source/main" } });
+    return document;
+  }
   async function readOnlyView(foreign) {
     const known = [...readOnly.entries()].find(([, item]) => item.repo === foreign.repo
       && item.data.source_url === foreign.url && item.document && !item.document.isClosed);
@@ -1318,6 +1327,14 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       const action = ["TRANSP", "CLUSTER", "POOL"].includes(tabclass) ? "data" : "fields";
       await vscode.commands.executeCommand("vertex.tools", { type: "TABL", name: tableName, action, systemName: repo.system.name });
       return { opened: true, object_name: tableName, object_type: "TABL", system: repo.label };
+    }
+    // A CDS view opens as its source, read only: it is not one of the editable object types.
+    if (args.object_type === "DDLS") {
+      const viewName = String(args.object_name || "").toUpperCase();
+      if (!/^[A-Z0-9_/$]+$/.test(viewName) || viewName.length > 40) throw new Error("Invalid CDS view name.");
+      const document = await cdsView(repo, viewName);
+      await vscode.window.showTextDocument(document, { preview: false, viewColumn: vscode.window.activeTextEditor?.viewColumn || vscode.ViewColumn.One });
+      return { opened: true, object_name: viewName, object_type: "DDLS", system: repo.label, note: "CDS source opened read only." };
     }
     const entry = await sourceDocument(repo, args);
     const viewColumn = vscode.window.activeTextEditor?.viewColumn || vscode.ViewColumn.One;
@@ -2531,15 +2548,33 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       ...(elsewhere.length ? { not_openable: elsewhere.length } : {}) };
   }
   command("vertex.runAtc", () => atcOf());
-  // Blame of the selected lines: author, date and transport beside each, from the object's versions. It stays until it is
-  // hidden or the text changes, and comes back when the tab is shown again.
+  // Blame belongs to a tab until hidden or its source changes. Gutter icons fill each line's height, so adjacent
+  // lines of the same change form a continuous strip. The palette has light and dark variants, not a background.
   const blames = new Map();
-  let blameMark = null;
+  let blameMarks = null;
+  const blamePalette = [
+    ["#607d91", "#8ba8b9", "#1265a8", "#61b6f0"],
+    ["#687b86", "#9babb5", "#477394", "#80b8d5"],
+    ["#67758f", "#99a8c2", "#525fb1", "#a2adf5"],
+    ["#687e80", "#9bb5b6", "#087c82", "#63c9c5"],
+    ["#757a8c", "#b0b1c2", "#785aa6", "#c3a0ec"]
+  ];
+  const blameColour = (row, user) => {
+    const identity = row.entry ? (row.request || row.version || "") + "|" + row.users.join("/") : "unreleased";
+    let hash = 0;
+    for (const char of identity) { hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0; }
+    const age = Date.now() - new Date(row.time).getTime();
+    const prominent = !row.entry || row.version === "active" || (user && row.users.some(name => name.toUpperCase() === user.toUpperCase()))
+      || (Number.isFinite(age) && age >= 0 && age < 90 * 86400000);
+    return (hash % blamePalette.length) * 2 + (prominent ? 1 : 0);
+  };
   const drawBlame = () => {
     for (const editor of vscode.window.visibleTextEditors || []) {
-      if (!blameMark || editor.document.uri.scheme !== "vertex-sap") { continue; }
+      if (!blameMarks || editor.document.uri.scheme !== "vertex-sap") { continue; }
       const shown = blames.get(editor.document.uri.toString());
-      editor.setDecorations(blameMark, shown ? shown.marks : []);
+      for (const [index, decoration] of blameMarks.entries()) {
+        editor.setDecorations(decoration, shown ? shown.marks[index] : []);
+      }
     }
     const active = vscode.window.activeTextEditor;
     void vscode.commands.executeCommand("setContext", "vertex.blameShown", !!active && blames.has(active.document.uri.toString()));
@@ -2557,6 +2592,35 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     }
     return hover;
   };
+  const makeBlameMarks = (document, key, shown) => {
+    const { label, when } = require("./code-blame");
+    const marks = blameMarks.map(() => []);
+    shown.rows.forEach((row, index) => {
+      const end = document.lineAt(row.line).range.end;
+      const hover = blameHover(key, row, index);
+      const previous = shown.rows[index - 1];
+      const first = !previous || previous.line + 1 !== row.line || previous.entry !== row.entry;
+      const summary = !row.entry ? label(row) : [row.users.join(" / ") || "Unknown author", when(row.time).date].filter(Boolean).join(" · ");
+      marks[blameColour(row, shown.entry.repo.system.user)].push({
+        range: new vscode.Range(row.line, 0, row.line, end.character), hoverMessage: hover,
+        renderOptions: { after: { contentText: shown.mode === "full" ? label(row) : first ? summary : "" } }
+      });
+    });
+    shown.marks = marks;
+  };
+  command("vertex.blameMode", async () => {
+    const editor = vscode.window.activeTextEditor, key = editor && editor.document.uri.toString();
+    const shown = blames.get(key);
+    if (!shown) { throw new Error("Run Blame Selection first."); }
+    const picked = await vscode.window.showQuickPick([
+      { label: "Summary", description: "Gutter markers and one label per block", mode: "summary" },
+      { label: "Full", description: "Details beside every line", mode: "full" }
+    ], { title: "Blame: summary / full", placeHolder: "Current: " + shown.mode });
+    if (!picked || blames.get(key) !== shown) { return; }
+    shown.mode = picked.mode;
+    makeBlameMarks(editor.document, key, shown);
+    drawBlame();
+  });
   command("vertex.blameSelection", async () => {
     const editor = vscode.window.activeTextEditor, document = editor && editor.document;
     if (!document || document.uri.scheme !== "vertex-sap") { throw new Error("Open a SAP source tab first."); }
@@ -2566,7 +2630,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     const from = selection.start.line;
     // A selection that ends at the start of a line does not hold that line.
     const to = selection.end.character === 0 && selection.end.line > from ? selection.end.line - 1 : selection.end.line;
-    const { blame, label } = require("./code-blame");
+    const { blame } = require("./code-blame");
     const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, cancellable: true,
       title: "Blame: " + entry.data.object_name }, async (progress, token) => {
       try {
@@ -2578,25 +2642,36 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     });
     if (!result) { return; }
     if (document.version !== at) { throw new Error("The text changed while its versions were read. Run Blame again."); }
-    if (!blameMark) {
-      blameMark = vscode.window.createTextEditorDecorationType({ after: { margin: "0 0 0 3ch", color: new vscode.ThemeColor("editorCodeLens.foreground") } });
-      context.subscriptions.push(blameMark, vscode.window.onDidChangeVisibleTextEditors(drawBlame), vscode.window.onDidChangeActiveTextEditor(drawBlame),
+    if (!blameMarks) {
+      const strip = colour => vscode.Uri.parse("data:image/svg+xml," + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="100" preserveAspectRatio="none"><rect x="12" width="3" height="100" fill="' + colour + '"/></svg>'));
+      blameMarks = blamePalette.flatMap(([light, dark, brightLight, brightDark]) => [[light, dark], [brightLight, brightDark]].map(([l, d]) =>
+        vscode.window.createTextEditorDecorationType({ isWholeLine: true, gutterIconSize: "100% 100%",
+          light: { gutterIconPath: strip(l) }, dark: { gutterIconPath: strip(d) },
+          after: { margin: "0 0 0 3ch", color: new vscode.ThemeColor("editorCodeLens.foreground") } })));
+      context.subscriptions.push(...blameMarks, vscode.window.onDidChangeVisibleTextEditors(drawBlame), vscode.window.onDidChangeActiveTextEditor(drawBlame),
         vscode.workspace.onDidChangeTextDocument(event => { if (event.contentChanges.length && blames.delete(event.document.uri.toString())) { drawBlame(); } }),
         vscode.workspace.onDidCloseTextDocument(closed => { blames.delete(closed.uri.toString()); }));
     }
-    blames.set(key, { ...result, entry, marks: result.rows.map((row, index) => {
-      const end = document.lineAt(row.line).range.end;
-      return { range: new vscode.Range(end, end), hoverMessage: blameHover(key, row, index), renderOptions: { after: { contentText: label(row) } } };
-    }) });
+    const shown = { ...result, entry, mode: "summary" };
+    makeBlameMarks(document, key, shown);
+    blames.set(key, shown);
     drawBlame();
     if (result.notice) { vscode.window.showInformationMessage("VERTEX: " + result.notice); }
   });
   // The versions of the source, or of the method at the cursor, as a stack of cards; Blame searches it in depth.
   command("vertex.versionStack", async () => {
     const editor = vscode.window.activeTextEditor, document = editor && editor.document;
-    if (!document || document.uri.scheme !== "vertex-sap") { throw new Error("Open a SAP source tab first."); }
-    const entry = await fileEntry(document.uri), selection = editor.selection, source = document.getText(), stack = require("./version-stack");
+    // A CDS view's tab is read only and already known; a SAP source tab is looked up by its address.
+    const view = document && tabSource(document)?.entry, cds = view?.data.object_type === "DDLS" ? view : null;
+    if (!cds && (!document || document.uri.scheme !== "vertex-sap")) { throw new Error("Open a SAP source tab first."); }
+    const entry = cds || await fileEntry(document.uri), selection = editor.selection;
     const from = selection.start.line, to = selection.end.character === 0 && selection.end.line > from ? selection.end.line - 1 : selection.end.line;
+    showVersions(entry, document.getText(), from, to, !selection.isEmpty);
+  });
+  // The page of versions of ENTRY's source, or of the method that holds the lines FROM to TO; MARKED follows those lines.
+  function showVersions(entry, source, from, to, marked) {
+    const stack = require("./version-stack");
     const panel = vscode.window.createWebviewPanel("vertex.versionStack", "Versions · " + entry.data.object_name, vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
     let data = null;
     panel.webview.onDidReceiveMessage(async message => {
@@ -2604,7 +2679,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       try {
         if (message.call === "ready") {
           data = await stack.read(entry.repo.api, entry.data, source, from, to, (done, count) => { void panel.webview.postMessage({ kind: "progress", text: "Reading version " + done + " of " + count + "…" }); });
-          if (selection.isEmpty) { data.picked = []; }
+          if (!marked) { data.picked = []; }
           answer = await stack.select(data, { identical: true, copies: true });
         } else if (message.call === "select") { answer = await stack.select(data, message); }
         else if (message.call === "compare") {
@@ -2620,7 +2695,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     });
     panel.webview.html = require("./code-3d").html(require("crypto").randomBytes(18).toString("hex"), panel.webview.cspSource || "",
       name => panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "resources", name)).toString(), "version-stack.html");
-  });
+  }
   command("vertex.hideBlame", () => {
     const editor = vscode.window.activeTextEditor;
     if (editor) { blames.delete(editor.document.uri.toString()); }
@@ -2849,7 +2924,14 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     panel.onDidDispose(() => { void parser.close(); });
     panel.webview.onDidReceiveMessage(async message => {
       let answer;
-      try { answer = message.call === "ready" ? await session.arrive(first, startLine) : await session.answer(message); }
+      try {
+        if (message.call === "versions") {
+          const document = await documentOf(message.id), own = tabSource(document);
+          if (!own) { throw new Error("This is a local file: SAP keeps no versions of it. Its history is in Git."); }
+          showVersions(own.entry, document.getText(), message.line - 1, message.line - 1, false);
+          answer = { kind: "said", text: "Versions opened in a tab of their own" };
+        } else { answer = message.call === "ready" ? await session.arrive(first, startLine) : await session.answer(message); }
+      }
       catch (error) { answer = { kind: "error", text: String(error.message || error) }; }
       if (answer) { await panel.webview.postMessage(answer); }
     });

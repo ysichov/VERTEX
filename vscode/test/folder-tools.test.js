@@ -477,3 +477,21 @@ test("a search that spends its byte budget says the rest of the project is unsea
   assert.deepEqual(grep.matches,[]);
   assert.ok(grep.truncated_note.startsWith("Stopped at bulk-16.txt after reading 32 MB of text."),grep.truncated_note);
 });
+
+for (const [title, stop] of [["a timeout", null], ["a stopped request", agent => agent.dispose()]]) {
+  test(title + " ends the whole pipeline of a command, not only its shell", { skip: process.platform === "win32" }, async t => {
+    const project=fs.mkdtempSync(path.join(os.tmpdir(),"vertex-bash-group-"));
+    t.after(()=>fs.rmSync(project,{recursive:true,force:true}));
+    const agent=tools.create({workspace:{getConfiguration:()=>({get:(_key,fallback)=>fallback})}},
+      {cwd:project,projectFolder:project,shellWithoutAsking:true});
+    t.after(()=>agent.dispose());
+    const started=Date.now();
+    const run=agent.call("Bash",{command:"sleep 12 | cat",purpose:"command",target:"project",description:"Slow pipeline",timeout:stop?60000:1000}).catch(error=>({error:error.message}));
+    if(stop)setTimeout(()=>stop(agent),700);
+    const result=await run;
+    assert.ok(Date.now()-started<8000,"took "+(Date.now()-started)+" ms");
+    assert.match(String(result.error),stop?/stopped|no longer active/:/timed out after 1000 ms/);
+    await agent.settled();
+    assert.equal(agent.pending(),0);
+  });
+}

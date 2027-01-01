@@ -924,6 +924,7 @@ test("prompt lane keeps executor usage separate from linked Jev usage",()=>{
   const lines=flow.usageLines(usage);
   assert.match(lines[0],/260\D141 in \(36\D269 new, 223\D872 cache read\) · 620 out/);
   assert.equal(lines[1],"Cost not reported");
+  assert.match(flow.usageLines({input:10,cacheRead:20,cacheWrite:5,output:1})[0],/35 in \(10 new, 20 cache read, 5 cache write\) · 1 out/);
   const jev=flow.groupUsage({prompt:{usage:{input:36269}},children:[{costKind:"jev",usage:{input:461,output:22,cost:0.000019362,costEstimated:1}}]},"jev");
   assert.equal(jev.input,461);assert.equal(jev.output,22);assert.equal(jev.cost,0.000019362);
   assert.equal(flow.usageLines(flow.groupUsage({prompt:{usage:{input:10}}}))[1],"Cost not reported");
@@ -1039,4 +1040,17 @@ test("missing check outcomes remain unknown and tool failures remain failed", ()
     {type:"user",message:{content:[{type:"tool_result",tool_use_id:"c",is_error:true,content:"failed to start"}]}}
   ].map(r=>JSON.stringify({timestamp:"2026-11-15T01:00:00Z",...r})).join("\n"),"codex_test.jsonl");
   assert.equal(flow.summary(parsed.prompts[0]).checks[0].state,"failed");
+});
+
+test("A step's window names the file in its title and shows the request separately", () => {
+  const prompt = { text: "not found", details: [{ type: "tool", name: "Edit", input: { file_path: "/work/vscode/sap-code.js" } }],
+    events: [{ kind: "tool", detail: 0 }] };
+  prompt.flow = flow.summary(prompt);
+  const host = flowHost(), dispose = flow.mount(host.root, { prompts: [prompt] }, { state: { view: "step" }, details() {} });
+  const dialog = host.elements.find(node => node.tagName === "DIALOG"); dialog.showModal = () => { dialog.open = true; }; dialog.close = () => { dialog.open = false; };
+  host.elements.find(node => node.className?.includes("flow-node") && /sap-code\.js/.test(node.children.map(child => child.textContent).join(" ") + node.title)).onclick();
+  const head = host.elements.find(node => node.className === "flow-dialog-head");
+  assert.equal(head.children[0].textContent, "Edit · sap-code.js");
+  assert.equal(host.elements.find(node => node.className === "flow-dialog-prompt").textContent, "Prompt: not found");
+  dispose();
 });

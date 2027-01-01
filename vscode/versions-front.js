@@ -613,12 +613,12 @@ async function request(api, resource, io) {
     }
   }
   rows.sort((x, y) => Number(y.version) - Number(x.version));
-  // A part cut out of the class has a version where its text changed - VRSD keeps one only then - and none before
-  // it existed. DUPS=X does the same for a whole source, keeping the earliest of a run of identical ones.
+  // A cut part may not exist in an older class revision. Exclude those revisions, but only collapse identical
+  // versions when DUPS=X, including when the method has its own VRSD history rather than a class feed.
   const dups = String(params.get("dups") || "").toUpperCase() === "X";
   if (where.cut || dups) {
     const texts = await Promise.all(rows.map(r => textOf(r.uri).then(text => text && text.map(l => normal(l, ignore)).join("\n"))));
-    rows = rows.filter((r, i) => texts[i] !== null && (i === rows.length - 1 || texts[i] !== texts[i + 1]));
+    rows = rows.filter((r, i) => texts[i] != null && (!dups || i === rows.length - 1 || texts[i] !== texts[i + 1]));
   }
   // Names to the users, as the page shows them beside the user ID.
   const users = [...new Set(rows.map(r => r.author).filter(Boolean))];

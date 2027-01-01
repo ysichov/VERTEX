@@ -97,7 +97,8 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
   AVE's three switches sit beside it: **TOCs** shows the versions written by
   transports of copies (off by default), **Dups** hides a version whose source is the
   same as the one before it (on), **Case/ind** compares without case and indentation
-  (on).
+  (on). With **Dups** off, a method or section cut from class history also shows class
+  revisions that did not change that part; revisions where the part does not exist are omitted.
 
   **A transport's overview.** A request with no saved review lists its objects with who worked on them and in which tasks; **Build review** builds the review. To build only some objects, tick them first: **Find objects** narrows the list by class, type or author, the tick in the table head takes every row found, and the button becomes **Build selected objects**. With nothing ticked the whole request is built. A review of chosen objects says so and is checked only for them; **Rebuild from ADT ...** changes the selection. Review ignores spacing and case outside literals and marks only the changed words. **Approve**, **Decline**, **Comment** and **Undo** act on one block; filters show approved, declined, not processed or commented blocks, also per developer or reviewer. **Ask AI** asks about a block or a whole object. New objects are shown in green, deleted ones in red, and generated code as not reviewed.
 
@@ -187,13 +188,16 @@ Breakpoints set through VERTEX Smart Debugger or MCP appear as native VS Code po
 - **VERTEX: ABAP Documentation** — F1 or the context menu in a SAP tab: SAP's keyword
   documentation for the statement under the cursor, beside the source. In these tabs F1 replaces
   the command palette key; Ctrl+Shift+P still opens it.
-- **VERTEX: Blame Selection** — context menu of a SAP tab with lines selected. Beside each selected
-  line stand its author, date, transport and the transport's description. Hover the text for the
-  full names and **Compare with the version before**. Case and indentation do not count as a change.
+- **VERTEX: Blame Selection** — select lines in a SAP tab and choose it from the context menu.
+  Summary shows coloured gutter strips and one author/date label at the start of each consecutive
+  version block; hover the marked source text for author, date, transport, description and **Compare with the version before**.
+  Colours repeat when the palette is exhausted; recent and
+  your changes are brighter. **VERTEX: Blame: Summary / Full** switches to details beside every
+  line or back to the default summary. Case and indentation do not count as a change.
   A class method uses its own history when the selection lies inside it and VERTEX's ABAP is
   installed. The result is only as detailed as SAP's versions, which usually appear when a transport
-  is released; lines of the oldest version are marked, because they may be older. **VERTEX: Hide Blame**
-  removes the text, and so does any change of the source.
+  is released; the oldest version's hover warns that lines may be older. **VERTEX: Hide Blame**
+  removes the marks, and so does any change of the source.
 - **VERTEX: Version Stack** — context menu of a SAP tab. The versions
   of the source, or of the class method at the cursor, stand one behind the other, the newest in front. A click on
   a card, the arrows and the slider open another version; the newer ones wait below it; each card shows its difference to the version before in the code: new

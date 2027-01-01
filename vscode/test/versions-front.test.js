@@ -89,14 +89,43 @@ test("a class is its non-empty sections, its methods by section and its local in
   assert.strictEqual(answer.parts[4].name, "ZCL_X" + "=".repeat(25) + "CCIMP");
 });
 
-test("a method's history is the versions of its class where its text changed, and its diff is of that method alone", async () => {
+test("a method cut from its class shows identical revisions only when Dups is off", async () => {
   const { api } = classSession();
   const part = encodeURIComponent("ZCL_X" + " ".repeat(25) + "RUN");
-  const history = await request(api, "/sap/bc/adt/vertex/versions/ZCL_X?type=CLAS&part=" + part + "&ptype=METH");
-  assert.deepStrictEqual(history.versions.map(v => v.version), ["00003", "00001"]);
-  const changed = await request(api, "/sap/bc/adt/vertex/versions/ZCL_X?type=CLAS&part=" + part + "&ptype=METH&from=00001&to=00003");
+  const url = "/sap/bc/adt/vertex/versions/ZCL_X?type=CLAS&part=" + part + "&ptype=METH";
+  const all = await request(api, url);
+  assert.deepStrictEqual(all.versions.map(v => v.version), ["00003", "00002", "00001"]);
+  const distinct = await request(api, url + "&dups=X");
+  assert.deepStrictEqual(distinct.versions.map(v => v.version), ["00003", "00001"]);
+  const changed = await request(api, url + "&from=00001&to=00003");
   assert.deepStrictEqual(changed.ops, [{ op: "=", text: "  METHOD run." }, { op: "-", text: "    x = 1." }, { op: "+", text: "    x = 3." },
     { op: "=", text: "  ENDMETHOD." }]);
+});
+
+test("a method's own VRSD history respects Dups and Case/ind", async () => {
+  const part = encodeURIComponent("ZCL_X" + " ".repeat(25) + "RUN");
+  const api = {
+    ddicVersions: async () => true,
+    ddicVersion: async (type, name, number) => number === "00002" ? ["  WRITE 'X'."] : ["write 'x'."],
+    query: async sql => ({ values: /FROM vrsd/.test(sql) ? [
+      { VERSNO: "00002" }, { VERSNO: "00001" }] : [] }),
+    revisions: async () => { throw new Error("class feed should not be used"); }
+  };
+  const url = "/sap/bc/adt/vertex/versions/ZCL_X?type=CLAS&part=" + part + "&ptype=METH";
+  assert.deepStrictEqual((await request(api, url + "&ic=X")).versions.map(v => v.version), ["00002", "00001"]);
+  assert.deepStrictEqual((await request(api, url + "&dups=X&ic=X")).versions.map(v => v.version), ["00001"]);
+  assert.deepStrictEqual((await request(api, url + "&dups=X")).versions.map(v => v.version), ["00002", "00001"]);
+});
+
+test("class revisions before a cut method existed stay out when Dups is off", async () => {
+  const { api } = classSession();
+  const revisions = api.revisions;
+  api.revisions = async (...args) => (await revisions(...args)).concat({ id: "00004", uri: "/missing", author: "" });
+  const source = api.revisionSource;
+  api.revisionSource = async uri => uri === "/missing" ? "CLASS zcl_x DEFINITION.\nENDCLASS." : source(uri);
+  const part = encodeURIComponent("ZCL_X" + " ".repeat(25) + "RUN");
+  const url = "/sap/bc/adt/vertex/versions/ZCL_X?type=CLAS&part=" + part + "&ptype=METH";
+  assert.deepStrictEqual((await request(api, url)).versions.map(v => v.version), ["00003", "00002", "00001"]);
 });
 
 
@@ -276,6 +305,6 @@ test("a method without a VRSD directory still reads its class history when the b
   api.ddicVersion = async () => { throw new Error("No own version should be read"); };
   const part = encodeURIComponent("ZCL_X" + " ".repeat(25) + "RUN");
   const result = await request(api, "/sap/bc/adt/vertex/versions/ZCL_X?type=CLAS&part=" + part + "&ptype=METH");
-  assert.deepStrictEqual(result.versions.map(v => v.version), ["00003", "00001"]);
+  assert.deepStrictEqual(result.versions.map(v => v.version), ["00003", "00002", "00001"]);
   assert.match(result.notice, /class history/);
 });
