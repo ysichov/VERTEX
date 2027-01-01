@@ -241,6 +241,40 @@ test("VERTEX Smart Debugger records through the server without a model, into the
   } finally {manager.stop();fake.server.close();fs.rmSync(folder,{recursive:true,force:true});}
 });
 
+test("a path search and the steps after it are one replay, and the chat gets its explanation instead of the trace", async () => {
+  const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
+  const history = require("../sap-debug-history");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(),"vertex-path-replay-")), RECORDING_ID="48647647-1234-4567-8901-123456789ABC";
+  const frame = (line,level=1)=>({PROGRAM:"ZLAB",INCLUDE:"ZLAB",EVENTNAME:"RUN",STACKLEVEL:level,LINE:line});
+  const tools = ["smd_start","smd_step","smd_path"].map(name=>({name,inputSchema:{type:"object",properties:{}}}));
+  const fake = await fakeServer(tools,({name,arguments:args})=>{
+    const trace = name==="smd_start" ? [] : name==="smd_path" ? [frame(30),frame(5,2)] : [frame(6,2)];
+    const state = {PROTOCOL:"smd-mcp/1",REVISION:(args.revision||0)+1,STATUS:"stopped",REASON:name==="smd_path"?"path_found":"step",RECORDING_ID,RECORDING_PROGRAM:"ZLAB",
+      STACK:[trace.at(-1)||frame(20)],MCP_TRACE:trace,PATH:name==="smd_path"?{END:"found",LOG:["long"],REASONING:[{STEP:2,TEXT:"LV_A differs"}]}:{}};
+    // As the GUI scripting server: a searched block names its recording, a single step does not.
+    return JSON.stringify({session:"/app/con[0]/ses[2]",state,...(name==="smd_path"?{recording_id:RECORDING_ID.toLowerCase(),initial_stack:[frame(20)]}:{})});
+  });
+  const settings={mcpServer:"GUI<->ABAP Script",mcpServers:[{name:"GUI<->ABAP Script",url:"http://127.0.0.1:"+fake.port+"/mcp",headers:{Authorization:"Bearer t0k"}}]};
+  const vscode={workspace:{getConfiguration:()=>({get:(key,fallback)=>settings[key]??fallback})}};
+  const manager=require("../mcp-external").create({vscode,active:()=>({error:"unused"}),password:async()=>"",storage:null,importDebugBlock:block=>history.importMcpBlock(folder,block)});
+  const wrapped=manager.wrap({schemas:[],execute(){}});
+  try {
+    await wrapped.prepare();
+    const session={connection:0,session:2};
+    await wrapped.execute("smd_start",session);
+    const found=JSON.parse(await wrapped.execute("smd_path",{...session,revision:1,action:"next"}));
+    assert.deepEqual(found.path,{END:"found",REASONING:[{STEP:2,TEXT:"LV_A differs"}]});
+    assert.equal(found.state,undefined);
+    assert.equal(found.revision,2);
+    const step=JSON.parse(await wrapped.execute("smd_step",{...session,revision:2,action:"F5"}));
+    assert.equal(step.replay,found.replay);
+    assert.equal(history.list(folder).length,1);
+    const {timeline}=history.load(found.replay);
+    assert.deepEqual(timeline.map(at=>at.at.line),[30,5,6]);
+    assert.deepEqual(timeline.at(-1).stack.map(at=>at.line),[6,30],"the step goes on from where the search stopped");
+  } finally {manager.stop();fake.server.close();fs.rmSync(folder,{recursive:true,force:true});}
+});
+
 test("a stack-flow block takes the system of its debugger along, as a stepped one does", async () => {
   const frame={PROGRAM:"ZSDE2",INCLUDE:"ZSDE2",EVENTNAME:"%_SEL_SCREEN",STACKLEVEL:3,LINE:110}, id="/app/con[0]/ses[2]", blocks=[];
   const fake=await fakeServer(["smd_discover","smd_step","flow"].map(name=>({name,inputSchema:{type:"object",properties:{}}})),

@@ -1,3 +1,21 @@
+## Find the cause of a wrong value in SAP, led by the chat
+
+**VERTEX Smart Debugger** has a new button in its **More** menu, **Find cause in SAP**, for a value after *Analyze flow path*. The VERTEX chat then leads through a run with the right result and one with the wrong one, and explains how the search came to the statement that makes the difference. No model is used. Each sentence links to the recorded step it speaks about, VERTEX Smart Debugger shows the whole search as a recording, and a question with buttons settles whether a difference is the cause or as it should be. The debug session in SAP stays open, and the next steps recorded in it go into the same recording.
+
+It works through **GUI<->ABAP Script**, and through **SAP GUI DIAG** where GUI scripting is switched off. Both need the current Smart Debugger script in SAP, the first also the current `sap-gui-mcp.exe`.
+
+## Path of a value for Smart Debugger
+
+**VERTEX Smart Debugger** has a new button, **Copy path for Smart Debugger**, for a value after *Analyze flow path*; the Value origin window of Eclipse has it too. Smart Debugger walks along this path in SAP with its **Path** button: first in a run with the right result, then in the wrong one, where it goes into the call that made the difference and stops at the cause. Over **SAP GUI DIAG** the chat can do the same with the tool `smd_path`.
+
+## Value origin: tables filled by APPEND
+
+**Value origin** and the path of a value in VERTEX Smart Debugger now follow a table that is filled by `APPEND`: to the row that is added, the lines of another table or the fields of a `VALUE`, and on to where these come from. Before, the trail ended at the table.
+
+## Value origin: conditions of an early exit
+
+**Value origin** and the path of a value in VERTEX Smart Debugger now include the condition of an early exit: `IF … RETURN`, `CHECK`, `EXIT` or `CONTINUE` above a statement decides whether that statement runs. Before, only the conditions around a statement were shown.
+
 ## Large classes and programs in the chat
 
 The chat can now work with classes and programs that were too large for it, up to reports of several megabytes with hundreds of local classes. A report is read with its INCLUDE programs, a function group with all its includes and modules, and a class with its local and test classes. The model gets the structure first and reads only the methods it needs, which takes about half the tokens. Who calls a method is worked out by VERTEX, not by the model. Changes are sent back by method, so a large class can be changed from the chat too. Before, Claude Code did not get a source of more than 50,000 characters at all, and the API providers only its first 24,000.

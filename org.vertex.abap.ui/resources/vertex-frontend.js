@@ -1144,6 +1144,31 @@ function resolver(index) {
   return resolve;
 }
 
+/* APPEND row TO table, APPEND LINES OF other TO table: the table and what is added; no source for INITIAL LINE. */
+function appended(ts) {
+  if (val(ts, 0) !== 'APPEND') return null;
+  let depth = 0, to = -1;
+  for (let i = 1; i < ts.length && to < 0; i++) { if (ts[i].value === '(') depth++; else if (ts[i].value === ')') depth--; else if (!depth && val(ts, i) === 'TO') to = i; }
+  const table = to > 0 && pathAt(ts, to + 1); if (!table) return null;
+  const from = val(ts, 1) === 'LINES' && val(ts, 2) === 'OF' ? 3 : 1;
+  return { name: table.name, source: val(ts, 1) === 'INITIAL' && val(ts, 2) === 'LINE' ? null : ts.slice(from, to) };
+}
+/* The statements that end a procedure or a pass of its loop early, in their order; loop is the loop whose pass ends. */
+const exits = new WeakMap();
+function exitsOf(p) {
+  if (!exits.has(p)) exits.set(p, p.body.flatMap((s, at) => {
+    const kind = val(s.tokens, 0);
+    if (!['RETURN', 'CHECK', 'EXIT', 'CONTINUE'].includes(kind)) return [];
+    const loop = kind === 'RETURN' ? null : s.conditions.filter(c => c.loop).pop() || null;
+    // SELECT ... ENDSELECT is a loop too, which the conditions do not hold: its pass ends, not the procedure.
+    if (kind !== 'RETURN' && !loop) {
+      const next = p.body.slice(at + 1).find(other => ['SELECT', 'ENDSELECT'].includes(val(other.tokens, 0)));
+      if (next && val(next.tokens, 0) === 'ENDSELECT') return [];
+    }
+    return [{ s, loop }];
+  }));
+  return exits.get(p);
+}
 function analyze(sources, target, options = {}) {
   const index = options.index || buildIndex(sources), resolve = resolver(index), nodes = [], edges = [], seen = new Map(), calls = new Map();
   const limit = options.maxNodes || 1200; let truncated = false;
@@ -1167,10 +1192,10 @@ function analyze(sources, target, options = {}) {
       targets: matches.map(c => ({ label: c.owner + '->' + c.name, procedureId: c.id, source: (c.navigationSource || c.source).id, line: c.navigationLine || c.line })),
       possible: matches.length !== 1 || matches.possible === true });
   }
-  function conditions(s, p, parent, bound, depth) {
-    for (const c of s.conditions) {
+  function conditions(list, p, parent, bound, depth, label = 'execution condition') {
+    for (const c of list) {
       const n = node(c.loop ? 'loop' : 'condition', c.statement.text + (c.branch !== c.statement ? ' / ' + c.branch.text : ''), p, c.statement);
-      edge(n, parent, c.loop ? 'possible iteration; order/count not evaluated' : 'execution condition');
+      edge(n, parent, c.loop ? 'possible iteration; order/count not evaluated' : label);
       const ts = c.statement.tokens;
       if (val(ts, 0) === 'LOOP') {
         const at = find(ts, 'AT'), into = find(ts, 'INTO');
@@ -1178,6 +1203,18 @@ function analyze(sources, target, options = {}) {
         edge(node('boundary', 'Loop-carried values and database-dependent iteration order require runtime evidence.', p, c.statement), n, 'loop boundary');
       } else { for (const v of refs(ts.slice(1))) edge(trace(p, v, c.statement.offset, bound, depth + 1), n, 'condition input'); }
       if (c.branch !== c.statement) for (const v of refs(c.branch.tokens.slice(1))) edge(trace(p, v, c.branch.offset, bound, depth + 1), n, 'branch input');
+    }
+  }
+  /* IF ... RETURN above a statement decides whether it runs, though the statement does not stand in that IF. The same for
+     CHECK and EXIT, which leave the procedure outside a loop and, with CONTINUE, the pass inside one. */
+  function earlyExits(s, p, parent, bound, depth) {
+    for (const e of exitsOf(p)) {
+      if (e.s.offset >= s.offset) break;
+      if (e.loop && !s.conditions.some(c => c.statement === e.loop.statement)) continue;
+      // What both stand in is linked as the statement's own condition already.
+      const guards = e.s.conditions.filter(c => val(c.statement.tokens, 0) !== 'TRY' && !s.conditions.some(own => own.statement === c.statement));
+      if (val(e.s.tokens, 0) === 'CHECK') guards.push({ statement: e.s, branch: e.s, loop: false });
+      conditions(guards, p, parent, bound, depth, 'early exit');
     }
   }
   function trace(p, name, before, bound = {}, depth = 0) {
@@ -1194,6 +1231,9 @@ function analyze(sources, target, options = {}) {
       // A write to one of the value's own components changes the value too, but only in part: it is kept beside the
       // definitions before it instead of replacing them. Followed into a call, the component goes under the formal's name.
       if (a && a.name.startsWith(name + '-')) { candidates.push({ s, a, suffix: '', part: a.name.slice(name.length) }); continue; }
+      // A row added to a table is beside the rows already in it, as a component is.
+      const added = appended(ts);
+      if (added && contains(added.name, name)) { candidates.push({ s, added, suffix: name.slice(added.name.length) }); continue; }
       if (val(ts, 0) === 'CLEAR' && contains(pathAt(ts, 1)?.name || '?', name)) candidate = { s, clear: true };
       if (val(ts, 0) === 'SELECT' && into >= 0) {
         let start = into + 1; while (['@', 'TABLE', 'CORRESPONDING', 'FIELDS', 'OF'].includes(val(ts, start))) start++;
@@ -1225,10 +1265,11 @@ function analyze(sources, target, options = {}) {
       }
     }
     // Writes to components only leave the rest of the value as it came in: where it came from is still asked.
-    if (!candidates.length || candidates.every(c => c.s.conditions.length || c.part)) {
+    if (!candidates.length || candidates.every(c => c.s.conditions.length || c.part || c.added)) {
       const formal = Object.keys(bound).find(k => !k.startsWith('$') && contains(k, name)), b = formal && bound[formal];
       const output = index.signature(p).find(param => param.mode === 'RETURNING' && contains(param.name, name));
-      if (output) edge(node('literal', 'No assignment in loaded ACE statements: ' + name, p, { line: p.line }), root, 'assignment not found');
+      if (output && candidates.some(c => c.added)) { /* it starts empty and has its rows from there */ }
+      else if (output) edge(node('literal', 'No assignment in loaded ACE statements: ' + name, p, { line: p.line }), root, 'assignment not found');
       else if (b && b.mode !== 'IMPORTING') { const n = node('parameter', text(b.actual) + name.slice(formal.length) + ' → ' + name, b.p, b.s, { copy: !!(onlyPath(b.actual) || callOf(b.actual)) }); edge(n, root, 'actual → formal'); expression(b.actual, b.p, b.s, n, b.inherited, depth + 1, name.slice(formal.length)); }
       else {
         const loop = p.body.find(s => s.offset < before && val(s.tokens, 0) === 'LOOP' && (() => { const i = find(s.tokens, 'INTO'), a = val(s.tokens, i + 1) === 'DATA' ? i + 3 : i + 1; return contains(pathAt(s.tokens, a)?.name || '?', name); })());
@@ -1243,15 +1284,23 @@ function analyze(sources, target, options = {}) {
       }
     }
     for (const c of candidates) {
-      const n = node(c.sql ? 'select' : c.call ? 'call' : 'calculation', c.s.text, p, c.s, {
+      const n = node(c.added ? 'append' : c.sql ? 'select' : c.call ? 'call' : 'calculation', c.s.text, p, c.s, {
         conditional: !!c.s.conditions.length || !!c.part, component: c.suffix || c.part || '',
         // The value is taken over unchanged: a plain copy, the result of one call, or a parameter handed over.
-        copy: !c.part && !c.clear && !c.sql && (c.a ? !c.a.compound && !!(onlyPath(c.a.expression) || callOf(c.a.expression)) : !!c.call),
+        copy: !c.part && !c.clear && !c.sql && !c.added && (c.a ? !c.a.compound && !!(onlyPath(c.a.expression) || callOf(c.a.expression)) : !!c.call),
         componentTransfer: !!c.a && !!c.suffix && !!onlyPath(c.a.expression)
       });
-      edge(n, root, c.part ? 'component ' + c.part.slice(1) : c.s.conditions.length ? 'possible definition' : 'definition');
-      conditions(c.s, p, n, bound, depth);
+      edge(n, root, c.added ? 'row added' : c.part ? 'component ' + c.part.slice(1) : c.s.conditions.length ? 'possible definition' : 'definition');
+      conditions(c.s.conditions, p, n, bound, depth);
+      earlyExits(c.s, p, n, bound, depth);
       if (c.clear) edge(node('literal', 'Initial value', p, c.s), n, 'CLEAR');
+      if (c.added && !c.added.source) edge(node('literal', 'Initial row', p, c.s), n, 'constant');
+      else if (c.added) {
+        // VALUE #( a = b ) as a whole row: its fields are names of the row, only what they get is read.
+        const row = c.added.source, open = row.findIndex(t => t.value === '('), fields = val(row, 0) === 'VALUE' && !c.suffix ? Object.entries(argumentsOf({ args: row.slice(open + 1, close(row, open)) }, p, c.s, bound, [])).filter(([field, got]) => !field.startsWith('$') && got?.actual) : [];
+        if (fields.length) for (const [, got] of fields) expression(got.actual, p, c.s, n, bound, depth + 1);
+        else expression(row, p, c.s, n, bound, depth + 1, c.suffix);
+      }
       if (c.a) { expression(c.a.expression, p, c.s, n, bound, depth + 1, c.suffix); if (c.a.compound) edge(trace(p, name, c.s.offset, bound, depth + 1), n, 'previous value'); }
       if (c.sql) {
         const ts = c.s.tokens, tables = []; for (let i = 0; i < ts.length; i++) if (['FROM', 'JOIN'].includes(val(ts, i))) tables.push(ts[i + 1]?.value);
@@ -105393,12 +105442,12 @@ async function request(api, resource, io) {
     }
   }
   rows.sort((x, y) => Number(y.version) - Number(x.version));
-  // A part cut out of the class has a version where its text changed - VRSD keeps one only then - and none before
-  // it existed. DUPS=X does the same for a whole source, keeping the earliest of a run of identical ones.
+  // A cut part may not exist in an older class revision. Exclude those revisions, but only collapse identical
+  // versions when DUPS=X, including when the method has its own VRSD history rather than a class feed.
   const dups = String(params.get("dups") || "").toUpperCase() === "X";
   if (where.cut || dups) {
     const texts = await Promise.all(rows.map(r => textOf(r.uri).then(text => text && text.map(l => normal(l, ignore)).join("\n"))));
-    rows = rows.filter((r, i) => texts[i] !== null && (i === rows.length - 1 || texts[i] !== texts[i + 1]));
+    rows = rows.filter((r, i) => texts[i] != null && (!dups || i === rows.length - 1 || texts[i] !== texts[i + 1]));
   }
   // Names to the users, as the page shows them beside the user ID.
   const users = [...new Set(rows.map(r => r.author).filter(Boolean))];
@@ -110488,6 +110537,7 @@ async function request(api, request, progress = () => {}) {
   // Formula and Expression of a recorded run, and the analysed path as that run took it: the same readings VS Code uses.
   if (request.recordFormula) return __vertexRequire(1574).build(request.recordFormula);
   if (request.pathFormula) return __vertexRequire(1575).pathFormula(lastGraph, request.pathFormula.executed);
+  if (request.smdPath) return __vertexRequire(1576).smdPathOf(lastGraph, lastSources, request.smdPath.variable);
   if (request.open) {
     const source = lastSources.find(s => s.id === request.open.source);
     if (!source) throw new Error('Run the analysis again: this source is no longer in its result.');
@@ -112420,5 +112470,78 @@ function pathFormula(graph, executed, sourceOf = node => "origin:" + node.source
 }
 
 module.exports = { pathFormula };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+/* The static path of a value as text for Smart Debugger, which walks along it in SAP (ZCL_SMD_PATH_SEARCH, smd-path/1):
+   the statements that can influence the value and, for each routine, the variables of it that matter. */
+const { buildIndex } = __vertexRequire(1);
+
+// What the debugger stops at. A declaration, a literal or an unresolved call is no statement of its own.
+const STATEMENTS = new Set(['calculation', 'select', 'call', 'condition', 'loop', 'append', 'parameter']);
+const upper = value => String(value || '').toUpperCase();
+
+/* The routine as the debugger names it: CLASS!METHOD for a method of a global class, whose include begins at METHOD;
+   INCLUDE!EVENT with the include's own lines for the rest. null where the include cannot be told from the source. */
+function unitOf(source, procedure) {
+  const name = upper(source.programInclude || source.objectName || source.name), type = upper(source.objectType);
+  if (type === 'CLAS' && (source.include || 'main') === 'main' && upper(procedure.owner) === name) return { unit: name + '!' + upper(procedure.name), first: procedure.line };
+  const part = { definitions: 'CCDEF', implementations: 'CCIMP', macros: 'CCMAC' }[source.include];
+  if (type === 'CLAS' && part) return { unit: name + part + '!' + upper(procedure.name), first: 1 };
+  if (type === 'PROG') return { unit: name + '!' + (procedure.name === 'GLOBAL' ? 'START-OF-SELECTION' : upper(procedure.name)), first: 1 };
+  return null;
+}
+
+/* The line behind which a routine does not come back to the path: its last statement there, or the end of a loop round one.
+   An ENDSELECT counts with any statement before it: its SELECT is not told from a single one here, and later is safe. */
+function lastLine(procedure, lines) {
+  const loops = [];
+  let last = Math.max(...lines);
+  for (const s of procedure.body) {
+    const word = upper(s.tokens[0]?.value);
+    if (['LOOP', 'DO', 'WHILE'].includes(word)) loops.push(s.line);
+    else if (['ENDLOOP', 'ENDDO', 'ENDWHILE'].includes(word)) { const from = loops.pop(); if ([...lines].some(at => at >= from && at <= s.line)) last = Math.max(last, s.line); }
+    else if (word === 'ENDSELECT' && [...lines].some(at => at <= s.line)) last = Math.max(last, s.line);
+  }
+  return last;
+}
+
+/* { text, statements, left_out }: left_out names the routines that are on the path and not in the text. */
+function smdPath(graph, sources) {
+  const procedures = new Map(buildIndex(sources).procedures.map(p => [p.id, p])), units = new Map(), leftOut = new Set();
+  for (const node of graph.nodes) {
+    const procedure = procedures.get(node.procedureId), statement = STATEMENTS.has(node.kind) && node.line;
+    if (!procedure || !statement && node.kind !== 'value') continue;
+    const place = unitOf(procedure.source, procedure);
+    if (!place) { if (statement) leftOut.add(node.location); continue; }
+    if (!units.has(place.unit)) units.set(place.unit, { lines: new Map(), vars: new Set(), procedure, first: place.first });
+    const unit = units.get(place.unit);
+    if (!statement) { const name = upper(node.text); if (!name.startsWith('SY-')) unit.vars.add(name); continue; }
+    unit.lines.set(node.line - place.first + 1, (procedure.source.text.split('\n')[node.line - 1] || '').split(/\s+/).filter(Boolean).join(' '));
+  }
+  const text = ['smd-path/1', 'value ' + upper(graph.selectedVariable)];
+  let statements = 0;
+  for (const [name, { lines, vars, procedure, first }] of units) {
+    if (!lines.size) continue;
+    const last = lastLine(procedure, new Set([...lines.keys()].map(line => line + first - 1))) - first + 1;
+    text.push('unit ' + name, ...[...vars].sort().map(v => 'vars ' + v), 'last ' + last, ...[...lines].sort((a, b) => a[0] - b[0]).map(([line, code]) => 'line ' + line + ' | ' + code));
+    statements += lines.size;
+  }
+  if (!statements) throw new Error('The path of ' + graph.selectedVariable + ' has no statement Smart Debugger could stop at' + (leftOut.size ? ': ' + [...leftOut].join(', ') : '') + '.');
+  return { text: text.join('\r\n') + '\r\n', statements, left_out: [...leftOut] };
+}
+// What the button says afterwards.
+const pathCopied = path => 'Path copied: ' + path.statements + ' statements' + (path.left_out.length ? '. Not in it, Smart Debugger cannot find them: ' + path.left_out.join(', ') : '');
+/* The same for VERTEX Smart Debugger, from the analysis its host keeps: of the value it is asked for, not of another one
+   analysed since. { text, said, statements, left_out } */
+function smdPathOf(graph, sources, variable) {
+  if (!variable) throw new Error('Choose the value in Variables first.');
+  if (!graph || upper(graph.selectedVariable) !== upper(variable)) throw new Error('Press Analyze flow path for ' + upper(variable) + ' first.');
+  const path = smdPath(graph, sources);
+  return { text: path.text, said: pathCopied(path), statements: path.statements, left_out: path.left_out };
+}
+module.exports = { smdPath, pathCopied, smdPathOf };
 
 }],cache={};function load(id){if(!cache[id]){var m={exports:{}};cache[id]=m;try{modules[id](m,m.exports,load);}catch(error){delete cache[id];throw error;}}return cache[id].exports;}window.vertexFrontend=load(0);window.vertexDebugAnalysis=load(1568);})();

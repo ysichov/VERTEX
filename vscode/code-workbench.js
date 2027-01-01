@@ -322,6 +322,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
      part, so the variants the analysis keeps for other paths fall away. executed: [{ object, line }] from the record. */
   // The analysis's formula as the recorded run took it: the shared reading both hosts use.
   const originPath = request => require('./value-origin-path').pathFormula(lastOriginGraph, request && request.executed);
+  const originSmdPath = request => require('./value-origin-smd').smdPathOf(lastOriginGraph, lastOrigin?.sources, request.variable);
   // A link from a diagram goes to the source where the reader already has it: an editor showing that document is
   // scrolled, not joined by a second copy in another column. Only a document not on screen is opened, in the column the
   // ABAP sources already live in.
@@ -3196,7 +3197,7 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
     },
     sourceOf: async args => (await sourceDocument(await repository(), args)).document,
     sourceAt: async url => (await repository()).api.sourceAt(url),
-    schemas, onEvent: events.on, runUnitTests: unitTestsOf, runAtc: atcOf, attachDebugger, revealFrame, stoppedPlace: () => stoppedPlace, onStoppedPlace: changed => { placeChanged = changed; }, quietFollow, originPath, forgetOrigin: () => { lastOriginGraph = null; }, openToolSource, originPoints, originOpen, originVariables, documentObject,
+    schemas, onEvent: events.on, runUnitTests: unitTestsOf, runAtc: atcOf, attachDebugger, revealFrame, stoppedPlace: () => stoppedPlace, onStoppedPlace: changed => { placeChanged = changed; }, quietFollow, originPath, originSmdPath, forgetOrigin: () => { lastOriginGraph = null; }, openToolSource, originPoints, originOpen, originVariables, documentObject,
     editorContext() {
       const editor = vscode.window.activeTextEditor;
       if (!editor || !editor.document) { return null; }

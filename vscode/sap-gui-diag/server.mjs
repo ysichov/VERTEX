@@ -10,7 +10,7 @@
 import { createInterface } from "node:readline";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { routerClient } from "./router-client.mjs";
 
 const DEBUGGER = "RSTPDAMAIN";
@@ -20,9 +20,11 @@ const START = "=_TOOL_WRP1_START";
 const SCRIPT = "Z_SMART_DEBUGGER_DIAG";
 /** smd_step actions the DIAG script runs, as its commands. */
 const ACTIONS = ["F5", "F6", "F7", "F8", "F8_STEPS", "FAST", "RUN_TO"];
+/** smd_path actions, as the script's commands PATH_RECORD, PATH_SEARCH and PATH_NEXT. */
+const PATH_ACTIONS = ["record", "search", "next"];
 /** Actions of the GUI scripting servers that the DIAG script has no command for. */
 const NOT_HERE = ["SET_BREAKPOINT", "SMD_MCP_V1"];
-/** Commands that record a block: their answer carries what VERTEX needs to append it to one replay. */
+/** Commands that record a block: their answer carries what VERTEX needs to append it to one replay. smd_path does too. */
 const RECORDING = ["F8", "F8_STEPS", "FLOW"];
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STEP_MS = 300_000;
@@ -53,12 +55,17 @@ const TOOLS = () => [
       depth: { type: "integer", minimum: 0 }, skip_rfc: { type: "boolean" },
       variables: { type: "array", items: { type: "object", additionalProperties: false, required: ["name"],
         properties: { program: { type: "string" }, routine: { type: "string" }, name: { type: "string" } } } } } } }, "connection", "session", "profile") },
+  { name: "smd_path", description: "Find the cause of a wrong value along its path. Needs a program run with the right result and one with the wrong one, each stopped in the block that calculates the value and attached with smd_start. record: in the right run, give path, the text (smd-path/1) that VERTEX Smart Debugger copies with Copy path for Smart Debugger; the program runs to the last statement of the path in this block and the answer has path_file, kept until the next record in that session. search: in the wrong run, give that path_file; Smart Debugger compares every call of the path, goes into the one whose result differs and stops behind the statement that makes the difference. next: the difference it stopped at is as it should be (for example another order number); it goes on to the next one. Every stop is recorded with its values. search and next change variables back and run calls a second time, so what a call writes to the database or sends happens twice: use them only after the user agreed to that. PATH.REASONING of the answer explains, step by step, what was compared and what follows; REASON is path_found (at a difference; decide with the user whether it is the cause or expected), path_parted (the runs took different ways), path_nothing, path_recorded, path_limit or path_error.",
+    inputSchema: schema({ connection: CONNECTION, session: SESSION, revision: { type: "integer", minimum: 1 }, action: { type: "string", enum: PATH_ACTIONS },
+      path: { type: "string", description: "record only: the smd-path/1 text." },
+      path_file: { type: "string", description: "search only: path_file of the record answer." } }, "connection", "session", "revision", "action") },
 ];
 
 const ARGUMENTS = {
   smd_discover: [], smd_start: ["connection", "session"], smd_state: ["connection", "session"],
   smd_step: ["connection", "session", "revision", "action", "steps", "program", "include", "line"],
   flow: ["connection", "session", "revision"], smd_profile: ["connection", "session", "profile"],
+  smd_path: ["connection", "session", "revision", "action", "path", "path_file"],
 };
 
 const invalid = (message) => Object.assign(new Error(message), { invalid: true });
@@ -69,6 +76,8 @@ export function createServer({ router = routerClient(), write = (line) => proces
   const stateFile = (connection, session) => join(stateDir, `state-${connection}-${session}.json`);
   /** The profile file of a session: this server writes it, the script reads it through SAP GUI. */
   const profileFile = (connection, session) => join(stateDir, `profile-${connection}-${session}.json`);
+  /** The path of a session: this server writes it, the script adds the values of the right run. */
+  const pathFile = (connection, session) => join(stateDir, `path-${connection}-${session}.txt`);
   const sessionId = (connection, session) => `diag/${connection}/${session}`;
   /** Sessions attached with smd_start. */
   const attached = new Set();
@@ -146,9 +155,24 @@ export function createServer({ router = routerClient(), write = (line) => proces
       if (args.action !== "RUN_TO" && (args.program || args.include || args.line)) throw invalid("program, include and line belong to RUN_TO");
       if (args.steps !== undefined && (args.action !== "F5" || !Number.isInteger(args.steps) || args.steps < 1 || args.steps > 1000)) throw invalid("steps is a number from 1 to 1000 and belongs to F5");
     }
+    if (name === "smd_path") {
+      if (!PATH_ACTIONS.includes(args.action)) throw invalid("Invalid path action");
+      if (!Number.isInteger(args.revision)) throw invalid("Expected revision");
+      if ((args.action === "record") !== (typeof args.path === "string")) throw invalid("path belongs to record, which requires it");
+      if ((args.action === "search") !== (typeof args.path_file === "string")) throw invalid("path_file belongs to search, which requires it");
+      // The script opens the file by this name: only files this server made.
+      if (args.path_file !== undefined && (dirname(resolve(args.path_file)) !== resolve(stateDir) || !/^path-\d+-\d+\.txt$/.test(args.path_file.split(/[\\/]/).pop())))
+        throw invalid("path_file is the one of a record answer");
+    }
     const s = await debuggerSession(connection, session);
     // The answer as the SAP GUI server gives it: VERTEX keeps a recording of it by session.
     const block = (state) => ({ session: sessionId(connection, session), system: s.system, client: s.client, state });
+    // As the GUI scripting servers answer a recorded block: the script's recording ID keeps the blocks of a run in
+    // one replay, and the stack before the block is where it starts.
+    const recorded = (state, initial) => ({ ...block(state),
+      recording_id: GUID.test(String(state.RECORDING_ID || "")) ? String(state.RECORDING_ID).toLowerCase() : null,
+      program: Object.hasOwn(state, "RECORDING_PROGRAM") ? state.RECORDING_PROGRAM : null, initial_stack: initial.STACK,
+      initial_state: { STACK: initial.STACK, SOURCE: initial.SOURCE, SOURCE_START: initial.SOURCE_START } });
     if (name === "smd_start") {
       mkdirSync(stateDir, { recursive: true });
       const state = await command(connection, session, `STATEFILE ${stateFile(connection, session)}`, STATE_MS);
@@ -165,18 +189,22 @@ export function createServer({ router = routerClient(), write = (line) => proces
     }
     const last = readState(stateFile(connection, session));
     if (!last || Number(last.state.REVISION) !== args.revision) throw new Error(`Stale revision ${args.revision}: the last state is revision ${last ? last.state.REVISION : "unknown"}. Read smd_state again.`);
+    if (name === "smd_path") {
+      if (args.action === "next") return recorded(await command(connection, session, "PATH_NEXT", STEP_MS), last.state);
+      if (args.action === "search") return recorded(await command(connection, session, `PATH_SEARCH ${resolve(args.path_file)}`, STEP_MS), last.state);
+      // One name for a session: SAP GUI asks the user about each file name it has not read before.
+      const file = pathFile(connection, session);
+      writeFileSync(file, args.path, "utf8");
+      const state = await command(connection, session, `PATH_RECORD ${file}`, STEP_MS);
+      return { ...recorded(state, last.state), ...(state.REASON === "path_recorded" ? { path_file: file } : {}) };
+    }
     const action = name === "flow" ? "FLOW" : args.action;
     const text = action === "RUN_TO" ? `RUN_TO ${args.program} ${args.include} ${args.line}`
       : args.steps !== undefined ? `F5 ${args.steps}` : action;
     const state = await command(connection, session, text, STEP_MS);
     if (!RECORDING.includes(action)) return block(state);
-    // As the GUI scripting servers answer a recorded block: the script's recording ID keeps the blocks of a run in
-    // one replay, and the stack before the block is where it starts.
-    const initial = last.state, persistent = GUID.test(String(state.RECORDING_ID || ""));
-    if (action === "FLOW") state.FLOW_BASE = initial.STACK;
-    return { ...block(state), recording_id: persistent ? String(state.RECORDING_ID).toLowerCase() : null,
-      program: Object.hasOwn(state, "RECORDING_PROGRAM") ? state.RECORDING_PROGRAM : null, initial_stack: initial.STACK,
-      initial_state: { STACK: initial.STACK, SOURCE: initial.SOURCE, SOURCE_START: initial.SOURCE_START } };
+    if (action === "FLOW") state.FLOW_BASE = last.state.STACK;
+    return recorded(state, last.state);
   }
 
   async function handle(request) {

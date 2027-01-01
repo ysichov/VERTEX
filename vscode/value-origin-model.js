@@ -578,6 +578,31 @@ function resolver(index) {
   return resolve;
 }
 
+/* APPEND row TO table, APPEND LINES OF other TO table: the table and what is added; no source for INITIAL LINE. */
+function appended(ts) {
+  if (val(ts, 0) !== 'APPEND') return null;
+  let depth = 0, to = -1;
+  for (let i = 1; i < ts.length && to < 0; i++) { if (ts[i].value === '(') depth++; else if (ts[i].value === ')') depth--; else if (!depth && val(ts, i) === 'TO') to = i; }
+  const table = to > 0 && pathAt(ts, to + 1); if (!table) return null;
+  const from = val(ts, 1) === 'LINES' && val(ts, 2) === 'OF' ? 3 : 1;
+  return { name: table.name, source: val(ts, 1) === 'INITIAL' && val(ts, 2) === 'LINE' ? null : ts.slice(from, to) };
+}
+/* The statements that end a procedure or a pass of its loop early, in their order; loop is the loop whose pass ends. */
+const exits = new WeakMap();
+function exitsOf(p) {
+  if (!exits.has(p)) exits.set(p, p.body.flatMap((s, at) => {
+    const kind = val(s.tokens, 0);
+    if (!['RETURN', 'CHECK', 'EXIT', 'CONTINUE'].includes(kind)) return [];
+    const loop = kind === 'RETURN' ? null : s.conditions.filter(c => c.loop).pop() || null;
+    // SELECT ... ENDSELECT is a loop too, which the conditions do not hold: its pass ends, not the procedure.
+    if (kind !== 'RETURN' && !loop) {
+      const next = p.body.slice(at + 1).find(other => ['SELECT', 'ENDSELECT'].includes(val(other.tokens, 0)));
+      if (next && val(next.tokens, 0) === 'ENDSELECT') return [];
+    }
+    return [{ s, loop }];
+  }));
+  return exits.get(p);
+}
 function analyze(sources, target, options = {}) {
   const index = options.index || buildIndex(sources), resolve = resolver(index), nodes = [], edges = [], seen = new Map(), calls = new Map();
   const limit = options.maxNodes || 1200; let truncated = false;
@@ -601,10 +626,10 @@ function analyze(sources, target, options = {}) {
       targets: matches.map(c => ({ label: c.owner + '->' + c.name, procedureId: c.id, source: (c.navigationSource || c.source).id, line: c.navigationLine || c.line })),
       possible: matches.length !== 1 || matches.possible === true });
   }
-  function conditions(s, p, parent, bound, depth) {
-    for (const c of s.conditions) {
+  function conditions(list, p, parent, bound, depth, label = 'execution condition') {
+    for (const c of list) {
       const n = node(c.loop ? 'loop' : 'condition', c.statement.text + (c.branch !== c.statement ? ' / ' + c.branch.text : ''), p, c.statement);
-      edge(n, parent, c.loop ? 'possible iteration; order/count not evaluated' : 'execution condition');
+      edge(n, parent, c.loop ? 'possible iteration; order/count not evaluated' : label);
       const ts = c.statement.tokens;
       if (val(ts, 0) === 'LOOP') {
         const at = find(ts, 'AT'), into = find(ts, 'INTO');
@@ -612,6 +637,18 @@ function analyze(sources, target, options = {}) {
         edge(node('boundary', 'Loop-carried values and database-dependent iteration order require runtime evidence.', p, c.statement), n, 'loop boundary');
       } else { for (const v of refs(ts.slice(1))) edge(trace(p, v, c.statement.offset, bound, depth + 1), n, 'condition input'); }
       if (c.branch !== c.statement) for (const v of refs(c.branch.tokens.slice(1))) edge(trace(p, v, c.branch.offset, bound, depth + 1), n, 'branch input');
+    }
+  }
+  /* IF ... RETURN above a statement decides whether it runs, though the statement does not stand in that IF. The same for
+     CHECK and EXIT, which leave the procedure outside a loop and, with CONTINUE, the pass inside one. */
+  function earlyExits(s, p, parent, bound, depth) {
+    for (const e of exitsOf(p)) {
+      if (e.s.offset >= s.offset) break;
+      if (e.loop && !s.conditions.some(c => c.statement === e.loop.statement)) continue;
+      // What both stand in is linked as the statement's own condition already.
+      const guards = e.s.conditions.filter(c => val(c.statement.tokens, 0) !== 'TRY' && !s.conditions.some(own => own.statement === c.statement));
+      if (val(e.s.tokens, 0) === 'CHECK') guards.push({ statement: e.s, branch: e.s, loop: false });
+      conditions(guards, p, parent, bound, depth, 'early exit');
     }
   }
   function trace(p, name, before, bound = {}, depth = 0) {
@@ -628,6 +665,9 @@ function analyze(sources, target, options = {}) {
       // A write to one of the value's own components changes the value too, but only in part: it is kept beside the
       // definitions before it instead of replacing them. Followed into a call, the component goes under the formal's name.
       if (a && a.name.startsWith(name + '-')) { candidates.push({ s, a, suffix: '', part: a.name.slice(name.length) }); continue; }
+      // A row added to a table is beside the rows already in it, as a component is.
+      const added = appended(ts);
+      if (added && contains(added.name, name)) { candidates.push({ s, added, suffix: name.slice(added.name.length) }); continue; }
       if (val(ts, 0) === 'CLEAR' && contains(pathAt(ts, 1)?.name || '?', name)) candidate = { s, clear: true };
       if (val(ts, 0) === 'SELECT' && into >= 0) {
         let start = into + 1; while (['@', 'TABLE', 'CORRESPONDING', 'FIELDS', 'OF'].includes(val(ts, start))) start++;
@@ -659,10 +699,11 @@ function analyze(sources, target, options = {}) {
       }
     }
     // Writes to components only leave the rest of the value as it came in: where it came from is still asked.
-    if (!candidates.length || candidates.every(c => c.s.conditions.length || c.part)) {
+    if (!candidates.length || candidates.every(c => c.s.conditions.length || c.part || c.added)) {
       const formal = Object.keys(bound).find(k => !k.startsWith('$') && contains(k, name)), b = formal && bound[formal];
       const output = index.signature(p).find(param => param.mode === 'RETURNING' && contains(param.name, name));
-      if (output) edge(node('literal', 'No assignment in loaded ACE statements: ' + name, p, { line: p.line }), root, 'assignment not found');
+      if (output && candidates.some(c => c.added)) { /* it starts empty and has its rows from there */ }
+      else if (output) edge(node('literal', 'No assignment in loaded ACE statements: ' + name, p, { line: p.line }), root, 'assignment not found');
       else if (b && b.mode !== 'IMPORTING') { const n = node('parameter', text(b.actual) + name.slice(formal.length) + ' → ' + name, b.p, b.s, { copy: !!(onlyPath(b.actual) || callOf(b.actual)) }); edge(n, root, 'actual → formal'); expression(b.actual, b.p, b.s, n, b.inherited, depth + 1, name.slice(formal.length)); }
       else {
         const loop = p.body.find(s => s.offset < before && val(s.tokens, 0) === 'LOOP' && (() => { const i = find(s.tokens, 'INTO'), a = val(s.tokens, i + 1) === 'DATA' ? i + 3 : i + 1; return contains(pathAt(s.tokens, a)?.name || '?', name); })());
@@ -677,15 +718,23 @@ function analyze(sources, target, options = {}) {
       }
     }
     for (const c of candidates) {
-      const n = node(c.sql ? 'select' : c.call ? 'call' : 'calculation', c.s.text, p, c.s, {
+      const n = node(c.added ? 'append' : c.sql ? 'select' : c.call ? 'call' : 'calculation', c.s.text, p, c.s, {
         conditional: !!c.s.conditions.length || !!c.part, component: c.suffix || c.part || '',
         // The value is taken over unchanged: a plain copy, the result of one call, or a parameter handed over.
-        copy: !c.part && !c.clear && !c.sql && (c.a ? !c.a.compound && !!(onlyPath(c.a.expression) || callOf(c.a.expression)) : !!c.call),
+        copy: !c.part && !c.clear && !c.sql && !c.added && (c.a ? !c.a.compound && !!(onlyPath(c.a.expression) || callOf(c.a.expression)) : !!c.call),
         componentTransfer: !!c.a && !!c.suffix && !!onlyPath(c.a.expression)
       });
-      edge(n, root, c.part ? 'component ' + c.part.slice(1) : c.s.conditions.length ? 'possible definition' : 'definition');
-      conditions(c.s, p, n, bound, depth);
+      edge(n, root, c.added ? 'row added' : c.part ? 'component ' + c.part.slice(1) : c.s.conditions.length ? 'possible definition' : 'definition');
+      conditions(c.s.conditions, p, n, bound, depth);
+      earlyExits(c.s, p, n, bound, depth);
       if (c.clear) edge(node('literal', 'Initial value', p, c.s), n, 'CLEAR');
+      if (c.added && !c.added.source) edge(node('literal', 'Initial row', p, c.s), n, 'constant');
+      else if (c.added) {
+        // VALUE #( a = b ) as a whole row: its fields are names of the row, only what they get is read.
+        const row = c.added.source, open = row.findIndex(t => t.value === '('), fields = val(row, 0) === 'VALUE' && !c.suffix ? Object.entries(argumentsOf({ args: row.slice(open + 1, close(row, open)) }, p, c.s, bound, [])).filter(([field, got]) => !field.startsWith('$') && got?.actual) : [];
+        if (fields.length) for (const [, got] of fields) expression(got.actual, p, c.s, n, bound, depth + 1);
+        else expression(row, p, c.s, n, bound, depth + 1, c.suffix);
+      }
       if (c.a) { expression(c.a.expression, p, c.s, n, bound, depth + 1, c.suffix); if (c.a.compound) edge(trace(p, name, c.s.offset, bound, depth + 1), n, 'previous value'); }
       if (c.sql) {
         const ts = c.s.tokens, tables = []; for (let i = 0; i < ts.length; i++) if (['FROM', 'JOIN'].includes(val(ts, i))) tables.push(ts[i + 1]?.value);

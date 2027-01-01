@@ -269,6 +269,7 @@ async function run() {
     node.sourceName = found ? found.name : node.source;
   });
   graph.codeFlow = { rows: origin.pathRows(graph, sources), sites: origin.siteRows(graph, sources) };
+  graph.smdPathOffered = !!graph.selectedVariable;
   var stops = breakpointLines(t, initial, mapped, warnings);
   check();
   graph.flowScope = await origin.stopAtBreakpoints(origin.flowScope(graph), function (row) {
@@ -321,6 +322,13 @@ async function follow(message) {
     return;
   }
   if (!graph) { return; }
+  if (message.kind === "copySmdPath") {
+    var said;
+    try { var path = origin.smdPath(graph, sources); await call("sdeOriginCopy", path.text); said = origin.pathCopied(path); }
+    catch (error) { said = "Path not copied: " + error.message; }
+    frame.contentWindow.postMessage({ kind: "copySmdPathResult", text: said }, "*");
+    return;
+  }
   // VS Code reads a scenario's pipeline through a loader its analysis never sets, so a scenario there opens nothing
   // either; here too, a scenario is not a place to open.
   if (message.kind === "scenario" || /^scenario:/i.test(message.node || "")) { return; }

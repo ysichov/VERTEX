@@ -7,7 +7,7 @@ AI coding agent, ABAP development tools and SAP MCP integration.
 **[VS Code — the Marketplace](https://marketplace.visualstudio.com/items?itemName=YuriiSychov.vertex-abap)**
 · **[Eclipse ADT — the update site](https://ysichov.github.io/VERTEX/)**
 
-Current VS Code extension: **0.9.167**.
+Current VS Code extension: **0.9.168**.
 
 For VS Code, the recommended companion is
 [ABAP Syntax Highlighting by Lars Hvam](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap)
@@ -531,6 +531,8 @@ The VS Code extension talks to SAP ADT through
 and writing source, activation, the debugger, ABAP Unit, ATC, where-used, keyword documentation. It travels inside the VSIX with its
 licence, as do the other npm packages it depends on (MIT, Apache-2.0, BSD-3-Clause), each in its
 own folder. The Eclipse plugin does not use it: it works through the platform and ADT only.
+
+The **SAP GUI DIAG** server uses code of [SAP UI MCP](https://github.com/DidroAI/sap-ui-mcp) (`sap-ui-automation`) by Didro (MIT): its decoder of SAP GUI's DIAG traffic and the local relay that reads it. VERTEX added the part that sends commands to the debugger. The files and their licence travel inside the VSIX in `vendor/sap-ui-automation-diag`.
 
 The direct SNC transport uses fr0ster's [@mcp-abap-adt/connection](https://github.com/fr0ster/mcp-abap-connection), [auth broker](https://github.com/fr0ster/mcp-abap-adt-auth-broker) and `sap-rfc-lite`, integrated into VERTEX through [PR #1](https://github.com/ysichov/VERTEX/pull/1). [Enrico Andreoli's adt-rfc-bridge](https://github.com/enricoandreoli/adt-rfc-bridge) independently documents ADT over `SADT_REST_RFC_ENDPOINT` and pointed us to the possibility of finding `sapnwrfc.dll` in an existing SAP GUI installation. VERTEX does not include its Python bridge. We have not established whether either implementation drew from the other.
 

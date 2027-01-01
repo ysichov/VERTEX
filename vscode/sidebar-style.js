@@ -112,6 +112,7 @@ body[data-provider="vercel-api"] .model-picker, body[data-provider="opencode-api
 #messages .streaming-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 #messages .debug-plan { margin: 0 0 .65em; }
 #messages .debug-plan summary { cursor: pointer; }
+#messages .path-reasoning p { margin: .3em 0; overflow-wrap: anywhere; }
 #messages .debug-plan-actions { display: flex; gap: .4em; margin-top: .4em; }
 #messages .vertex p, #messages .vertex ul, #messages .vertex ol { margin: .4em 0; color: inherit; }
 #messages .vertex ul, #messages .vertex ol { padding-left: 1.4em; }

@@ -618,3 +618,20 @@ test("live context measurements are coalesced while a turn runs", () => {
   context.requestContextMap("measureRequestContext");
   assert.equal(sent.live, undefined);
 });
+
+test("the explanation of a path search is plain text with a link to each step, and its question is answered once", () => {
+  const { page, sent, id, run } = openSidebar();
+  const receive = data => run("window.dispatchEvent(Object.assign(new Event('message'),{data:" + JSON.stringify(data) + "}))");
+  receive({ chat: "VERTEX: Is this the cause?", reasoning: [{ text: "I look" }, { text: 'Z!RUN!3 "SELECT * FROM t WHERE a = *b*": LV_A is 0', session_id: "48647647", step: 7 }],
+    ask: { id: 4, answers: [{ id: "cause", label: "The cause" }, { id: "next", label: "Expected, go on" }] } });
+  const item = id("messages").children.at(-1);
+  assert.match(item.textContent, /SELECT \* FROM t WHERE a = \*b\*/);
+  const link = item.querySelectorAll(".path-reasoning a")[0];
+  link.click();
+  assert.deepEqual({ ...sent.at(-1) }, { action: "openSession", session_id: "48647647", step: 7 });
+  const buttons = item.querySelectorAll(".path-answers button");
+  assert.deepEqual([...buttons].map(b => b.textContent), ["The cause", "Expected, go on"]);
+  buttons[1].click();
+  assert.deepEqual({ ...sent.at(-1) }, { action: "pathSearchAnswer", id: 4, answer: "next" });
+  assert.equal(item.querySelectorAll(".path-answers button").length, 0);
+});

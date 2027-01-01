@@ -30,14 +30,14 @@ var require=__vertexRequire;
 // What the Eclipse Value origin page calls as window.vertexOrigin: the VS Code analysis and its page, unchanged.
 // value-origin-bundle.js builds it with every module these require, so nothing here lists them.
 const origin = __vertexRequire(1), ace = __vertexRequire(28), points = __vertexRequire(29),
-  view = __vertexRequire(30), open = __vertexRequire(34), pipeline = __vertexRequire(35);
+  view = __vertexRequire(30), open = __vertexRequire(35), pipeline = __vertexRequire(36);
 module.exports = { analyze: origin.analyze, collect: pipeline.collect,
   variableAt: origin.variableAt, callsIn: origin.callsIn, variablePaths: origin.variablePaths,
   // Forward's stops at breakpoints and Backward's walk to the callers, as VS Code runs them.
-  flowScope: view.flowScope, stopAtBreakpoints: view.stopAtBreakpoints, backward: __vertexRequire(37),
+  flowScope: view.flowScope, stopAtBreakpoints: view.stopAtBreakpoints, backward: __vertexRequire(38),
   classifyStatement: __vertexRequire(4).classifyStatement,
   literalAt: origin.literalAt, locateTarget: ace.locateTarget, pathRows: points.pathRows,
-  siteRows: points.siteRows, html: view.html, sourceLineIn: open.sourceLineIn, methodLine: open.methodLine };
+  ...__vertexRequire(31), siteRows: points.siteRows, html: view.html, sourceLineIn: open.sourceLineIn, methodLine: open.methodLine };
 
 },
 function(module,exports,__vertexRequire){
@@ -689,6 +689,31 @@ function resolver(index) {
   return resolve;
 }
 
+/* APPEND row TO table, APPEND LINES OF other TO table: the table and what is added; no source for INITIAL LINE. */
+function appended(ts) {
+  if (val(ts, 0) !== 'APPEND') return null;
+  let depth = 0, to = -1;
+  for (let i = 1; i < ts.length && to < 0; i++) { if (ts[i].value === '(') depth++; else if (ts[i].value === ')') depth--; else if (!depth && val(ts, i) === 'TO') to = i; }
+  const table = to > 0 && pathAt(ts, to + 1); if (!table) return null;
+  const from = val(ts, 1) === 'LINES' && val(ts, 2) === 'OF' ? 3 : 1;
+  return { name: table.name, source: val(ts, 1) === 'INITIAL' && val(ts, 2) === 'LINE' ? null : ts.slice(from, to) };
+}
+/* The statements that end a procedure or a pass of its loop early, in their order; loop is the loop whose pass ends. */
+const exits = new WeakMap();
+function exitsOf(p) {
+  if (!exits.has(p)) exits.set(p, p.body.flatMap((s, at) => {
+    const kind = val(s.tokens, 0);
+    if (!['RETURN', 'CHECK', 'EXIT', 'CONTINUE'].includes(kind)) return [];
+    const loop = kind === 'RETURN' ? null : s.conditions.filter(c => c.loop).pop() || null;
+    // SELECT ... ENDSELECT is a loop too, which the conditions do not hold: its pass ends, not the procedure.
+    if (kind !== 'RETURN' && !loop) {
+      const next = p.body.slice(at + 1).find(other => ['SELECT', 'ENDSELECT'].includes(val(other.tokens, 0)));
+      if (next && val(next.tokens, 0) === 'ENDSELECT') return [];
+    }
+    return [{ s, loop }];
+  }));
+  return exits.get(p);
+}
 function analyze(sources, target, options = {}) {
   const index = options.index || buildIndex(sources), resolve = resolver(index), nodes = [], edges = [], seen = new Map(), calls = new Map();
   const limit = options.maxNodes || 1200; let truncated = false;
@@ -712,10 +737,10 @@ function analyze(sources, target, options = {}) {
       targets: matches.map(c => ({ label: c.owner + '->' + c.name, procedureId: c.id, source: (c.navigationSource || c.source).id, line: c.navigationLine || c.line })),
       possible: matches.length !== 1 || matches.possible === true });
   }
-  function conditions(s, p, parent, bound, depth) {
-    for (const c of s.conditions) {
+  function conditions(list, p, parent, bound, depth, label = 'execution condition') {
+    for (const c of list) {
       const n = node(c.loop ? 'loop' : 'condition', c.statement.text + (c.branch !== c.statement ? ' / ' + c.branch.text : ''), p, c.statement);
-      edge(n, parent, c.loop ? 'possible iteration; order/count not evaluated' : 'execution condition');
+      edge(n, parent, c.loop ? 'possible iteration; order/count not evaluated' : label);
       const ts = c.statement.tokens;
       if (val(ts, 0) === 'LOOP') {
         const at = find(ts, 'AT'), into = find(ts, 'INTO');
@@ -723,6 +748,18 @@ function analyze(sources, target, options = {}) {
         edge(node('boundary', 'Loop-carried values and database-dependent iteration order require runtime evidence.', p, c.statement), n, 'loop boundary');
       } else { for (const v of refs(ts.slice(1))) edge(trace(p, v, c.statement.offset, bound, depth + 1), n, 'condition input'); }
       if (c.branch !== c.statement) for (const v of refs(c.branch.tokens.slice(1))) edge(trace(p, v, c.branch.offset, bound, depth + 1), n, 'branch input');
+    }
+  }
+  /* IF ... RETURN above a statement decides whether it runs, though the statement does not stand in that IF. The same for
+     CHECK and EXIT, which leave the procedure outside a loop and, with CONTINUE, the pass inside one. */
+  function earlyExits(s, p, parent, bound, depth) {
+    for (const e of exitsOf(p)) {
+      if (e.s.offset >= s.offset) break;
+      if (e.loop && !s.conditions.some(c => c.statement === e.loop.statement)) continue;
+      // What both stand in is linked as the statement's own condition already.
+      const guards = e.s.conditions.filter(c => val(c.statement.tokens, 0) !== 'TRY' && !s.conditions.some(own => own.statement === c.statement));
+      if (val(e.s.tokens, 0) === 'CHECK') guards.push({ statement: e.s, branch: e.s, loop: false });
+      conditions(guards, p, parent, bound, depth, 'early exit');
     }
   }
   function trace(p, name, before, bound = {}, depth = 0) {
@@ -739,6 +776,9 @@ function analyze(sources, target, options = {}) {
       // A write to one of the value's own components changes the value too, but only in part: it is kept beside the
       // definitions before it instead of replacing them. Followed into a call, the component goes under the formal's name.
       if (a && a.name.startsWith(name + '-')) { candidates.push({ s, a, suffix: '', part: a.name.slice(name.length) }); continue; }
+      // A row added to a table is beside the rows already in it, as a component is.
+      const added = appended(ts);
+      if (added && contains(added.name, name)) { candidates.push({ s, added, suffix: name.slice(added.name.length) }); continue; }
       if (val(ts, 0) === 'CLEAR' && contains(pathAt(ts, 1)?.name || '?', name)) candidate = { s, clear: true };
       if (val(ts, 0) === 'SELECT' && into >= 0) {
         let start = into + 1; while (['@', 'TABLE', 'CORRESPONDING', 'FIELDS', 'OF'].includes(val(ts, start))) start++;
@@ -770,10 +810,11 @@ function analyze(sources, target, options = {}) {
       }
     }
     // Writes to components only leave the rest of the value as it came in: where it came from is still asked.
-    if (!candidates.length || candidates.every(c => c.s.conditions.length || c.part)) {
+    if (!candidates.length || candidates.every(c => c.s.conditions.length || c.part || c.added)) {
       const formal = Object.keys(bound).find(k => !k.startsWith('$') && contains(k, name)), b = formal && bound[formal];
       const output = index.signature(p).find(param => param.mode === 'RETURNING' && contains(param.name, name));
-      if (output) edge(node('literal', 'No assignment in loaded ACE statements: ' + name, p, { line: p.line }), root, 'assignment not found');
+      if (output && candidates.some(c => c.added)) { /* it starts empty and has its rows from there */ }
+      else if (output) edge(node('literal', 'No assignment in loaded ACE statements: ' + name, p, { line: p.line }), root, 'assignment not found');
       else if (b && b.mode !== 'IMPORTING') { const n = node('parameter', text(b.actual) + name.slice(formal.length) + ' → ' + name, b.p, b.s, { copy: !!(onlyPath(b.actual) || callOf(b.actual)) }); edge(n, root, 'actual → formal'); expression(b.actual, b.p, b.s, n, b.inherited, depth + 1, name.slice(formal.length)); }
       else {
         const loop = p.body.find(s => s.offset < before && val(s.tokens, 0) === 'LOOP' && (() => { const i = find(s.tokens, 'INTO'), a = val(s.tokens, i + 1) === 'DATA' ? i + 3 : i + 1; return contains(pathAt(s.tokens, a)?.name || '?', name); })());
@@ -788,15 +829,23 @@ function analyze(sources, target, options = {}) {
       }
     }
     for (const c of candidates) {
-      const n = node(c.sql ? 'select' : c.call ? 'call' : 'calculation', c.s.text, p, c.s, {
+      const n = node(c.added ? 'append' : c.sql ? 'select' : c.call ? 'call' : 'calculation', c.s.text, p, c.s, {
         conditional: !!c.s.conditions.length || !!c.part, component: c.suffix || c.part || '',
         // The value is taken over unchanged: a plain copy, the result of one call, or a parameter handed over.
-        copy: !c.part && !c.clear && !c.sql && (c.a ? !c.a.compound && !!(onlyPath(c.a.expression) || callOf(c.a.expression)) : !!c.call),
+        copy: !c.part && !c.clear && !c.sql && !c.added && (c.a ? !c.a.compound && !!(onlyPath(c.a.expression) || callOf(c.a.expression)) : !!c.call),
         componentTransfer: !!c.a && !!c.suffix && !!onlyPath(c.a.expression)
       });
-      edge(n, root, c.part ? 'component ' + c.part.slice(1) : c.s.conditions.length ? 'possible definition' : 'definition');
-      conditions(c.s, p, n, bound, depth);
+      edge(n, root, c.added ? 'row added' : c.part ? 'component ' + c.part.slice(1) : c.s.conditions.length ? 'possible definition' : 'definition');
+      conditions(c.s.conditions, p, n, bound, depth);
+      earlyExits(c.s, p, n, bound, depth);
       if (c.clear) edge(node('literal', 'Initial value', p, c.s), n, 'CLEAR');
+      if (c.added && !c.added.source) edge(node('literal', 'Initial row', p, c.s), n, 'constant');
+      else if (c.added) {
+        // VALUE #( a = b ) as a whole row: its fields are names of the row, only what they get is read.
+        const row = c.added.source, open = row.findIndex(t => t.value === '('), fields = val(row, 0) === 'VALUE' && !c.suffix ? Object.entries(argumentsOf({ args: row.slice(open + 1, close(row, open)) }, p, c.s, bound, [])).filter(([field, got]) => !field.startsWith('$') && got?.actual) : [];
+        if (fields.length) for (const [, got] of fields) expression(got.actual, p, c.s, n, bound, depth + 1);
+        else expression(row, p, c.s, n, bound, depth + 1, c.suffix);
+      }
       if (c.a) { expression(c.a.expression, p, c.s, n, bound, depth + 1, c.suffix); if (c.a.compound) edge(trace(p, name, c.s.offset, bound, depth + 1), n, 'previous value'); }
       if (c.sql) {
         const ts = c.s.tokens, tables = []; for (let i = 0; i < ts.length; i++) if (['FROM', 'JOIN'].includes(val(ts, i))) tables.push(ts[i + 1]?.value);
@@ -7111,9 +7160,10 @@ var require=__vertexRequire;
 "use strict";
 const { analyze, variableAt, literalAt, callsIn, variablePaths } = __vertexRequire(1);
 const { pathRows, siteRows } = __vertexRequire(29);
-const { formula, scopeStacks } = __vertexRequire(31);
-const { symbolic, formulaPane, expressionPane } = __vertexRequire(32);
-const { escapeHtml: escape } = __vertexRequire(33);
+const { smdPath, pathCopied } = __vertexRequire(31);
+const { formula, scopeStacks } = __vertexRequire(32);
+const { symbolic, formulaPane, expressionPane } = __vertexRequire(33);
+const { escapeHtml: escape } = __vertexRequire(34);
 // ACE method includes start at line 1, whereas the editable class document
 // contains every method.  openSource translates the include position to that
 // document; never replace its answer with the include-local line.
@@ -7374,6 +7424,7 @@ function html(graph, nonce, mermaidSource = '', cspSource = '', styleSource = ''
   .children{border-left:1px solid var(--vscode-panel-border);margin-left:8px;padding-left:16px}.node,.leaf{margin:8px 0;padding:6px;background:var(--vscode-editorWidget-background)}summary{cursor:pointer;overflow-wrap:anywhere}code{white-space:pre-wrap;font-family:var(--vscode-editor-font-family);background:transparent!important}.syntax-keyword{color:var(--vscode-symbolIcon-keywordForeground)}.syntax-string{color:var(--vscode-debugTokenExpression-stringForeground)}.syntax-number{color:var(--vscode-debugTokenExpression-numberForeground)}.flow-call{color:var(--vscode-textLink-foreground);text-decoration:underline;text-decoration-style:dotted;cursor:help}.unknown,.boundary,.warning{border-left:3px solid var(--vscode-editorWarning-foreground);padding-left:10px}.call-frame{margin:6px 0;padding:6px 8px;border-left:2px solid var(--vscode-textLink-foreground);background:var(--vscode-editorWidget-background)}.call-stack{margin:6px 0 0 10px;padding-left:12px;border-left:1px solid var(--vscode-panel-border);list-style:none}.analysis-log{max-height:560px;overflow:auto;user-select:text;padding:12px;background:var(--vscode-textCodeBlock-background);border:1px solid var(--vscode-panel-border)}.help{position:absolute;right:8px;top:8px;z-index:50}.help summary{list-style:none;border:1px solid var(--vscode-focusBorder);padding:2px 8px;font-weight:bold}.help>div{display:none}.help[open]{position:fixed;inset:0;z-index:200;background:var(--vscode-editor-background);padding:20px;overflow:auto}.help[open] summary{float:right}.help[open]>div{display:block;clear:both;max-width:900px;margin:48px auto;padding:20px;background:var(--vscode-editorWidget-background);border:1px solid var(--vscode-panel-border)}.debug-toggle{display:none}.debug-button{position:absolute;right:46px;top:8px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;margin:0;border:1px solid var(--vscode-button-border,var(--vscode-panel-border));border-radius:5px;background:var(--vscode-button-secondaryBackground,var(--vscode-editorWidget-background));color:var(--vscode-button-secondaryForeground,var(--vscode-editor-foreground));cursor:pointer}.debug-button:hover{background:var(--vscode-button-secondaryHoverBackground,var(--vscode-list-hoverBackground))}h2{padding-right:82px}.debug-only{display:none}.debug-toggle:checked~.debug-only{display:block}.scenario{margin:8px 0;border:1px solid var(--vscode-panel-border)}.scenario label{margin:0 8px}
   </style>${host && host.style ? `<style>${host.style}</style>` : styleSource ? `<link rel="stylesheet" href="${styleSource}">` : ''}${(host && host.head) || ''}</head><body><details class="help"><summary aria-label="Value origin help">?</summary><div><strong>Value origin</strong> traces static source dependencies backwards across calls. It proves source relationships, not runtime values: loop order, database contents and unknown dispatches remain boundaries. Expand a branch to inspect its inputs; click a linked label or source location to open code; Ctrl+Click on source buttons opens beside. Alt+Left returns through editor navigation history. <strong>All branches</strong> shows every static alternative. Choosing a selection-screen radio button simulates that exclusive choice and hides other radio branches. Mermaid shows the same expanded branches: click the linked label to open source and the frame to expand or collapse it. Use the zoom slider or mouse wheel and drag empty space to pan. Theme changes preserve the view. The magnifier is available below 70% scale and reaches an effective 70%. The bug control shows technical analysis sections; Copy log exports the full analysis. ${(graph.skipped || []).length ? `<p>Analysis boundaries kept outside the graph: ${escape(graph.skipped.join(', '))}</p>` : ''}</div></details><input id="debug-toggle" class="debug-toggle" type="checkbox"><label class="debug-button" for="debug-toggle" title="Show technical analysis sections">🐞</label><h2>Value origin — ${escape(graph.analysisEngine || 'ACE')} backward analysis</h2>
   ${graph.stopNotice ? `<p class="warning">⛔ ${escape(graph.stopNotice)}</p>` : ''}${(graph.warnings || []).map(w => `<p class="warning">${escape(w)}</p>`).join('')}
+  ${graph.smdPathOffered ? '<button id="copy-smd-path" class="location" title="Put the path of this value on the clipboard. Smart Debugger walks along it with its Path button: first in a run with the right result, then in the wrong one">Copy path for Smart Debugger</button>' : ''}
   <details class="origin-log debug-only"><summary>Analysis log — ${escape(graph.analysisEngine || 'ACE')}</summary><button id="copy-flow" class="location">Copy log</button><pre class="analysis-log">${escape(diagnosticLog)}</pre><div class="analysis-log">${fullLog || escape(analysisLog)}</div><p class="edge">Copy log includes FLOW, Formula and Expression structures.</p></details>
   ${scenarioControls ? `<details class="scenario-panel"><summary>Simulate selection screen</summary>${scenarioControls}</details>` : ''}<div id="bse-workspace" class="bse-workspace"><template data-flow-pane="tree"><p class="edge">Execution flow${graph.flowBounds ? ` between breakpoints ${graph.flowBounds.from}–${graph.flowBounds.to}` : ''} — changes and parameter transfers to ${escape(graph.selectedVariable || '?')}</p>${aceExecution || '<p>Execution flow was not produced.</p>'}</template><template data-flow-pane="formula">${formulaView}</template><template data-flow-pane="expression">${expressionPane(derivation)}</template></div>
   <script id="mermaid-data" type="application/json">${JSON.stringify(mermaidGraph).replaceAll('<', '\\u003c')}</script>${scripts.lens ? inlineScript(nonce, scripts.lens) : lensSource ? `<script nonce="${nonce}" src="${lensSource}"></script>` : `<script nonce="${nonce}">${resourceScript('vertex-lens.js')}</script>`}${host ? '' : inlineScript(nonce, resourceScript('vertex-abap-control.js')) + inlineScript(nonce, resourceScript('vertex-flow-graph.js'))}${scripts.flow ? inlineScript(nonce, scripts.flow) : inlineScript(nonce, resourceScript('vertex-flow.js'))}<script nonce="${nonce}">if(!window.vertexFlow){const box=document.getElementById('bse-workspace');if(box)box.innerHTML='<p class="warning">The flow view did not load${flowSource ? ` from ${flowSource}` : ''}: the page has its data but nothing to draw it with.</p>';}</script>
@@ -7381,7 +7432,7 @@ function html(graph, nonce, mermaidSource = '', cspSource = '', styleSource = ''
   <details class="debug-only"><summary>BSE dependency tree (technical)</summary>${dependencyTree}</details><details class="debug-only"><summary>${escape(graph.analysisEngine || 'ACE')} source closure (${(graph.sourceClosure || []).length})</summary><p class="edge">These are the exact source objects loaded for this analysis. Missing factory or implementation here explains an unresolved call.</p><pre class="analysis-log">${escape((graph.sourceClosure || []).map(item => `${item.objectType || '?'} ${item.objectName || item.name} · ${item.name}`).join('\n') || 'No sources were loaded.')}</pre></details>
   <details class="debug-only"><summary>Static call stack contributing to the selected value</summary><div class="call-stack">${callPath || '<p>No resolved calls.</p>'}</div></details>
 
-  ${scripts.mermaid ? inlineScript(nonce, scripts.mermaid) : mermaidSource ? `<script nonce="${nonce}" src="${mermaidSource}"></script>` : ''}${host && host.bridge ? inlineScript(nonce, host.bridge) : ''}<script nonce="${nonce}">const api=window.vertexHost||acquireVsCodeApi(),flowLog=${JSON.stringify(flowLogText).replaceAll('<', '\\u003c')};window.bseMermaidOpen=(id,node)=>api.postMessage(node&&node.source?{node:id,source:node.source,line:Number(node.line)||0}:{node:id});const reportScreen=()=>setTimeout(()=>{const mode=document.querySelector('[data-mode-choice].active'),view=document.querySelector('[data-view-choice].active'),depth=window.vertexFlow&&window.vertexFlow.depth();api.postMessage({kind:'screen',mode:mode?mode.dataset.modeChoice:null,view:view?view.dataset.viewChoice:null,depth:depth===undefined?null:depth});});['click','input','bse:mermaid-rendered','bse:scenario'].forEach(type=>document.addEventListener(type,reportScreen));window.addEventListener('load',reportScreen);document.addEventListener('click',e=>{const b=e.target.closest('button[data-node]');if(b)api.postMessage({node:b.dataset.node,source:b.dataset.source,line:Number(b.dataset.line)||0,openBeside:e.ctrlKey||e.metaKey});});document.getElementById('copy-flow').addEventListener('click',async()=>{const button=document.getElementById('copy-flow');try{if(${!host}){button.textContent='Copying…';api.postMessage({kind:'copyLog',text:flowLog});}else{await navigator.clipboard.writeText(flowLog);button.textContent='Copied';}}catch(error){button.textContent='Copy failed';button.title=error.message;}});window.addEventListener('message',event=>{const message=event.data;if(message&&message.kind==='copyLogResult'){const button=document.getElementById('copy-flow');button.textContent=message.ok?'Copied':'Copy failed';button.title=message.error||'';}});const setScenario=active=>{document.querySelectorAll('[data-scenario]').forEach(node=>{node.hidden=!!active&&node.dataset.scenario!==active;if(node.hidden&&node.tagName==='DETAILS')node.open=false;});document.dispatchEvent(new Event('bse:scenario'));};document.querySelectorAll('.scenario input').forEach(input=>input.addEventListener('change',e=>setScenario(e.target.value)));if(typeof mermaid==='undefined'){const host=document.getElementById('mermaid-graph');if(host)host.textContent='Mermaid library is unavailable.';}else{mermaid.initialize({startOnLoad:false,securityLevel:'loose',maxEdges:100000,theme:'dark',flowchart:{htmlLabels:false,useMaxWidth:false}});document.dispatchEvent(new Event('bse:mermaid-ready'));}</script></body></html>`;
+  ${scripts.mermaid ? inlineScript(nonce, scripts.mermaid) : mermaidSource ? `<script nonce="${nonce}" src="${mermaidSource}"></script>` : ''}${host && host.bridge ? inlineScript(nonce, host.bridge) : ''}<script nonce="${nonce}">const api=window.vertexHost||acquireVsCodeApi(),flowLog=${JSON.stringify(flowLogText).replaceAll('<', '\\u003c')};window.bseMermaidOpen=(id,node)=>api.postMessage(node&&node.source?{node:id,source:node.source,line:Number(node.line)||0}:{node:id});const reportScreen=()=>setTimeout(()=>{const mode=document.querySelector('[data-mode-choice].active'),view=document.querySelector('[data-view-choice].active'),depth=window.vertexFlow&&window.vertexFlow.depth();api.postMessage({kind:'screen',mode:mode?mode.dataset.modeChoice:null,view:view?view.dataset.viewChoice:null,depth:depth===undefined?null:depth});});['click','input','bse:mermaid-rendered','bse:scenario'].forEach(type=>document.addEventListener(type,reportScreen));window.addEventListener('load',reportScreen);document.addEventListener('click',e=>{const b=e.target.closest('button[data-node]');if(b)api.postMessage({node:b.dataset.node,source:b.dataset.source,line:Number(b.dataset.line)||0,openBeside:e.ctrlKey||e.metaKey});});document.getElementById('copy-flow').addEventListener('click',async()=>{const button=document.getElementById('copy-flow');try{if(${!host}){button.textContent='Copying…';api.postMessage({kind:'copyLog',text:flowLog});}else{await navigator.clipboard.writeText(flowLog);button.textContent='Copied';}}catch(error){button.textContent='Copy failed';button.title=error.message;}});window.addEventListener('message',event=>{const message=event.data;if(message&&message.kind==='copyLogResult'){const button=document.getElementById('copy-flow');button.textContent=message.ok?'Copied':'Copy failed';button.title=message.error||'';}});const smdButton=document.getElementById('copy-smd-path');if(smdButton){smdButton.addEventListener('click',()=>{smdButton.textContent='Copying…';api.postMessage({kind:'copySmdPath'});});window.addEventListener('message',event=>{const message=event.data;if(message&&message.kind==='copySmdPathResult')smdButton.textContent=message.text;});}const setScenario=active=>{document.querySelectorAll('[data-scenario]').forEach(node=>{node.hidden=!!active&&node.dataset.scenario!==active;if(node.hidden&&node.tagName==='DETAILS')node.open=false;});document.dispatchEvent(new Event('bse:scenario'));};document.querySelectorAll('.scenario input').forEach(input=>input.addEventListener('change',e=>setScenario(e.target.value)));if(typeof mermaid==='undefined'){const host=document.getElementById('mermaid-graph');if(host)host.textContent='Mermaid library is unavailable.';}else{mermaid.initialize({startOnLoad:false,securityLevel:'loose',maxEdges:100000,theme:'dark',flowchart:{htmlLabels:false,useMaxWidth:false}});document.dispatchEvent(new Event('bse:mermaid-ready'));}</script></body></html>`;
 }
 /* The statements the flow draws and the calls between them: { rows, sites }. */
 function flowScope(graph) {
@@ -7585,6 +7636,7 @@ function register(vscode, context, getSources, options = {}) {
         recentAnalysis = { key: cacheKey, expiresAt: Date.now() + (options.cacheMs ?? 30000), loaded, graph };
       }
       graph.codeFlow = { rows: pathRows(graph, loaded.sources), sites: siteRows(graph, loaded.sources) };
+      graph.smdPathOffered = !!graph.selectedVariable;
       // The editor's breakpoints stop the flow where the run would stop, and the reader decides whether it goes on.
       const breakpoints = (vscode.debug.breakpoints || []).filter(point => point.enabled !== false && point.location?.uri)
         .map(point => ({ source: loaded.sourceFor ? loaded.sourceFor(point.location.uri.toString()) : null, line: point.location.range.start.line + 1 }))
@@ -7625,6 +7677,16 @@ function register(vscode, context, getSources, options = {}) {
           } catch (error) {
             await panel.webview.postMessage({ kind: 'copyLogResult', ok: false, error: error.message });
           }
+          return;
+        }
+        if (message?.kind === 'copySmdPath') {
+          let text;
+          try {
+            const path = smdPath(graph, sources);
+            await vscode.env.clipboard.writeText(path.text);
+            text = pathCopied(path);
+          } catch (error) { text = 'Path not copied: ' + error.message; }
+          await panel.webview.postMessage({ kind: 'copySmdPathResult', text });
           return;
         }
         if (message?.kind === 'pageError') { vscode.window.showErrorMessage('VERTEX: the Value origin page failed: ' + message.message); return; }
@@ -7679,6 +7741,79 @@ function register(vscode, context, getSources, options = {}) {
   }));
 }
 module.exports = { register, html, navigationLine, originContext, flowScope, stopAtBreakpoints };
+
+},
+function(module,exports,__vertexRequire){
+var require=__vertexRequire;
+"use strict";
+/* The static path of a value as text for Smart Debugger, which walks along it in SAP (ZCL_SMD_PATH_SEARCH, smd-path/1):
+   the statements that can influence the value and, for each routine, the variables of it that matter. */
+const { buildIndex } = __vertexRequire(3);
+
+// What the debugger stops at. A declaration, a literal or an unresolved call is no statement of its own.
+const STATEMENTS = new Set(['calculation', 'select', 'call', 'condition', 'loop', 'append', 'parameter']);
+const upper = value => String(value || '').toUpperCase();
+
+/* The routine as the debugger names it: CLASS!METHOD for a method of a global class, whose include begins at METHOD;
+   INCLUDE!EVENT with the include's own lines for the rest. null where the include cannot be told from the source. */
+function unitOf(source, procedure) {
+  const name = upper(source.programInclude || source.objectName || source.name), type = upper(source.objectType);
+  if (type === 'CLAS' && (source.include || 'main') === 'main' && upper(procedure.owner) === name) return { unit: name + '!' + upper(procedure.name), first: procedure.line };
+  const part = { definitions: 'CCDEF', implementations: 'CCIMP', macros: 'CCMAC' }[source.include];
+  if (type === 'CLAS' && part) return { unit: name + part + '!' + upper(procedure.name), first: 1 };
+  if (type === 'PROG') return { unit: name + '!' + (procedure.name === 'GLOBAL' ? 'START-OF-SELECTION' : upper(procedure.name)), first: 1 };
+  return null;
+}
+
+/* The line behind which a routine does not come back to the path: its last statement there, or the end of a loop round one.
+   An ENDSELECT counts with any statement before it: its SELECT is not told from a single one here, and later is safe. */
+function lastLine(procedure, lines) {
+  const loops = [];
+  let last = Math.max(...lines);
+  for (const s of procedure.body) {
+    const word = upper(s.tokens[0]?.value);
+    if (['LOOP', 'DO', 'WHILE'].includes(word)) loops.push(s.line);
+    else if (['ENDLOOP', 'ENDDO', 'ENDWHILE'].includes(word)) { const from = loops.pop(); if ([...lines].some(at => at >= from && at <= s.line)) last = Math.max(last, s.line); }
+    else if (word === 'ENDSELECT' && [...lines].some(at => at <= s.line)) last = Math.max(last, s.line);
+  }
+  return last;
+}
+
+/* { text, statements, left_out }: left_out names the routines that are on the path and not in the text. */
+function smdPath(graph, sources) {
+  const procedures = new Map(buildIndex(sources).procedures.map(p => [p.id, p])), units = new Map(), leftOut = new Set();
+  for (const node of graph.nodes) {
+    const procedure = procedures.get(node.procedureId), statement = STATEMENTS.has(node.kind) && node.line;
+    if (!procedure || !statement && node.kind !== 'value') continue;
+    const place = unitOf(procedure.source, procedure);
+    if (!place) { if (statement) leftOut.add(node.location); continue; }
+    if (!units.has(place.unit)) units.set(place.unit, { lines: new Map(), vars: new Set(), procedure, first: place.first });
+    const unit = units.get(place.unit);
+    if (!statement) { const name = upper(node.text); if (!name.startsWith('SY-')) unit.vars.add(name); continue; }
+    unit.lines.set(node.line - place.first + 1, (procedure.source.text.split('\n')[node.line - 1] || '').split(/\s+/).filter(Boolean).join(' '));
+  }
+  const text = ['smd-path/1', 'value ' + upper(graph.selectedVariable)];
+  let statements = 0;
+  for (const [name, { lines, vars, procedure, first }] of units) {
+    if (!lines.size) continue;
+    const last = lastLine(procedure, new Set([...lines.keys()].map(line => line + first - 1))) - first + 1;
+    text.push('unit ' + name, ...[...vars].sort().map(v => 'vars ' + v), 'last ' + last, ...[...lines].sort((a, b) => a[0] - b[0]).map(([line, code]) => 'line ' + line + ' | ' + code));
+    statements += lines.size;
+  }
+  if (!statements) throw new Error('The path of ' + graph.selectedVariable + ' has no statement Smart Debugger could stop at' + (leftOut.size ? ': ' + [...leftOut].join(', ') : '') + '.');
+  return { text: text.join('\r\n') + '\r\n', statements, left_out: [...leftOut] };
+}
+// What the button says afterwards.
+const pathCopied = path => 'Path copied: ' + path.statements + ' statements' + (path.left_out.length ? '. Not in it, Smart Debugger cannot find them: ' + path.left_out.join(', ') : '');
+/* The same for VERTEX Smart Debugger, from the analysis its host keeps: of the value it is asked for, not of another one
+   analysed since. { text, said, statements, left_out } */
+function smdPathOf(graph, sources, variable) {
+  if (!variable) throw new Error('Choose the value in Variables first.');
+  if (!graph || upper(graph.selectedVariable) !== upper(variable)) throw new Error('Press Analyze flow path for ' + upper(variable) + ' first.');
+  const path = smdPath(graph, sources);
+  return { text: path.text, said: pathCopied(path), statements: path.statements, left_out: path.left_out };
+}
+module.exports = { smdPath, pathCopied, smdPathOf };
 
 },
 function(module,exports,__vertexRequire){
@@ -8086,7 +8221,7 @@ var require=__vertexRequire;
 /* The Formula pane of the analysis as HTML, and the symbolic writing of an expression it uses: one drawing for Value origin
    and for the debugger's flow path. `sourceOf(node)` names the source a </> button opens - the analysis's own source id
    in Value origin, the debugger's "origin:<source>|<routine>" marker there. */
-const { escapeHtml: escape } = __vertexRequire(33);
+const { escapeHtml: escape } = __vertexRequire(34);
 
 function symbolic(graph) {
   const bseById = new Map((graph.nodes || []).map(node => [node.id, node])), dataDefinitions = new Map();
@@ -8365,7 +8500,7 @@ var require=__vertexRequire;
    read an object (load), a part of a class (loadPart) and
    an include as a part of its program (loadInclude: program, include). How much is read is not theirs to choose: the two once
    diverged, Eclipse reading every customer object the source named while VS Code read only what the slice needed. */
-const { collectDemandSources } = __vertexRequire(36);
+const { collectDemandSources } = __vertexRequire(37);
 
 const MAX_SOURCES = 240;
 

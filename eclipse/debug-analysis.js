@@ -14,6 +14,7 @@ async function request(api, request, progress = () => {}) {
   // Formula and Expression of a recorded run, and the analysed path as that run took it: the same readings VS Code uses.
   if (request.recordFormula) return require('../vscode/record-formula').build(request.recordFormula);
   if (request.pathFormula) return require('../vscode/value-origin-path').pathFormula(lastGraph, request.pathFormula.executed);
+  if (request.smdPath) return require('../vscode/value-origin-smd').smdPathOf(lastGraph, lastSources, request.smdPath.variable);
   if (request.open) {
     const source = lastSources.find(s => s.id === request.open.source);
     if (!source) throw new Error('Run the analysis again: this source is no longer in its result.');

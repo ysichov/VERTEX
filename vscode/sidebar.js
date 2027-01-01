@@ -54,6 +54,16 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
   // Beside the gear in the panel's title: LLM providers (the SAP Systems table is extension.js's).
   context.subscriptions.push(vscode.commands.registerCommand("vertex.openModelSettings", () => ask.configModels()));
   context.subscriptions.push(vscode.commands.registerCommand("vertex.configureOrchestrator", async () => {try{const planner=await ask.configOrchestrator();if(currentView)await currentView.webview.postMessage({planner});return planner;}catch(error){vscode.window.showErrorMessage("VERTEX orchestrator: "+error.message);}}));
+  // A message VERTEX itself puts into the chat, without a model. Its buttons answer through vertex.pathSearchAnswer.
+  context.subscriptions.push(vscode.commands.registerCommand("vertex.showInChat", async message => {
+    if (!currentView || !ready) {
+      await vscode.commands.executeCommand("vertex.launcher.focus");
+      for (let waited = 0; (!currentView || !ready) && waited < 5000; waited += 100) await new Promise(resolve => setTimeout(resolve, 100));
+      if (!currentView || !ready) throw new Error("The VERTEX panel did not open; open it and try again.");
+    }
+    currentView.show?.(true);
+    await currentView.webview.postMessage(message);
+  }));
   if (chatMcp) context.subscriptions.push(vscode.commands.registerCommand("vertex.mcpServers", name => require("./mcp-window").open(vscode, chatMcp, name)));
   context.subscriptions.push(vscode.commands.registerCommand("vertex.generateCommitMessage", async (snapshot,draft) => {try{return await ask.generateCommitMessage(snapshot,draft);}catch(error){return {error:error.message,generation:error.generation};}}));
   context.subscriptions.push(vscode.commands.registerCommand("vertex.generatePullRequest", async (snapshot,draft) => {try{return await ask.generateCommitMessage(snapshot,draft,"pr");}catch(error){return {error:error.message,generation:error.generation};}}));
@@ -602,6 +612,10 @@ function register(vscode, context, active, ask, systems, toolContext, clients = 
         }
         if (message.action === "openRun") {
           await vscode.commands.executeCommand("vertex.openTranspilerRun", { run_id: String(message.run_id), step: Number(message.step) });
+          return;
+        }
+        if (message.action === "pathSearchAnswer") {
+          await vscode.commands.executeCommand("vertex.pathSearchAnswer", Number(message.id), String(message.answer));
           return;
         }
         if (message.action === "openSession") {

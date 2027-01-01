@@ -750,18 +750,26 @@ function create({ platform = process.platform, vscode, active, password, storage
       catch (_) { /* The original response is still returned. */ }
     }
     const stackFlow = name === "flow";
-    const recordingStep = stackFlow || name === "smd_step" && ["F5", "F6", "F7", "F8", "F8_STEPS", "FAST", "RUN_TO"].includes(args.action);
+    // A search along a path records every stop it makes, as a step does.
+    const recordingStep = stackFlow || name === "smd_path" || name === "smd_step" && ["F5", "F6", "F7", "F8", "F8_STEPS", "FAST", "RUN_TO"].includes(args.action);
     if (guiMode(run.name) && (name === "smd_start" || recordingStep)) {
       let block;
       try { block = JSON.parse(text); } catch (_) { /* Keep the original response. */ }
       const state = block?.state;
+      const key = block?.session || `${args.connection}/${args.session}`;
+      // The script's own ID keeps its steps, blocks and searches in one replay, whatever the server says of each.
+      const own = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(state?.RECORDING_ID || "")) ? String(state.RECORDING_ID).toLowerCase() : "";
+      if (state?.PROTOCOL === "smd-mcp/1" && block.recording_id) {
+        // A block with its own start: the stack smd_start saw is not where the next step begins.
+        const recording = legacyDebugRecordings.get(run)?.get(key);
+        if (recording) delete recording.initialState;
+      }
       if (state?.PROTOCOL === "smd-mcp/1" && !block.recording_id) {
         let sessions = legacyDebugRecordings.get(run);
         if (!sessions) legacyDebugRecordings.set(run, sessions = new Map());
-        const key = block.session || `${args.connection}/${args.session}`;
         let recording = sessions.get(key);
-        if (!recording || state.REVISION < recording.revision || name === "smd_start" && state.REVISION === 1) {
-          recording = { id: crypto.randomUUID(), program: state.STACK?.[0]?.PROGRAM || state.MCP_TRACE?.[0]?.PROGRAM };
+        if (!recording || state.REVISION < recording.revision || name === "smd_start" && state.REVISION === 1 || own && recording.id !== own) {
+          recording = { id: own || crypto.randomUUID(), program: state.RECORDING_PROGRAM || state.STACK?.[0]?.PROGRAM || state.MCP_TRACE?.[0]?.PROGRAM };
           sessions.set(key, recording);
         }
         if (name === "smd_start") recording.initialState = state;
@@ -822,6 +830,13 @@ function create({ platform = process.platform, vscode, active, password, storage
         if (importDebugBlock && block.state.MCP_TRACE?.length) {
           try { summary.replay = await importDebugBlock(block); }
           catch (error) { summary.replayError = error.message; }
+        }
+        if (name === "smd_path") {
+          // The recording goes to the replay; the chat gets what the search says about it and where it stands.
+          const { LOG, ...walk } = state.PATH || {};
+          const { state: whole, ...rest } = JSON.parse(text);
+          return { answer: JSON.stringify({ ...rest, recording_id: block.recording_id, ...summary,
+            message: state.MESSAGE, path: walk }), state, summary };
         }
         if (args.action === "F8_STEPS") return { answer: "Rec steps block summary: " + JSON.stringify(summary), state, summary };
         if (args.action === "F8") return { answer: "F8 stop summary (variable previews): " + JSON.stringify(summary) + "\nFull F8 response:\n" + text, state, summary };

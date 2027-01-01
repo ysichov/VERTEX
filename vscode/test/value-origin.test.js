@@ -653,3 +653,36 @@ test('a called method of the same source is drawn once, at its call, and the bre
   assert.deepEqual(ops({}), expected);
   assert.deepEqual(ops({ flowBounds: { source: source.id, from: 7, to: 9 } }), expected);
 });
+test('an early exit above a statement is a condition of it, where the exit would skip it', () => {
+  const exits = body => {
+    const g = graph(['REPORT z.', 'CLASS lcl DEFINITION.', 'PUBLIC SECTION.', 'CLASS-METHODS f CHANGING c TYPE i.', 'ENDCLASS.', 'CLASS lcl IMPLEMENTATION.', 'METHOD f.',
+      'DATA x TYPE i.', ...body, 'ENDMETHOD.', 'ENDCLASS.', 'START-OF-SELECTION.', 'DATA r TYPE i.', 'lcl=>f( CHANGING c = r ).', 'WRITE r.'].join('\n'), 'r', body.length + 14);
+    const text = id => g.nodes.find(node => node.id === id).text;
+    assert(g.nodes.some(node => node.text === 'c = 1.'), 'the value is followed into the method');
+    return g.edges.filter(edge => edge.label === 'early exit').map(edge => text(edge.from) + ' > ' + text(edge.to));
+  };
+  assert.deepEqual(exits(['IF x = 0.', 'RETURN.', 'ENDIF.', 'c = 1.']), ['IF x = 0. > c = 1.']);
+  assert.deepEqual(exits(['CHECK x = 0.', 'c = 1.']), ['CHECK x = 0. > c = 1.']);
+  assert.deepEqual(exits(['DO 3 TIMES.', 'IF x = 2.', 'CONTINUE.', 'ENDIF.', 'c = 1.', 'ENDDO.']), ['IF x = 2. > c = 1.'], 'the pass of its own loop');
+  assert.deepEqual(exits(['c = 1.', 'IF x = 0.', 'RETURN.', 'ENDIF.']), [], 'an exit after the statement');
+  assert.deepEqual(exits(['DO 3 TIMES.', 'CHECK x = 0.', 'ENDDO.', 'c = 1.']), [], 'the pass of another loop');
+  assert.deepEqual(exits(['SELECT matnr FROM mara INTO x.', 'CHECK x = 1.', 'ENDSELECT.', 'c = 1.']), [], 'the pass of a SELECT');
+  assert.deepEqual(exits(['IF x = 1.', 'RETURN.', 'ELSE.', 'c = 1.', 'ENDIF.']), [], 'the other branch of its own IF');
+});
+test('a table filled by APPEND is followed to the rows added to it', () => {
+  const added = body => {
+    const g = graph(['REPORT z.', 'TYPES: BEGIN OF ty, m TYPE i, n TYPE i, END OF ty.', 'TYPES tt TYPE STANDARD TABLE OF ty WITH DEFAULT KEY.', 'CLASS lcl DEFINITION.', 'PUBLIC SECTION.',
+      'CLASS-METHODS f RETURNING VALUE(rt_rows) TYPE tt.', 'ENDCLASS.', 'CLASS lcl IMPLEMENTATION.', 'METHOD f.', 'DATA ls_row TYPE ty.', 'DATA lt_rows TYPE tt.', ...body, 'ENDMETHOD.', 'ENDCLASS.',
+      'START-OF-SELECTION.', 'DATA gt_rows TYPE tt.', 'DATA gs_row TYPE ty.', 'DATA gv_sum TYPE i.', 'gt_rows = lcl=>f( ).', 'LOOP AT gt_rows INTO gs_row.', 'gv_sum = gv_sum + gs_row-n.', 'ENDLOOP.', 'WRITE gv_sum.'].join('\n'), 'gv_sum', body.length + 22);
+    const text = id => g.nodes.find(node => node.id === id).text, rows = g.edges.filter(edge => edge.label === 'row added');
+    assert(!g.nodes.some(node => /^No assignment/.test(node.text)), 'the table is not reported as never filled');
+    return { rows: rows.map(edge => text(edge.from) + ' > ' + text(edge.to)), reads: g.edges.filter(edge => rows.some(row => row.from === edge.to)).map(edge => text(edge.from)), texts: g.nodes.map(node => node.text) };
+  };
+  const plain = added(['SELECT m n FROM zt INTO TABLE lt_rows.', 'LOOP AT lt_rows INTO ls_row.', 'ls_row-n = ls_row-m * 2.', 'APPEND ls_row TO rt_rows.', 'ENDLOOP.']);
+  assert.deepEqual(plain.rows, ['APPEND ls_row TO rt_rows. > RT_ROWS']);
+  assert(plain.texts.includes('ls_row-n = ls_row-m * 2.') && plain.texts.includes('SELECT m n FROM zt INTO TABLE lt_rows.'), 'through the row to what it is made of');
+  const lines = added(['ls_row-n = 1.', 'APPEND ls_row TO lt_rows.', 'ls_row-n = 2.', 'APPEND ls_row TO lt_rows.', 'APPEND LINES OF lt_rows TO rt_rows.']);
+  assert.deepEqual(lines.rows, ['APPEND LINES OF lt_rows TO rt_rows. > RT_ROWS', 'APPEND ls_row TO lt_rows. > LT_ROWS', 'APPEND ls_row TO lt_rows. > LT_ROWS'], 'a later row does not replace an earlier one');
+  assert.deepEqual(added(['APPEND VALUE #( m = 1 n = 7 ) TO rt_rows.']).reads, ['1', '7'], 'the names of the fields are no variables');
+  assert.deepEqual(added(['APPEND INITIAL LINE TO rt_rows.']).reads, ['Initial row']);
+});

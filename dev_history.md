@@ -1,3 +1,41 @@
+## The path search is led from the chat and recorded
+
+`path-search.js` runs the search of Smart Debugger without a model: it posts to the chat panel (`vertex.showInChat`), takes the answers of its buttons (`vertex.pathSearchAnswer`) and calls `smd_path` through `debuggerTool`, as the recorder does. Only the question on screen counts, so an old button does nothing. The explanation comes from Smart Debugger as `PATH.REASONING`, a step and a sentence each, and is shown as plain text: it holds ABAP code, which markdown would eat.
+
+Scripting is asked first and DIAG only when it sees no debugger: scripting is documented by SAP and needs no log-on through the router. The way is named in the chat and is not changed between the two runs, since each server keeps the right run in a folder of its own; a wrong run that only the other way sees is refused with that reason.
+
+Every stop of the search is now a step of the recording. The first version read values as a recording does, by what the last statement can change, and left `RT_STEPS` out at the very `SELECT` that was the cause, because that statement was not classified. A search step therefore reads all values. Its sentences name the step where a value was seen, not the one after the jump back, where it is put back already.
+
+`debuggerAnswer` takes `smd_path` as a recording command; the model gets the explanation and the position, not the trace. The GUI scripting server names a recording only for blocks, so single steps went into a second replay; `RECORDING_ID` of the state now decides, and the stack `smd_start` saw is dropped once a block brought its own.
+
+Checked in SAP on `ZVERTEX_DEBUG_LAB` with this module, the real servers and the scripts loaded from files, once through each way: 126 steps recorded with 72 statements, the same cause at the `SELECT` of `GET_PIPELINE` after one difference answered as expected, 16 steps in one recording. The window of Smart Debugger gave the same. Not checked: the button and the chat panel in a running VS Code, and the SAP GUI for Java server, which has no `smd_path`.
+
+## The path of a value as text for Smart Debugger
+
+`value-origin-smd.js` writes the static path as `smd-path/1`, which `ZCL_SMD_PATH_SEARCH` of Smart-Debugger reads from the clipboard: a unit for each routine, the variables of it that matter, its statements with the text of their line, and `last`, the line behind which the routine does not come back to the path. Methods of global classes are named by class and method with the lines counted from METHOD, since the include of a method has a number VERTEX does not know; everything else by include. Function modules are not written and the button says so. The button stands in VERTEX Smart Debugger, whose host keeps the last analysis and refuses when it was of another value, and on the Value origin page, which only Eclipse opens for a user.
+
+`last` came from the first run in SAP: the walk went on behind the path, the report showed its list, and the debugger waited for the user.
+
+Over DIAG there is no clipboard to rely on and a popup stops the router, so the search goes there by commands on a local file, as the profile does; the tool `smd_path` writes the file and hands its name back for the wrong run. The file has one name for a session because SAP GUI asks the user about every new name.
+
+Checked with SAP GUI on the demo `ZVERTEX_DEBUG_LAB`, with Smart Debugger built from its sources and loaded from a file: the right run kept 72 statements, the wrong one (`PIPELINE`) was stopped at the `SELECT` of `GET_PIPELINE` after 14 steps and 2 jumps back, with one difference answered as expected. The path for it was made by these functions from the sources on disk. The same two runs went over the DIAG router with `smd_path` and the DIAG script loaded from a file: 72 statements kept, the same cause after the same 14 steps, and F6 goes on from there. Not checked: the buttons in VS Code and in Eclipse, a path through includes or local classes.
+
+## Value origin follows APPEND
+
+The second bench in `debugger_tests` lost every fault in the material table: its rows are read into a work area and appended to the returned table, and `trace` knew no `APPEND`, so a returning table read "No assignment in loaded ACE statements". `appended` in `value-origin-model.js` names the table and what is added. Each `APPEND` is kept beside the earlier ones, as a write to a component is, and has a node kind (`append`) and an edge label (`row added`) of its own. The formulas end at a table as before.
+
+On the bench no fault in the data is lost any more (3 of 16 before), and the place is among the first 3 suspects in 13 of 16 instead of 12. For faults in the code the longer path brings more suspects too: 64 instead of 67 of 105 in the first 3 with one wrong document, 68 instead of 69 with all. The first bench is unchanged at 88 of 88.
+
+The Eclipse copy `assistant/value-origin.js` is rebuilt; the plug-in was not built. Full test run: no failure of 2387. Not checked in the VS Code window. Not followed yet: `INSERT ... INTO TABLE`, `COLLECT`, `MODIFY`, and writes through the field symbol of `APPEND ... ASSIGNING`.
+
+## Value origin follows early exits
+
+Found by the bench in the `debugger_tests` repository (`bench/`): of 88 planted faults the search along the static path missed 8, all in the condition of an `IF ... RETURN`. `conditions` in `value-origin-model.js` linked only what a statement stands in. `earlyExits` adds the guards of every `RETURN`, `CHECK`, `EXIT` and `CONTINUE` above it that would skip it; an exit that ends the pass of another loop, or of a `SELECT ... ENDSELECT`, is left out. The edge has a label of its own, `early exit`, so the formulas, which read `execution condition`, stay as they were. With it the bench finds 88 of 88, at 20.5 stops on average instead of 20.0.
+
+The Eclipse copy `assistant/value-origin.js` is rebuilt from the same modules; the plug-in itself was not built. Full test run: no failure of 2386. Not checked in the VS Code window.
+
+Left: a value set before an early exit and set again after it. Only the later statement is followed, though the earlier one gives the value when the exit is taken.
+
 ## Large classes and programs: structure first, changes by part
 
 `sap-structure.js` replaces `orchestrator-class-structure.js` and `sap-method.js`, which found methods by regular expressions; the user does not want those over ABAP. It works in two steps, after the user's remark that a detailed map is hardly needed at once:

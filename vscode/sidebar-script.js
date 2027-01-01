@@ -940,10 +940,12 @@ window.addEventListener('message', event => {
     // Each found object is a link: a click opens it, as a single match is opened.
     if (!mine) { links(item, event.data.choices || []);linkProjectFiles(item);linkSapNames(item);runLinks(item, event.data.runs || []); }
     let copy = null, logButtons=[];
+    if (!mine && event.data.reasoning?.length) addReasoning(item, event.data.reasoning);
+    if (!mine && event.data.ask) addAnswers(item, event.data.ask);
     if (!mine) {
       copy = document.createElement('button');
       copy.className = 'secondary copy-answer'; copy.textContent = 'Copy'; copy.title = 'Copy this answer to the clipboard';
-      const text = event.data.chat.replace(/^VERTEX:\\s*/, '');
+      const text = [event.data.chat.replace(/^VERTEX:\\s*/, ''), ...(event.data.reasoning || []).map(one => (one.step ? '#' + one.step + ' ' : '') + one.text)].join('\\n');
       copy.addEventListener('click', () => { lastCopy = copy; api.postMessage({ action: 'copyAnswer', text }); });
       logButtons=answerLogButtons(event.data);
     }
@@ -960,6 +962,32 @@ window.addEventListener('message', event => {
     box.scrollTop = box.scrollHeight;
   }
 });
+// The explanation of a search VERTEX ran itself: plain text, for it holds ABAP code; the number opens its recorded step.
+function addReasoning(item, thoughts) {
+  const list = document.createElement('div'); list.className = 'path-reasoning';
+  for (const thought of thoughts) {
+    const line = document.createElement('p');
+    if (thought.step) {
+      const link = document.createElement('a'); link.href = '#'; link.className = 'link'; link.textContent = '#' + thought.step;
+      link.title = 'Open step ' + thought.step + ' in VERTEX Smart Debugger';
+      link.addEventListener('click', event => { event.preventDefault(); api.postMessage({ action: 'openSession', session_id: thought.session_id, step: thought.step }); });
+      line.append(link, ' ');
+    }
+    line.append(thought.text); list.appendChild(line);
+  }
+  item.insertBefore(list, item.firstChild);
+}
+// The question of such a search: one answer, and the buttons are gone.
+function addAnswers(item, ask) {
+  document.querySelectorAll('#messages .path-answers').forEach(old => old.remove());
+  const actions = document.createElement('div'); actions.className = 'debug-plan-actions path-answers';
+  for (const { id, label } of ask.answers) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary'; button.textContent = label;
+    button.addEventListener('click', () => { actions.replaceChildren(document.createTextNode(label)); api.postMessage({ action: 'pathSearchAnswer', id: ask.id, answer: id }); });
+    actions.appendChild(button);
+  }
+  item.appendChild(actions);
+}
 function addChatPlan(item,text,decide) {
   if(item.querySelector('.debug-plan'))return;
   const plan=document.createElement('details');plan.className='debug-plan';plan.open=true;

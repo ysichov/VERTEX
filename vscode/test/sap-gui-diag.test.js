@@ -28,7 +28,7 @@ function fakeRouter({ fields = { "G_INPUT_PARAMETER-ID": "COMMAND", "G_INPUT_PAR
       revision++;
       if (action === "F8" || action === "F8_STEPS" || action === "FLOW") at += 10;
       if (action === "PROFILE") profile = rest[0] === "OFF" ? "" : fs.readFileSync(rest.join(" "), "utf8");
-      if (write && file) fs.writeFileSync(file, JSON.stringify({ PROTOCOL: "smd-mcp/1", REVISION: revision, STATUS: "stopped", REASON: action === "F5" ? "step" : "",
+      if (write && file) fs.writeFileSync(file, JSON.stringify({ PROTOCOL: "smd-mcp/1", REVISION: revision, STATUS: "stopped", REASON: action === "F5" ? "step" : { PATH_RECORD: "path_recorded", PATH_SEARCH: "path_found", PATH_NEXT: "path_nothing" }[action] || "",
         STACK: [{ PROGRAM: "ZLAB", LINE: at }], RECORDING_ID: "8A7B6C5D-1234-4567-8901-ABCDEFABCDEF", RECORDING_PROGRAM: "ZLAB", PROFILE: profile }));
       return { ok: true, sent: 300 };
     }
@@ -40,7 +40,7 @@ const text = r => r.content[0].text;
 test("tools: the debugger tools of the GUI scripting servers, with the DIAG actions", async () => {
   const { TOOLS } = await load();
   const names = TOOLS().map(t => t.name);
-  assert.deepEqual(names, ["smd_discover", "smd_start", "smd_state", "smd_step", "flow", "smd_profile"]);
+  assert.deepEqual(names, ["smd_discover", "smd_start", "smd_state", "smd_step", "flow", "smd_profile", "smd_path"]);
   assert.deepEqual(TOOLS().find(t => t.name === "smd_step").inputSchema.properties.action.enum, ["F5", "F6", "F7", "F8", "F8_STEPS", "FAST", "RUN_TO"]);
 });
 
@@ -170,4 +170,30 @@ test("smd_profile writes the profile to a file the script reads, and null switch
   await assert.rejects(server.handle({ method: "tools/call", params: { name: "smd_profile", arguments: { connection: 0, session: 1 } } }), /Expected profile/);
   const before = await createServer({ router: fakeRouter(), stateDir: path.join(dir, "d13") }).handle({ method: "tools/call", params: { name: "smd_profile", arguments: { connection: 0, session: 1, profile } } });
   assert.match(text(before), /Call smd_start/);
+});
+
+test("smd_path: the right run fills a file, the wrong run is searched with it, and next goes on", async () => {
+  const { createServer } = await load();
+  const router = fakeRouter();
+  const server = createServer({ router, stateDir: path.join(dir, "d14") });
+  const at = { connection: 0, session: 1 };
+  const call = (name, args) => server.handle({ method: "tools/call", params: { name, arguments: { ...at, ...args } } });
+  const { state } = JSON.parse(text(await call("smd_start")));
+  const source = "smd-path/1\r\nvalue GV_SUM\r\n";
+  const kept = JSON.parse(text(await call("smd_path", { revision: state.REVISION, action: "record", path: source })));
+  assert.match(kept.path_file, /path-0-1\.txt$/);
+  assert.equal(router.sent.at(-1).text, "PATH_RECORD " + kept.path_file);
+  assert.equal(fs.readFileSync(kept.path_file, "utf8"), source);
+  const found = JSON.parse(text(await call("smd_path", { revision: kept.state.REVISION, action: "search", path_file: kept.path_file })));
+  assert.equal(router.sent.at(-1).text, "PATH_SEARCH " + kept.path_file);
+  assert.equal(found.state.REASON, "path_found");
+  assert.equal(found.path_file, undefined);
+  await call("smd_path", { revision: found.state.REVISION, action: "next" });
+  assert.equal(router.sent.at(-1).text, "PATH_NEXT");
+  assert.match(text(await call("smd_path", { revision: 1, action: "next" })), /Stale revision/);
+  const sent = router.sent.length;
+  for (const args of [{ action: "record" }, { action: "search" }, { action: "next", path: source }, { action: "walk" },
+    { action: "search", path_file: path.join(dir, "elsewhere", "path-0-1.txt") }, { action: "search", path_file: path.join(dir, "d14", "state-0-1.json") }])
+    await assert.rejects(call("smd_path", { revision: 1, ...args }), /path|Invalid/);
+  assert.equal(router.sent.length, sent);
 });

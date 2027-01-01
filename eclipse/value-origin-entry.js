@@ -9,4 +9,4 @@ module.exports = { analyze: origin.analyze, collect: pipeline.collect,
   flowScope: view.flowScope, stopAtBreakpoints: view.stopAtBreakpoints, backward: require("../vscode/backward-usage"),
   classifyStatement: require("../vscode/abap-control").classifyStatement,
   literalAt: origin.literalAt, locateTarget: ace.locateTarget, pathRows: points.pathRows,
-  siteRows: points.siteRows, html: view.html, sourceLineIn: open.sourceLineIn, methodLine: open.methodLine };
+  ...require("../vscode/value-origin-smd"), siteRows: points.siteRows, html: view.html, sourceLineIn: open.sourceLineIn, methodLine: open.methodLine };

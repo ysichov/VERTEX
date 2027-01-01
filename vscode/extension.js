@@ -992,6 +992,13 @@ function activate(context) {
     // What each server may change, answered per system and client: server|system|client -> { setting: value }.
     access: { get: () => context.globalState.get("vertex.mcpAccess", {}), update: value => context.globalState.update("vertex.mcpAccess", value) } });
   context.subscriptions.push({ dispose: () => chatMcp.stop() });
+  // The search for the cause of a value along its path, in the chat panel and without a model (path-search.js).
+  let pathSearchOnce = null;
+  const pathSearch = () => pathSearchOnce ||= require("./path-search").create({
+    call: (server, tool, args) => chatMcp.debuggerTool(server, tool, args),
+    post: message => vscode.commands.executeCommand("vertex.showInChat", message),
+    show: step => vscode.commands.executeCommand("vertex.openDebugSession", step),
+    steps: file => require("./sap-debug-history").load(file).timeline.length });
   /* A server picked earlier starts with the extension, in the background, so the first question does not wait for
      it - but not in folder context, where the chat may never ask SAP anything and the start would log on, and ask
      for a password, for nothing. There the first SAP question starts it. */
@@ -1414,6 +1421,7 @@ function activate(context) {
             try { reply = { id: request.id, answer: request.selectPreview
               ? await pinTo(dockedDebugSource?.system_name, () => require("./select-query").preview({ query: sapCode.selectorQuery }, request.selectPreview))
               : request.pathFormula ? sapCode.originPath(request.pathFormula)
+              : request.smdPath ? sapCode.originSmdPath(request.smdPath)
               : request.recordFormula ? require("./record-formula").build(request.recordFormula)
               : dockedDebugSource?.local && request.variables
               ? await require("./local-analysis").declaredVariables(dockedDebugSource.document, request.variables, vscode)
@@ -1521,7 +1529,11 @@ function activate(context) {
             const call = (tool, args) => chatMcp.debuggerTool(recorder.serverOf(request.way), tool, args);
             const folder = String(vscode.workspace.getConfiguration("vertex").get("debug.runPath", "") || "").trim()
               || path.join(context.globalStorageUri.fsPath, "sap-debug-runs");
-            if (request.action === "discover") {
+            if (request.action === "findCause") {
+              const found = sapCode.originSmdPath({ variable: request.variable });
+              await pathSearch().start(String(request.variable), found);
+              await replyTo("{}");
+            } else if (request.action === "discover") {
               await replyTo(JSON.stringify(await recorder.discover(call, request.debugger, request.way)));
             } else if (request.action === "stop") {
               if (diagRun) diagRun.stop = true;
@@ -2247,6 +2259,7 @@ function activate(context) {
           storedDebugRecord: record, replayStep: step, autoRun: false });
       } catch (error) { vscode.window.showErrorMessage("VERTEX: " + error.message); }
     }),
+    vscode.commands.registerCommand("vertex.pathSearchAnswer", (id, answer) => pathSearch().answer(id, answer)),
     // The runs a chat answer may cite: their run_ids, for the links the chat draws.
     vscode.commands.registerCommand("vertex.knownTranspilerRuns", () => transpilerHistory.known()
       .map(run_id => ({ run_id, number: transpilerHistory.number(run_id) }))),

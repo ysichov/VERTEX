@@ -2,7 +2,7 @@
 
 AI coding agent, ABAP development tools and SAP MCP integration.
 
-**Version: 0.9.167**
+**Version: 0.9.168**
 
 
 [**VERTEX DevTools**](https://github.com/ysichov/VERTEX) is a new set of plugins for VS Code and Eclipse ADT.
@@ -414,6 +414,12 @@ Analysis. Neither has an editor menu or palette entry of its own. What follows d
 
 
 Without a value chosen in Variables, Analyze flow path offers FLOW with Full scope; Formula, Expression and BSE are disabled until a value is chosen.
+
+**Find the cause of a wrong value in SAP.** Choose the value, click *Analyze flow path* and press **Find cause in SAP** in the **More** menu. The VERTEX chat leads through it, without a model: start the program with a case that comes out right, stop it in the block the chat names and press **Right run is stopped**; then do the same with the wrong case and press **Find the cause**. The search steps along the path, goes into the call whose result differs and stops at the statement that makes the difference. The chat explains how it came there; each `#` number opens that step in **VERTEX Smart Debugger**, which shows the search as a recording. Answer **The cause**, or **Expected, go on** for a difference that is as it should be, such as another order number. Afterwards you can step back through the recording and go on in the debugger, which is still open. The search changes variables back and runs calls a second time, so what they write to the database is written twice.
+
+VERTEX takes **GUI<->ABAP Script** when it sees the debugger, and **SAP GUI DIAG** otherwise, for systems where GUI scripting is switched off; the chat names the way it took. Setting up both: [Smart Debugger through SAP GUI](#record-in-sap-gui-without-the-chat).
+
+The same works in SAP alone: press **Copy path for Smart Debugger**. In SAP GUI run the case with the right result, stop in the block that calculates the value, start [Smart Debugger](https://github.com/ysichov/Smart-Debugger#search-along-a-path) and press **Path: right run**; then do the same with the wrong case and **Path: find cause**. Function modules are not part of the path yet; VERTEX names what is missing.
 
 Both Value Origin windows expose **Analysis log** directly above the flow. **Copy log** copies the engine, source loading and parsing times, source closure, definitions, dependency edges, traversal, warnings, and Formula/Expression diagnostics. The log is accessible without enabling the technical sections.
 
@@ -993,6 +999,8 @@ Where GUI scripting is switched off (Windows), the **SAP GUI DIAG** server can s
 
 It steps with F5, F6 and F7, records a block with F8, a block line by line without values with F8_STEPS, and calls only with flow, continues with FAST and runs to a line. Breakpoints by line, reports and screens are not available on this server.
 
+It also finds the cause of a wrong value along its path (`smd_path`), see [Value Origin](#value-origin) for **Copy path for Smart Debugger**. Stop the case with the right result, paste the copied path into the chat and ask to record the right run; then stop the wrong case and ask to search. **Find cause in SAP** does it without a model. The search runs calls a second time, so what they write to the database is written twice. SAP GUI asks once for each file the script reads or writes in `%TEMP%\vertex-diag`.
+
 ### Record in SAP GUI without the chat
 
 No provider or model is needed. In **VERTEX Smart Debugger**, open **Calls** and turn on **SAP GUI recording**.
@@ -1135,6 +1143,8 @@ The VS Code extension talks to SAP ADT through
 and writing source, activation, the debugger, ABAP Unit, ATC, where-used, keyword documentation. It travels inside the VSIX with its
 licence, as do the other npm packages it depends on (MIT, Apache-2.0, BSD-3-Clause), each in its
 own folder. The Eclipse plugin does not use it: it works through the platform and ADT only.
+
+The **SAP GUI DIAG** server uses code of [SAP UI MCP](https://github.com/DidroAI/sap-ui-mcp) (`sap-ui-automation`) by Didro (MIT): its decoder of SAP GUI's DIAG traffic and the local relay that reads it. VERTEX added the part that sends commands to the debugger. The files and their licence travel inside the VSIX in `vendor/sap-ui-automation-diag`.
 
 The direct SNC transport uses fr0ster's [@mcp-abap-adt/connection](https://github.com/fr0ster/mcp-abap-connection), [auth broker](https://github.com/fr0ster/mcp-abap-adt-auth-broker) and `sap-rfc-lite`, integrated into VERTEX through [PR #1](https://github.com/ysichov/VERTEX/pull/1). [Enrico Andreoli's adt-rfc-bridge](https://github.com/enricoandreoli/adt-rfc-bridge) independently documents ADT over `SADT_REST_RFC_ENDPOINT` and pointed us to the possibility of finding `sapnwrfc.dll` in an existing SAP GUI installation. VERTEX does not include its Python bridge. We have not established whether either implementation drew from the other.
 
