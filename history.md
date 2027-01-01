@@ -1,3 +1,19 @@
+## Large classes and programs in the chat
+
+The chat can now work with classes and programs that were too large for it, up to reports of several megabytes with hundreds of local classes. A report is read with its INCLUDE programs, a function group with all its includes and modules, and a class with its local and test classes. The model gets the structure first and reads only the methods it needs, which takes about half the tokens. Who calls a method is worked out by VERTEX, not by the model. Changes are sent back by method, so a large class can be changed from the chat too. Before, Claude Code did not get a source of more than 50,000 characters at all, and the API providers only its first 24,000.
+
+## VERTEX Orchestrator no longer splits a task into stages
+
+The `staged` mode is removed. Jev still selects the tools for a task, and the model works on the whole task with them. The plan before SAP GUI debugging (`vertex.chat.sapGuiPlan`) stays.
+
+## The orchestrator stops when it stands still, not after 34 rounds
+
+A task of **VERTEX Orchestrator** is no longer cut off after a fixed number of model rounds. It stops when the model repeats itself or gets nothing new, and then still answers: what was done, what is not finished and why it stopped. Before, a task that reached the limit ended with an error and no answer.
+
+## Web search with Antigravity and Codex
+
+Web search now works in the chat with Google Antigravity, which was refused with “Web search is available with…”, and with Codex, where the request failed to start.
+
 ## VSIX 0.9.166
 
 The VS Code extension version is 0.9.166. The VSIX is built on a separate request.

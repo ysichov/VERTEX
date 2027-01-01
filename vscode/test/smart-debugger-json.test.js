@@ -211,7 +211,7 @@ test("reopening sparse CLASS_CONSTRUCTOR restores CALL FUNCTION parameters once 
   data.SESSION.STEPS = [2, 3, 4, 5, 8].map((n, i) => ({ ...stop(i + 1, 1, 1, n, lines[n - 1]), EVENTNAME: method }));
   const { record } = await replayOf(data, null);
   const url = record.timeline[0].at.url, calls = [];
-  const read = async address => { calls.push(address); return lines.join("\n").replace("x = 1.", "x = 3."); };
+  const read = async address => { calls.push(address); return "CLASS zcl_price IMPLEMENTATION.\n" + lines.join("\n").replace("x = 1.", "x = 3.") + "\nENDCLASS."; };
   const result = await importer.completeReplay(record, read);
   assert.deepEqual(result.supplemented, [pool + "CM001"]);
   assert.deepEqual(record.sources[url].split("\n"), lines);

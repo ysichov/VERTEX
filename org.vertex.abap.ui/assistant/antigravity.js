@@ -162,7 +162,8 @@ async function ask(options) {
     if (images.length && !capabilities.promptCapabilities?.image) throw new Error("This Antigravity CLI cannot receive screenshots.");
     const schema = options.proseAnswer ? null : options.schema;
     const prompt = [
-      "Use only the VERTEX tools supplied for this request for external operations. Do not use built-in shell or filesystem tools.",
+      "Use only the VERTEX tools supplied for this request for external operations"
+        + (options.nativeWebSearch ? ", and your built-in search_web tool for the web" : "") + ". Do not use built-in shell or filesystem tools.",
       options.instructions, options.prompt,
       schema && ("Return one JSON object, with no code fences or extra text, matching this schema:\n" + JSON.stringify(schema))
     ].filter(Boolean).join("\n\n");

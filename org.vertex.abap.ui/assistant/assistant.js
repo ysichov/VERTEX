@@ -779,7 +779,8 @@ function codexCommand(options, dir) {
     "--disable", "shell_tool", "--disable", "unified_exec",
     "--disable", "plugins", "--disable", "apps"
   ];
-  if (options.nativeWebSearch) args.push("--search");
+  // codex exec has no --search: that flag belongs to the interactive command. The setting is the same switch.
+  if (options.nativeWebSearch) args.push("-c", 'web_search="live"');
   if (options.tools.length) {
     args.push("-c", "mcp_servers." + SERVER + ".url=" + options.url,
       "-c", "mcp_servers." + SERVER + ".bearer_token_env_var=" + TOKEN_VAR);

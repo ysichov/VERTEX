@@ -54,6 +54,34 @@ test("Antigravity follows ChatGPT and uses the request's VERTEX MCP tools", asyn
   assert.deepEqual([...authorization.values()], ["selected", "cancelled", "cancelled"]);
 });
 
+test("Antigravity is told of its own web search only for a Web request", async () => {
+  const prompts = [];
+  const spawn = () => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+      exitCode: null, signalCode: null, kill() { child.stdin.end(); child.stdout.end(); }
+    });
+    const send = message => child.stdout.write(JSON.stringify(message) + "\n");
+    createInterface({ input: child.stdin }).on("line", line => {
+      const message = JSON.parse(line);
+      const reply = result => send({ id: message.id, result });
+      if (message.method === "initialize") reply({ protocolVersion: 1, agentCapabilities: {} });
+      else if (message.method === "session/new") reply({ sessionId: "s3", models: { currentModelId: "gemini-test" } });
+      else if (message.method === "session/prompt") {
+        prompts.push(message.params.prompt[0].text);
+        send({ method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "Done." } } } });
+        reply({ stopReason: "end_turn" });
+      }
+    });
+    return child;
+  };
+  const request = { assistant: "antigravity", executable: "fake-agy", spawn, prompt: "News?", timeout: 5000 };
+  await assistant.ask({ ...request, nativeWebSearch: true });
+  await assistant.ask(request);
+  assert.match(prompts[0], /built-in search_web tool/);
+  assert.doesNotMatch(prompts[1], /search_web/);
+});
+
 test("Antigravity thought blocks reach the log as thinking notes, split where the agent acts", async () => {
   const spawn = () => {
     const child = Object.assign(new EventEmitter(), {

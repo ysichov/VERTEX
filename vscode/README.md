@@ -129,7 +129,9 @@ In **Uncommitted changes**, **Commit…** appears while there are changes to com
 
 **Commit, Push, PR.** **Commit** opens Summary and Description fields; **Generate with AI** drafts them from the reviewed diff. The branch selector switches branches. Open the **Branch** menu to create a branch or delete a local branch already merged into the default branch. **Push** previews what it sends and sends committed changes only, never with force. **PR** (github.com remotes) opens GitHub's comparison page with a generated title and description; you publish it on GitHub.
 
-**Web search:** in any context mode, including **Void**, Jev decides whether the request needs fresh public information before the model starts. Claude Code and CodeMie use their built-in `WebSearch` and `WebFetch` tools, Codex uses native live search, Gemini API uses Google Search grounding, and OpenAI API uses Responses API `web_search`. Other API providers report that Web search is unavailable. Search may incur charges and does not accept screenshots.
+**Large classes and programs:** a question about a class or report of more than about 24 KB does not send its whole source to the model. The model first gets the class definition and the list of methods with their lines and callers, or a map of the program's classes, methods and forms, and then reads only the methods it needs. The map covers the INCLUDE programs of a report and the includes and modules of a function group; for a class, ask about its local or test classes by name. Ask as usual, for example "which methods call REFRESH?" A change is made the same way: only the changed methods are sent back, and the result appears unsaved in the editor tab.
+
+**Web search:** in any context mode, including **Void**, Jev decides whether the request needs fresh public information before the model starts. Claude Code and CodeMie use their built-in `WebSearch` and `WebFetch` tools, Codex uses native live search, Antigravity uses its built-in `search_web` (it finds pages but does not open them), Gemini API uses Google Search grounding, and OpenAI API uses Responses API `web_search`. Other API providers report that Web search is unavailable. Search may incur charges and does not accept screenshots.
 
 **Logs & Cost** (the **$** icon in the VERTEX title bar; the former Session Logs and Usage & Cost windows are now one) has a **Logs | Flow | Usage & Cost** switch and a shared date range, **Today** by default. Usage & Cost shows tokens and USD cost by date, activity, provider and model; conversation rows show Model and Jev costs separately, and ≈ marks estimates (for example CodeMie's list-price estimate), not the service bill. Anthropic API costs in the chat panel and Session Logs are calculated from actual tokens at published list prices, including caching; account discounts are not included. Existing logs are calculated when opened. Screenshot recognition and Jev topic routing/tagging appear inside their parent conversation in Session Logs; conversation totals include these calls, and ≈ marks totals that include estimated Jev costs.
 
@@ -857,10 +859,10 @@ If Jev finds an incorrect or unverifiable edit, the executor gets one recovery a
 
 Open **Steps (chronological)** in a logged prompt to see events in recorded order. Each row has its time and actor: **LLM**, **Tools**, **Checks**, **Jev**, **VERTEX orchestrator** or **MCP orchestrator**. Calls and results have separate positions. Recovery states are preserved without repeating an entire Jev verdict. The same reader applies to historical logs; missing internal CLI events are not reconstructed.
 
-**MCP tool orchestration** is the **VERTEX Orchestrator** choice in the MCP list. It selects tools and, when needed, MCP execution stages; it is not the global multimodel workflow described above.
+**MCP tool orchestration** is the **VERTEX Orchestrator** choice in the MCP list. It selects tools; it is not the global multimodel workflow described above.
 
 Choose **VERTEX Orchestrator** in the MCP list. A single Jev request selects the functions
-needed for the task and chooses `direct` or `staged`. Its catalog contains short descriptions,
+needed for the task. Its catalog contains short descriptions,
 actions and schema sizes rather than full parameter schemas. VERTEX and ARC-1 provide the SAP repository tools;
 with **SAP** unticked the orchestrator uses only the SAP GUI servers and the tools of the selected folder.
 On Windows, **GUI<->ABAP Script** gives it SAP GUI navigation, input, report recording and the debugger.
@@ -873,22 +875,13 @@ If a selected function is not enough, the model can look through the ones Jev le
 request do not change: a read-only task still cannot write or run anything. Servers that were not
 started for the request, and SAP GUI functions, are not in that list.
 
-After each staged MCP execution attempt, Jev assesses its stage completion checks against recorded tool results. Failed or unverified checks block advancement. A missing decision is reported as unverified. The pre-review code-change check still applies.
+The model receives the whole task and all selected functions; the task is not split into parts. Explicit Jev exclusions are
+respected; `maybe` retains a plausible fallback.
 
-**Direct is the default.** The executor receives the whole task and all selected function schemas,
-without a planning-model call or an arbitrary two/three-function cap. A task needing five functions
-or ten actions is not split merely because it has several steps. Explicit Jev exclusions are
-respected; `maybe` retains a plausible fallback. An uncertain staged decision defaults to direct.
-
-Jev chooses **staged** only when separate contexts or dependent discovery materially justify it.
-Only then does the chat model create a validated JSON plan of 1–6 stages. The host runs stages in
-order and passes relevant dependency reports. Every stage uses the same tools selected for the
-request, including all enabled GUI<->ABAP Script tools when the debugger server is selected. Each stage
-returns a matching JSON report.
-
-Direct tasks have a 32-action budget; staged execution has six actions per stage. Both stop after
-three consecutive tool failures. Repeated successful reads reuse actual results in the same system
-and question; cached attempts still count toward the budget. Failures are not cached, and writes
+A task has no limit on the number of actions. It stops when the model stands still: it repeats
+calls it already made, keeps getting an answer it already has, or replies five times without a usable
+tool call. Three tool failures in a row stop it too. A stopped task still answers: what was done, what is not finished and why it stopped. Repeated
+successful reads reuse actual results in the same system and question. Failures are not cached, and writes
 invalidate previous results. Authorization is fixed by the initial Jev decision: inspection-only
 tasks cannot run new ATC/Unit/syntax checks or write data. Existing host access and review rules apply.
 
@@ -898,7 +891,7 @@ Jev decision model used by Auto (Jev) and review assessments. Enable that model 
 Requests covered by VERTEX's built-in tools can run without an external MCP. A missing decision model
 or invalid decision stops before execution.
 
-In **Session Logs**, the conversation shows the execution mode, the single function selection with decisions and probabilities, and any stage verification results. Detailed inputs require question logging. Stage result bodies respect answer logging.
+In **Session Logs**, the conversation shows the function selection with decisions and probabilities. Detailed inputs require question logging.
 
 Local commands and post-review builds return output up to 8 KB in full. Larger output is saved permanently under `<VERTEX log folder>/command-output/<ID>/output.log`; the conversation log retains a clickable file reference, exit status and a compact preview. With no configured log folder, VERTEX uses its application log storage, or `~/.vertex/ai-logs` when that is unavailable. These files are not automatically deleted. The agent can read saved output in pages using `Read`; the entire file is not automatically sent to the model. **Output → VERTEX Build** also shows live command output. A file-save error is reported explicitly. Active local commands finish before the chat request closes; a premature CLI answer is revisited with the actual results.
 

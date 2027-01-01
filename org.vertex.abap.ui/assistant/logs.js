@@ -523,7 +523,7 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
       }
       const contextSize = { characters, bytes, estimatedTokens: Math.ceil(characters / 4), method: "characters/4", scope: "prepared_request", ...(contextComposition ? {contextComposition} : {}),
         ...(ruleFiles.length ? { ruleFiles } : {}), ...(sourceFiles.length ? { sourceFiles } : {}),
-        // Every model call records the tool definitions it actually carried: Jev narrows them per stage.
+        // Every model call records the tool definitions it actually carried: Jev narrows them.
         toolDefinitions: { count: Array.isArray(tools) ? tools.length : 0, bytes: Buffer.byteLength(JSON.stringify(tools || [])), schemaBytes: Buffer.byteLength(JSON.stringify(schema || null)),
           ...(on.request && Array.isArray(tools) ? { names: tools.map(tool => String(tool?.name || "")).filter(Boolean) } : {}) } };
       if (!on.request) { write({ type: "vertex_context_size", contextSize }); return; }
@@ -535,14 +535,10 @@ function create(root, provider, session, include, operation = "Chat", scope = nu
       write({ type: "vertex_request", request, contextSize, vertex_objects: objects, vertex_snapshots: snapshots });
     },
     orchestration(report) {
-      const saved={kind:report.kind,stage:report.stage};
-      for(const key of ["tool","source_stage","reason","calls","mode","requested_mode"])if(report[key]!==undefined)saved[key]=report[key];
-      if(on.questions && report.missing)saved.missing=report.missing;
+      const saved={kind:report.kind};
+      for(const key of ["tool","reason","calls"])if(report[key]!==undefined)saved[key]=report[key];
       if(on.questions && report.tools)saved.tools=report.tools;
       if(on.questions && report.plan)saved.plan=report.plan;
-      if(on.questions && report.task){saved.task=report.task;saved.total=report.total;}
-      if(report.report){saved.status=report.report.stage_status;if(on.answers)saved.report=report.report;}
-      if(report.verification){saved.status=report.verification.status;saved.verification=report.verification;}
       write({type:"vertex_orchestration",report:saved});
     },
     toolSelection(report) { write({type:"vertex_tool_selection",report:on.questions?report:{elapsedMs:report.elapsedMs,selected:report.selected}}); },
@@ -1308,7 +1304,7 @@ function parseSession(text, file, listOnly = false) {
     if(record.type==="vertex_orchestration"){
       if(current){
         const report=record.report;
-        current.details.push({type:report?.kind==="plan"?"Orchestrator JSON plan":report?.kind==="execution_mode"?"Orchestrator mode":report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(report)});
+        current.details.push({type:report?.kind==="plan"?"Orchestrator JSON plan":report?.kind==="execution_mode"?"Orchestrator mode":report?.kind==="tools_selected"?"Orchestrator tools":report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(report)});
         if(report?.kind==="plan" && report.published!==false && typeof report.plan?.goal==="string" && Array.isArray(report.plan.stages))
           current.publishedPlan=[report.plan.goal,"",...report.plan.stages.filter(stage=>typeof stage?.task==="string").map((stage,index)=>(index+1)+". "+stage.task)].join("\n");
       }

@@ -1146,15 +1146,15 @@ test('Orchestrator selection log retains the task, decisions, probabilities and 
  } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('Structured orchestrator plan and stage results appear as log details and respect answer logging',()=>{
+test('The debugger plan and the selected tools appear as log details; a log with stages of an older version still reads',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-json-plan-log-'));
  try {
   const logs=require('../session-log');
   const log=logs.create(root,'test','planned',{questions:true,answers:false});
   log.user('Investigate changes');log.orchestration({kind:'plan',plan:{goal:'Investigate',stages:[{id:1,task:'Find transports',depends_on:[]}]}});
-  log.orchestration({kind:'stage_result',stage:1,report:{stage_status:'complete',answer:'SECRET_MODEL_BODY',evidence:['SECRET_EVIDENCE']}});
-  const text=fs.readFileSync(log.file,'utf8');assert.doesNotMatch(text,/SECRET_MODEL_BODY|SECRET_EVIDENCE/);
-  const parsed=report.readSessions(root).sessions[0].prompts[0];assert.ok(parsed.details.some(d=>d.type==='Orchestrator JSON plan' && /Find transports/.test(d.text)));assert.ok(parsed.details.some(d=>d.type==='Orchestrator stage' && /complete/.test(d.text)));
+  log.orchestration({kind:'tools_selected',tools:['read_evidence']});
+  fs.appendFileSync(log.file,JSON.stringify({type:'vertex_orchestration',report:{kind:'stage_result',stage:1,status:'complete'}})+'\n');
+  const parsed=report.readSessions(root).sessions[0].prompts[0];assert.ok(parsed.details.some(d=>d.type==='Orchestrator JSON plan' && /Find transports/.test(d.text)));assert.ok(parsed.details.some(d=>d.type==='Orchestrator tools' && /read_evidence/.test(d.text)));assert.ok(parsed.details.some(d=>d.type==='Orchestrator stage' && /complete/.test(d.text)));
  } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
 

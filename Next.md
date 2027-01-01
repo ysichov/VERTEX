@@ -56,7 +56,6 @@ What is not done yet, in the order it is likely to be picked up. The work that l
     and the database time of a page was not measured before or after.
   - A recorded local run still serialises every changed variable at every step: a loop that grows a table writes the
     whole table each time (20,000 iterations took about two minutes). Changes of a table could be recorded as rows.
-- Hand-over between orchestrator stages (`runPlanned` in `vscode/orchestrator-plan.js`, `staged` mode
-  only). A later stage gets the reports of the stages in its `depends_on`: `answer` may hold 10,000
-  characters, but only the first 2,000 are passed on and the rest is cut without a notice; `evidence`
-  is up to 6 strings of up to 1,600 characters each; `remaining` is what was left undone.
+- Structure instead of source (`vscode/sap-structure.js`): with a recorded run, only the executed lines of a method could be
+  sent; the lines are in the recording already. A report with INCLUDE programs and a function group are not yet tried in a live
+  SAP system.

@@ -12,24 +12,39 @@
   {
     "name": "read_sap_object",
     "annotations": { "readOnlyHint": true, "destructiveHint": false },
-    "description": "Read active SAP source and revision. Class main source contains global definition/implementation; read local includes separately when needed.",
-    "inputSchema": { "type": "object", "additionalProperties": false, "required": ["object_type", "object_name"], "properties": {
-      "object_type": { "type": "string", "enum": ["PROG", "CLAS", "FUNC", "INTF"] },
-      "object_name": { "type": "string" },
-      "include": { "type": "string", "enum": ["main", "definitions", "implementations", "macros", "testclasses"] }
-    } }
+    "description": "Read active SAP source and revision. Class main source contains global definition/implementation; read local includes separately when needed. A large object comes back as its structure instead of its source: classes, methods with their lines and callers, forms, function modules, event blocks. A report comes with its includes, a function group with its includes and modules. Use it also to answer who calls a method or how many methods do.",
+    "inputSchema": {
+      "type": "object", "additionalProperties": false,
+      "required": ["object_type", "object_name"],
+      "properties": {
+        "object_type": { "type": "string", "enum": ["PROG", "INCL", "CLAS", "FUNC", "FUGR", "INTF"], "description": "INCL: one include of a program or function group. FUGR: a whole function group." },
+        "object_name": { "type": "string" },
+        "include": { "type": "string", "enum": ["main", "definitions", "implementations", "macros", "testclasses"] },
+        "class_name": { "type": "string", "description": "Local class of a program, function group or class include: returns the structure of this class only." },
+        "callers": { "type": "boolean", "description": "With class_name: also the methods that call each of its methods. The first time takes seconds, half a minute for a program of several megabytes." },
+        "from_line": { "type": "integer", "minimum": 1, "description": "Return source lines from this line on instead of the whole object." },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum lines returned with from_line; defaults to 200." }
+      }
+    }
   },
   {
     "name": "read_sap_method",
     "annotations": { "readOnlyHint": true, "destructiveHint": false },
-    "description": "Read only one implementation method of an active SAP global class. Prefer this over read_sap_object when explaining a known method or following a call from a transpiler run. Returns up to 120 lines by default; use from_line to page a longer method. For definitions, class-wide structure or editing, use read_sap_object.",
-    "inputSchema": { "type": "object", "additionalProperties": false, "required": ["object_name", "method_name"], "properties": {
-      "object_name": { "type": "string", "description": "Exact global class name." },
-      "method_name": { "type": "string", "description": "Exact ABAP method name, including IF_INTERFACE~ prefix where applicable." },
-      "include": { "type": "string", "enum": ["main", "implementations", "testclasses"], "description": "Source include; defaults to main." },
-      "from_line": { "type": "integer", "minimum": 1, "description": "1-based line within the method; defaults to 1." },
-      "limit": { "type": "integer", "minimum": 1, "maximum": 250, "description": "Maximum method lines returned; defaults to 120." }
-    } }
+    "description": "Read only one implementation method of an active SAP global class, or of a local class, a FORM or a function module of a program or function group, whatever include it is in. Prefer this over read_sap_object when explaining a known method or following a call from a transpiler run. Returns up to 120 lines by default; use from_line to page a longer method. For definitions and class-wide structure use read_sap_object.",
+    "inputSchema": {
+      "type": "object", "additionalProperties": false,
+      "required": ["object_name", "method_name"],
+      "properties": {
+        "object_type": { "type": "string", "enum": ["CLAS", "PROG", "FUGR", "INCL"], "description": "Defaults to CLAS. PROG and FUGR look in all includes too." },
+        "object_name": { "type": "string", "description": "Exact name of the global class, program, function group or include." },
+        "class_name": { "type": "string", "description": "Local class of a program; needed when several classes have the method." },
+        "method_name": { "type": "string", "description": "Exact ABAP method name, including IF_INTERFACE~ prefix where applicable, or the name of a FORM, function module or dialog module." },
+        "include": { "type": "string", "enum": ["main", "implementations", "testclasses"], "description": "Source include; defaults to main." },
+        "from_line": { "type": "integer", "minimum": 1, "description": "1-based line within the method; defaults to 1." },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 250, "description": "Maximum method lines returned; defaults to 120." },
+        "callers": { "type": "boolean", "description": "Also return the methods and forms of this source that call it." }
+      }
+    }
   },
   {
     "name": "create_sap_object",
@@ -45,12 +60,19 @@
   {
     "name": "modify_sap_object",
     "annotations": { "readOnlyHint": false, "destructiveHint": false },
-    "description": "Change one source unit: the complete replacement source goes into its editor tab, unsaved. Read first; pass its revision. Does NOT write SAP - the user saves with Save & Activate or Review & Activate. Refused if the tab holds unsaved edits SAP does not have.",
-    "inputSchema": { "type": "object", "additionalProperties": false, "required": ["object_type", "object_name", "base_revision", "source"], "properties": {
-      "object_type": { "type": "string", "enum": ["PROG", "CLAS", "FUNC", "INTF"] },
-      "object_name": { "type": "string" }, "base_revision": { "type": "string" },
-      "include": { "type": "string", "enum": ["main", "definitions", "implementations", "macros", "testclasses"] },
-      "source": { "type": "string" }, "transport": { "type": "string" }
-    } }
+    "description": "Change one source unit. Send edits with only the changed parts, or source with the complete replacement. The result goes into its editor tab, unsaved. Read first; pass its revision. Name the object the code is in, as the read returned it: an include is an object of its own. Put all edits of one object into one call. Does NOT write SAP - the user saves with Save & Activate or Review & Activate. Refused if the tab holds unsaved edits SAP does not have.",
+    "inputSchema": {
+      "type": "object", "additionalProperties": false,
+      "required": ["object_type", "object_name", "base_revision"],
+      "properties": {
+        "object_type": { "type": "string", "enum": ["PROG", "INCL", "CLAS", "FUNC", "INTF"] },
+        "object_name": { "type": "string" },
+        "base_revision": { "type": "string" },
+        "include": { "type": "string", "enum": ["main", "definitions", "implementations", "macros", "testclasses"] },
+        "source": { "type": "string", "description": "Complete replacement source. Not together with edits." },
+        "transport": { "type": "string" },
+        "edits": { "type": "array", "minItems": 1, "description": "Changed parts only; the rest of the source stays as it is.", "items": { "type": "object", "additionalProperties": false, "required": ["new_text"], "properties": { "method_name": { "type": "string", "description": "Method or FORM to change. Without old_text, new_text replaces it whole, METHOD and ENDMETHOD included." }, "class_name": { "type": "string", "description": "Local class of a program, when several classes have the method." }, "old_text": { "type": "string", "description": "Exact text to replace; it must occur once in the method, or in the whole source without method_name. Use it for the class definition." }, "new_text": { "type": "string" }, "add_method": { "type": "boolean", "description": "With method_name: add new_text as a new method of that name at the end of the class implementation; declare it with another edit in the definition." } } } }
+      }
+    }
   }
 ]

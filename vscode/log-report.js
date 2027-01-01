@@ -243,7 +243,7 @@ function parseSession(text, file, listOnly = false) {
     if(record.type==="vertex_orchestration"){
       if(current){
         const report=record.report;
-        current.details.push({type:report?.kind==="plan"?"Orchestrator JSON plan":report?.kind==="execution_mode"?"Orchestrator mode":report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(report)});
+        current.details.push({type:report?.kind==="plan"?"Orchestrator JSON plan":report?.kind==="execution_mode"?"Orchestrator mode":report?.kind==="tools_selected"?"Orchestrator tools":report?.kind==="stage_verification"?"Orchestrator stage verification with Jev":"Orchestrator stage",text:prettyJson(report)});
         if(report?.kind==="plan" && report.published!==false && typeof report.plan?.goal==="string" && Array.isArray(report.plan.stages))
           current.publishedPlan=[report.plan.goal,"",...report.plan.stages.filter(stage=>typeof stage?.task==="string").map((stage,index)=>(index+1)+". "+stage.task)].join("\n");
       }

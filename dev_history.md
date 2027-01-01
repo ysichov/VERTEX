@@ -1,3 +1,81 @@
+## Large classes and programs: structure first, changes by part
+
+`sap-structure.js` replaces `orchestrator-class-structure.js` and `sap-method.js`, which found methods by regular expressions; the user does not want those over ABAP. It works in two steps, after the user's remark that a detailed map is hardly needed at once:
+
+- `outline`: classes, methods, forms and event blocks with their lines, from abaplint's tokens alone. 0.1 s for a report of 1 MB, 0.5 s for the 5.4 MB of abapGit in one file (538 classes, 5,671 methods). It was compared with the full parse on seven sources: identical to the line.
+- `callers`: who calls what, from the full parse and abaplint's syntax check, in a worker, only when asked: 2 to 4 s for 1 MB, half a minute for abapGit. A superclass outside the source stops that check, so an empty class stands in for it. Statements the check could not finish (icons, types not here) are read from their expressions; calls through a reference in them are counted as `unresolved_calls`.
+
+What the model gets is decided in `forModel`, for every provider and not only with the orchestrator: above `TEXT_BYTES` (24,000) a global class comes as its definition and methods with callers, a program as a map; the orchestrator keeps 1 KB for a class. The map fits one result itself: for a very large program the names of the methods go first, then the lines, and it says so. `read_sap_object` takes `class_name`, `callers` and `from_line`; `read_sap_method` also reads local classes, forms and function modules.
+
+`sap-program.js` collects a program of several sources: a report with its INCLUDE programs (nested too, 200 at most), a function group with its includes and modules, a class with its local includes and test classes. The map names the include of every method, and callers are counted across all parts. An include that cannot be read is named in `not_read`. Where a method was found is remembered, so its next read fetches one include.
+
+`modify_sap_object` takes `edits`: a whole method by name, an exact `old_text`, or `add_method`. It follows ARC-1's `edit_method` and `edit_content`, but all edits go in one call, since a change lands unsaved in the tab and a second call would be refused. The methods before and after are compared, and an edit that loses or doubles one is refused.
+
+Why it mattered without the orchestrator: Claude Code moves a tool result above 50,000 characters into a file the model cannot open. `MAX_MCP_OUTPUT_TOKENS` does not change that; only `_meta["anthropic/maxResultSizeChars"]` of the tool does, up to 500,000. In the logs Claude asked for a whole class 110 times, 3 of them above that size.
+
+Measured with Claude Haiku on sources taken from A4H, 30 KB to 1.3 MB, through these functions, two runs of 40 tasks. Ordinary questions about a class: 37,500 input tokens against 75,000 with the whole source delivered, 13,400 against 70,800 of them not cached. Who calls a method: 18,000 against 470,000 when the model read the methods itself. 77 of 80 answers right; two of the other three were the right word with a stray tag behind it, the third question was ambiguous. Without the structure, 12 of 19 for Haiku. All 8 changes were exact, in a class of 250 KB and in reports of 1 MB. A shorter definition (12 KB) was tried and saved nothing.
+
+Wrong turns: the callers of the value-origin index were tried first and left 467 of 1,931 calls of a large report unresolved; the first version parsed twice and took 72 s for abapGit, with a map of 61 KB.
+
+The first figure for reading without the structure was 9 of 19. That bench server had left out the list of up to 50 method names which the old tool returned for an unknown name; with it, Haiku reaches 12. Opus, measured only without that list, reached 17 at about $0.28 a question. Of Haiku's 7 misses 6 were "could not determine" and one a wrong method. Opus missed a value from constants in the class definition, which no method read returns, and counted 5 callers of 6.
+
+Programs of several sources: the large reports from A4H were laid out as a report of 31 parts and a function group of 52, with abapGit's `ZCL_ABAPGIT_AJSON` for the local includes. Haiku answered 18 of 18, two changes included. The function groups of 20 local repositories are read without an error.
+
+Not checked: VS Code itself, and reading such a program or changing it in a live SAP system. The first call after a start also loads abaplint, which took up to half a minute with ten runs started at once. The bench and the sources are temporary and not in the repository.
+
+## Staged execution removed
+
+The user chose removal over repair after the measurement below: the mode aborted on 16 of 20 tasks the plain loop solved, and Jev had never chosen it in 105 logged decisions. Out of `orchestrator-plan.js`: the mode question, the stage plan and report schemas, `runPlanned`, `scopeTool`, the stage check and the controls `orchestrator_step` and `orchestrator_call`, which only an unmanaged session offered. `createSession` takes the selection and has one kind of run. With the mode question gone, a request whose tools are all in the baseline needs no Jev call.
+
+Left in place: the tool and server selection, `orchestrator_find_tool` and `orchestrator_use_tool`, permissions, the read cache, the stops, and the plan shown before SAP GUI debugging, whose JSON still calls its steps `stages`. The event of a stop is still `stage_guard`, and the log reader still knows the stage events, so older logs open as before.
+
+The wording of the selection rules lost its mentions of stages; whether Jev selects the same tools with it was not measured. Not checked: a live orchestrated request.
+
+## Staged execution and the tool selection measured
+
+The 20 hard tasks of `probe/sgr`, Claude Haiku, one run each.
+
+**Staged** (`bench.js --variant staged`: plan, report schema and `runPlanned` of `orchestrator-plan.js`, stage instructions read from `chat.js`): 16 of 20 runs aborted, 2 were wrong, 2 right; the plain loop had answered all 20. Every abort has one cause: the model reports stage 1 `complete` and lists the work of the later stages in `remaining`, and `parseStage` refuses that pair, which ends the whole request. The schema does not say what `remaining` is for. The order of the report fields does not matter here: with the old order 15 aborted, 4 were wrong and 1 right. The mode was then removed, and this variant of the bench with it. The Jev check of a stage was left out (no key here); it comes after the point of failure.
+
+**Tool selection**: real MCP calls through Claude Code with the function schemas from the logs, a full set of 36 against the 20 Jev had chosen for one logged request, SAP functions answering "not connected". Both 19 of 20, both missing the same task, and no SAP function was called in either. The selection took 27% fewer input tokens (189,000 against 260,000 per task, mostly cache reads) and 18% off the list price ($0.095 against $0.116), without Jev's own call. That script was temporary and is not in the repository. Over the 104 logged selections the median function text falls from 91,000 to 16,000 characters. SAP tasks were not run.
+
+## Schema-Guided Reasoning tried and not taken
+
+The question was whether a reasoning schema before every action (facts, what is unknown, plan, then the action) would improve direct execution. `probe/sgr/bench.js` runs one loop with the same tools and model in two variants that differ only in the schema of a step; the tasks are questions about the code of a fixed commit. `verify.js` confirms 19 of the 20 hard answers by running that code; the last was read in the source.
+
+Claude Haiku, one run each: on 8 easy tasks both variants answered all, and the schema took twice the input tokens (82,000 against 40,000 per task) and nearly twice the time. On the 20 hard tasks the plain variant answered all, so there was no quality left to gain, and the schema variant was not run on them. Haiku still reasons by itself with thinking asked off. Nothing was added to the product.
+
+Wrong turns: `codex exec` was dropped as the channel, because gpt-6-luna makes tool calls of its own inside one step. The first Haiku pilot favoured the schema only through faults of the bench: the plain variant took the actions for missing tools, and correct answers with an explanation counted as wrong.
+
+Limits: the plain variant returns its action as JSON, not as a native tool call. Long tasks, SAP and weak local models were not tried; the last are where the schema may still pay.
+
+## Direct execution stops on lack of progress
+
+The user objected to `maxRounds:34` in `chat.js`: a number from nowhere, which cut useful work and loops alike and ended in "did not finish the VERTEX plan" with nothing answered (one such case in the logs, 2026-11-09). It applied to the API providers and Copilot only; a CLI runs its own loop. It is `Infinity` now, and `createSession` in `orchestrator-plan.js` watches a direct run instead:
+
+- `progress` compares a result with those already received. An exact repeat weighs 2, another read with an answer already seen weighs 1, anything new resets; at 10 the run stops. The model gets a note with the first repeat. This works for CLI providers too, for tools called through VERTEX.
+- SAP GUI and debugger tools are asked again on purpose, to wait, so their repeats do not count.
+- `round`, called before each model request, stops after five replies without a usable call. Wrong tool names and unreadable arguments never reach the session, and only the round limit held them.
+- `restart` forgets what was seen when a new model run begins, because that run has not read it.
+
+Every stop goes the way of the three-failure guard: abort, then one call without tools for a partial answer. That call now also gets `actions`: every change and the last 40 reads, as `evidence` keeps only eight results.
+
+The thresholds are judgment, not measurement. Staged execution, and requests without the orchestrator (50 rounds with a folder, 12 without), are unchanged. A loop of waiting calls alone is not detected; Stop ends it. Not checked: a live run.
+
+## Web search with Antigravity and Codex
+
+The user reported that web search hardly works. Two causes. `chat.js` listed only Claude Code, CodeMie and Codex as providers with their own search, so with Antigravity the request was refused before a model was asked. And `codexCommand` passed `--search`, which `codex exec` does not accept (`unexpected argument`, codex-cli 0.166.0): it is a flag of the interactive command. Codex now gets `-c web_search="live"`; Antigravity is in the list, and for a Web request its prompt, which allows only the VERTEX tools, also names `search_web`. The Eclipse copies of `assistant.js` and `antigravity.js` are the same files.
+
+Checks: both CLIs searched the web when started by hand (codex-cli 0.166.0 with the new setting; agy over ACP, which asked no permission for `search_web`). The Claude log of the day shows WebFetch calls. Tests cover the arguments, the prompt and the provider choice. Not checked: the chat in VS Code. Antigravity's searches are not written to the log as steps.
+
+## Stage report: evidence before the status
+
+`stageSchema` in `orchestrator-plan.js` listed `stage_status` before `evidence` and `remaining`. A model writes fields in order, so it declared a stage complete and listed the evidence afterwards. The order is now `stage_id`, `evidence`, `remaining`, `stage_status`, `answer`, in `properties` and in `required`; `answer` stays last. Fields and validation are unchanged, and the Jev check of a stage stays.
+
+Checks: the orchestrator and chat tests, with a new assertion for the order. Not checked: a live staged request, so the effect is not measured. Not every provider enforces the order of a schema.
+
+The logs show next to no practical effect: from 2026-11-14 to 2026-12-23 Jev chose direct execution in all 105 recorded decisions. Only two staged runs are recorded, both on 2026-11-14 and without a Jev stage check: six reports, five complete and one blocked. Too few to tell whether the order mattered.
+
 ## Prepare VSIX 0.9.166
 
 The deterministic VSIX workflow updated both host version manifests, the lockfile and current version references in a review copy. Packaging is a separate request.

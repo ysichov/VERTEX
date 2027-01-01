@@ -194,6 +194,17 @@ test("read_sap_method exposes a bounded method instead of the whole class", asyn
   assert.equal(result.next_line, 4);
   assert.ok(!result.source.includes("CLASS ztest"));
 });
+test("a class is read by lines and by class name, and changed by its parts only", async () => {
+  const h = host(), klass = { object_type: "CLAS", object_name: "ZTEST" };
+  const part = await h.tools.execute("read_sap_object", { ...klass, from_line: 1, limit: 2 });
+  assert.equal(part.source, "CLASS ztest DEFINITION.\n  PUBLIC SECTION."); assert.equal(part.revision, "original-revision");
+  assert.equal((await h.tools.execute("read_sap_object", { ...klass, class_name: "ztest" })).class, "ZTEST");
+  assert.ok(!("from_line" in h.tools.schemas.find(t => t.name === "open_sap_object").inputSchema.properties));
+  const edits = [{ method_name: "run", new_text: "  METHOD run.\n    RETURN.\n  ENDMETHOD." }];
+  await assert.rejects(h.tools.execute("modify_sap_object", { ...klass, base_revision: "old", edits }), /changed in SAP/);
+  await assert.rejects(h.tools.execute("modify_sap_object", { ...klass, base_revision: "original-revision", edits, source: "x" }), /not both/);
+  await assert.rejects(h.tools.execute("modify_sap_object", { ...klass, base_revision: "original-revision", edits: [{ method_name: "gone", new_text: "x" }] }), /no method GONE/);
+});
 test("opening a package uses Object Navigator", async () => {
   const h = host();
   const result = await h.tools.execute("open_sap_object", { object_type: "DEVC", object_name: "Z_RIG" });

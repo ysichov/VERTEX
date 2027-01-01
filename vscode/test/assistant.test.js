@@ -138,6 +138,18 @@ test("Web search requests enable and authorize Claude Code's built-in web tools"
   assert.equal(after(call.args, "--allowedTools"), "WebSearch,WebFetch,mcp__vertex__sap_table_layout");
 });
 
+test("Web search requests turn on live search in codex exec, which has no --search flag", async () => {
+  const spawn = spawner(call => {
+    fs.writeFileSync(after(call.args, "-o"), JSON.stringify(PLAN));
+    call.child.emit("close", 0);
+  });
+  await assistant.ask(common(spawn, "codex", { nativeWebSearch: true }));
+  await assistant.ask(common(spawn, "codex", {}));
+  assert.ok(spawn.calls[0].args.includes('web_search="live"'));
+  assert.ok(!spawn.calls[0].args.includes("--search"));
+  assert.ok(!spawn.calls[1].args.some(arg => /web_search/.test(arg)));
+});
+
 test("in a working folder Claude Code runs there with its file and shell tools and the folder's CLAUDE.md", async () => {
   const work = folder("vertex-work-");
   const spawn = spawner(call => {

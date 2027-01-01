@@ -431,7 +431,7 @@ or the ADT MCP Server of SAP's ABAP Development Tools for VS Code, which logs on
 Toolsets (`vertex.chat.toolsets`) add a few tools of another server only when a task needs them: the
 chat enables, for example, SAP's RAP generators and service-binding tools through `enable_toolset`
 when asked for a RAP service, and other questions do not carry them. The last choice, **VERTEX Orchestrator**,
-asks Jev once to select needed VERTEX/ARC-1 functions and choose direct or staged execution. Direct is the default, with no preliminary planning call or small-set cap. SQL SELECT and source reading stay available; only tasks that benefit from separate contexts use JSON stages and dependency summaries. Original inspection-only constraints still block execution and writes. The ⓘ button opens **VERTEX: MCP Servers**: each
+asks Jev once to select needed VERTEX/ARC-1 functions. SQL SELECT and source reading stay available. Original inspection-only constraints still block execution and writes. The ⓘ button opens **VERTEX: MCP Servers**: each
 server's description, version, toolsets and tools, kept from its last start; npm is asked after VS Code loads and each time the window opens, and **Update** appears when npm has a newer
 ARC-1 or mcp-abap-adt, and nothing is installed until you press it.
 The picked server is started with the active system's url, user, client and kept password; `npx`

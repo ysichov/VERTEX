@@ -2,6 +2,7 @@
 
 const { createRepository, revision } = require("./sap-code");
 const { hunks, reviewedSource, askContext } = require("./code-review");
+const sapStructure = require("./sap-structure"), sapProgram = require("./sap-program");
 // Every tool that reaches SAP takes the system by name: the main chat can read
 // in one and prepare a change for another. review_sap_changes works on the
 // open editor tab, which already knows its system.
@@ -9,7 +10,10 @@ const SYSTEM = { type: "string", description: "SAP system name from vertex.syste
   + "Use it when the user names a system, or to reach the system an open editor or VERTEX DevTools window belongs to." };
 const withSystem = tool => tool.name === "review_sap_changes" ? tool : { ...tool,
   inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, system: SYSTEM } } };
-const openSchema = require("./schemas/sap-code-tools.json").find(t => t.name === "read_sap_object").inputSchema;
+const readSchema = require("./schemas/sap-code-tools.json").find(t => t.name === "read_sap_object").inputSchema;
+// Opening takes the object only; the parts of a read are for reading.
+const { class_name: _class, callers: _callers, from_line: _from, limit: _limit, ...openProperties } = readSchema.properties;
+const openSchema = { ...readSchema, properties: openProperties };
 const schemas = require("./schemas/sap-code-tools.json").concat([{
   name: "sap_bsp_list",
   description: "List files and folders inside an SAP UI5/BSP application. Start at its root, then inspect i18n, view and controller folders.",
@@ -3143,9 +3147,13 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         + (own ? "This chat belongs to a VERTEX DevTools window on " + own + " and works with that system only."
                : "Active system: " + (current.error ? "none" : current.system.name) + ".");
     },
-    async execute(tool, args) {
+    /** A report or function group with everything it consists of, for the chat's answer to a read. */
+    program: args => onSystem(args, async rest => loadProgram(await repository(), { ...rest, whole: true })),
+    execute: (tool, args) => onSystem(args, rest => run(tool, rest)) };
+  function loadProgram(repo, args) { return sapProgram.load(repo.api, (sql, rows) => repo.api.query(sql, rows), args); }
+  async function onSystem(args, work) {
       const { system, ...rest } = args || {};
-      if (!system) { return run(tool, rest); }
+      if (!system) { return work(rest); }
       const wanted = String(system).trim();
       const names = systems().map(s => s.name);
       const found = names.find(n => n.toUpperCase() === wanted.toUpperCase());
@@ -3153,8 +3161,8 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
       // A Tools window's chat stays on the window's system.
       const own = pinned ? pinned() : "";
       if (own && own !== found) { throw new Error("This window works with " + own + " only; ask in the VERTEX panel's chat to reach " + found + "."); }
-      return pin(found, () => run(tool, rest));
-    } };
+      return pin(found, () => work(rest));
+  }
   async function run(tool, args) {
     const repo = await repository();
     if (tool === "sap_bsp_list") return require("./bsp-files").list(repo.api, args);
@@ -3167,12 +3175,23 @@ function register(vscode, context, { active, auth, pin, pinned, systems }) {
         + encodeURIComponent(query) + "&limit=" + encodeURIComponent(limit));
     }
     if (tool === "read_sap_method") {
-      const include = args.include || "main";
-      const data = await repo.api.execute("read_sap_object", { object_type: "CLAS",
-        object_name: args.object_name, include });
-      return { object_name: data.object_name, object_type: "CLAS", include: data.include || include,
-        revision: data.revision, ...require("./sap-method").extract(data.source, args.method_name,
-          args.from_line === undefined ? 1 : args.from_line, args.limit === undefined ? 120 : args.limit) };
+      return sapStructure.readMethod(await loadProgram(repo, { ...args, whole: args.callers === true }), args);
+    }
+    if (tool === "read_sap_object" && (args.object_type === "FUGR" || args.class_name != null || args.from_line != null)) {
+      const { class_name, from_line, limit, callers, ...wanted } = args;
+      if (from_line != null) {
+        if (args.object_type === "FUGR") throw new Error("A function group has no lines of its own. Read an include of it with object_type INCL, a function module with FUNC.");
+        return sapStructure.readLines(await repo.api.execute("read_sap_object", wanted), from_line, limit);
+      }
+      const program = await loadProgram(repo, { ...wanted, class_name, whole: callers === true || args.object_type === "FUGR" });
+      return class_name != null ? sapStructure.readClass(program, class_name, callers === true) : sapStructure.showProgram(program);
+    }
+    if (tool === "modify_sap_object" && args.edits !== undefined) {
+      if (args.source !== undefined) throw new Error("Send either edits or the whole source, not both.");
+      const { edits, ...rest } = args;
+      const data = await repo.api.execute("read_sap_object", { object_type: args.object_type, object_name: args.object_name, ...(args.include ? { include: args.include } : {}) });
+      if (data.revision !== args.base_revision) throw new Error("Source changed in SAP. Read it again before preparing a change.");
+      args = { ...rest, source: await sapStructure.applyEdits(data, edits) };
     }
     if (tool === "open_sap_object") { return showSource(repo, args); }
     if (tool === "review_sap_changes") { return reviewActive(); }

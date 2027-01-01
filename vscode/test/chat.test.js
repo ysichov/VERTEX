@@ -36,7 +36,6 @@ for (const allow of [false, true]) test(`Folder build with SAP Orchestrator sele
 });
 
 test.beforeEach(t => { t.mock.method(assistant, "resolveAssistant", async (vscode, id) => "/ext/" + id); });
-test.beforeEach(t => { t.mock.method(require('../orchestrator-plan'), 'verifyStage', async()=>({status:'passed',checks:[],usage:{}})); });
 test.beforeEach(t => { t.mock.method(require('../task-verification'), 'verifyTask', async()=>({status:'passed',checks:[],usage:{}})); });
 
 for (const contextMode of ['folder', 'zero']) test('web-intent decision starts with the chat context and turn: ' + contextMode, async t => {
@@ -225,13 +224,24 @@ test('Claude-compatible providers keep Web requests in the normal chat and enabl
  } finally {await ask.dispose();}
 });
 
+test('Antigravity answers a Web request with its own search instead of refusing it', async t => {
+ let received;
+ t.mock.method(assistant,'executableFor',async()=>'agy');
+ t.mock.method(assistant,'ask',async request=>{received=request;return {model:'fixture',plan:{answer:'Found'}};});
+ const ask=chat.create(fakeVscode({provider:'antigravity',model:'fixture'}),{schemas:[],instructions:'',editorContext:()=>null},{token:'test',start:async()=>({url:'http://127.0.0.1:1/mcp'}),registerTools:()=>({route:'/chat',dispose(){}})},{get:async()=>null});
+ try {
+  assert.equal((await ask('Новости',{contextMode:'zero',web:true})).answer,'Found');
+  assert.equal(received.nativeWebSearch,true);assert.match(received.instructions,/your built-in web search before answering/);
+ } finally {await ask.dispose();}
+});
+
 test('a provider without a Web search names those that have one, and web:false stays an ordinary question', async t => {
  let calls=0;
  t.mock.method(compatible,'models',async()=>[{id:'fixture',capabilities:{tools:true}}]);
  t.mock.method(compatible,'ask',async request=>{calls++;assert.ok(!request.webSearch);return {model:request.model,plan:{answer:'Ordinary'}};});
  const ask=chat.create(fakeVscode({provider:'mistral-api',model:'fixture'}),{editorContext:()=>assert.fail('No editor')},null,{get:async()=>null});
  try {
-  await assert.rejects(ask('Найди в интернете новости',{contextMode:'zero',web:true}),/Web search is available with Claude Code, CodeMie, Codex, Gemini API or OpenAI API/);
+  await assert.rejects(ask('Найди в интернете новости',{contextMode:'zero',web:true}),/Web search is available with Claude Code, CodeMie, Codex, Antigravity, Gemini API or OpenAI API/);
   assert.equal(calls,0,'nothing is asked of a provider that cannot search');
   assert.equal((await ask('Найди в интернете новости',{contextMode:'zero',web:false})).answer,'Ordinary');assert.equal(calls,1);
  } finally {await ask.dispose();}
@@ -1500,28 +1510,40 @@ test('Stop during a model call of an API provider lets the call finish and repor
 });
 
 function routingTools(orchestrator=true){const schemas=[{name:'read_evidence',description:'Read evidence',inputSchema:{type:'object',properties:{}}},{name:'write_evidence',description:'Write evidence',inputSchema:{type:'object',properties:{}}}];return {orchestrator:()=>orchestrator,orchestratorServers:()=>[],orchestratorTools:async()=>schemas,schemas,instructions:'Available tools',editorContext:()=>null};}
-function jsonPlan(task='user question'){return {goal:task,stages:[{id:1,task,operation:"read",depends_on:[],completion_checks:['Evidence obtained']}]};}
-function stageReport(answer,id=1){return {answer,navigation:null,build_command:'',stage_id:id,stage_status:'complete',evidence:['Verified result'],remaining:[]};}
-test('Jev chooses direct execution and functions in one request without a planning model call',async t=>{
+function jsonPlan(task='user question'){return {goal:task,stages:[{id:1,task,depends_on:[],completion_checks:['Evidence obtained']}]};}
+test('Jev chooses the functions in one request without a planning model call',async t=>{
  const router=require('../orchestrator-plan'),events=[];
  t.mock.method(require('../task-verification'),'verifyTask',async(_v,_task,_answer,evidence)=>{events.push('verify');assert.ok(Array.isArray(evidence.tools));return {status:'passed',usage:{input_tokens:2}};});
  t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
- t.mock.method(router,'select',async(_v,task,_c,tools,options)=>{events.push('jev');assert.ok(options.decideMode);assert.equal(task,'user question');return {tools:tools.filter(t=>t.name==='read_evidence'),executionMode:'direct',model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{input_tokens:10}};});
- t.mock.method(compatible,'ask',async options=>{events.push('execute');assert.ok(!options.structuredResult);assert.equal(options.schema.properties.stage_id,undefined);assert.deepEqual(options.tools.map(t=>t.name),['read_evidence']);await assert.rejects(async()=>options.callTool('write_evidence',{}),/unavailable/);return {plan:{answer:'done',navigation:null,build_command:''},model:'weak'};});
+ t.mock.method(router,'select',async(_v,task,_c,tools,options)=>{events.push('jev');assert.equal(task,'user question');return {tools:tools.filter(t=>t.name==='read_evidence'),model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{input_tokens:10}};});
+ t.mock.method(compatible,'ask',async options=>{events.push('execute');assert.ok(!options.structuredResult);assert.deepEqual(options.tools.map(t=>t.name),['read_evidence']);await assert.rejects(async()=>options.callTool('write_evidence',{}),/unavailable/);return {plan:{answer:'done',navigation:null,build_command:''},model:'weak'};});
  const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),routingTools(),null,{});
  const result=await ask('user question',{contextMode:'sap'});assert.deepEqual(events,['jev','execute']);assert.equal(result.answer,'done');assert.equal(result.planner.usage.input_tokens,10);assert.equal(result.taskVerification,null);ask.dispose();
 });
-for(const mode of ['direct','staged'])test('The host instructions reach a '+mode+' execution unchanged when a tool that was not selected is named like a word in them',async t=>{
+test('An orchestrated run has no round limit and a stop for lack of progress still gives an answer',async t=>{
+ const router=require('../orchestrator-plan'),schemas=[{name:'read_evidence',annotations:{readOnlyHint:true},inputSchema:{type:'object',properties:{}}}];let rounds,partial;
+ t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
+ t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
+ t.mock.method(router,'select',async(_v,_t,_c,tools)=>({tools,model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}}));
+ t.mock.method(compatible,'ask',async options=>{
+  if(!options.tools.length){partial=JSON.parse(options.prompt);return {plan:{answer:'Partial',navigation:null,build_command:''},model:'weak'};}
+  rounds=options.maxRounds;
+  for(let i=0;i<100;i++){await options.onBeforeModelRequest();options.signal.throwIfAborted();await options.callTool('read_evidence',{});}
+ });
+ const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),{...routingTools(),schemas,orchestratorTools:async()=>schemas,execute:async()=>'same'},null,{});
+ try{assert.equal((await ask('user question',{contextMode:'sap'})).answer,'Partial');}finally{ask.dispose();}
+ assert.equal(rounds,Infinity);assert.match(partial.reason,/No new information/);assert.equal(partial.performed_actions[0].tool,'read_evidence');
+});
+test('The host instructions reach the model unchanged when a tool that was not selected is named like a word in them',async t=>{
  const router=require('../orchestrator-plan'),seen=[];
  const schemas=['read_evidence','Read'].map(name=>({name,description:name,inputSchema:{type:'object',properties:{}}}));
  t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
- t.mock.method(router,'verifyStage',async()=>({status:'passed',usage:{}}));
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
- t.mock.method(router,'select',async(_v,_t,_c,tools)=>({tools:tools.filter(t=>t.name==='read_evidence'),executionMode:mode,model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}}));
+ t.mock.method(router,'select',async(_v,_t,_c,tools)=>({tools:tools.filter(t=>t.name==='read_evidence'),model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}}));
  t.mock.method(compatible,'ask',async options=>{
   if(options.tools.length)seen.push(options);
-  return {plan:options.schema.properties.stages?jsonPlan():options.schema.properties.stage_id?stageReport('done'):{answer:'done',navigation:null,build_command:''},model:'weak'};
+  return {plan:{answer:'done',navigation:null,build_command:''},model:'weak'};
  });
  const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),{...routingTools(),schemas,orchestratorTools:async()=>schemas},null,{});
  try{await ask('user question',{contextMode:'sap'});}finally{ask.dispose();}
@@ -1529,14 +1551,13 @@ for(const mode of ['direct','staged'])test('The host instructions reach a '+mode
  assert.ok(seen[0].instructions.includes(router.HOST_INSTRUCTIONS));
  assert.match(seen[0].instructions,/does not supply cannot be called directly\. Look for it.*orchestrator_find_tool/);
 });
-for(const mode of ['direct','staged'])test('A tool Jev left out can be found and called in the same '+mode+' run, a writing one cannot in a read-only task',async t=>{
+test('A tool Jev left out can be found and called in the same run, a writing one cannot in a read-only task',async t=>{
  const router=require('../orchestrator-plan'),called=[];
  const make=(name,readOnlyHint)=>({name,description:name+' does it',annotations:{readOnlyHint},inputSchema:{type:'object',properties:{id:{type:'string'}}}});
  const schemas=[make('read_evidence',true),make('list_dumps',true),make('change_it',false)];
  t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
- t.mock.method(router,'verifyStage',async()=>({status:'passed',usage:{}}));
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
- t.mock.method(router,'select',async(_v,_t,_c,tools)=>({tools:tools.filter(t=>t.name==='read_evidence'),executionMode:mode,model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}}));
+ t.mock.method(router,'select',async(_v,_t,_c,tools)=>({tools:tools.filter(t=>t.name==='read_evidence'),model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}}));
  let ran=0;
  t.mock.method(compatible,'ask',async options=>{
   if(options.tools.length){
@@ -1550,14 +1571,14 @@ for(const mode of ['direct','staged'])test('A tool Jev left out can be found and
    await assert.rejects(async()=>options.callTool(router.USE,{name:'change_it',arguments:{}}),/does not authorize/);
    assert.deepEqual(options.tools.map(t=>t.name),before);
   }
-  return {plan:options.schema.properties.stages?jsonPlan():options.schema.properties.stage_id?stageReport('done'):{answer:'done',navigation:null,build_command:''},model:'weak'};
+  return {plan:{answer:'done',navigation:null,build_command:''},model:'weak'};
  });
  const ask=chat.create(fakeVscode({provider:'openrouter-api',model:'weak'}),{...routingTools(),schemas,orchestratorTools:async()=>schemas,
   execute:async(name,args)=>{called.push([name,args]);return 'ran '+name;}},null,{});
  try{await ask('user question',{contextMode:'sap'});}finally{ask.dispose();}
  assert.equal(ran,1);assert.deepEqual(called,[['list_dumps',{id:'1'}]]);
 });
-test('SAP GUI debugging publishes a tool-free plan before direct tool execution',async t=>{
+test('SAP GUI debugging publishes a tool-free plan before the tools run',async t=>{
  const router=require('../orchestrator-plan'),events=[];
  const step={name:'smd_step',description:'Record a block',inputSchema:{type:'object',properties:{action:{enum:['F8_STEPS','F5']}}}};
  const tools={...routingTools(),orchestratorTools:async()=>[step],execute:async(name,args)=>{
@@ -1565,7 +1586,7 @@ test('SAP GUI debugging publishes a tool-free plan before direct tool execution'
  }};
  t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
- t.mock.method(router,'select',async()=>({tools:[step],executionMode:'direct',model:'jev-latest',
+ t.mock.method(router,'select',async()=>({tools:[step],model:'jev-latest',
    provider:'typesafe-api',permissions:{write:false,execute:true},usage:{}}));
  t.mock.method(compatible,'ask',async options=>{
    if(options.structuredResult){
@@ -1612,13 +1633,13 @@ test('a rejected Claude debugger plan is returned to the model once with the def
  const step={name:'smd_step',description:'Record a block',inputSchema:{type:'object',properties:{}}};
  t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
- t.mock.method(router,'select',async()=>({tools:[step],executionMode:'direct',model:'jev-latest',
+ t.mock.method(router,'select',async()=>({tools:[step],model:'jev-latest',
    provider:'typesafe-api',permissions:{write:false,execute:true},usage:{}}));
  let good=true;
  t.mock.method(cli,'ask',async options=>{
-   assert.equal(options.proseAnswer,true);assert.doesNotMatch(options.instructions,/"operation"/);
+   assert.equal(options.proseAnswer,true);
    prompts.push(options.prompt);
-   const plan=jsonPlan('Record the first block');delete plan.stages[0].operation;
+   const plan=jsonPlan('Record the first block');
    if(prompts.length===1 || !good)delete plan.stages[0].completion_checks;
    return {plan:{answer:'```json\n'+JSON.stringify(plan)+'\n```'},model:'claude-sonnet-5',usage:{output_tokens:5}};
  });
@@ -1633,24 +1654,17 @@ test('a rejected Claude debugger plan is returned to the model once with the def
    assert.equal(prompts.length,2,'one retry, then the defect is reported');
  } finally {await ask.dispose();}
 });
-test('a stage plan is read from a fenced JSON answer and surrounding prose is still rejected',()=>{
+test('a debugger plan is read from a fenced JSON answer and surrounding prose is still rejected',()=>{
  const router=require('../orchestrator-plan'),plan=jsonPlan('Record the first block'),json=JSON.stringify(plan,null,2);
  assert.deepEqual(router.parsePlan('```json\n'+json+'\n```'),plan);
  assert.deepEqual(router.parsePlan(json),plan);
- assert.throws(()=>router.parsePlan('Here is the plan:\n'+json),/Invalid JSON stage plan/);
- const bare=jsonPlan('Record the first block');delete bare.stages[0].operation;
- assert.deepEqual(router.parsePlan(bare,{direct:true}),bare);
- assert.throws(()=>router.parsePlan(bare),/stage 1 needs an operation/);
- assert.ok(!('operation' in router.DIRECT_PLAN_SCHEMA.properties.stages.items.properties));
- assert.ok('operation' in router.PLAN_SCHEMA.properties.stages.items.properties);
- const schema=router.stageSchema({type:'object',required:['answer','navigation'],properties:{answer:{type:'string'},navigation:{type:'null'}}},1);
- assert.equal(Object.keys(schema.properties).at(-1),'answer');assert.equal(schema.required.at(-1),'answer');
+ assert.throws(()=>router.parsePlan('Here is the plan:\n'+json),/Invalid JSON plan/);
 });
 test('Jev failure blocks execution and Stop cancels initial selection after the JSON plan',async t=>{
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
  const router=require('../orchestrator-plan');let executions=0,ready;
  t.mock.method(router,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
- t.mock.method(compatible,'ask',async options=>{if(options.structuredResult)return {plan:jsonPlan()};executions++;return {plan:stageReport('unexpected')};});
+ t.mock.method(compatible,'ask',async options=>{if(options.structuredResult)return {plan:jsonPlan()};executions++;return {plan:{answer:'unexpected'}};});
  t.mock.method(router,'select',async()=>{throw new Error('decision unavailable');});
  let ask=chat.create(fakeVscode({provider:'openrouter-api',contextMode:'sap',model:'weak'}),routingTools(),null,{});
  await assert.rejects(ask('user question'),/decision unavailable/);ask.dispose();
@@ -1676,7 +1690,7 @@ test('A selected folder keeps its own tools fixed for Jev, beside the SAP set',a
  t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
  t.mock.method(router,'select',async(_v,_task,_c,tools,options)=>{
   fixed=options.requiredTools;offered=tools.map(tool=>tool.name);
-  return {tools:tools.filter(tool=>tool.name==='read_evidence'),executionMode:'direct',model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}};
+  return {tools:tools.filter(tool=>tool.name==='read_evidence'),model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{}};
  });
  t.mock.method(compatible,'ask',async()=>({plan:{answer:'done',navigation:null,build_command:''},model:'weak'}));
  const vscode=fakeVscode({provider:'openrouter-api',model:'weak',contextMode:'both'});
@@ -1890,7 +1904,7 @@ for(const contextMode of ['sap','folder','both','zero'])test('a picked SAP GUI s
  const sap=contextMode==='sap'||contextMode==='both';let orchestrated=false,request,offered;
  t.mock.method(require('../orchestrator-plan'),'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
  t.mock.method(require('../orchestrator-plan'),'select',async(_v,_q,_c,tools,options)=>{if(!options.serverSelection)offered=tools.map(tool=>tool.name);
-  return {tools,executionMode:'direct',model:'jev-latest',provider:'typesafe-api',permissions:{write:true,execute:true},usage:{}};});
+  return {tools,model:'jev-latest',provider:'typesafe-api',permissions:{write:true,execute:true},usage:{}};});
  t.mock.method(compatible,'ask',async options=>{assert.ok(!options.structuredResult,'no plan by default');request=options;if(options.tools.some(tool=>tool.name==='sap_press'))await options.callTool('sap_press',{});return {plan:{answer:'Done'},model:'fixture'};});
  const calls=[],choice={name:'use_sap_debugger_mcp',description:'GUI',inputSchema:{type:'object',properties:{}}};
  const tools={schemas:[gui,adt],instructions:'GUI_GUIDE',editorContext:()=>null,execute:async name=>{calls.push(name);return 'pressed';},
@@ -1926,68 +1940,14 @@ test('objects open through VERTEX itself while GUI<->ABAP Script is picked',asyn
  await assert.rejects(tools.execute('open_sap_object',{}),/unavailable in GUI<->ABAP Script/,'the model still gets only what the server offers');
 });
 
-test('CLI planning has no endpoint or action tools; execution receives only the selected function',async t=>{
+test('A CLI run receives only the selected function',async t=>{
  t.mock.method(require('../orchestrator-plan'),'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
- t.mock.method(require('../orchestrator-plan'),'select',async(_v,_q,_c,tools)=>({tools:tools.filter(t=>t.name==='read_evidence'),executionMode:'direct',model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{input_tokens:2}}));
+ t.mock.method(require('../orchestrator-plan'),'select',async(_v,_q,_c,tools)=>({tools:tools.filter(t=>t.name==='read_evidence'),model:'jev-latest',provider:'typesafe-api',permissions:{write:false,execute:false},usage:{input_tokens:2}}));
  let endpointTools;const tools=routingTools();tools.instructions='RAW_SERVER_GUIDANCE write_evidence';tools.execute=async name=>'result:'+name;
  const server={token:'t',start:async()=>({url:'http://127.0.0.1:1/mcp'}),registerTools:options=>{endpointTools=options;return {route:'/selected',dispose(){}};}};
- t.mock.method(assistant,'ask',async options=>{if(options.structuredResult){assert.deepEqual(options.tools,[]);assert.equal(options.url,undefined);assert.equal(options.workDir,undefined);return {plan:jsonPlan()};}assert.doesNotMatch(options.instructions,/RAW_SERVER_GUIDANCE|write_evidence/);assert.deepEqual(options.tools,['read_evidence']);assert.deepEqual(endpointTools.tools.map(t=>t.name),['read_evidence']);assert.equal((await endpointTools.call(null,'read_evidence',{})).content[0].text,'"result:read_evidence"');await assert.rejects(endpointTools.call(null,'write_evidence',{}),/unavailable/);return {plan:stageReport('done'),model:'test'};});
+ t.mock.method(assistant,'ask',async options=>{assert.doesNotMatch(options.instructions,/RAW_SERVER_GUIDANCE|write_evidence/);assert.deepEqual(options.tools,['read_evidence']);assert.deepEqual(endpointTools.tools.map(t=>t.name),['read_evidence']);assert.equal((await endpointTools.call(null,'read_evidence',{})).content[0].text,'"result:read_evidence"');await assert.rejects(endpointTools.call(null,'write_evidence',{}),/unavailable/);return {plan:{answer:'done'},model:'test'};});
  const ask=chat.create(fakeVscode({provider:'claude-subscription',contextMode:'sap',model:'test'}),tools,server,{});assert.equal((await ask('user question')).answer,'done');ask.dispose();
 });
-for(const native of [false,true])test((native?'CLI':'API')+' follows the JSON stages without model-controlled transitions',async t=>{
- const routing=require('../orchestrator-plan');let selections=0,served,toolCalls=[];const verified=[];
- t.mock.method(routing,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
- t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
- const schemas=[{name:'read_evidence',inputSchema:{type:'object'}},{name:'read_dependencies',inputSchema:{type:'object'}},{name:'run_atc_check',annotations:{readOnlyHint:true},inputSchema:{type:'object'}}];
- const tools={schemas,instructions:'',editorContext:()=>null,orchestrator:()=>true,orchestratorServers:()=>[],orchestratorTools:async()=>schemas,execute:async(name,args)=>{toolCalls.push({name,args});return {id:'ZCL_TEST'};}};
- t.mock.method(routing,'select',async(_v,task,context,candidates,options)=>{selections++;assert.ok(options.decideMode);return {tools:candidates.filter(tool=>schemas.some(own=>own.name===tool.name)),executionMode:'staged',permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api',usage:{input_tokens:1}};});
- t.mock.method(routing,'verifyStage',async(_v,_task,stage,report)=>{verified.push([stage.id,report.answer]);return {status:'passed',model:'jev-latest',usage:{input_tokens:3}};});
- const server={token:'t',start:async()=>({url:'http://127.0.0.1:1/mcp'}),registerTools:set=>{served=set;return {route:'/planned',dispose(){}};}};
- // Claude Code writes the plan as text; an API provider returns it structured.
- const planned=plan=>({plan:native?{answer:JSON.stringify(plan)}:plan});
- const execute=async options=>{
-  if(options.structuredResult && options.schema.properties.stages)return planned({goal:'Investigate changes',stages:[{id:1,task:'Find the changed object',operation:'discover',depends_on:[],completion_checks:['Object identified']},{id:2,task:'Inspect dependencies of ZCL_TEST',operation:'inspect',depends_on:[1],completion_checks:['Dependencies verified']}]});
-  if(options.structuredResult){assert.deepEqual(options.tools,[]);assert.match(options.prompt,/Found ZCL_TEST/);assert.match(options.prompt,/Dependencies verified/);return {plan:{answer:'Dependencies verified',navigation:null,build_command:''}};}
-  const stage=options.schema.properties.stage_id.enum[0];
-  const call=native?async(name,args)=>JSON.parse((await served.call(null,name,args)).content[0].text):options.callTool;
-  const name=stage===1?'read_evidence':'read_dependencies';
-  // One set for the whole plan, without the check that would execute something.
-  assert.deepEqual((native?options.tools:options.tools.map(t=>t.name)),['read_evidence','read_dependencies']);
-  if(stage===2)assert.match(options.prompt,/ZCL_TEST/);
-  await call(name,{});await assert.rejects(call('run_atc_check',{}),/unavailable/);
-  return {plan:stageReport(stage===1?'Found ZCL_TEST':'Dependencies verified',stage),model:'test'};
- };
- t.mock.method(native?assistant:compatible,'ask',execute);
- const ask=chat.create(fakeVscode({provider:native?'claude-subscription':'openrouter-api',contextMode:'sap',model:'test'}),tools,server,{});
- const result=await ask('Investigate changes without executing anything');assert.equal(selections,1,'Jev selects the functions once for the whole plan');assert.deepEqual(verified,[[1,'Found ZCL_TEST'],[2,'Dependencies verified']]);assert.deepEqual(toolCalls.map(t=>t.name),['read_evidence','read_dependencies']);assert.equal(result.planner.usage.input_tokens,7);assert.equal(result.answer,'Dependencies verified');ask.dispose();
-});
-
-test('Textual stage announcements cannot start Jev or execute actions without a JSON plan',async t=>{
- const routing=require('../orchestrator-plan');let decisions=0;
- t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
- t.mock.method(routing,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
- t.mock.method(routing,'select',async(_v,_q,_c,_t,options)=>{decisions++;assert.ok(options.decideMode);return {tools:[],executionMode:'staged',permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api'};});
- t.mock.method(compatible,'ask',async options=>{assert.deepEqual(options.tools,[]);return {plan:{answer:'First I will find transports, then compare versions'}};});
- const ask=chat.create(fakeVscode({provider:'openai-api',contextMode:'sap',model:'test'}),routingTools(),null,{});
- await assert.rejects(ask('Investigate changes'),/valid JSON stage plan/);assert.equal(decisions,1);ask.dispose();
-});
-
-test('A stage exceeding six actions is cancelled and summarized as blocked instead of continuing to the next stage',async t=>{
- const routing=require('../orchestrator-plan');let actions=0,selections=0;
- t.mock.method(routing,'connect',async()=>({provider:'typesafe-api',model:'jev-latest',key:'test'}));
- t.mock.method(require('../key-profiles'),'getActiveKey',async()=>({key:'test'}));
- t.mock.method(routing,'select',async(_v,_task,_context,tools,options)=>{selections++;assert.ok(options.decideMode);return {executionMode:'staged',tools:tools.filter(tool=>tool.name==='read_evidence'),permissions:{write:false,execute:false},model:'jev-latest',provider:'typesafe-api',usage:{input_tokens:1}};});
- t.mock.method(routing,'verifyStage',async()=>({status:'unverified',model:'jev-latest',usage:{}}));
- const tools=routingTools();tools.execute=async()=>{actions++;return 'read result';};
- t.mock.method(compatible,'ask',async options=>{
-  if(options.structuredResult && options.schema.properties.stages)return {plan:jsonPlan()};
-  if(options.structuredResult)return {plan:{answer:'Stopped at the stage action limit',navigation:null,build_command:''}};
-  for(let i=0;i<7;i++)await options.callTool('read_evidence',{i});
-  return {plan:stageReport('must not reach')};
- });
- const ask=chat.create(fakeVscode({provider:'openai-api',contextMode:'sap',model:'test'}),tools,null,{});const result=await ask('Investigate changes');assert.equal(actions,6);assert.equal(selections,1);assert.match(result.answer,/action limit/);ask.dispose();
-});
-
 test('an explicit build without tests runs through Bash without requiring source edits',async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-build-request-'));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));

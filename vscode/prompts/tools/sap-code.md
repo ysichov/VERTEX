@@ -30,8 +30,21 @@ Read the relevant class local includes as well as main source when dependencies
 require them. Each include has its own revision. Preserve untouched source.
 Never concatenate local includes into the main class source.
 
-For modifications supply the exact base_revision from the read and the full
-replacement source of that unit. For creation supply full source, description,
+A large class is returned as its structure: the definition and every method with
+its lines and its callers. A large program is returned as a map of its classes,
+methods, forms and event blocks; read one of its classes with class_name. A
+report comes together with its includes, a function group (FUGR) with its
+includes and modules. Read the methods, forms and modules you need with
+read_sap_method - it finds them in any include - other parts with from_line of
+read_sap_object. Take who calls a method, and how many do, from called by; do
+not read the methods to count them. In a program ask for it with callers.
+
+For modifications supply the exact base_revision from the read and edits with
+the changed parts only: a whole method by method_name, or old_text and new_text
+for the class definition or a few lines. All edits of one change go into one
+call, a new method together with its declaration. Code in an include is changed
+in that include (INCL), with its own revision; read_sap_method names it. Send the full replacement
+source only for a small object or a rewrite. For creation supply full source, description,
 package (PROG/CLAS) or an existing function_group (FUNC). A modification goes
 into the object's editor tab, unsaved; the user saves it with Save & Activate or
 Review & Activate, or undoes it - say so, and do not claim it was saved. It is

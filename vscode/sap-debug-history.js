@@ -147,23 +147,19 @@ const replayFrame = ({ program, include, line, event, level }) => ({
 const CLASS_PARTS = { CCDEF: "definitions", CCIMP: "implementations", CCMAC: "macros", CCAU: "testclasses" };
 function adtSource({ program, include, event }) {
   const { sourceUrl } = require("./debugger"), name = include.slice(0, 30).replace(/=+$/, ""), part = include.slice(30);
-  if (include.length > 30 && /^CM\w{3}$/.test(part)) return { url: sourceUrl("CLAS", name), method: event };
+  if (include.length > 30 && /^CM\w{3}$/.test(part)) return { url: sourceUrl("CLAS", name), owner: name, method: event };
   if (include.length > 30 && CLASS_PARTS[part]) return { url: sourceUrl("CLAS", name).replace(/source\/main$/, "includes/" + CLASS_PARTS[part]) };
   return { url: sourceUrl(include === program ? "PROG" : "INCL", include) };
 }
 
 async function readAdtSource(step, readSource, cache) {
-  const { url, method } = adtSource(step);
+  const { url, owner, method } = adtSource(step);
   if (!cache.has(url)) cache.set(url, Promise.resolve().then(() => readSource(url)));
   const text = await cache.get(url);
   if (!method) return text;
-  const { extract } = require("./sap-method"), lines = [];
-  for (let from = 1; from; ) {
-    const part = extract(text, method, from, 250);
-    if (!part.found) throw new Error("Method " + method + " was not found in the class source.");
-    lines.push(part.source); from = part.next_line;
-  }
-  return lines.join("\n");
+  const found = await require("./sap-structure").methodText(text, owner, method);
+  if (found === null) throw new Error("Method " + method + " was not found in the class source.");
+  return found;
 }
 
 /* A report recorded to its end through SAP GUI as one replay. Its steps keep their numbers and the session ID is the
